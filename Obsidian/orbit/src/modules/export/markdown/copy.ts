@@ -12,7 +12,7 @@ import { find, nameOf, read, spanOf, type Place } from "../../../shared/markdown
 import type { Block } from "../../../shared/markdown/tree.ts";
 import { taken } from "../../../shared/outgoing.ts";
 import type { Picked } from "../../../ui/host.ts";
-import { escapeXml } from "../word/sanitize.ts";
+import { escapeXml } from "../../../shared/diagram/svg.ts";
 import { archive } from "./archive.ts";
 import { makeBundle, noNote, type MarkdownSource, type MarkdownTools } from "./bundle.ts";
 import type { MakeBundle } from "./parts.ts";

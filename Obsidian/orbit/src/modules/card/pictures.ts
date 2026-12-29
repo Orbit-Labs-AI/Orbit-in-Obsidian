@@ -1,5 +1,5 @@
 import type { Web } from "../../contracts/services.ts";
-import { Refusal, type Gesture } from "../../kernel/index.ts";
+import { Refusal } from "../../kernel/index.ts";
 import { state, type Live, type State } from "../../ui/component.ts";
 import type { CardPicture } from "./parts.ts";
 
@@ -30,21 +30,21 @@ export class Pictures {
     return view;
   }
 
-  load(url: string, web: Web, press?: Gesture): Promise<boolean> {
-    if (this.#stop.signal.aborted || !web.online || (web.needsPress && !press)) return Promise.resolve(false);
+  load(url: string, web: Web, manual = false): Promise<boolean> {
+    if (this.#stop.signal.aborted || !web.online || (web.needsPress && !manual)) return Promise.resolve(false);
     if (this.view(url).peek().is === "shown") return Promise.resolve(true);
     const active = this.#running.get(url);
     if (active) return active;
-    const pending = this.#fetch(url, web, press).finally(() => this.#running.delete(url));
+    const pending = this.#fetch(url, web).finally(() => this.#running.delete(url));
     this.#running.set(url, pending);
     return pending;
   }
 
-  async #fetch(url: string, web: Web, press?: Gesture): Promise<boolean> {
+  async #fetch(url: string, web: Web): Promise<boolean> {
     const view = this.#view(url);
     view.value = { is: "loading" };
     try {
-      const response = await web.fetch({ kind: "picture", url, most: 8 * 1024 * 1024, press }, this.#stop.signal);
+      const response = await web.fetch({ kind: "picture", url, most: 8 * 1024 * 1024 }, this.#stop.signal);
       if (this.#stop.signal.aborted) return false;
       const type = response.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() ?? "";
       if (response.status !== 200 || !/^image\/(?:png|jpeg|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)$/.test(type)) {

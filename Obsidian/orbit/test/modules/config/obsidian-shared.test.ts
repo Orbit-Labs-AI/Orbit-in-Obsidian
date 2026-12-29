@@ -205,6 +205,10 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
           revertAppearance: revertAppearanceHandler,
         },
         gives: {
+          "config.setting-rows": {
+            explain() { throw new Error("Unexpected setting explanation"); },
+            draw() { throw new Error("Unexpected settings view"); },
+          },
           "config.shared": () => {},
           "config.revert-appearance": () => {},
         },

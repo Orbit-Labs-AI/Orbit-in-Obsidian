@@ -18,7 +18,7 @@ import {
 import { oldDevice } from "../../contracts/transfer.ts";
 import { convertLegacyCache } from "./legacy.ts";
 import { clipboard, surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
-import { digest, implement, Refusal, updateSettings, type Gesture, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
+import { digest, implement, Refusal, updateSettings, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
 import { cardPolicy, contributions, refresh } from "./refresh.ts";
 import { putCards } from "./place.ts";
 import { cardEditing } from "./change.ts";
@@ -231,21 +231,21 @@ export default implement(cardModule, context => {
   });
 
   const load = async (
-    ref: CardRef, force: boolean, allowed: () => boolean, press?: Gesture,
+    ref: CardRef, force: boolean, allowed: () => boolean, from?: Speaker,
   ): Promise<CardResult> => {
     if (!allowed()) return { state: "refused", reason: "excluded-note" };
     const kept = store.peek(ref);
     if (!force && kept && (kept.state !== "ok" || !kept.stale || store.recentFailure(ref.id))) return kept;
-    const channel = webChannel();
+    const channel = from && context.has(webService) ? context.use(webService, from) : webChannel();
     if (!channel?.online) return kept?.state === "ok" ? kept : { state: "offline" };
-    if (!press && (!context.setting(fetchOnline) || !canAutoFetch(channel))) {
+    if (!from && (!context.setting(fetchOnline) || !canAutoFetch(channel))) {
       return kept?.state === "ok" && !force ? kept : { state: "press" };
     }
     store.offline = false;
     const renew = async () => {
       view.begin(ref);
       try {
-        const result = await store.load(ref, { force, press, allowed });
+        const result = await store.load(ref, { force, allowed, ...(from ? { manual: channel } : {}) });
         view.finish(ref, result);
         return result;
       } catch (error) {
@@ -272,7 +272,7 @@ export default implement(cardModule, context => {
 
   const runLoad = async (
     input: { url: string; titled?: boolean; path?: string; picture?: number },
-    turn: Speaker, force: boolean, press?: Gesture,
+    turn: Speaker, force: boolean, manual = false,
   ) => {
     await policy.wait();
     const ref = resolveCard(input.url, Boolean(input.titled));
@@ -287,12 +287,12 @@ export default implement(cardModule, context => {
       const previous = store.peek(ref);
       const data = view.present(ref) ?? (previous?.state === "ok" ? previous.data : undefined);
       const url = data ? picturesOf(data)[input.picture] : undefined;
-      if (!url || !press) throw new Refusal("no-picture", { en: "This link card has no such picture.", zh: "这张链接卡片里没有这张图片。" });
+      if (!url || !manual) throw new Refusal("no-picture", { en: "This link card has no such picture.", zh: "这张链接卡片里没有这张图片。" });
       if (!webBridge.online) return { state: "offline" as const, refId: ref.id };
-      const shown = await pictures.load(url, webBridge, press);
+      const shown = await pictures.load(url, context.use(webService, turn), true);
       return { state: shown ? "ok" as const : "error" as const, refId: ref.id };
     }
-    const res = await load(ref, force, allowed, press);
+    const res = await load(ref, force, allowed, manual ? turn : undefined);
     if (res.state === "ok") return okOut(ref.id, res.data, res.stale);
     const message = res.state === "offline" && missingMsg();
     return { state: res.state, refId: ref.id, ...(message ? { message } : {}),
@@ -409,7 +409,7 @@ export default implement(cardModule, context => {
       getCard: { run: (input, turn) => runLoad(input, turn, Boolean(input.force)) },
       fetchCard: { run: (input, turn) => runLoad(input, turn, input.force ?? true) },
       loadCard: {
-        run: (input, turn) => runLoad(input, turn, true, Object.freeze({}) as Gesture),
+        run: (input, turn) => runLoad(input, turn, true, true),
       },
       refreshCards: {
         async run({ path }, turn) {

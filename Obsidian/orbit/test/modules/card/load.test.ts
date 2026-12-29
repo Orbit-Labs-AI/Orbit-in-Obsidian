@@ -5,7 +5,8 @@ import { resolveObjectURL } from "node:buffer";
 import { Pictures } from "../../../src/modules/card/pictures.ts";
 import { getCard, loadCard, fetchCard, setCache, setOnline, refreshCards } from "../../../src/contracts/card.ts";
 import { noteMoments, type NoteMoments } from "../../../src/contracts/docmodel.ts";
-import { web } from "../../../src/contracts/services.ts";
+import { web, type Web } from "../../../src/contracts/services.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { agentEntry, contract, give, implement, offer, Refusal, type Context } from "../../../src/kernel/index.ts";
 import { cardCache } from "../../../src/contracts/card.ts";
 import type { CardDesk } from "../../../src/modules/card/parts.ts";
@@ -110,7 +111,7 @@ test("the phone web door receives one fresh press for one card, X fallback or nu
       return { status: 200, headers: { "content-type": url.endsWith(".png") ? "image/png" : host === "manual.example" ? "text/html" : "application/json" }, arrayBuffer: enc(reply).buffer };
     } },
   });
-  device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer(web, channel)] });
+  device.setup = () => ({ workspace: { kind: "solo", name: "" }, services: [offer<Web>(web, new DeviceAccess().web(channel))] });
   const orbit = await device.open();
   t.after(() => device.close());
   const tap = (input: { url: string; path: string; titled: boolean; picture?: number }) =>

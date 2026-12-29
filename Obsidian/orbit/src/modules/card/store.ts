@@ -157,7 +157,7 @@ export class CardStore {
     };
   }
 
-  load(ref: CardRef, opts: { readonly force?: boolean; readonly press?: FetchContext["press"]; readonly allowed?: () => boolean } = {}): Promise<CardResult> {
+  load(ref: CardRef, opts: { readonly force?: boolean; readonly manual?: Web; readonly allowed?: () => boolean } = {}): Promise<CardResult> {
     if (this.disposed) return Promise.resolve({ state: "error" });
     const kept = () => {
       const previous = this.peek(ref);
@@ -177,12 +177,11 @@ export class CardStore {
       const t0 = this.#clock.now();
       try {
         const res = await (this.#opts.fetcher ?? fetchByRef)(ref, {
-          web: this.#opts.web,
+          web: opts.manual ?? this.#opts.web,
           signal,
           clock: this.#clock,
           force: Boolean(opts.force),
-          press: opts.press,
-          textOnly: Boolean(opts.press && this.#textOnly.delete(ref.id)),
+          textOnly: Boolean(opts.manual && this.#textOnly.delete(ref.id)),
           language: this.#opts.language?.() ?? "zh",
           githubSource: this.#opts.githubSource?.() ?? null,
           rateLimits: this.#rateLimits,

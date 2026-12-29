@@ -28,7 +28,7 @@ export async function archiveDestination(file: string) {
         current?.();
       };
       await check();
-      await replaceFile(file, bytes, undefined, check);
+      await replaceFile(file, bytes, undefined, { signal, beforeCommit: check });
     },
   };
 }
@@ -47,7 +47,7 @@ export async function writeMarkdownFolder(bundle: MarkdownBundle, parent: string
       signal.throwIfAborted();
       const to = path.join(stage, entry.to);
       await fs.mkdir(path.dirname(to), { recursive: true });
-      if ("text" in entry) await replaceFile(to, new TextEncoder().encode(entry.text), undefined, async () => signal.throwIfAborted());
+      if ("text" in entry) await replaceFile(to, new TextEncoder().encode(entry.text), undefined, { signal });
       else await fs.writeFile(to, await entry.read(), { flag: "wx", signal });
       watch.onProgress(i + 1, entries.length);
     }

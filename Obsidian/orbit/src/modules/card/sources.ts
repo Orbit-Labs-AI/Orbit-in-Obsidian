@@ -1,4 +1,4 @@
-import { digest, Refusal, type Gesture } from "../../kernel/index.ts";
+import { digest, Refusal } from "../../kernel/index.ts";
 import type { Web, WebRequest, WebResponse } from "../../contracts/services.ts";
 import type {
   CardRef,
@@ -42,7 +42,7 @@ export interface FetchContext {
   readonly signal: AbortSignal;
   readonly clock?: CardClock;
   readonly force?: boolean;
-  readonly press?: Gesture | undefined;
+
   readonly textOnly?: boolean;
   readonly language?: "zh" | "en";
   readonly githubSource?: GitHubSource | null;
@@ -144,9 +144,8 @@ async function callWeb(
   kind: "head" | "page",
   most: number,
   signal: AbortSignal,
-  press?: Gesture,
 ): Promise<{ readonly res: WebResponse } | { readonly early: CardResult }> {
-  const req: WebRequest = { url, kind, most, ...(press ? { press } : {}) };
+  const req: WebRequest = { url, kind, most };
   try {
     return { res: await web.fetch(req, signal) };
   } catch (err) {
@@ -436,7 +435,6 @@ async function fetchFixedWeb(
   ms: number,
   parent: AbortSignal,
   clock?: CardClock,
-  press?: Gesture,
 ) {
   if (!hosts.has(strictHttpsHost(url))) return { early: { state: "refused" as const, reason: "blocked-url" as const } };
   if (ms <= 0 || parent.aborted) {
@@ -445,7 +443,7 @@ async function fetchFixedWeb(
   const ctl = clock ? new AbortController() : null;
   const cancel = ctl && clock ? clock.after(ms, () => ctl.abort()) : () => {};
   try {
-    return await callWeb(web, url, "page", MAX_API_BYTES, ctl ? AbortSignal.any([parent, ctl.signal]) : parent, press);
+    return await callWeb(web, url, "page", MAX_API_BYTES, ctl ? AbortSignal.any([parent, ctl.signal]) : parent);
   } finally {
     cancel();
   }
@@ -493,7 +491,7 @@ export async function fetchX(ref: CardRef, ctx: FetchContext): Promise<CardResul
   let status = 0;
   if (!ctx.textOnly) {
     const synUrl = `https://cdn.syndication.twimg.com/tweet-result?id=${ref.key}&lang=${ctx.language ?? "en"}&token=${syndicationToken(ref.key)}`;
-    const syn = await fetchFixedWeb(ctx.web, synUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock, ctx.press);
+    const syn = await fetchFixedWeb(ctx.web, synUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock);
     if ("early" in syn) return syn.early;
     if (syn.res.status === 404) return { state: "gone" };
     const raw = syn.res.status === 200 ? unwrapTweet(decodeJson(syn.res.body)) : null;
@@ -504,7 +502,7 @@ export async function fetchX(ref: CardRef, ctx: FetchContext): Promise<CardResul
   }
   if (ctx.signal.aborted) throw new Refusal("stopped", { en: "Request stopped.", zh: "请求已中止。" });
   const oeUrl = `https://publish.x.com/oembed?omit_script=1&dnt=true&url=${encodeURIComponent(statusUrl(ref.key))}`;
-  const oe = await fetchFixedWeb(ctx.web, oeUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock, ctx.textOnly ? ctx.press : undefined);
+  const oe = await fetchFixedWeb(ctx.web, oeUrl, X_API_HOSTS, deadline - now(), ctx.signal, ctx.clock);
   if (oe && "res" in oe && oe.res.status === 404) return { state: "gone" };
   const parsed = oe && "res" in oe && oe.res.status === 200 ? parseOEmbed(ref.key, decodeJson(oe.res.body)) : null;
   if (parsed) return { state: "ok", data: parsed, partial: true };
@@ -620,7 +618,7 @@ async function ghPublicFetch(t: GitHubTarget, ctx: FetchContext, suggest: boolea
         : `/commits/${t.sha}`;
   const url = `https://api.github.com/repos/${encodeURIComponent(t.owner)}/${encodeURIComponent(t.repo)}${sub}`;
   if (strictHttpsHost(url) !== "api.github.com") return { state: "refused", reason: "blocked-url" };
-  const out = await callWeb(ctx.web, url, "page", MAX_API_BYTES, ctx.signal, ctx.press);
+  const out = await callWeb(ctx.web, url, "page", MAX_API_BYTES, ctx.signal);
   if ("early" in out) return out.early;
   const { res } = out;
   if (isGone(res.status)) return suggest ? { state: "connect" } : { state: "gone" };
@@ -661,7 +659,7 @@ export async function fetchGitHub(ref: CardRef, ctx: FetchContext): Promise<Card
 
 export async function fetchWeb(ref: CardRef, ctx: FetchContext): Promise<CardResult> {
   if (!fetchable(ref.key)) return { state: "refused", reason: "blocked-url" };
-  const out = await callWeb(ctx.web, ref.key, "head", MAX_WEB_BYTES, ctx.signal, ctx.press);
+  const out = await callWeb(ctx.web, ref.key, "head", MAX_WEB_BYTES, ctx.signal);
   if ("early" in out) return out.early;
   const { res } = out;
   if (isGone(res.status)) return { state: "gone" };
