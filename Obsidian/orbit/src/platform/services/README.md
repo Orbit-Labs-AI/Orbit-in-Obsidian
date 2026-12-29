@@ -11,8 +11,8 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 | Service | Desktop | Phone | What a person reads when it is missing (English / 简体中文) |
 | --- | --- | --- | --- |
-| `files` | Yes (Obsidian vault + memory index) | Yes (Obsidian vault + memory index) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Only cancellable `fetch` streams permitted by the WebView and the server’s cross-origin policy | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | Public HTTPS with a checked address for each hop | Obsidian `requestUrl`, with checks reported below | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | Yes (Obsidian `secretStorage` / OS keychain) | Yes (Obsidian `secretStorage` / device keychain) | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
@@ -20,7 +20,8 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 | `workers` | Yes (Blob module worker from `main.js`, cap 4) | Yes (Blob module worker from `main.js`, cap 2) | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
 | `clipboard` | Yes (Electron clipboard + Web Clipboard fallback) | Yes (Web Clipboard when supported by WebView) | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | Yes (Electron save dialog via `borrowed`, atomic write) | Only when the WebView exposes a save file picker; otherwise absent | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
-| `printing` | Yes (hidden Electron PDF render, desktop only) | No | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `propertyHost` (in `src/contracts/property.ts`) | Yes (Obsidian’s own properties of open notes) | Yes (the same) | Properties cannot be read here. / 当前无法读取笔记属性。 |
+| `printing` | Yes (hidden Electron PDF render) | Obsidian 1.16+ native print sheet (single note HTML, no raw bytes) | PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile. / PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。 |
 | `privateFiles` | Yes (same location as the private log, atomic `.bin` writes, SHA-256 verified) | Yes (over Obsidian `DataAdapter` binary writes or per-person local storage) | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## Signals and guarantees
@@ -47,6 +48,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 - `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
 - `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 3-second deadline. A hanging listener does not delay the start of another save.
 - `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
+- `propertyHost`: `draw` puts one element into the row of a property and puts the same one back whenever Obsidian draws the row anew; Obsidian’s own field rests meanwhile and returns when the drawing ends, fails or no longer takes the value. `drawTitle` stands at the end of the title bar only while the note does not show that property itself and there is room. `follow` hears a change before the note is saved; `values` and `changed` speak of the saved note. `kinds` needs Obsidian 1.16; before that, Obsidian chooses its fields itself.
 - Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). If a member is missing or throws when called, only its feature is affected. The window supplies the font size if the preference fails.
 
 ## One desktop process runner

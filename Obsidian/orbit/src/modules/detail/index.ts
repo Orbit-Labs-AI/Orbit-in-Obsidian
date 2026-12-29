@@ -8,8 +8,9 @@ import { toast } from "../../ui/index.ts";
 import { Desk } from "./desk.ts";
 import { changes } from "./changes.ts";
 import { drawHistory } from "./history.ts";
+import { detailDraftPlace } from "./draft-place.ts";
 import { copyItemLink } from "./link.ts";
-import { Page } from "./page.ts";
+import { homesOf, Page, type Home } from "./page.ts";
 import { Pair } from "./pair.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
@@ -18,7 +19,8 @@ import { Side } from "./side.ts";
 const note = { offered: ["Agent 想让你看一处笔记", "An agent wants to show you a place in a note"], show: ["查看", "Show"], gone: ["笔记已打开，但那一处已经不在了", "The note is open, but that place is gone"] } as const;
 
 export default implement(detailModule, context => {
-  let pair: Pair | undefined;
+  let pair: Pair | undefined, homes = new Map<string, Home>();
+  const homesReady = new Promise<void>(done => { context.modules(all => { homes = homesOf(all); done(); }); });
   const seated = <S extends Screen>(screen: S, all: Pair): S => {
     const { ui } = screen, desk = screen.desk = new Desk({
       stay: ui.stay(context.signal), during: signal => ui.stay(AbortSignal.any([context.signal, signal])), pressed: event => ui.pressed(event),
@@ -45,9 +47,13 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
-    gives: { [history.id]: { draw: drawHistory }, "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); } },
+    gives: {
+      "detail.draft-place": detailDraftPlace(context),
+      [history.id]: { draw: drawHistory },
+      "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); },
+    },
     operations: {
-      copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
+      copyLink: { async run(input, turn) { await homesReady; return await copyItemLink(context, input, turn, homes); } },
       listChanges: changes(context),
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });

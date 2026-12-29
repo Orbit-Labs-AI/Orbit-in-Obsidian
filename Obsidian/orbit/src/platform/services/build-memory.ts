@@ -1,0 +1,159 @@
+import { buildFiles, newer, versionPattern, type BuildFile, type Release } from "../../contracts/system-build.ts";
+import { Refusal, type Stop } from "../../kernel/index.ts";
+import { hash, random } from "../host/device.ts";
+
+type Contents = Readonly<Record<BuildFile, string>>;
+export interface Snapshot { readonly receipt: Release; readonly contents: Contents }
+type Mark = { version: string; tries: number; id: string };
+
+export interface BuildStorage {
+  load(): Promise<Snapshot | undefined>;
+  save(snapshot: Snapshot): Promise<void>;
+  read(name: BuildFile): Promise<string>;
+  change(name: BuildFile, before: string, after: string): Promise<void>;
+  supports(minimum: string): boolean;
+  wait(ms: number): Promise<void>;
+}
+
+export interface Starts {
+  serial<T>(run: () => Promise<T>): Promise<T>;
+  read(): Mark | undefined;
+  write(value: Mark | undefined): void;
+}
+
+export function requireBuild(ok: unknown): asserts ok {
+  if (!ok) throw new Refusal("stale", { zh: "程序文件不完整或已更改，未启动更新。", en: "The plugin files are incomplete or changed. The update was not started." });
+}
+
+async function describe(data: string) {
+  requireBuild(typeof data === "string" && data.length);
+  return { size: new TextEncoder().encode(data).length, sha256: await hash(data) };
+}
+
+function checkManifest(contents: Contents, version: string, supports: BuildStorage["supports"]) {
+  const manifest = JSON.parse(contents["manifest.json"]);
+  requireBuild(manifest.id === "orbit" && manifest.name === "Orbit in Obsidian" && manifest.version === version &&
+    versionPattern.test(version) && typeof manifest.minAppVersion === "string" && supports(manifest.minAppVersion));
+  return manifest.minAppVersion as string;
+}
+
+export class BuildMemory {
+  readonly #disk: BuildStorage;
+
+  constructor(disk: BuildStorage) { this.#disk = disk; }
+
+  async capture(version: string): Promise<Snapshot> {
+    const contents = {} as Record<BuildFile, string>, files = {} as Record<BuildFile, Release["files"][BuildFile]>;
+    await Promise.all(buildFiles.map(async name => {
+      contents[name] = await this.#disk.read(name);
+      files[name] = await describe(contents[name]);
+    }));
+    const minAppVersion = checkManifest(contents, version, this.#disk.supports);
+    return { contents, receipt: { version, minAppVersion, files } };
+  }
+
+  async check(receipt: Release, saved?: Contents) {
+    const contents = {} as Record<BuildFile, string>;
+    for (const name of buildFiles) {
+      const data = saved ? saved[name] : await this.#disk.read(name);
+      const file = await describe(data);
+      requireBuild(file.size === receipt.files[name].size && file.sha256 === receipt.files[name].sha256);
+      contents[name] = data;
+    }
+    requireBuild(checkManifest(contents, receipt.version, this.#disk.supports) === receipt.minAppVersion);
+  }
+
+  async keep(start: Snapshot) {
+    await this.check(start.receipt, start.contents);
+    await this.#disk.save(start);
+  }
+
+  async previous(failed: Snapshot, failures: number) {
+    if (failures < 2) return;
+    const good = await this.#disk.load();
+    if (!good || !newer(failed.receipt.version, good.receipt.version)) return;
+    await this.check(good.receipt, good.contents);
+    return good;
+  }
+
+  async restore(failed: Snapshot, failures: number) {
+    const good = await this.previous(failed, failures);
+    requireBuild(good);
+    await this.check(failed.receipt, failed.contents);
+    for (const name of buildFiles) {
+      const now = await this.#disk.read(name);
+      requireBuild(now === failed.contents[name] || now === good.contents[name]);
+    }
+    for (const name of buildFiles) {
+      const before = failed.contents[name], after = good.contents[name];
+      if (await this.#disk.read(name) === after) continue;
+      for (let retry = 0; ; retry++) {
+        try {
+          requireBuild(await this.#disk.read(name) === before);
+          await this.#disk.change(name, before, after);
+          break;
+        } catch (error) {
+          if (retry === 3 || !["EBUSY", "EPERM", "EACCES"].includes((error as { code?: string })?.code ?? "")) throw error;
+          await this.#disk.wait(50 * 2 ** retry);
+        }
+      }
+    }
+    await this.check(good.receipt);
+  }
+}
+
+type After = (ms: number, done: () => void) => Stop;
+type Result = "stable" | "failed" | "closed" | "restoring";
+export function observeLaunch(memory: BuildMemory, version: string, starts: Starts, offer: (restore: () => Promise<void>) => void, report: (error: unknown) => void) {
+  const captured = memory.capture(version).then(value => ({ value }), error => ({ error }));
+  const end = Promise.withResolvers<Result>();
+  let cancel: Stop | undefined, ended = false;
+  const finish = (result: Result) => {
+    if (ended) return;
+    ended = true;
+    cancel?.();
+    end.resolve(result);
+  };
+  const snapshot = async () => {
+    const start = await captured;
+    if ("error" in start) throw start.error;
+    return start.value;
+  };
+  const done = starts.serial(async () => {
+    const prior = starts.read();
+    const tries = prior?.version === version && Number.isSafeInteger(prior.tries) && prior.tries > 0 ? Math.min(2, prior.tries) : 0;
+    const mark = { version, tries: tries + 1, id: random(20) };
+    starts.write(mark);
+    const canOffer = async (count: number) => {
+      if (count < 2) return;
+      const failed = await snapshot();
+      if (!await memory.previous(failed, count)) return;
+      offer(() => {
+        finish("restoring");
+        return starts.serial(async () => {
+          requireBuild(starts.read()?.id === mark.id);
+          await memory.restore(failed, count);
+          starts.write(undefined);
+        });
+      });
+    };
+    if (tries >= 2) await canOffer(tries).catch(report);
+    const result = await end.promise;
+    if (result === "restoring") return;
+    if (result === "closed") starts.write(prior);
+    else if (result === "failed") {
+      if (tries === 1) await canOffer(2);
+    } else {
+      starts.write(undefined);
+      await memory.keep(await snapshot());
+    }
+  }).catch(report);
+  return {
+    snapshot, done,
+    attached(after: After) {
+      if (!ended && !cancel) cancel = after(30_000, () => finish("stable"));
+    },
+    failed() { finish("failed"); },
+    close() { finish("closed"); },
+  };
+}

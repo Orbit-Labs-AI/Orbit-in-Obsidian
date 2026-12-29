@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
-import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
+import { byMember, countKey, days, shareWriting, updateDays } from "../../../src/contracts/metrics.ts";
 import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
@@ -367,6 +367,32 @@ test("a private forgotten memory can be undone after joining a team under a diff
   assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
 });
 
+test("only a person can write their own daily metrics counts, never an agent or another member", { tags: ["metrics.incremental", "access.check"] }, async t => {
+  const world = new World();
+  const owner = modules.find(m => m.of.id === "metrics")!.of;
+  const of = contract({ id: owner.id, collections: [days], gives: owner.gives!.filter(g => g.to === recordRules && g.id === days.id) });
+  const device = new Device(world, [...access, { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("metrics").start());
+  const guard = orbit.part("access").living!.guard!;
+  const ownKey = countKey("2026-12-29", "counted", "ann", orbit.store.device, false);
+  const bobKey = countKey("2026-12-29", "counted", "bob", orbit.store.device, false);
+  const base = { day: "2026-12-29", from: "counted", notes: {} };
+  const may = (id: string, set: Change["set"], by: By = orbit.me.by, made?: true) => guard.may({
+    operation: updateDays, by, via: "window", input: {}, changes: [{ in: days.id, id, seen: [], set, ...made && { made } }],
+  }).yes;
+  assert.equal(may(ownKey, base, orbit.me.by, true), true);
+  assert.equal(may(bobKey, base, orbit.me.by, true), false);
+  assert.equal(may(ownKey, base, { person: "ann", agent: { id: "alphaino" } }, true), false);
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: updateDays.id, do: [{ in: days.id, id: ownKey, seen: [], made: true, set: base }] }));
+  assert.equal(may(ownKey, { changes: 2 }, orbit.me.by), true);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "ann", agent: { id: "alphaino" } }), false);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "bob" }), false);
+  assert.equal(may(ownKey, { $gone: true }, { person: "bob" }), false);
+});
+
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
@@ -380,23 +406,22 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
-    "alphaino.nexts", "alphaino.readings", "anchor.passages",
-    "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "cite.references",
-    "component.device", "config.appearance-state", "config.device-settings",
-    "config.start", "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters",
-    "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot",
-    "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "forge.news", "forge.publications",
-    "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config",
-    "guard.private-moves", "guard.signer-pin", "history.looks", "identity.earlier-names", "identity.folder-moves",
-    "identity.groups", "identity.known", "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots",
-    "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template", "lifecycle.copied",
-    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs",
-    "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings",
-    "message.drafts", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "model.servers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
-    "review.texts", "search.recent", "search.saved", "store.pending-erases", "sync.conflict-receipts",
-    "sync.decisions", "sync.editing", "sync.stops", "template.runs", "tool.approvals", "tool.plans",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs",
+    "agent.requests", "alphaino.nexts", "alphaino.readings", "anchor.passages", "anchor.seen", "auth.accounts",
+    "board.looks", "board.own-views", "board.views", "calendar.announced", "calendar.read-reminders", "cite.references",
+    "component.device", "config.appearance-state", "config.device-settings", "config.start", "decision.drafts", "decision.placements",
+    "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "flow.automations", "flow.runs",
+    "forge.attempts", "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests",
+    "git.receipts", "graph.places", "guard.held-config", "guard.private-moves", "guard.signer-pin", "history.looks",
+    "identity.earlier-names", "identity.folder-moves", "identity.groups", "identity.known", "inbox.clock", "inbox.marks",
+    "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents",
+    "logs.runs", "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts",
+    "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here",
+    "notify.told", "ops.questions", "review.seen", "search.recent", "search.saved", "store.pending-erases",
+    "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops", "system.device-log", "system.guide-progress", "template.runs", "tool.approvals",
+    "tool.plans",
     "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });

@@ -19,20 +19,26 @@ const oldPerson = (id: string): string | null => { const trimmed = id.trim(); re
 
 export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: Who, solo: boolean): Held {
   const requests = new Map<string, ReviewRequest>(), decisions = new Map<string, ReviewDecision>(), empty = new Map<string, ReviewDecision>(), asked = new Set<string>();
+  const seenIds = new Set<string>();
   for (const row of rows) {
     for (const one of row.requests) {
-      const stamp = look.wrote(reviews, row.review, "requests", one.id);
-      requests.set(one.id, solo ? one : { ...one, by: stamp && who(one.by, stamp) || "" });
+      const stamp = look.wrote(reviews, row.review, "requests", one.id), author = authorOf(stamp);
+      const person = stamp && who(one.by, stamp);
+      const valid = solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person);
+      if (valid) requests.set(one.id, solo ? one : { ...one, by: person! });
     }
     for (const one of row.decisions) {
       const stamp = look.wrote(reviews, row.review, "decisions", one.id), author = authorOf(stamp);
       const person = stamp ? (stamp.old ? oldPerson(one.by) : who(one.by, stamp)) : null, his = !author?.agent && (solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person));
-      if (his) decisions.set(one.id, solo ? one : { ...one, by: person! }); else empty.set(one.id, one);
+      const key = solo ? one.id : `${person ?? ""}\0${one.id}`;
+      if (his) { decisions.set(key, solo ? one : { ...one, by: person! }); seenIds.add(one.id); } else empty.set(one.id, one);
     }
     for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
   }
-  const enough = rows.some(row => row.enough === "every") ? "every" : "one", due = rows.flatMap(row => row.due ?? []).toSorted()[0] ?? null;
-  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, void: [...empty.values()].filter(one => !decisions.has(one.id)) };
+  const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
+  const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>
+    one.is === "other-value" && one.field === "due" && typeof one.value === "string" ? [one.value as Day] : []) ?? []]).toSorted()[0] ?? null;
+  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
 }
 
 /** Whoever began the present round. A person giving a review back begins none. */
@@ -49,11 +55,11 @@ export interface Actor extends Pick<By, "agent"> {
   readonly writes: boolean;
 }
 /** Which steps somebody may take now, from the table `reviewRights` and from what he has answered already. */
-export function mayDo(actor: Actor, review: Pick<ReviewEvaluation, "state" | "people"> | null, asker: string | null): readonly ReviewAction[] {
+export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "people"> & Partial<Pick<ReviewEvaluation, "approvedVersion">>) | null, asker: string | null): readonly ReviewAction[] {
   const state = !review || review.state === "withdrawn" ? "none" : review.state, own = review?.people.find(one => one.person === actor.person);
   const roles = new Set<ReviewRole>(actor.solo ? ["asker", "reviewer", "writer", "maintainer"] : []);
   if (asker === actor.person) roles.add("asker");
-  if (own) roles.add("reviewer");
+  if (own && own.is !== "left" && state !== "none") roles.add("reviewer");
   if (actor.writes) roles.add("writer");
   if (actor.maintains) roles.add("maintainer");
   const answered = own !== undefined && own.decision !== null;
@@ -61,7 +67,7 @@ export function mayDo(actor: Actor, review: Pick<ReviewEvaluation, "state" | "pe
     const right: { readonly from: readonly string[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: string } = reviewRights[action];
     const needed = right.running && (state === "waiting" || state === "revised") ? right.running : right.roles;
     if (actor.agent && right.agent === "never" || !right.from.includes(state) || !needed.some(role => roles.has(role))) return false;
-    if (action === "approve") return actor.solo ? state !== "approved" : own?.is !== "approved";
+    if (action === "approve") return actor.solo ? state !== "approved" || review?.approvedVersion === null : own?.is !== "approved" || !own.decision?.version;
     if (action === "give-back") return !actor.solo && !answered;
     return action !== "update" || !actor.solo;
   });

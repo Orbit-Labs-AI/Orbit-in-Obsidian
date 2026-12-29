@@ -61,7 +61,7 @@ interface TrackedBox {
   readonly field: FieldHandle;
 }
 
-export function createFakeEditorServices() {
+export function createFakeEditorServices(keep?: import("../../../src/ui/draft.ts").Keep) {
   let mounts = 0;
   let activeService: FieldsService | undefined;
   let isDisposed = false;
@@ -82,7 +82,7 @@ export function createFakeEditorServices() {
       mounts++;
       isDisposed = false;
       lastStore = runtime.store;
-      const writings = new Writings(runtime.store, runtime.clock);
+      const writings = new Writings(runtime.store, runtime.clock, keep && { keep, person: runtime.actor().id });
       const syncTriggers = () => {
         activeTriggerIds = runtime.triggers().map(item => item.id);
       };

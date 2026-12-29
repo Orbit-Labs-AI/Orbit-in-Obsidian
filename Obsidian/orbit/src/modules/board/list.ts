@@ -92,8 +92,14 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
   ofTasks(of)
   const begun = startOf(look, context, { start, view }), today = localDay(context.now), me = look.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const places = onlyShared ? context.places.filter(one => look.fate(taskRecords, one.key) === "deleted") : context.places
-  const { items } = new Tasks([...look.all(taskRecords)], { look, me, device, workspace, today, ties: context.ties, deleted: new Map(places.map(one => [one.key, one])) })
+  const visiblePlaces = new Map(context.places.filter(one => look.fate(taskRecords, one.key) === "deleted").map(one => [one.key, {
+    ...one,
+    parent: one.parent && look.fate(taskRecords, one.parent) !== "unknown" ? one.parent : null,
+    project: one.project && look.fate(projectRecords, one.project) !== "unknown" ? one.project : null,
+    beforeMove: one.beforeMove && look.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
+  }]))
+  const scope = look.by.person !== context.me ? "shared" : undefined
+  const { items } = new Tasks([...look.all(taskRecords, scope)], { look, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => look.nameOf(key as never) }).name)
   const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({
@@ -104,7 +110,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
       return shared.has(one.agent) ? `${name} (${personName(one.person)})` : name
     },
     personOf: personName,
-    projects: [...look.all(projectRecords)],
+    projects: [...look.all(projectRecords, scope)],
     known,
   }, { me, today, workspace })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view))

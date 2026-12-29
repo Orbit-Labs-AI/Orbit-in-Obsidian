@@ -1,5 +1,17 @@
 import type { FileKey, FileRegister } from "../contracts/document.ts";
 
+export async function readSharedFile(
+  vault: { get(path: string): { readonly path: string; readonly folder: boolean } | undefined; read(path: string): Promise<string> },
+  path: string,
+  isPrivate: (path: string) => boolean,
+): Promise<string | null> {
+  if (isPrivate(path)) return null;
+  const info = vault.get(path);
+  if (!info || info.folder || isPrivate(info.path)) return null;
+  const text = await vault.read(info.path);
+  return isPrivate(info.path) ? null : text;
+}
+
 export type TargetPrivacy = ReturnType<FileRegister["privacy"]>;
 
 export interface TargetWorkspace {

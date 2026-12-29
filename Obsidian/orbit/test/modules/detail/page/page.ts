@@ -2,6 +2,7 @@ import { commentModule } from "../../../../src/contracts/comment.ts";
 import { detailModule, openItem, openNew } from "../../../../src/contracts/detail.ts";
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
+import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import { createTask, submitTask, taskModule, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../../../../src/kernel/index.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
@@ -12,7 +13,7 @@ import { kept, room, standIn } from "./fields.ts";
 import { rights } from "./rights.ts";
 
 export const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
+  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: anchorModule, load: () => import("../../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
 ];
 export function memory(): Disk {

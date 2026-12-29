@@ -46,21 +46,14 @@ export function agentFromPath(path: string | null | undefined): string | null {
   return cleanToken(match?.[1], 80);
 }
 
-function agentDisplay(agent: string): string {
-  return agent === BUILT_IN ? "AlphainO" : agent;
-}
-
-function formatWithModel(zh: string, en: string, model: string | null): { readonly zh: string; readonly en: string } {
-  if (!model) return { zh, en };
-  return { zh: `${zh}（${model}）`, en: `${en} (${model})` };
-}
+const agentDisplay = (agent: string): string => agent === BUILT_IN ? "AlphainO" : agent;
+const formatWithModel = (zh: string, en: string, model: string | null) => model ? { zh: `${zh}（${model}）`, en: `${en} (${model})` } : { zh, en };
+const answersBy = (all: Iterable<KeptAnswer>) => new Map([...all].map(r => [r.request, r] as const));
 
 export function agentCounted(context: Context): CountedSource {
   return {
     read(look) {
-      const found: Counted[] = [];
-      const answerByRequest = new Map<string, KeptAnswer>();
-      for (const row of look.all(answers)) answerByRequest.set(row.request, row);
+      const found: Counted[] = [], answerByRequest = answersBy(look.all(answers));
       for (const row of look.all(requests)) {
         const owner = row.$.made.by?.person ?? context.me;
         if (context.workspace.kind === "solo" && owner !== context.me) continue;
@@ -83,9 +76,7 @@ export function agentCounted(context: Context): CountedSource {
 export function agentHappened(context: Context): HappenedSource {
   return {
     read(look, { before, record, until, visit, most }) {
-      const lines: Happened[] = [];
-      const answerByRequest = new Map<string, KeptAnswer>();
-      for (const row of look.all(answers)) answerByRequest.set(row.request, row);
+      const lines: Happened[] = [], answerByRequest = answersBy(look.all(answers));
       for (const row of look.all(requests)) {
         if (row.$.private && look.by.agent) continue;
         if (record && record !== row.request && !row.on.includes(record) && row.answer !== record) continue;
@@ -99,20 +90,11 @@ export function agentHappened(context: Context): HappenedSource {
         const agentId = answer?.agent.id ?? BUILT_IN;
         const model = answer?.agent.model ?? row.terms?.model ?? null;
         const who = formatWithModel(agentDisplay(agentId), agentDisplay(agentId), model);
-        const says = row.state === "answered"
-          ? { zh: `${who.zh} 完成了回答`, en: `${who.en} answered` }
-          : row.state === "stopped"
-            ? { zh: `${who.zh} 的请求已停止`, en: `${who.en} request stopped` }
-            : row.state === "failed"
-              ? { zh: `${who.zh} 未完成请求`, en: `${who.en} did not finish` }
-              : { zh: `${who.zh} 正在处理请求`, en: `${who.en} is working` };
-        const event = row.state === "answered"
-          ? "agent.answered"
-          : row.state === "stopped"
-            ? "agent.stopped"
-            : row.state === "failed"
-              ? "agent.failed"
-              : "agent.working";
+        const st = row.state === "answered" ? ["完成了回答", "answered", "agent.answered"] as const
+          : row.state === "stopped" ? ["的请求已停止", "request stopped", "agent.stopped"] as const
+            : row.state === "failed" ? ["未完成请求", "did not finish", "agent.failed"] as const
+              : ["正在处理请求", "is working", "agent.working"] as const;
+        const says = { zh: `${who.zh}${st[0].startsWith("的") ? "" : " "}${st[0]}`, en: `${who.en} ${st[1]}` }, event = st[2];
         lines.push({
           line,
           at,
@@ -174,67 +156,22 @@ export function creditActivityHandler(context: Context) {
     const givenModel = cleanToken(input.model, 200);
     const person = allowedPerson(input.person ?? (solo ? context.me : null));
 
-    if (parsedTrailer) {
-      const model = givenModel ?? parsedTrailer.model;
-      const who = formatWithModel(agentDisplay(parsedTrailer.agent), agentDisplay(parsedTrailer.agent), model);
-      return {
-        source: "agent",
-        assisted: true,
-        person,
-        agent: parsedTrailer.agent,
-        model,
-        reason: "trailer",
-        says: { zh: `由 ${who.zh} 协助修改`, en: `Assisted by ${who.en}` },
-      };
+    const hit = parsedTrailer ? [parsedTrailer.agent, givenModel ?? parsedTrailer.model, "trailer"] as const
+      : pageAgent ? [pageAgent, givenModel, "agent-page"] as const
+        : givenAgent ? [givenAgent, givenModel, "stamp"] as const : null;
+    if (hit) {
+      const [agent, model, reason] = hit, who = formatWithModel(agentDisplay(agent), agentDisplay(agent), model);
+      const says = reason === "agent-page"
+        ? { zh: `在 ${who.zh} 笔记中记录的修改`, en: `Change in ${who.en} notes` }
+        : { zh: `由 ${who.zh} 协助修改`, en: `Assisted by ${who.en}` };
+      return { source: "agent", assisted: true, person, agent, model, reason, says };
     }
 
-    if (pageAgent) {
-      const who = formatWithModel(agentDisplay(pageAgent), agentDisplay(pageAgent), givenModel);
-      return {
-        source: "agent",
-        assisted: true,
-        person,
-        agent: pageAgent,
-        model: givenModel,
-        reason: "agent-page",
-        says: { zh: `在 ${who.zh} 笔记中记录的修改`, en: `Change in ${who.en} notes` },
-      };
-    }
-
-    if (givenAgent) {
-      const who = formatWithModel(agentDisplay(givenAgent), agentDisplay(givenAgent), givenModel);
-      return {
-        source: "agent",
-        assisted: true,
-        person,
-        agent: givenAgent,
-        model: givenModel,
-        reason: "stamp",
-        says: { zh: `由 ${who.zh} 协助修改`, en: `Assisted by ${who.en}` },
-      };
-    }
-
-    if (input.fromOutside) {
-      return {
-        source: "outside",
-        assisted: false,
-        person: null,
-        agent: null,
-        model: null,
-        reason: "outside",
-        says: { zh: "来自 Orbit 之外的修改", en: "Changed from outside Orbit" },
-      };
-    }
-
-    return {
-      source: "own",
-      assisted: false,
-      person,
-      agent: null,
-      model: null,
-      reason: "person",
-      says: { zh: solo ? "本人手动修改" : "成员手动修改", en: solo ? "Written by you" : "Written by a member" },
-    };
+    const plain = (source: "outside" | "own", reason: "outside" | "person", p: string | null, zh: string, en: string) =>
+      ({ source, assisted: false, person: p, agent: null, model: null, reason, says: { zh, en } });
+    return input.fromOutside
+      ? plain("outside", "outside", null, "来自 Orbit 之外的修改", "Changed from outside Orbit")
+      : plain("own", "person", person, solo ? "本人手动修改" : "成员手动修改", solo ? "Written by you" : "Written by a member");
   };
 }
 

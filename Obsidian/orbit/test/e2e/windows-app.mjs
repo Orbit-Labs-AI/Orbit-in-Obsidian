@@ -70,7 +70,7 @@ export function selectWindowsArchive(listing, arch = process.arch) {
   return null;
 }
 
-function resolve7z() {
+export function resolve7z() {
   const candidates = [
     process.env.ORBIT_WINDOWS_7Z,
     "C:\\Program Files\\7-Zip\\7z.exe",

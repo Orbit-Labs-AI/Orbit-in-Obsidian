@@ -80,7 +80,7 @@ export class Part implements Home {
         for (const need of this.of.needs ?? []) await around.part(need.id).start();
         signal.throwIfAborted();
         await around.begin(this.id);
-        for (const used of [...this.of.collections ?? [], ...this.of.reads ?? []]) {
+        for (const used of [...this.of.collections ?? [], ...this.of.reads ?? [], ...this.of.writeReads ?? []]) {
           signal.throwIfAborted();
           await around.open(used, end);
         }

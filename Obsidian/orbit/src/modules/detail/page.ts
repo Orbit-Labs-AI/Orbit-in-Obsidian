@@ -1,4 +1,4 @@
-import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
@@ -104,7 +104,9 @@ export class Page {
   readonly stay: Stay;
   readonly now = state<ItemNow | null>(null);
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
-  /** What parts that draw themselves say about themselves; null while they have nothing to say. */
+  /** From those rows to all of them, elsewhere. */
+  readonly wholes: Readonly<Record<string, State<Whole | null>>>;
+  /** What parts say about themselves; null while they have nothing to say. */
   readonly says: Readonly<Record<string, State<Name | null>>>;
   readonly counts: Readonly<Record<string, State<string | number | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
@@ -140,6 +142,7 @@ export class Page {
     this.parts = [...Object.entries(data.parts).map(([name, part]) => ({ name, data: part, code: code.parts[name] })), ...others];
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows" || part.code?.rows).map(part => [part.name, state<readonly Row[] | null>(null)]));
+    this.wholes = Object.fromEntries(Object.keys(this.rows).map(name => [name, state<Whole | null>(null)]));
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     this.counts = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<string | number | null>(null)]));
     for (const { name, code } of this.parts) code?.says?.(key, this.stay, (words, count) => {
@@ -148,7 +151,7 @@ export class Page {
     });
     code.watch(key, this.stay, now => { this.#show(now); });
     if (code.report) this.stay.rights(() => this.#report());
-    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#follow(); this.#wake(); });
+    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
   }
 
   async ready(): Promise<void> {
@@ -175,7 +178,7 @@ export class Page {
 
   may(name: string): boolean {
     const now = this.now.peek(), item = this.item;
-    if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
+    if (now?.fate !== "here" || !item || now.mayNot === "every" || now.mayNot.includes(name)) return false;
     if (this.parts.find(one => one.name === name)?.data.edit) return true;
     const asked = this.#asked(name, now, item);
     return asked !== undefined && this.stay.may(asked.by).yes;
@@ -185,7 +188,7 @@ export class Page {
     const now = this.now.peek(), item = this.item;
     if (now?.fate !== "here" || !item) return undefined;
     if (now.whyNot?.[name]) return now.whyNot[name];
-    if (now.mayNot.includes(name)) return undefined;
+    if (now.mayNot === "every" || now.mayNot.includes(name)) return undefined;
     const asked = this.#asked(name, now, item);
     if (!asked) return undefined;
     const allowed = this.stay.may(asked.by);
@@ -380,10 +383,11 @@ export class Page {
     if (this.#doing.has(doing)) return false;
     this.#doing.add(doing);
     this.#clear(step.id);
+    const own = step.item.key === this.key, left = step.destroys && own ? this.parts.flatMap(({ code }) => code?.stays?.(this.key, this.stay) ?? []) : [];
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
-      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, { actKey });
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
+      const undoing = await this.#do(act, own ? ["state"] : [], event, { actKey });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf({ ...step, says: [...step.says ?? [], ...left] }), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }
@@ -494,6 +498,19 @@ export class Page {
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
     this.question.value = { step: fresh ?? step, gone: !fresh };
+  }
+
+  async copyPrivate(event?: unknown): Promise<Key | null> {
+    const copy = shownOf(this.now.peek())?.privateCopy;
+    if (!copy) return null;
+    this.#clear("privateCopy");
+    try {
+      const { out } = await this.#send(copy.act(), event);
+      return copy.made(out);
+    } catch (error) {
+      this.#fail("privateCopy", error);
+      return null;
+    }
   }
 
   forget(spot: string): void { this.#clear(spot); }

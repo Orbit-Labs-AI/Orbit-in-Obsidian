@@ -1,6 +1,7 @@
 import { isEntryPoint } from "./entry.ts";
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
 import { API, type Checker, type Symbol } from "typescript/sync";
 import { imports, paths } from "./imports.ts";
@@ -14,6 +15,13 @@ type ReferenceSource = {
 
 function references(source: ReferenceSource) {
   return [...source.libReferenceDirectives, ...source.typeReferenceDirectives, ...source.referencedFiles].map(ref => ref.fileName);
+}
+
+type Declared = { readonly id: string; readonly uses?: readonly { readonly id: string }[] };
+
+export function networkErrors(contracts: readonly Declared[]): string[] {
+  return contracts.filter(of => of.id !== "telemetry" && of.uses?.some(service => service.id === "net"))
+    .map(of => of.id + ": only telemetry may declare net outside an operation");
 }
 
 function vaultReads(checker: Checker, file: string, source: ts.SourceFile, errors: string[]) {
@@ -116,7 +124,7 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
     const source = program.getSourceFile(resolve(dir, file));
     if (!source) throw new Error(`Missing boundary input: ${file}`);
     if (/\b(?:live|on)\b/.test(source.text)) discardedStops(program.getProject().checker, file, source, errors);
-    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/")) && source.text.includes("vault"))
+    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/") || file.startsWith("src/shared/")) && source.text.includes("vault"))
       vaultReads(program.getProject().checker, file, source, errors);
   }
 }
@@ -176,7 +184,14 @@ export function boundaryErrors(dir: string) {
 }
 
 if (isEntryPoint(import.meta)) {
-  const errors = boundaryErrors(resolve(import.meta.dirname, ".."));
+  const dir = resolve(import.meta.dirname, "..");
+  const errors = boundaryErrors(dir);
+  if (!errors.length) for (const file of paths(dir, "src/contracts/**/*.ts")) {
+    const declared = Object.values(await import(pathToFileURL(join(dir, file)).href));
+    const contracts = declared.filter((value): value is Declared => typeof value === "object" && value !== null &&
+      "id" in value && "uses" in value && !("kind" in value) && Array.isArray(value.uses));
+    errors.push(...networkErrors(contracts).map(error => file + ": " + error));
+  }
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;

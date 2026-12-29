@@ -1,4 +1,4 @@
-import { openNew, toggleMargin, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { openNew, toggleMargin, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { Refusal, type Draw, type Key, type Look, type Stay } from "../../../kernel/index.ts";
 import type { Picked } from "../../../ui/host.ts";
 import { AlertBar, asWritten, derived, h, mount, type Child, type KernelScreen, type Surface } from "../../../ui/index.ts";
@@ -62,11 +62,11 @@ export const commentWindow = ({ capture, here, open, list, choose, offer, toggle
       await choose(path);
       return { shown: "here" } as const;
     },
-    async openNew({ on, path }: { readonly on?: Key | null; readonly path?: string | null }, eye: Look) {
+    async openNew({ on, path, selection }: { readonly on?: Key | null; readonly path?: string | null; readonly selection?: SelectionKey | null }, eye: Look) {
       const turn = ++opening, note = on ? null : await capture(eye, path);
       await ready?.(eye);
       if (!still(turn)) return { shown: "here" } as const;
-      const about = on ? { on: writeKey(locate, on, eye) } : note && await here(note, eye, () => still(turn));
+      const about = on ? { on: writeKey(locate, on, eye), ...selection ? { selection } : {} } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
       await open(about);

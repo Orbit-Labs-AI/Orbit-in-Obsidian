@@ -5,7 +5,8 @@ import {
 import { localRights } from "../../contracts/access.ts";
 import { digest, type By, type Watch, type Context, type FieldOf, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
-import { addDays, localDay } from "../../shared/day.ts";
+import { localDay } from "../../shared/day.ts";
+import { stageOf } from "../../shared/due.ts";
 import { countDecision, type BallotEvent, type CountedBallot, type ExtensionAct, type VoidBallot } from "./count/index.ts";
 
 export const ownerOf = (row: Decision) => authorOf(row.$.made)?.person ?? "";
@@ -73,7 +74,7 @@ export function showPoll(row: Decision, current: Poll, me: string, active: boole
   const canVote = active && state === "open" && eligible(row, me);
   const reminder = !active ? null : canVote && !voted.has(me) ? needsRevote.includes(me) ? "revote" : "vote"
     : state === "tie" && me === tieBreaker ? "tie" : me !== owner ? null : state === "draft" ? "start"
-    : state === "unanswered" ? "decide" : outcome && row.again && row.again <= addDays(localDay(now), 3) ? "again" : null;
+    : state === "unanswered" ? "decide" : outcome && row.again && stageOf(row.again, localDay(now)) ? "again" : null;
   const answer = (b: Pick<CountedBallot, "at" | "choices" | "otherText">) => ({ at: b.at, options: b.choices.filter(id => id !== "other"), words: b.otherText });
   const show = (b: CountedBallot | VoidBallot) => ({
     voter: b.voter, ...answer(b), labels: row.ballots[b.voter]?.findLast(c => c.at === b.at)?.labels ?? [],

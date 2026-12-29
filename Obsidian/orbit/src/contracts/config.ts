@@ -138,13 +138,13 @@ export const places = {
   features: [],
   sync: ["method", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
-  writing: ["everyday", "comments", "citations", "card-look", "card-load", "diagrams", "export"],
+  writing: ["everyday", "comments", "reviews", "citations", "card-look", "card-x", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
   github: ["connection"],
   identity: [],
   team: ["rules", "team-ways"],
-  maintenance: ["usage"],
+  maintenance: ["usage", "tools"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type PageId = keyof typeof places;
@@ -155,7 +155,7 @@ export type As = "sentences" | "lines" | "checks";
 
 export interface GroupPartRef {
   readonly part: string;
-  readonly after: string;
+  readonly after?: string;
 }
 
 export interface Group {
@@ -302,6 +302,7 @@ export interface PartData {
   /** Its state in a few words, for the list of pages. */
   readonly tells?: (here: Workspace) => Name;
   readonly warns?: () => boolean;
+  readonly warnsWhenWaiting?: true;
   readonly when?: When;
 }
 
@@ -432,6 +433,7 @@ export interface TabPage {
 export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
+  readonly features?: readonly string[];
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
@@ -457,6 +459,16 @@ export interface SettingsTab {
 }
 
 export const settingsTab = service<SettingsTab>("settingsTab", { zh: "Obsidian 的设置现在打不开。", en: "Obsidian's settings can't be opened now." });
+
+export interface SettingRows {
+  explain<T>(of: Setting<T>): SettingExplain<T>;
+  draw(of: Setting, options?: { readonly as?: As; readonly feature?: Name; readonly onChanged?: () => void }): (into: unknown) => () => void;
+}
+export const settingRows = point<Record<never, never>, SettingRows>({
+  id: "config.setting-rows",
+  feature: "config.unified-settings",
+  name: { zh: "绘制设置项", en: "Draw setting rows" },
+});
 
 /** What gives this is started with Orbit instead of at its first use. */
 export const startsWithOrbit = point<null>({ id: "config.starts-with-orbit", feature: "config.unified-settings", eager: true });
@@ -632,6 +644,7 @@ export const config = declare({
   settings: [keepOwnAppearance],
   collections: [appearanceState, sharedObsidian, start],
   operations: { beginStart, finishStart, open: openSettings, revertAppearance, saveAppearanceState, shareObsidian: shareObsidianFile },
+  points: [settingRows],
   gives: [
     recordRule(sharedObsidian, (_, by) => by.maintains && !by.solo ? { yes: true } : {
       yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
@@ -640,6 +653,7 @@ export const config = declare({
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     revertAppearancePart,
+    give(settingRows, { id: "config.setting-rows", feature: "config.unified-settings", data: {} }),
     sharedPart,
   ],
   skill: {

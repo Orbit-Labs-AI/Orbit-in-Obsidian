@@ -201,19 +201,20 @@ function planPulls(existingPulls: readonly Rec<typeof pulls>[], existingNews: re
   return { pulls: keptPulls, news: sortedNews };
 }
 
-function rememberDo(tx: Tx, input: RememberInput) {
+function rememberDo(tx: Tx, input: RememberInput, active: number) {
   let changed = false;
   const { connection } = input;
   function sync<C extends typeof requests | typeof news | typeof pulls, R>(
     collection: C, rows: readonly R[] | undefined, key: (row: R) => KeyOf<C>, stored: (row: Rec<C>) => KeyOf<C>,
     values: (row: R) => Values<C>, update?: (current: Rec<C>, row: R) => Patch<C> | undefined,
   ) {
-    if (!rows) return;
+    const obsolete = connection !== active;
+    if (!rows || (obsolete && rows.length)) return;
     const wanted = new Map<KeyOf<C>, R>();
     for (const row of rows) wanted.set(key(row), row);
     for (const row of [...tx.all(collection)]) {
       const id = stored(row);
-      if (row.connection !== connection || !wanted.has(id)) {
+      if (obsolete ? row.connection === connection : row.connection !== connection || !wanted.has(id)) {
         tx.delete(collection, id);
         changed = true;
       }
@@ -276,6 +277,26 @@ export function others(context: Context, session: Session) {
 
   const emptyRemember = async (conn: number, signal: AbortSignal) => {
     await persist({ connection: conn, requests: [], news: [], pulls: [] }, signal);
+  };
+
+  const reviewCopies = "review-copies";
+  let observed: number | undefined;
+  const connectionChanged = () => {
+    const active = context.own.get(connection, session.key)?.revision ?? 0;
+    if (observed !== active) {
+      observed = active;
+      lastDone = undefined;
+      partial = undefined;
+      context.work.once(reviewCopies, "idle", async ({ signal }) => {
+        const current = context.own.get(connection, session.key)?.revision ?? 0;
+        const obsolete = new Set<number>();
+        for (const collection of [requests, news, pulls]) {
+          for (const row of context.own.all(collection)) if (row.connection !== current) obsolete.add(row.connection);
+        }
+        for (const revision of obsolete) await emptyRemember(revision, signal);
+      }, context.own);
+    }
+    schedule();
   };
 
   const execute = async (conn: number, loginLower: string, key: string, repos: readonly string[], seed: PassState, signal: AbortSignal): Promise<{ asked: boolean; problem?: Problem }> => {
@@ -342,7 +363,8 @@ export function others(context: Context, session: Session) {
     const existingNews = [...context.all(news)].filter(row => row.connection === conn);
     const planned = planPulls(existingPulls, existingNews, [...mineById.values()], context.now());
 
-    await persist({ connection: conn, requests: finalRequests, news: planned.news, pulls: planned.pulls }, signal);
+    await context.work.run({ keys: [reviewCopies], lane: "now", from: context.own, signal }, turn =>
+      persist({ connection: conn, requests: finalRequests, news: planned.news, pulls: planned.pulls }, turn.signal));
     if (session.account?.connection !== conn) return { asked: false };
     if (p.nextGroup >= groups.length && !problem) { lastDone = { key, at: context.now() }; partial = undefined; }
     else partial = p;
@@ -389,7 +411,7 @@ export function others(context: Context, session: Session) {
       listening = true;
       context.defer(context.settings([watchByItself], () => schedule()));
       context.defer(context.live(projects, {}, () => schedule()));
-      context.defer(context.live(connection, {}, () => schedule()));
+      context.defer(context.live(connection, {}, connectionChanged));
       context.hear(changed, () => schedule());
       context.hear(copiesCleared, () => {
         lastDone = undefined;
@@ -472,7 +494,7 @@ export function others(context: Context, session: Session) {
     operations: {
       checkRequests: { run: (_input: Of<typeof checkRequests.input>, turn: Eye & Speaker & { readonly key: string }) => checkRun(turn.signal) },
       getHead: (input: { repository: string; branch: string }, eye: Eye) => readHead(context, session, input, eye),
-      rememberCheck: rememberDo,
+      rememberCheck: (tx: Tx, input: RememberInput) => rememberDo(tx, input, tx.get(connection, session.key)?.revision ?? 0),
     },
     alarms: () => schedule(),
     gives: { "forge.happened": happenedSource, "forge.waiting": waitingSource },

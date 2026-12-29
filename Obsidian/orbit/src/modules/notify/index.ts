@@ -68,7 +68,7 @@ export default implement(notifyModule, context => {
       const one = waitingMatter(context, entry, identity);
       if (one) consider(one, entry.read || !known.has(entry.source), entry);
     }
-    if (daily) consider(daily, false);
+    if (daily) consider(daily, front);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
     const activity = news(), now = context.now(), minutes = context.setting(groupMinutes);
     const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();

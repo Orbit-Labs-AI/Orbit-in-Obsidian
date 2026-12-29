@@ -1,5 +1,5 @@
 import { accessReads } from "../../contracts/access.ts"
-import { blocksChanged, docmodelModule, dropIntent, getBlocks, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { blocksChanged, docmodelModule, dropIntent, getBlocks, intents, keepIntent, managedNotes, notePatched, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
@@ -123,7 +123,7 @@ export default implement(docmodelModule, context => {
     })
   }
   async function loadGuards() {
-    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
+    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, isSealed: item.data.sealed === true, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
   function reading(note: ResolvedNote, now: Awaited<ReturnType<Notes["now"]>>) {
     note.check()
@@ -142,12 +142,18 @@ export default implement(docmodelModule, context => {
   }
   /** Whoever gives a function to the point is named by the kernel, not by himself. */
   let holders: readonly Item<Record<never, never>, (notes: ManagedNotes) => void>[] = []
+  const served = new WeakSet<typeof holders[number]>()
   context.defer(context.items(managedNotes, (items, caller) => {
-    const before = holders
     holders = items
-    for (const item of items) if (!before.includes(item)) {
-      const isHeld = () => holders.some(({ module, id }) => module === item.module && id === item.id)
-      context.work.once(`door:${item.id}`, "now", async () => { (item.code ?? await item.load())(doorFor(item.module, house, isHeld)) }, caller)
+    for (const item of items) {
+      const receive = item.code
+      if (!receive || served.has(item)) continue
+      const isHeld = () => !context.signal.aborted && holders.includes(item) && item.code === receive
+      context.work.once(`door:${item.id}`, "now", async () => {
+        if (!isHeld() || served.has(item)) return
+        receive(doorFor(item.module, house, isHeld))
+        served.add(item)
+      }, caller)
     }
   }))
 
@@ -226,7 +232,16 @@ export default implement(docmodelModule, context => {
               mustBeAllowed(access.code.may({ does: "edit", path, puts, change: { before, after } }, turn.by), turn)
           }
           const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask })
-          check()
+          const home = check()
+          if (home && !dryRun && result.ok && !result.already && result.changes.length && note.readersOf(path) === "shared") {
+            let shift = 0
+            const ranges = result.changes.map(change => {
+              const from = change.from + shift
+              shift += change.insert.length - (change.to - change.from)
+              return { from, to: from + change.insert.length }
+            })
+            context.emit(notePatched, { file: home, version: result.version, ranges }, turn)
+          }
           return answered(path, result)
         },
       },

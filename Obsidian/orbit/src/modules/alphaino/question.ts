@@ -15,9 +15,9 @@ const lengths: Readonly<Record<Of<typeof answerLength.type>, readonly string[]>>
 };
 export interface Manner { readonly length: keyof typeof lengths; readonly instructions: string }
 
-export function questionFor(ask: Pick<Ask, "answer">, packet: ContextPacket, { length, instructions }: Manner, chat?: History): string {
+export function questionFor(ask: Pick<Ask, "answer">, packet: ContextPacket, { length, instructions }: Manner, chat?: History, hasTools = false): string {
   const manner = [...lengths[length], ...instructions.trim() ? [`The person has written down how you should always answer:\n${instructions.trim()}`] : []];
-  return asked(ask, packet, { who: "You are AlphainO, the agent that lives in Orbit, inside the person's own notes.", digest, manner, citations: true }, chat);
+  return asked(ask, packet, { who: "You are AlphainO, the agent that lives in Orbit, inside the person's own notes.", digest, manner, citations: true, ...(hasTools && { tools: true }) }, chat);
 }
 
 const utf8 = new TextEncoder();

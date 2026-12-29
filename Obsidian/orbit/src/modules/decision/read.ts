@@ -7,6 +7,7 @@ import { Refusal, type Context, type Implementation, type Key, type Look } from 
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
+import type { DecisionNotes } from "./places.ts";
 import type { ProposalReads } from "./proposal.ts";
 import { poll, settled, showPoll } from "./poll.ts";
 
@@ -25,13 +26,13 @@ export function links(rows: Iterable<Decision>) {
   return next;
 }
 
-function forIndex(look: Look, context: Context): (key: string) => ReturnType<TieSource["read"]> {
+function forIndex(look: Look, context: Context, notes: DecisionNotes): (key: string) => ReturnType<TieSource["read"]> {
   let next: ReturnType<typeof links> | undefined;
   const done = (row: Decision) => settled(row, look, context.now(), context.workspace.kind === "team");
   return key => {
     const first = key as DecisionKey, row = look.get(decisions, first);
     if (!row) return look.fate(decisions, first) === "deleted" ? { title: "", state: "canceled" } : undefined;
-    if (row.archived) return { title: row.question, state: "canceled" };
+    if (notes.visible(row, look).archived) return { title: row.question, state: "canceled" };
     if (done(row)) return { title: row.question, state: "finished" };
     next ??= links(look.all(decisions));
     const seen = new Set([row]);
@@ -45,29 +46,31 @@ function forIndex(look: Look, context: Context): (key: string) => ReturnType<Tie
   };
 }
 
-export function source(context: Context): TieSource {
+export function source(context: Context, notes: DecisionNotes): TieSource {
   const listeners = new Set<() => void>();
   context.hear(turned, () => { for (const refresh of listeners) refresh(); });
   return {
     watch: (stay, refresh) => {
-      const stop = stay.live(decisions, {}, refresh);
+      const stop = stay.live(decisions, {}, refresh), end = notes.watch(refresh);
       listeners.add(refresh);
-      return () => { stop(); listeners.delete(refresh); };
+      return () => { stop(); end(); listeners.delete(refresh); };
     },
-    read: (key, look) => forIndex(look, context)(key),
-    forIndex: look => forIndex(look, context),
+    read: (key, look) => forIndex(look, context, notes)(key),
+    related: (key, look) => notes.related.from(key, look),
+    forIndex: look => forIndex(look, context, notes),
   };
 }
 
 export const waiting = (look: Look, key: DecisionKey) => [...look.all(tasks)].filter(one => one.prerequisites.includes(key));
 
-export function reads(context: Context, receipts: ProposalReads): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
+export function reads(context: Context, receipts: ProposalReads, notes: DecisionNotes): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
   const team = context.workspace.kind === "team";
   const due = (row: Decision) => !row.archived && !!row.again && row.again <= addDays(localDay(context.now()), 3);
   return {
     async getDecision({ decision }, eye) {
-      const row = eye.get(decisions, decision);
-      if (!row) throw new Refusal("missing", getDecision.refuses!.missing!);
+      const stored = eye.get(decisions, decision);
+      if (!stored) throw new Refusal("missing", getDecision.refuses!.missing!);
+      const row = notes.visible(stored, eye);
       const { question, options, points, closes, again, priority, archived, replaces, follows } = row;
       const named = (key: Key) => ({ key, title: eye.nameOf(key).slice(0, 300) });
       const replacedBy = links(eye.all(decisions)).get(decision) ?? [], current = team ? poll(row, eye, context.now()) : null;
@@ -78,7 +81,8 @@ export function reads(context: Context, receipts: ProposalReads): Pick<Implement
       const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
       const proposal = !replacedBy.length && receipts.suggestion(row, current, eye);
-      const related = new Set(row.related);
+      const related = new Set([...row.related, ...notes.related.from(decision, eye)]);
+      for (const { file } of notes.places(decision, eye)) related.add(file);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
       return {
         decision, revision: row.$.revision, wording: wordingOf(row), question, closes: current?.closes ?? closes, again, priority, archived, state,
@@ -99,14 +103,14 @@ export function reads(context: Context, receipts: ProposalReads): Pick<Implement
       };
     },
     async listDecisions({ search, states, archived, due: onlyDue, about, limit = 100, after, trash, archiveOnly }, eye) {
-      const all = [...eye.all(decisions)], next = links(all), counts = new Map<string, number>();
+      const all = [...eye.all(decisions)].map(row => notes.visible(row, eye)), next = links(all), counts = new Map<string, number>();
       let task: Task | undefined;
       for (const one of eye.all(tasks)) {
         if (one.key === about) task = one;
         for (const key of one.prerequisites) counts.set(key, (counts.get(key) ?? 0) + 1);
       }
       const rows = (trash ? [...eye.deletedOf(decisions)] : all).filter(row => (archiveOnly ? row.archived : trash || archived || !row.archived) &&
-        (!about || row.related.includes(about) || task?.prerequisites.includes(row.key) || task?.related.includes(row.key) ||
+        (!about || row.related.includes(about) || notes.places(row.key, eye).some(place => place.file === about) || task?.prerequisites.includes(row.key) || task?.related.includes(row.key) ||
           [...row.follows, ...row.replaces, ...next.get(row.key)?.map(one => one.key) ?? []].some(key => key === about)));
       const query = fold(search?.trim() ?? ""), keys = rows.map(row => row.key);
       const [background, reason] = query ? await Promise.all([eye.texts(decisions, keys, "background"), eye.texts(decisions, keys, "reason")]) : [];

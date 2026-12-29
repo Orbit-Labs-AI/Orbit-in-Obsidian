@@ -17,7 +17,7 @@ async function desk(person = "ada", Kind: typeof Alone = Alone, world = new Worl
   const device = new Kind(world, [...taskModules, ...more], person), orbit: Orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
-  me.items(items, all => { code = all[0]?.code; });
+  me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   await world.run();
   const on = (act: Act, options: object = {}) => world.finish(me.call(act.by, act.input, { expect: act.expect, ...(act.by.agent === "never" && { press: orbit.press() }), ...options }));
   const open = async (key: TaskKey, stay: Stay = orbit.stay(me, new AbortController().signal)) => {
@@ -217,7 +217,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
   deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
-  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "files", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
+  deepStrictEqual([...his.here.mayNot].sort(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "files", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
     for (const one of mine.here.steps) ok((taskRights[one.id as "finish"].from as readonly string[]).includes(orbit.me.get(tasks, key!)!.status), one.id);
@@ -361,7 +361,7 @@ test("whoever may not see a task finds it neither on its page nor in the trash n
   const world = new World(29), device = new Member(world, [guard, ...taskModules], "ada"), orbit = await device.open(), { me } = orbit, bob = orbit.stay(orbit.as({ person: "bob" }, "window"), new AbortController().signal);
   for (const name of ["eyes", "task"]) await world.finish(orbit.part(name).start());
   let code: ItemCode | undefined;
-  me.items(items, all => { code = all[0]?.code; });
+  me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   const make = async (title: string) => (await world.finish(me.call(createTask, { title }))).out.tasks[0] as TaskKey, gone = await make("Secret and deleted"), here = await make("Secret"), shown = await make("For all"), all = await make("Deleted for all");
   for (const key of [gone, all]) await world.finish(me.call(deleteTask, { tasks: [key] }, { expect: [me.get(tasks, key)!.$.revision] }));
   await world.finish(me.call(updateTask, { tasks: [shown], set: { related: { add: [here] } } }));
@@ -473,7 +473,7 @@ test("#4356: an assignee on an asker-edited task gets a give-back step across to
   const bobAs = { to: "person" as const, person: "gh-bob" }, chenAs = { to: "person" as const, person: "gh-chen" };
   const key = (await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [bobAs, chenAs] }))).out.tasks[0]!;
   let code: ItemCode | undefined;
-  orbit.me.items(items, all => { code = all[0]?.code; });
+  orbit.me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   await world.run();
   const watch = async (who: Stay) => {
     let now: Here | undefined;
@@ -514,7 +514,7 @@ test("#4429: an agent page omits Start while waiting and keeps Submit in solo wh
   const [active] = await make({ title: "Active", status: "in-progress" }) as [TaskKey];
   const ctrl = new AbortController(), agent = orbit.stay(orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent"), ctrl.signal), human = orbit.stay(me, ctrl.signal);
   let code: ItemCode | undefined;
-  me.items(items, all => { code = all[0]?.code; });
+  me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   await world.run();
   const stepsFor = (key: TaskKey, stay: Stay) => { const now = code!.now!(key, stay); return now.fate === "here" ? now.steps.map(s => s.id) : []; };
   strictEqual(stepsFor(waiting, agent).includes("start"), false);
@@ -533,7 +533,7 @@ test("in the dialog, Restore brings back a grandchild below a live edited middle
   const root = await make(adaOrbit, { title: "Book" }), middle = await make(adaOrbit, { title: "Part", parent: root }), leaf = await make(adaOrbit, { title: "Page", parent: middle }), other = await make(adaOrbit, { title: "Cover", parent: root });
   await meet();
   let code: ItemCode | undefined;
-  adaOrbit.me.items(items, all => { code = all[0]?.code; });
+  adaOrbit.me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   await world.run();
   const told: Note[] = [], click = { isTrusted: true, type: "click" };
   const page = new Page({

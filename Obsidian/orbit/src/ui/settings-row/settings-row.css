@@ -62,10 +62,17 @@
     position: sticky;
     inset-block-end: calc(-1 * var(--orbit-foot, 0px));
     z-index: 1;
-    display: grid;
-    justify-content: end;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px 12px;
     padding-block: 10px 6px;
     background: var(--orbit-ground);
+  }
+
+  .orbit-setting-sheet-main {
+    margin-inline-start: auto;
   }
 
   .orbit-setting-find,
