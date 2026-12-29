@@ -160,7 +160,11 @@ export interface Screen {
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
-export interface ViewData extends Surface { readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string }
+export interface ViewData extends Surface {
+  readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
+  /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
+  readonly picture?: true;
+}
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });

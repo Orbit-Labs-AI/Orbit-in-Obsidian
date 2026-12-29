@@ -19,6 +19,27 @@ const nest = () => {
 };
 
 export const layers: readonly Proof[] = [
+  { name: "an outside press applies the ticks with that gesture, a refusal keeps the slip and Escape cancels", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => {
+      const anchor = document.querySelector<HTMLElement>("#first")!;
+      orbit.openLayer(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        kind: "popover", anchor, draw: () => orbit.createElement("p", { id: "ticks" }, "three ticks"),
+        holds: (_go, reason, event) => {
+          if (reason !== "outside") return false;
+          anchor.dataset.applied = event?.type;
+          document.querySelector("#ticks")!.textContent = "Locked";
+          return true;
+        },
+      });
+    });
+    await screen.click(await screen.at("#aside-button"));
+    assert.deepEqual(await screen.run(() => [document.querySelector<HTMLElement>("#first")!.dataset.applied, document.querySelector("#ticks")?.textContent]), ["pointerdown", "Locked"]);
+    await screen.run(() => { delete document.querySelector<HTMLElement>("#first")!.dataset.applied; });
+    await screen.key("Escape");
+    assert.equal(await screen.run(open, "#ticks"), false);
+    assert.equal(await screen.run(open, "#first[data-applied]"), false);
+  } },
   { name: "a replacement popover still listens for outside presses", async run({ screen }) {
     await screen.run(nest);
     await screen.click(await screen.at("#first"));
