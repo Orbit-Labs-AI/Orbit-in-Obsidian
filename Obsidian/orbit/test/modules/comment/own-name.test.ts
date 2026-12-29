@@ -222,6 +222,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
     choose: async () => {},
     show: async () => {},
     privacy: () => "shared",
+    begin: async () => "file:harbour",
     release: () => {},
     snapshot: async () => null,
     versionOf: async () => null,
@@ -238,7 +239,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
         parent.appendChild(box);
       },
     }) as never,
-    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
+    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on], scope: "shared" }),
     same: (a, b) => a === b,
   };
   drawWindow(around)(

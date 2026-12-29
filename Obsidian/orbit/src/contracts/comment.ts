@@ -452,7 +452,11 @@ export const openNew = operation({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
-  refuses: { "no-note": { zh: "先打开一篇笔记", en: "Open a note first" } },
+  refuses: {
+    "no-note": { zh: "先打开一篇笔记", en: "Open a note first" },
+    "needs-key": { zh: "请先以 Agent 自己的身份登记笔记，再打开评论。", en: "Register the note as the agent before opening comments." },
+    private: commentRefusals.private,
+  },
   replaces: ["team/orbit-identity/operation/comment.capture", "personal/orbit-personal/operation/comment.capture"],
   example: { input: { on: "file:k7m2q9xd4p" } },
 });
