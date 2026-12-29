@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../kernel/brand.ts";
 import {
   collection,
   command,
@@ -490,7 +491,7 @@ export const openSettings = operation({
   ...about,
   id: "config.open",
   name: { zh: "在设置中查找", en: "Find in settings" },
-  what: { zh: "打开 Obsidian 设置里的 Orbit in Obsidian，可以直接到某一页或某一项设置。", en: "Opens Orbit in Obsidian in Obsidian's settings, at a page or a setting if one is named." },
+  what: { zh: `打开 Obsidian 设置里的 ${PRODUCT_NAME}，可以直接到某一页或某一项设置。`, en: `Opens ${PRODUCT_NAME} in Obsidian's settings, at a page or a setting if one is named.` },
   does: "read",
   input: shape({ page: maybe(line(40)), setting: maybe(line(160)) }),
 });

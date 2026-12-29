@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
@@ -9,7 +10,7 @@ const words = {
   ready: ["Orbit 可以用了", "Orbit is ready"],
   readyIn: ["“{name}”的 Orbit 可以用了", "Orbit is ready in “{name}”"],
   found: ["它按这台设备的情况设成这样。带下划线的词可以改，以后也能在设置里改。", "This is what it found and set here. Change any underlined word now, or later in the settings."],
-  later: ["以后想改什么，都在 Obsidian 设置的“Orbit in Obsidian”里。", "Whatever you want to change later is in Obsidian's settings, under Orbit in Obsidian."],
+  later: [`以后想改什么，都在 Obsidian 设置的“${PRODUCT_NAME}”里。`, `Whatever you want to change later is in Obsidian's settings, under ${PRODUCT_NAME}.`],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
   choice: ["更新带来了下面的选择。", "The update brings this choice."],
