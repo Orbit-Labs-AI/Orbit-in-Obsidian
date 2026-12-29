@@ -63,7 +63,11 @@ export class Bench {
     const given = [programModule("sample", this.program, agent), programModule("other", new Program(), agent)].slice(0, programs);
     this.device = new Device(this.world, [agentPart, ...given, ...more], "ada");
   }
-  async open(): Promise<this> { this.orbit = await this.device.open(); return this; }
+  async open(): Promise<this> {
+    this.orbit = await this.device.open();
+    this.orbit.me.live(requests, {}, () => undefined);
+    return this;
+  }
   async again(): Promise<this> { await this.device.close(); return this.open(); }
 
   async soon<T>(work: PromiseLike<T>, ms = 2_000): Promise<T> {

@@ -86,7 +86,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
   if (stay) context.modules(() => {
     if (!port && context.isOn(agentModule)) {
-      port = requestsBy({ ...stay, get: context.get, live: context.live }, () => press);
+      port = requestsBy({ ...stay, get: context.get }, () => press);
       stay.live(rows, {}, () => offers.renew());
     }
     offers.renew();
