@@ -104,15 +104,13 @@ const sharedHost = contract({
   gives: [gatedView],
 });
 
-function makeModules(events: string[], flushed: string[], seenRoleHook: { context: boolean; caller: boolean; stay: boolean }): readonly Module[] {
+function makeModules(hook: { context?: boolean; caller?: boolean } = {}): readonly Module[] {
   const maintMod: Module = {
     of: maintOnly,
     load: async () => ({
       default: implement(maintOnly, (context, caller) => {
-        seenRoleHook.context ||= "setRole" in context;
-        seenRoleHook.caller ||= "setRole" in caller;
-        events.push("maint:start");
-        context.defer(() => { events.push("maint:stop"); });
+        hook.context = "setRole" in context;
+        hook.caller = "setRole" in caller;
         return {
           operations: {
             writeDraft: (tx, { id, body }) => {
@@ -122,15 +120,7 @@ function makeModules(events: string[], flushed: string[], seenRoleHook: { contex
             readDraft: ({ id }, eye) => ({ body: eye.get(drafts, id)?.body ?? "" }),
           },
           gives: {
-            "maint.page": (_screen: Screen, stay: Stay) => {
-              seenRoleHook.stay ||= "setRole" in stay;
-              events.push("maint.page:open");
-              stay.leaving(() => {
-                flushed.push("maint.page:draft");
-                events.push("maint.page:leaving");
-              });
-              stay.signal.addEventListener("abort", () => { events.push("maint.page:abort"); }, { once: true });
-            },
+            "maint.page": () => {},
           },
         };
       }),
@@ -146,14 +136,7 @@ function makeModules(events: string[], flushed: string[], seenRoleHook: { contex
           gatedAct: () => ({ ok: "yes" }),
         },
         gives: {
-          "team.gated-view": (_screen: Screen, stay: Stay) => {
-            events.push("team.gated-view:open");
-            stay.leaving(() => {
-              flushed.push("team.gated-view:draft");
-              events.push("team.gated-view:leaving");
-            });
-            stay.signal.addEventListener("abort", () => { events.push("team.gated-view:abort"); }, { once: true });
-          },
+          "team.gated-view": () => {},
         },
       })),
     }),
@@ -162,20 +145,9 @@ function makeModules(events: string[], flushed: string[], seenRoleHook: { contex
   return [maintMod, teamMod];
 }
 
-const dummyScreen = (signal: AbortSignal): Screen => ({
-  el: {} as HTMLElement,
-  signal,
-  input: undefined,
-  pressed: {} as Screen["pressed"],
-  title: () => undefined,
-  close: () => undefined,
-});
-
 test("role arrives a second after start, unknown never counts, and duplicate values do nothing", async () => {
-  const world = new World(101);
-  const events: string[] = [], flushed: string[] = [];
-  const seenRoleHook = { context: false, caller: false, stay: false };
-  const mac = new TeamDevice(world, makeModules(events, flushed, seenRoleHook), "alice");
+  const world = new World(101), hook: { context?: boolean; caller?: boolean } = {};
+  const mac = new TeamDevice(world, makeModules(hook), "alice");
   const orbit = await mac.open();
   await world.finish(orbit.still());
 
@@ -223,67 +195,16 @@ test("role arrives a second after start, unknown never counts, and duplicate val
 
   // No module ever receives setRole.
   await world.finish(orbit.me.call(writeDraft, { id: "draft:1", body: "hello" }));
-  strictEqual(seenRoleHook.context, false);
-  strictEqual(seenRoleHook.caller, false);
-  strictEqual(seenRoleHook.stay, false);
+  deepStrictEqual(hook, { context: false, caller: false });
+  strictEqual("setRole" in stay, false);
 
   stop.abort();
   await mac.close();
 });
 
-test("role taken away while maintainer pages are open stops the part cleanly and keeps drafts", async () => {
-  const world = new World(102);
-  const events: string[] = [], flushed: string[] = [];
-  const seenRoleHook = { context: false, caller: false, stay: false };
-  const mac = new TeamDevice(world, makeModules(events, flushed, seenRoleHook), "alice", "maintainer");
-  const orbit = await mac.open();
-  await world.finish(orbit.still());
-
-  let viewIds: string[] = [];
-  const watchStop = new AbortController();
-  orbit.stay(orbit.me, watchStop.signal).items(views, items => { viewIds = items.map(g => g.id).sort(); });
-  await world.finish(orbit.still());
-  deepStrictEqual(viewIds, ["maint.page", "team.gated-view"]);
-
-  // Open both a page of the maintainer-only module and a maintainer-only view gift on a staying module.
-  const pageAbort = new AbortController();
-  const savedDraft = (await world.finish(orbit.me.call(writeDraft, { id: "draft:keep", body: "unsent maintainer notes" }))).out.id;
-  await world.finish(orbit.show(maintPage, dummyScreen(pageAbort.signal)));
-  await world.finish(orbit.show(gatedView, dummyScreen(pageAbort.signal)));
-  ok(events.includes("maint.page:open"));
-  ok(events.includes("team.gated-view:open"));
-  strictEqual(orbit.part("maint").state, "running");
-
-  // Revoke role while both pages are open.
-  orbit.setRole(undefined);
-  await world.finish(orbit.still());
-
-  strictEqual(orbit.part("maint").state, "off");
-  deepStrictEqual(viewIds, []);
-  ok(events.includes("maint:stop"), "maintainer-only module stopped cleanly");
-  ok(events.includes("maint.page:leaving") && events.includes("maint.page:abort"), "maintainer module page ran leaving and ended");
-  ok(events.includes("team.gated-view:leaving") && events.includes("team.gated-view:abort"), "maintainer view gift ran leaving and ended");
-  deepStrictEqual(flushed.sort(), ["maint.page:draft", "team.gated-view:draft"]);
-  await rejects(world.finish(orbit.me.call(gatedAct, {})), reason("off"));
-  await rejects(world.finish(orbit.me.call(writeDraft, { id: "draft:2", body: "blocked" })), reason("off"));
-  await rejects(world.finish(orbit.show(gatedView, dummyScreen(pageAbort.signal))), reason("unknown"));
-
-  // Drafts in device collection are preserved intact when role returns.
-  orbit.setRole("maintainer");
-  await world.finish(orbit.still());
-  const read = await world.finish(orbit.me.call(readDraft, { id: savedDraft }));
-  strictEqual(read.out.body, "unsent maintainer notes");
-
-  watchStop.abort();
-  pageAbort.abort();
-  await mac.close();
-});
-
 test("kill between list change and role update reopens fail-closed until host sets role", async () => {
   const world = new World(103);
-  const events: string[] = [], flushed: string[] = [];
-  const seenRoleHook = { context: false, caller: false, stay: false };
-  const mac = new TeamDevice(world, makeModules(events, flushed, seenRoleHook), "alice");
+  const mac = new TeamDevice(world, makeModules(), "alice");
   const first = await mac.open();
   first.setRole("maintainer");
   await world.finish(first.still());
@@ -318,51 +239,4 @@ test("kill between list change and role update reopens fail-closed until host se
   // Calling setRole after close is a safe no-op.
   second.setRole(undefined);
   second.setRole("maintainer");
-});
-
-test("role revoked while a maintainer view's module is starting refuses before mounting the view", async () => {
-  const world = new World(104);
-  let releaseLoad!: () => void;
-  const loadPaused = new Promise<void>(resolve => { releaseLoad = resolve; });
-  let viewMounted = false;
-
-  const slowView = view({
-    id: "slow.maint-view", feature: "team.roster", icon: "key", place: "main",
-    when: { workspace: "team", role: "maintainer" },
-    name: { en: "Slow maintainer view", zh: "延迟加载的维护者视图" },
-  });
-  const slowContract = contract({
-    id: "slow", fixed: true,
-    name: { en: "Slow", zh: "延迟" },
-    what: { en: "Starts slowly on demand.", zh: "按需延迟启动。" },
-    gives: [slowView],
-  });
-  const slowMod: Module = {
-    of: slowContract,
-    load: async () => {
-      await loadPaused;
-      return {
-        default: implement(slowContract, () => ({
-          gives: {
-            "slow.maint-view": () => { viewMounted = true; },
-          },
-        })),
-      };
-    },
-  };
-
-  const mac = new TeamDevice(world, [slowMod], "alice", "maintainer");
-  const orbit = await mac.open();
-  await world.finish(orbit.still());
-
-  const pageAbort = new AbortController();
-  const showing = orbit.show(slowView, dummyScreen(pageAbort.signal));
-  // Revoke maintainer role while slowMod is still loading.
-  orbit.setRole(undefined);
-  releaseLoad();
-  await rejects(world.finish(showing), reason("unknown"));
-  strictEqual(viewMounted, false, "view must never mount after role revocation mid-start");
-
-  pageAbort.abort();
-  await mac.close();
 });

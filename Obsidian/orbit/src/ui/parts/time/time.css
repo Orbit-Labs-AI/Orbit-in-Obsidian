@@ -1,9 +1,4 @@
 @layer orbit.parts {
-  .orbit-time {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
   .orbit-time[data-tone="crit"] {
     color: color-mix(in srgb, var(--orbit-crit) 88%, var(--orbit-ink));
   }

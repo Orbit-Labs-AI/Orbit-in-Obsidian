@@ -1,11 +1,9 @@
-import type { KindCode, Shown, TableSource, ValueType } from "../../contracts/component.ts";
+import type { KindCode, Shown, TableSource } from "../../contracts/component.ts";
 import { say } from "../../shared/block/say.ts";
 import { source } from "../../shared/block/sources.ts";
 import { nameList } from "../../shared/block/values.ts";
 import { words } from "../../shared/block/words.ts";
 import { doesValue } from "./button.ts";
-
-const anyType = <T>(type: ValueType<T>): ValueType<unknown> => type as unknown as ValueType<unknown>;
 
 export const ADD_ROW = "component.add-row";
 
@@ -15,7 +13,7 @@ export const formCode: KindCode = {
     into: {
       words: words("Into", "写到哪里"),
       also: ["to", "target", "table", "写到", "写入"],
-      takes: anyType(source(false)),
+      takes: source(false),
       without: words("the table above, when no `does` is there", "没有 `does` 时写到上面的表"),
     },
     does: {
@@ -26,7 +24,7 @@ export const formCode: KindCode = {
     ask: {
       words: words("Ask", "要填什么"),
       also: ["fields", "inputs", "questions", "字段", "填写"],
-      takes: anyType(nameList("field", words("columns or inputs to fill in, with commas", "要填的列或输入项，用逗号隔开"))),
+      takes: nameList("field", words("columns or inputs to fill in, with commas", "要填的列或输入项，用逗号隔开")),
       without: words("every column that isn't filled in, or what the operation needs", "没填好的每一列，或操作必需的项"),
     },
   },

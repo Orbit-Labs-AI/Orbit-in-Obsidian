@@ -18,6 +18,8 @@ import {
 import { createMaintainersPart } from "../../../src/modules/guard/maintainers.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import { Device, World, seeded } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { oldKinds } from "../../../src/contracts/old-records.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -52,15 +54,6 @@ class WorkspaceDevice extends Device {
     };
   }
 }
-
-const dummyScreen = (signal: AbortSignal): Screen => ({
-  el: {} as HTMLElement,
-  signal,
-  input: undefined,
-  pressed: {} as Screen["pressed"],
-  title: () => undefined,
-  close: () => undefined,
-});
 
 function fakeIdentityModule(options: {
   mine?: () => readonly string[];
@@ -596,9 +589,9 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     ok(watchFires > 0, "watch fired when roster became verified");
     strictEqual(orbit.unmet({ role: "maintainer" }), undefined, "host updated role to maintainer");
 
-    // Open a maintainer-only view
-    const pageAbort = new AbortController();
-    await world.finish(orbit.show(maintOnlyView, dummyScreen(pageAbort.signal)));
+    const ui = domHost(), pages = new Pages(orbit, ui.host);
+    const closePage = pages.open(ui.win.document.createElement("div"), guard.module.of, maintOnlyView);
+    await world.finish(orbit.still());
     strictEqual(maintViewAborted, false);
 
     // 3. Synchronous read inside tx is identical to before tx even while tx removes alice
@@ -651,7 +644,9 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     strictEqual(api.maintained({ act: "dave.after", n: 2, at: "2026-12-30T00:00:00.000Z", device: "d2", by: { person: "dave" } }), true);
 
     unwatch();
-    pageAbort.abort();
+    closePage();
+    pages.end();
+    ui.dispose();
     stop.abort();
     await mac.close();
   });

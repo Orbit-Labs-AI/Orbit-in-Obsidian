@@ -72,7 +72,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await screen.run(() => { bench.fail = true; });
     await press("A4");
     await press("A3");
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("The preview could not be made"));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Could not generate preview"));
     await press("Export");
     await until(() => document.querySelector(".orbit-dialog-news")?.textContent?.includes("Printing took too long") === true);
     await screen.run(() => { bench.fail = false; });

@@ -5,7 +5,6 @@
     min-block-size: 14em;
     overflow: hidden;
     border: 1px solid var(--orbit-edge);
-    border-radius: var(--orbit-round);
   }
 
   .orbit-window-sketch[data-alone] {
@@ -14,16 +13,8 @@
   }
 
   .orbit-window-sketch-part {
-    display: flex;
-    flex-direction: column;
     gap: 12px;
     padding: 12px 14px;
-  }
-
-  .orbit-window-sketch-group {
-    display: grid;
-    gap: 6px;
-    list-style: none;
   }
 
   .orbit-window-sketch-group + .orbit-window-sketch-group {

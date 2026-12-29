@@ -36,6 +36,8 @@ class FakeTransport implements Transport {
   use() {}
   nudge() {}
   async now() {}
+  suspend() {}
+  async drained() {}
   async keepBranch() { return false; }
   async followAgain() { return false; }
 }

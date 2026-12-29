@@ -1,18 +1,19 @@
+import { isActive, requests } from "../../contracts/agent.ts";
 import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { act, openItem, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
 import { registerChanged, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { marks, readMarkState, updateEntries } from "../../contracts/inbox.ts";
 import {
-  concernOf, itemsOf, markedAs, mayWithdraw, messages, standsUntil, withdraw, withdrawMessage,
-  type Message, type MessageKey,
+  ackOf, acknowledgeMessage, acknowledgements, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, endWaiting, itemsOf, markedAs, mayWithdraw, messages, replyWaits, standsUntil, waitOf, withdraw, withdrawMessage,
+  type CoSender, type Message, type MessageKey,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { h, ItemLink, mount, screens, sentence, state, StateMark } from "../../ui/index.ts";
 import {
-  formatMoment, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
+  formatMoment, messageConcern, mineOf, nameOfWords, noteTitle, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
 
 export interface ItemDeps {
@@ -31,6 +32,10 @@ function follow(stay: Stay, tell: () => void) {
   const stop = [
     stay.live(messages, {}, defer),
     stay.live(marks, {}, defer),
+    stay.live(coSenderConfirms, {}, defer),
+    stay.live(acknowledgements, {}, defer),
+    stay.live(replyWaits, {}, defer),
+    stay.live(requests, {}, defer),
     stay.live(registeredFiles, {}, defer),
     stay.live(tasks, {}, defer),
     stay.live(decisions, {}, defer),
@@ -85,20 +90,25 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
         const lines = keys.map(key => {
           if (key.startsWith("file:")) {
             const fileKey = key as FileKey;
+            const fileRow = stay.get(registeredFiles, fileKey);
+            if (fileRow?.$.private) {
+              return sentence(["{link}", "{link}"], {
+                link: h(ItemLink, { key, to: "note", title: key, hang: true, missing: words.itemMissing, onOpen: () => {} }),
+              });
+            }
             const info = reg?.about(fileKey, stay);
-            if (info?.is === "here") {
+            if (info?.is === "here" && !info.private) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "note", title: noteTitle(info.path), hang: true, onOpen: () => { void ui?.notes.show(info.path); } }),
               });
             }
-            const fileRow = stay.get(registeredFiles, fileKey);
             if (fileRow && !fileRow.gone && !info) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "note", title: noteTitle(fileRow.path), hang: true, onOpen: () => { void ui?.notes.show(fileRow.path); } }),
               });
             }
-            const label = info && "path" in info && info.path ? noteTitle(info.path) : fileRow ? noteTitle(fileRow.path) : key;
-            const missing = info?.is === "on-its-way" ? words.itemAway : info?.is === "deleted" || fileRow?.gone ? words.itemDeleted : words.itemMissing;
+            const label = info && !("private" in info && info.private) && "path" in info && info.path ? noteTitle(info.path) : fileRow ? noteTitle(fileRow.path) : key;
+            const missing = info?.is === "on-its-way" && !info.private ? words.itemAway : info?.is === "deleted" || fileRow?.gone ? words.itemDeleted : words.itemMissing;
             return sentence(["{link}", "{link}"], {
               link: h(ItemLink, { key, to: "note", title: label, hang: true, missing, onOpen: () => {} }),
             });
@@ -131,7 +141,7 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
           }
           if (key.startsWith("message:")) {
             const other = stay.get(messages, key as MessageKey);
-            if (other && concernOf(other, { person: stay.me }, mine) !== null) {
+            if (other && messageConcern(other, { person: stay.me }, mine, stay, stay.workspace.kind === "solo") !== null) {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "message", title: other.title, hang: true, onOpen: () => open(key) }),
               });
@@ -167,16 +177,16 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
           show({ fate: fate === "on-its-way" ? fate : "unknown" });
           return;
         }
+        const alone = stay.workspace.kind === "solo";
         const mine = mineOf(stay.workspace.kind, stay.me, identity());
         const meBy = { person: stay.me };
-        const concern = concernOf(row, meBy, mine);
+        const concern = messageConcern(row, meBy, mine, stay, alone);
         if (concern === null) {
           show({ fate: "unknown" });
           return;
         }
-        const alone = stay.workspace.kind === "solo";
         const { entry, round } = markedAs(key);
-        const mark = readMarkState(stay, entry, round, meBy, alone);
+        const mark = readMarkState(stay, entry, round, meBy, alone, Boolean(row.$.private));
         const untilMs = standsUntil(row);
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
@@ -219,6 +229,34 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         if (row.asWritten && !row.asWritten.sure) {
           lines.push({ tone: "warn", words: nameOfWords(words.oldUnsureLine) });
         }
+        const activeAgents = [...stay.all(requests)].filter(req => req.on.includes(key) && isActive(req.state));
+        if (activeAgents.length > 0) {
+          lines.push({ words: nameOfWords([words.waitingAgentsLine[0].replace("{n}", String(activeAgents.length)), words.waitingAgentsLine[1].replace("{n}", String(activeAgents.length))]) });
+        }
+        const pendingCo = !alone && !row.$.made.old
+          ? (row.coSenders ?? []).find(one => one.to === "person" && mine(one.person, row.$.made) && stay.get(coSenderConfirms, coSenderConfirmOf(key, coSenderKey(one)))?.confirmed !== true)
+          : undefined;
+        if (pendingCo) {
+          lines.push({ words: nameOfWords(words.coSenderPending) });
+        }
+        const myWait = !alone ? stay.get(replyWaits, waitOf(key, stay.me)) : undefined;
+        if (myWait?.status === "waiting") {
+          lines.push({ words: nameOfWords(words.askingYouToReply) });
+        }
+        const pendingPeople = !alone
+          ? [...stay.all(replyWaits)].filter(w => w.message === key && w.status === "waiting").map(w => w.person)
+          : [];
+        if (pendingPeople.length > 0) {
+          const names = pendingPeople.map(p => stay.nameOf(p));
+          lines.push({ words: nameOfWords([words.waitingOnPeople[0].replace("{who}", names.join("、")), words.waitingOnPeople[1].replace("{who}", names.join(", "))]) });
+        }
+        const acks = !alone
+          ? [...stay.all(acknowledgements)].filter(a => a.message === key)
+          : [];
+        if (acks.length > 0) {
+          const names = acks.map(a => stay.nameOf(a.person));
+          lines.push({ words: nameOfWords([words.gotItBy[0].replace("{who}", names.join("、")), words.gotItBy[1].replace("{who}", names.join(", "))]) });
+        }
         const steps: Step[] = [];
         if (mark.away) {
           steps.push({
@@ -248,6 +286,46 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
               act: () => act(updateEntries, { entries: [markedAs(key)], set: { read: !mark.read } }, []),
             });
           }
+        }
+        if (!alone && !row.$.made.old && pendingCo) {
+          steps.push({
+            id: "confirm-co-sender",
+            name: nameOfWords(words.confirmCoSender),
+            after: nameOfWords(words.confirmCoSenderDone),
+            icon: "user-check",
+            item: seen,
+            act: () => act(confirmCoSender, { message: key, confirm: true }, []),
+          });
+        }
+        if (!alone && concern !== "from-me" && !stay.get(acknowledgements, ackOf(key, stay.me))) {
+          steps.push({
+            id: "got-it",
+            name: nameOfWords(words.gotIt),
+            after: nameOfWords(words.gotItDone),
+            icon: "thumbs-up",
+            item: seen,
+            act: () => act(acknowledgeMessage, { message: key }, []),
+          });
+        }
+        if (!alone && myWait?.status === "waiting") {
+          steps.push({
+            id: "mark-replied",
+            name: nameOfWords(words.markReplied),
+            after: nameOfWords(words.markedReplied),
+            icon: "reply",
+            item: seen,
+            act: () => act(endWaiting, { message: key, person: stay.me, as: "replied" }, []),
+          });
+        }
+        if (!alone && pendingPeople.length > 0 && mayWithdraw(row, meBy, mine)) {
+          steps.push({
+            id: "end-waiting",
+            name: nameOfWords(words.endWaiting),
+            after: nameOfWords(words.endedWaiting),
+            icon: "check-check",
+            item: seen,
+            act: () => act(endWaiting, { message: key }, []),
+          });
         }
         if (mayWithdraw(row, meBy, mine)) {
           steps.push({
@@ -290,6 +368,16 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         const row = findRow(stay, String(value) as MessageKey);
         if (!row) return "";
         const ctx = namingFor(stay, context, identity());
+        if (of === "from" && stay.workspace.kind === "team" && row.coSenders?.length) {
+          const base = senderWords(row, ctx);
+          const confirmed = row.coSenders.filter((one: CoSender) =>
+            stay.get(coSenderConfirms, coSenderConfirmOf(row.message, coSenderKey(one)))?.confirmed === true,
+          );
+          if (confirmed.length) {
+            const names = confirmed.map((one: CoSender) => one.to === "agent" ? `${stay.nameOf(one.person)}/${one.agent}` : stay.nameOf(one.person));
+            return stay.say({ zh: `${base[0]}、${names.join("、")}`, en: `${base[1]}, ${names.join(", ")}` });
+          }
+        }
         const pairWords = of === "from" ? senderWords(row, ctx) : recipientsWords(row, ctx);
         return stay.say(nameOfWords(pairWords));
       }

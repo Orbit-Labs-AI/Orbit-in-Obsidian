@@ -52,6 +52,7 @@
 @import "./parts/plane/plane.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
+@import "./parts/pair/pair.css";
 @import "./parts/tree-table/tree-table.css";
 @import "./parts/trend-chart/trend-chart.css";
 @import "./parts/bar-chart/bar-chart.css";

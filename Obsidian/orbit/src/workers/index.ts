@@ -16,7 +16,10 @@ const receive = createIndex({
   store: vectorStore(),
   send: message => self.postMessage(message),
   now: () => performance.now(),
-  later: (ms, run) => { setTimeout(run, ms); },
+  later: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    return () => { clearTimeout(timer); };
+  },
 });
 
 self.onmessage = ({ data }: MessageEvent<ToIndex>) => {

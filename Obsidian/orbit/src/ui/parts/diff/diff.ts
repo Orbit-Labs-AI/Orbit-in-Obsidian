@@ -40,6 +40,8 @@ export const Diff = component({
     decided: s.optional(s.own<Live<readonly Decision[]>>()),
     /** A few sentences: without line numbers, and one version below the other. */
     brief: s.preset(s.flag(), false),
+    /** One of two versions of equal rank by itself: what differs is marked in the same quiet way on both sides, and none reads as deleted. */
+    alone: s.optional(s.choice("before", "after")),
   },
   words: {
     keep: ["保留{version}", "Keep {version}"], take: ["采用{version}", "Use {version}"],
@@ -51,7 +53,7 @@ export const Diff = component({
   },
   role: "region",
   keys: [{ press: "Enter", does: ["展开或收起未修改的行", "Show or hide unchanged lines"] }],
-  states: { same: ["文本相同", "Equal texts"], review: ["对比全文", "Compare notes"], choose: ["逐段选择", "Choose per passage"], brief: ["几句话，上下对照", "A few sentences, one version below the other"] },
+  states: { same: ["文本相同", "Equal texts"], review: ["对比全文", "Compare notes"], choose: ["逐段选择", "Choose per passage"], brief: ["几句话，上下对照", "A few sentences, one version below the other"], alone: ["两个同等的版本各自显示", "Each of two equal versions by itself"] },
 }, ui => {
   if (ui.props.peek().brief) return ({ before, after, names = versions }) => {
     const { removed, added } = wordRanges(before, after);
@@ -64,7 +66,10 @@ export const Diff = component({
   const diff = derived(() => computeDiff(before.value, after.value));
   const open = state(new Set<string>()), split = state(false), selecting = state<keyof Names | null>(null);
   let watching = false;
-  const rows = derived(() => rowsOf(diff.value, open.value));
+  const rows = derived(() => {
+    const all = rowsOf(diff.value, open.value), { alone } = ui.props.value;
+    return alone ? all.filter(row => row.kind === "folded" || (alone === "before" ? row.a : row.b) >= 0) : all;
+  });
   const view = long(ui, derived(() => rows.value.map(row => row.key)), { guess: state(28) });
   const local = state<readonly Answer[]>([]), reopened = state(false);
   const replies = derived(() => {
@@ -111,7 +116,7 @@ export const Diff = component({
     local.value = local.peek().flatMap(item => item !== pending ? [item] : answer ? [answer] : []);
   }
 
-  return ({ names = versions, decide, decided }) => {
+  return ({ names = versions, decide, decided, alone }) => {
     const { found, stale } = replies.value;
     const actions = (passage: Passage) => {
       const reply = found.get(passage);
@@ -131,9 +136,9 @@ export const Diff = component({
     const { from, to, above, below } = view.span.value;
     const label = (side: keyof Names, count: number) => el("span", ui.at("version", { side }),
       ui.say(names[side]), " ", side === "before" ? "−" : "+", count);
-    return el("section", { ...ui.at(undefined, { split: split.value, "select-side": selecting.value }), role: "region", "aria-labelledby": ui.id("heading") },
+    return el("section", { ...ui.at(undefined, { split: split.value && !alone, alone: !!alone, "select-side": selecting.value }), role: "region", "aria-labelledby": ui.id("heading") },
       el("span", { ...ui.at("heading"), id: ui.id("heading"), "data-unseen": "" }, ui.say("region")),
-      identical ? el("p", ui.at("same"), ui.say("same")) : el("header", ui.at("head"), label("before", deletions), label("after", additions)),
+      identical ? el("p", ui.at("same"), ui.say("same")) : !alone && el("header", ui.at("head"), label("before", deletions), label("after", additions)),
       (stale || reopened.value) && !identical && el("p", { ...ui.at("reopened"), role: "status" }, ui.say("reopened")),
       el("div", { ...ui.at("body"), ref: view.body },
         el("div", { ...ui.at("space"), key: "above", ref: view.above, style: { blockSize: above + "px" } }),
@@ -151,14 +156,14 @@ export const Diff = component({
           }
           const { a, b, change } = row;
           const left = display(beforeLines[a], afterLines[b]), right = display(afterLines[b], beforeLines[a]);
-          const ranges = change && a >= 0 && b >= 0 && left.length + right.length < 4000 ? wordRanges(left, right) : { removed: [], added: [] };
-          const line = (side: keyof Names, index: number, text: string, marks: readonly WordRange[]) => index < 0 ? null :
+          const ranges = change && a >= 0 && b >= 0 && left.length + right.length < 4000 ? wordRanges(left, right) : alone && change ? { removed: [[0, left.length]] as const, added: [[0, right.length]] as const } : { removed: [], added: [] };
+          const line = (side: keyof Names, index: number, text: string, marks: readonly WordRange[]) => index < 0 || alone && alone !== side ? null :
             el("div", { ...ui.at("line", { side }), onPointerDown: () => { selecting.value = side; } },
-              el("span", ui.at("no"), index + 1, " ", change ? side === "before" ? "−" : "+" : " "),
+              !alone && el("span", ui.at("no"), index + 1, " ", change ? side === "before" ? "−" : "+" : " "),
               el("span", ui.at("text"), marked(text, marks, ui.at("mark"))));
           return el("div", { ...ui.at("row", { changed: !!change }), ...identity },
             change && (decide || decided) && (a === change.a0 || b === change.b0) && actions(change.passage),
-            line("before", a, left, ranges.removed), (split.value || change) && line("after", b, right, ranges.added));
+            line("before", a, left, ranges.removed), (split.value || change || alone) && line("after", b, right, ranges.added));
         }),
         el("div", { ...ui.at("space"), key: "below", ref: view.below, style: { blockSize: below + "px" } })));
   };

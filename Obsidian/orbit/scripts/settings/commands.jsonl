@@ -41,8 +41,8 @@
 {"id":"lifecycle.restore","name":{"zh":"恢复","en":"Restore"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"lint.open-note","name":{"zh":"检查这篇笔记","en":"Check this note"},"when":"a note is open"}
 {"id":"lint.open-vault","name":{"zh":"检查整个仓库","en":"Check the whole vault"}}
-{"id":"message.create","name":{"zh":"写消息","en":"Write a message"},"when":"solo"}
-{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"solo"}
+{"id":"message.create","name":{"zh":"写消息","en":"Write a message"}}
+{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}
 {"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}

@@ -276,7 +276,7 @@ export abstract class Recorder {
     const rules = Object.entries(env).filter(([name, key]) => name.startsWith("GIT_CONFIG_KEY_") && /^url\./i.test(key ?? ""));
     if (!rules.length) return { fetch: remote, push: remote };
     const address = async (settings: NodeJS.ProcessEnv) =>
-      remoteUrl(await this.#run(["ls-remote", "--get-url", "orbit"], { env: settings, signal }));
+      remoteUrl(await this.#git.text(["ls-remote", "--get-url", "orbit"], { env: settings, signal }));
     const fetch = await address(env);
     const outgoing = { ...env };
     let rewritten = false;
