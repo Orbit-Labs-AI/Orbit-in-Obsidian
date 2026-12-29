@@ -1,6 +1,8 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
+import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
@@ -16,7 +18,10 @@ import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
 
+class Registrations extends Plugin {}
+
 export default class OrbitPlugin extends Plugin {
+  readonly transferSupport: TransferSupport = {};
   readonly setup: Omit<Setup, "workspace"> = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
@@ -69,6 +74,13 @@ export default class OrbitPlugin extends Plugin {
   }
 
   override async onload() {
+    this.ready = this.#open().catch(error => {
+      console.error(error);
+      new Notice(failed[getLanguage().startsWith("zh") ? "zh" : "en"], 10000);
+    });
+  }
+
+  async #open() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
     const shown = new Set<string>();
     const tell = (words: Name) => {
@@ -79,7 +91,68 @@ export default class OrbitPlugin extends Plugin {
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
+    const life = new AbortController();
+    this.register(() => life.abort());
+    const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
+      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
+    ]);
+    const { Switch, openSwitch } = await loadTransfer();
+    if (life.signal.aborted || this.#closing) return;
+    const device = transferDevice(this.app, life.signal, this.transferSupport);
+    const gate = new Switch(device);
+    let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
+    const back = async () => {
+      const orbit = this.running?.orbit;
+      if (orbit) await orbit.me.call(handback, {}, { press: orbit.press() });
+      else await gate.back();
+    };
+    let dialog: ReturnType<typeof obsidianHost> | undefined;
+    const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
+      language: state(language), leaving: life.signal, report: error => console.error(error),
+      clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
+    }), gate, sleeping, back, device.details);
+    const status = (words: Name) => {
+      if (life.signal.aborted) return;
+      if (!line) {
+        line = this.addStatusBarItem();
+        line.dataset.orbitTransfer = "";
+        line.setAttribute("role", "button");
+        line.tabIndex = 0;
+        line.onclick = open;
+        line.onkeydown = e => { if (e.key === "Enter" || e.key === " ") open(); };
+      }
+      line.setText(words[language]);
+    };
+    const pause = async () => {
+      if (sleeping) return this.#closing;
+      sleeping = true;
+      if (owner) {
+        const closing = this.close();
+        this.removeChild(owner);
+        this.shell = undefined;
+        await closing;
+      }
+      status({ zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" });
+    };
+    device.watch(id => gate.owns(id), pause, () => {
+      if (!sleeping) void gate.sleep().then(stop => { if (stop) return pause(); }).catch(console.error);
+    });
+    if (await gate.sleep()) return pause();
+    if (sleeping || life.signal.aborted || this.#closing) return;
+    const earlier = gate.installed().length > 0;
+    if (earlier) {
+      status({ zh: "切回旧版 Orbit", en: "Switch back to legacy Orbit" });
+      try { await gate.awake(); }
+      catch (error) {
+        console.error(error);
+        tell({ zh: "未能读取旧版设置或添加快捷键，仍可切回旧版。", en: "Could not read old settings or add shortcuts. You can still switch back." });
+      }
+      if (sleeping || life.signal.aborted) return;
+      if (await gate.sleep()) return pause();
+    }
+    if (sleeping || life.signal.aborted || this.#closing) return;
+    const active = owner = this.addChild(new Registrations(this.app, this.manifest));
+    active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
       import("./modules/index.ts"),
@@ -93,12 +166,12 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/diagram-adapter.ts"),
     ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
-      this.registerEditorExtension(noteLayer);
-      const shell = this.shell = this.addChild(new Shell(this, modules, language));
+      active.registerEditorExtension(noteLayer);
+      const shell = this.shell = active.addChild(new Shell(active, modules, language));
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
-        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        registerEditorExtension: extension => active.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
       if (this.#closing) {
@@ -110,20 +183,20 @@ export default class OrbitPlugin extends Plugin {
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         storage: () => this.#home?.host.local,
-        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       this.#services = services;
       this.#watchSync(shell, services, language);
       this.#pages = pages;
-      const tab = createObsidianSettingsTab(this.app, this, { device: {
+      const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
         get carrier() { return services.surroundings.service.carrier; },
       } });
-      this.register(() => tab.dispose());
-      const layout = createObsidianLayoutHost(this, this.app, { desktop: services.desktop });
-      this.register(() => layout.dispose());
+      active.register(() => tab.dispose());
+      const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
+      active.register(() => layout.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
-        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        registerEditorExtension: extension => active.registerEditorExtension(extension),
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
@@ -134,7 +207,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports()], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = () => {
       const previous = this.#window;
@@ -170,6 +243,11 @@ export default class OrbitPlugin extends Plugin {
           });
           syncDiagrams();
           this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
+          if (earlier && !this.transferSupport.carrierRunning?.()) {
+            const warning = { zh: "新版同步未运行，点此切回旧版", en: "Orbit sync is not running. Switch back" };
+            status(warning);
+            tell(warning);
+          }
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
@@ -180,13 +258,14 @@ export default class OrbitPlugin extends Plugin {
       });
     };
     restart();
+    await this.ready;
   }
 
-  #exports() {
+  #exports(active: Plugin) {
     return offer(exportHost, { for: () => ({
       open: async () => {
         const [{ createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts")]);
-        return { adapter: createObsidianExportAdapter(this), word: createObsidianWordAdapter(this) };
+        return { adapter: createObsidianExportAdapter(active), word: createObsidianWordAdapter(active) };
       },
       runs: module => { this.exportModule = module as ExportModule | undefined; },
     }) });
