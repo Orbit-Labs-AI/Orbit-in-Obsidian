@@ -288,6 +288,17 @@ test("an old Sync installation counts only with team evidence or an unreadable s
   }
 });
 
+test("on wake a team that arrived without an event pauses writes before checking its files", async () => {
+  const vault = obsidian(), joined = Promise.withResolvers<void>();
+  const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Collaboration");
+  await vault.write("Collaboration/store.json", "{}");
+  state.arrived();
+  assert.ok(state.paused());
+  await joined.promise;
+});
+
 test("a sign arriving during the initial scan changes the answer before recovery", async () => {
   const vault = obsidian(), stat = vault.stat;
   const state = location.monitor(vault, ".obsidian", "Work", () => assert.fail("not open yet"));

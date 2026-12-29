@@ -26,6 +26,25 @@ async function decide(d: Device, fn: (tx: Tx) => void, of: AnyCollection = artic
   return act;
 }
 
+test("only the owner can check visible old sums by record and source, even after deletion", { tags: ["transfer.import-records"] }, async () => {
+  const a = await open(1);
+  const first = await decide(a, tx => tx.takeOver(article, id, { from: "team", place: "Tasks", values: { title: "one", stage: "draft" } }));
+  const read = (owner: boolean, hidden = false, mine = false) => new Tx(a.store, { person: a.person }, 0, undefined, () => "fixed", () => owner,
+    () => assert.fail(), () => ({ ...a.store.lookUp, by: { person: a.person }, get: (of, key) => {
+      const row = a.store.lookUp.get(of, key);
+      return hidden || !row ? undefined : { ...row, $: { ...row.$, private: mine } };
+    } }));
+  const sums = [first!.do[0]!.old!.sum];
+  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
+  assert.deepEqual(read(true).oldSums(article, id, "personal"), []);
+  assert.deepEqual(read(true).oldSums(article, "note:two", "team"), []);
+  assert.deepEqual(read(false).oldSums(article, id, "team"), []);
+  assert.deepEqual(read(true, true).oldSums(article, id, "team"), []);
+  assert.deepEqual(read(true, false, true).oldSums(article, id, "team"), []);
+  await decide(a, tx => tx.delete(article, id));
+  assert.deepEqual(read(true).oldSums(article, id, "team"), sums);
+});
+
 test("a claim never accepts a version the reviewer did not see; confirming the new version resolves it", async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "ten", stage: "draft" }, { key: id }));
@@ -260,6 +279,16 @@ test("an old source may know the original date and only the last author, neither
     assert.equal(last.at, undefined);
     assert.deepEqual(device.store.lookUp.wrote(article, id, "title"), last);
   }
+});
+
+test("a second old snapshot is still not a verified judgement", { tags: ["transfer.import-records"] }, async () => {
+  const d = await open(821), source = { from: "older", place: "Articles" };
+  const first = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "Print", stage: "draft" } }));
+  await decide(d, tx => tx.takeOver(article, id, {
+    ...source, previous: first!.do[0]!.old!.sum, values: { title: "Print", stage: "ready", approved: true },
+  }));
+  assert.equal(d.store.lookUp.get(article, id)?.approved, null);
+  assert.ok(d.store.lookUp.get(article, id)?.$.open.some(one => one.is === "in-question" && one.field === "approved"));
 });
 
 test("a proven old predecessor can replace its own fields but not an unrelated branch, and an unproven deletion hides nothing", async () => {

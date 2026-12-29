@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The file register gives every vault file (Markdown notes, Canvas, PDF, pictures, and other attachments) an opaque ten-character lasting key (`file:<10 base36>`) stored in Orbit's shared log rather than written into the note.
+When a file’s sharing scope is known, the register gives the file a lasting key (`file:<10 base36>`). It stores that key in the corresponding [Orbit log](../../kernel/store/README.md), not in the note. This applies to Markdown notes, Canvas, PDF, pictures and other attachments.
 
 ## Contract
 
@@ -12,11 +12,14 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
 - `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
-- `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns, and duplicate-key merges into one act.
-- `registeredFiles` (`document.files`, `shownAs: "path"`): shared store collection so `nameOf(fileKey)` automatically shows the current path.
+- `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
+- `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
 
 ## Behaviour
+
+- Use `pagePrivacy(workspace, path)` before attaching records. Hidden paths and the vault’s `Orbit/` folder are unknown. A folder named `Private` (any case), `私有` or `私人` at any depth is private. Other files, including archives, are shared in a solo workspace. In a team they are unknown until classified. Unknown paths get no new key. Until both paths have a known sharing scope, a move stays in this device’s snapshot. The register does not move the key or mark the file missing.
+- A shared file moving into a private folder leaves its old key behind as gone. Only the new private record names the new path. A folder move registers the new private paths in one batch. A file that returns to its old shared path regains its old key immediately. A move out of a private folder never publishes a key or copies private text. Create a new shared record only after an explicit decision.
 
 - Keys are allocated on first need without writing to vault files. When the vault is available, a missing path or folder cannot get a key.
 - Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.
@@ -25,7 +28,7 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - On startup, a missing file and a changed size or modification time both trigger a search for a move. A unique match can be at an occupied path, including a swap. With no other match an in-place edit keeps its key. Orbit reads no note contents.
 - An inferred absence (`missingAt`) applies only to the path checked. A concurrent move takes precedence. If the file is back, Orbit restores it without restarting. A running device does not reverse an explicit deletion merely because its copy has not gone yet. At startup a file still at that path counts as a return.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.
-- When two offline devices assign different keys to the same file, both keys stay valid forever, resolve to the same canonical key and current path, and follow subsequent renames, deletions, and restores together.
+- When two offline devices in the same log assign different keys to the same file, both keys stay valid forever, resolve to the same canonical key and current path, and follow subsequent renames, deletions, and restores together.
 - Both Unicode spellings of a name share one index entry. If two different files move to the same path, their keys stay separate. New comments use the key whose file is present, with the older key breaking a tie. The other key reports `on-its-way`.
 - If you comment before a rename reaches the log, the key assigned at the destination can join the moving key once the log explains the inferred absence. Both keys stay valid.
 - When a deleted file comes back to its former path, it regains its old key.

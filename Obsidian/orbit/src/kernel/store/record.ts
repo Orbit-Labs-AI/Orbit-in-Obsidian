@@ -14,6 +14,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
+  readonly oldRights?: { readonly [P in keyof F]?: "remove" | readonly (Of<F[P]> | null)[] };
   readonly quiet?: readonly (keyof F & string)[];
   readonly replaces?: readonly string[];
 }
@@ -75,7 +76,7 @@ export interface Look {
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deletedOf<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
-  all<C extends AnyCollection>(of: C): Iterable<Rec<C>>;
+  all<C extends AnyCollection>(of: C, scope?: "shared"): Iterable<Rec<C>>;
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>): Fate;
   wrote<C extends AnyCollection>(of: C, key: KeyOf<C>, field: FieldOf<C>, member?: string): Stamp | null;
 }

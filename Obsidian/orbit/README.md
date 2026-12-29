@@ -9,6 +9,14 @@ When a legacy Orbit plugin is enabled, the unified package shows only a status l
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
+
+## Older builds
+
+A confirmed import reads old records without changing the source. In a team, only a maintainer may start it. The [reader contract](src/contracts/old-records.ts) lets each module contribute to `oldKinds` and write only its own collection. The [task reader](src/modules/task/old/import.ts) joins pages, task logs and whole-note permissions. A checkbox stays in its note unless a task references it.
+
+The [importer](src/modules/transfer/records/index.ts) resumes from the log. Later imports compare each field with its last imported value before looking up files, people and projects. Local edits stay in place. Check conflicting edits and proposed changes to task rights before accepting them. The reader waits for Sync and also checks `Agent/collaboration/` on every pass. In mixed vaults Team marks take precedence, even with different capitalization. A Personal task can still link to a checkbox in the same note. The local report counts live, deleted, waiting and unread records separately, keeps unread words with their location and names missing records without deleting them. An interrupted import also leaves a report. An edit found after a deletion is offered for review, not restored. Private records go to the private log with a separate local report. If a shared key already belongs to private work, only the person running the import sees the problem. A refused record does not stop the others. Integration with the takeover dialog is separate.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.

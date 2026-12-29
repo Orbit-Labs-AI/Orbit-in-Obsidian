@@ -5,11 +5,13 @@ import type { Disk } from "./disk.ts";
 
 export interface Host {
   readonly local: Local;
+  readonly profile?: NonNullable<KernelHost["profile"]>;
   readonly disk: Disk;
   readonly device: ThisDevice;
   readonly person?: { readonly id: string; readonly name: string };
   readonly clock: Clock;
   readonly carrier: NonNullable<KernelHost["carrier"]>;
+  readonly privacy?: NonNullable<KernelHost["privacy"]>;
   readonly form: "computer" | "phone";
   readonly lacks: Name | null;
   random(length: number): string;
@@ -18,13 +20,12 @@ export interface Host {
 
 const images = new WeakMap<Local, Files>();
 
-function whole(files: Pick<Files, "list" | "read" | "write" | "remove" | "watch">): Files {
+function whole(files: Pick<Files, "list" | "read" | "write" | "remove" | "watch" | "logs">): Files {
   const split = (): never => { throw new Error("This host only accepts whole writes"); };
   return { ...files, writeWhole: files.write, flush: split, rename: split };
 }
 
-export function kernel(host: Host): KernelHost {
-  const { disk, local } = host;
+export function localDisk(local: Local): Files {
   let image = images.get(local);
   if (!image) {
     image = whole({
@@ -40,11 +41,19 @@ export function kernel(host: Host): KernelHost {
     });
     images.set(local, image);
   }
+  return image;
+}
+
+export function kernel(host: Host): KernelHost {
+  const { disk, local } = host;
   const keys = logKeys(host.device, host.person?.id);
   return {
-    ...host, local: image, ...(keys && { keys }),
+    ...host, local: localDisk(local), ...(keys && { keys }),
     disk: {
-      ...whole({ ...disk, async list(folder) { return (await disk.list(folder)).map(file => file.path); } }),
+      ...whole({ ...disk,
+        async list(folder) { return (await disk.list(folder)).map(file => file.path); },
+        async logs() { return (await disk.list("log", undefined, "private/log")).map(file => file.path); },
+      }),
       get keeps() { return disk.keeps; },
     },
   };

@@ -398,8 +398,9 @@ test("team workspace, unknown key, deleted file, and nonlocal file refuse privat
 
   try {
     await teamHarness.open();
-    const ensured = await teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A }));
-    const keyA = ensured.out.file;
+    await assert.rejects(() => teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A })), { reason: "private" });
+    assert.equal((await teamHarness.getRegister()).keyOf(NOTE_A), undefined);
+    const keyA = "file:unreg00001" as FileKey;
     const sendKey = "team-refuse-1";
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -502,7 +503,7 @@ test("a workspace that is not confirmed as one person's refuses a note without a
   }
 });
 
-test("a note and a thread from before the team still open there, and every refused act leaves the common log as it was", async () => {
+test("a pre-team thread still opens by key, but an unclassified note cannot open a new discussion", async () => {
   const h = await createHarness({ seed: 29, initialNote: { path: NOTE_A, selected: false } });
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.flush();
@@ -515,9 +516,9 @@ test("a note and a thread from before the team still open there, and every refus
     const me = h.device.orbit.me;
     const before = await h.commonLog();
 
-    await h.world.finish(me.call(openNew, {}));
+    await assert.rejects(() => h.world.finish(me.call(openNew, {})), isPrivate);
     await h.world.finish(me.call(openThread, { thread }));
-    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ on: file, selected: false }, { thread }]);
+    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ thread }]);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assert.rejects(() => h.world.finish(me.call(createComment, { on: { item: file }, text: "Later", comment: commentOf("late") }, { key: "late" })), isPrivate);
       await assert.rejects(() => h.world.finish(me.call(replyTo, { thread, text: "Later", comment: commentOf("late-reply") }, { key: "late-reply" })), isPrivate);

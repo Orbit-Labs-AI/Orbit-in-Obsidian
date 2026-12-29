@@ -9,7 +9,7 @@ import { accepted, identities, people } from "../../shared/held.ts";
 import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
-type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks">;
+type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
@@ -176,6 +176,7 @@ export function writes(work: Work): Writes {
       return { tasks: keys };
     },
     splitTask: {
+      async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
       async look({ task, into }, eye) {
         if (into.every(part => part.step === undefined)) return null;
         need(eye, task);
