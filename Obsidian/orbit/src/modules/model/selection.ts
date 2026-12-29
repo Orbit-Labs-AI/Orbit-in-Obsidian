@@ -1,6 +1,7 @@
 import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
+import { minEnforcedOutputTokens } from "./capabilities.ts";
 import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
 import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
 
@@ -120,9 +121,13 @@ export function selection({ catalogue, accounts, choice, payers, longest }: Fact
     });
     if (!found.ok) {
       if (found.code === "hard-output-limit-unsupported") {
-        return model.api === "openai-responses" && longest > 0 && longest < 16
-          ? blockedBy(found.code, "这个模型的一次回答上限请选择 0，或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model.")
-          : blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
+        const min = minEnforcedOutputTokens(model as Parameters<typeof minEnforcedOutputTokens>[0], level as PiThinkingLevel | undefined);
+        if (min > 1 && longest > 0 && longest < min) {
+          return min === 16
+            ? blockedBy(found.code, "这个模型的一次回答上限请选择 0，或者至少 16 个 Token。", "Choose 0 or at least 16 tokens for this model.")
+            : blockedBy(found.code, `这个模型开启思考时，一次回答上限请选择 0，或者至少 ${min} 个 Token。`, `With thinking on, choose 0 or at least ${min} tokens for this model.`);
+        }
+        return blockedBy(found.code, "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
       }
       return { why: found.code, says: found.text };
     }

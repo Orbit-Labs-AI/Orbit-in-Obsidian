@@ -223,4 +223,9 @@ test("worker shims verify pinned package versions and fail closed on missing fil
   const received: unknown[] = [];
   runInNewContext(built.sources.w!, { postMessage: (v: unknown) => received.push(v), process: { env: { PATH: "secret" } } });
   assert.deepEqual(Array.from(received[0] as unknown[]), ["ok", undefined]);
+
+  const realWorkers = await buildWorkers();
+  for (const rule of workerShims) {
+    assert.ok(realWorkers.matchedShims.has(rule.id), `real worker bundle must activate shim ${rule.id}`);
+  }
 });

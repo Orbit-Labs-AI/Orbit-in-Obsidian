@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
+import { resolve } from "node:path";
 import { build } from "esbuild";
 import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
+import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
+import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { createWorkerBundlePlugin } from "../../../scripts/build.ts";
 import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
@@ -15,6 +19,11 @@ const scope = { vaultId: "route-lab", agentId: "one" };
 const neon = "google/gemini-4-neon";
 const flash = "google/gemini-2.5-flash";
 const gemma = "google/gemma-4-31b-it";
+const opus = "anthropic/claude-opus-5-6";
+const haiku45 = "anthropic/claude-haiku-4-5";
+const fable5 = "anthropic/claude-fable-5";
+const gpt54 = "openai/gpt-5.4";
+const gpt4o = "openai/gpt-4o";
 const googleRoute = (overrides: Partial<ModelRoute> = {}): ModelRoute => ({
   handle: "handle:test-google",
   model: neon,
@@ -23,9 +32,26 @@ const googleRoute = (overrides: Partial<ModelRoute> = {}): ModelRoute => ({
   method: "api-key",
   ...overrides,
 });
+const anthropicRoute = (overrides: Partial<ModelRoute> = {}): ModelRoute => ({
+  handle: "handle:test-anthropic",
+  model: opus,
+  level: "high",
+  longest: 2000,
+  method: "api-key",
+  ...overrides,
+});
+const openaiRoute = (overrides: Partial<ModelRoute> = {}): ModelRoute => ({
+  handle: "handle:test-openai",
+  model: gpt54,
+  level: "high",
+  longest: 2000,
+  method: "api-key",
+  ...overrides,
+});
 
 const enc = new TextEncoder();
 const sseData = (payload: object) => enc.encode(`data: ${JSON.stringify(payload)}\n\n`);
+const sseEvent = (event: string, payload: object) => enc.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 
 class Disk extends MemoryStorage {
   readonly writes: (readonly StorageWrite[])[] = [];
@@ -109,9 +135,15 @@ function lab() {
   return { worker, disks, locks };
 }
 
-test("supported worker routes advertise google-generative-ai api-key honestly", { tags: ["model.why-not", "alphaino.program"] }, () => {
-  assert.ok(SUPPORTED_WORKER_ROUTES.some(route =>
-    route.provider === "google" && route.api === "google-generative-ai" && route.methods.includes("api-key")));
+test("supported worker routes advertise google, anthropic and openai api-key honestly", { tags: ["model.why-not", "alphaino.program"] }, () => {
+  for (const [provider, api] of [
+    ["google", "google-generative-ai"],
+    ["anthropic", "anthropic-messages"],
+    ["openai", "openai-responses"],
+  ] as const) {
+    assert.ok(SUPPORTED_WORKER_ROUTES.some(route =>
+      route.provider === provider && route.api === api && route.methods.includes("api-key")), provider);
+  }
 });
 
 test("google route streams deltas through real pi-ai, carries only scoped payload and reports exact usage", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage", "model.thinking", "model.longest-answer"] }, async () => {
@@ -734,6 +766,7 @@ parentPort.on("message", data => self.onmessage({ data }));
     target: "es2022",
     minify: true,
     write: false,
+    plugins: [createWorkerBundlePlugin(resolve(import.meta.dirname, "../../.."))],
   });
 
   const netForbidden = ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "localStorage"];
@@ -794,9 +827,503 @@ parentPort.on("message", data => self.onmessage({ data }));
     assert.equal(used.usage.status, "known");
     assert.equal(used.usage.read, 9);
     assert.equal(used.usage.written, 5);
+    const aRoute = anthropicRoute();
+    runThread.postMessage({ kind: "submit", callId: "bw-a1", revision: "r1", model: aRoute.model, text: "Hello Claude", route: aRoute } satisfies Command);
+    assert.equal((await nextMsg()).kind, "accepted");
+    const aReq = await nextMsg();
+    assert.equal(aReq.kind, "send");
+    assert.equal(aReq.api, "anthropic-messages");
+    assert.equal(aReq.headers["anthropic-version"], "2023-06-01");
+    runThread.postMessage({ kind: "status", exchangeId: aReq.exchangeId, status: 200 } satisfies Command);
+    runThread.postMessage({
+      kind: "bytes",
+      exchangeId: aReq.exchangeId,
+      bytes: new Uint8Array([
+        ...sseEvent("message_start", { type: "message_start", message: { id: "msg_bw", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 11, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } } }),
+        ...sseEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+        ...sseEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "From Anthropic shim." } }),
+        ...sseEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+        ...sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 7 } }),
+        ...sseEvent("message_stop", { type: "message_stop" }),
+      ]),
+    } satisfies Command);
+    runThread.postMessage({ kind: "end", exchangeId: aReq.exchangeId } satisfies Command);
+    const aSeen: WorkerEvent[] = [];
+    for (;;) {
+      const event = await nextMsg();
+      aSeen.push(event);
+      if (event.kind === "settled") break;
+    }
+    const aSettled = aSeen.at(-1)!;
+    assert.equal(aSettled.kind, "settled");
+    assert.equal(aSettled.status, "done");
+    assert.equal(aSettled.text, "From Anthropic shim.");
+    const aUsed = aSeen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+    assert.equal(aUsed.usage.status, "known");
+    assert.equal(aUsed.usage.read, 11);
+    assert.equal(aUsed.usage.written, 7);
+
+    const oRoute = openaiRoute();
+    runThread.postMessage({ kind: "submit", callId: "bw-o1", revision: "r1", model: oRoute.model, text: "Hello OpenAI", route: oRoute } satisfies Command);
+    assert.equal((await nextMsg()).kind, "accepted");
+    const oReq = await nextMsg();
+    assert.equal(oReq.kind, "send");
+    assert.equal(oReq.api, "openai-responses");
+    assert.equal(JSON.parse(oReq.body).max_output_tokens, 2000);
+    runThread.postMessage({ kind: "status", exchangeId: oReq.exchangeId, status: 200 } satisfies Command);
+    runThread.postMessage({
+      kind: "bytes",
+      exchangeId: oReq.exchangeId,
+      bytes: new Uint8Array([
+        ...sseData({ type: "response.created", response: { id: "resp_bw", status: "in_progress", output: [] } }),
+        ...sseData({ type: "response.output_item.added", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] } }),
+        ...sseData({ type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "From OpenAI shim." }),
+        ...sseData({ type: "response.output_item.done", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "From OpenAI shim." }] } }),
+        ...sseData({ type: "response.completed", response: { id: "resp_bw", status: "completed", output: [], usage: { input_tokens: 13, input_tokens_details: { cached_tokens: 2, cache_write_tokens: 0 }, output_tokens: 8, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 21 } } }),
+      ]),
+    } satisfies Command);
+    runThread.postMessage({ kind: "end", exchangeId: oReq.exchangeId } satisfies Command);
+    const oSeen: WorkerEvent[] = [];
+    for (;;) {
+      const event = await nextMsg();
+      oSeen.push(event);
+      if (event.kind === "settled") break;
+    }
+    const oSettled = oSeen.at(-1)!;
+    assert.equal(oSettled.kind, "settled");
+    assert.equal(oSettled.status, "done");
+    assert.equal(oSettled.text, "From OpenAI shim.");
+    const oUsed = oSeen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+    assert.equal(oUsed.usage.status, "known");
+    assert.equal(oUsed.usage.read, 11);
+    assert.equal(oUsed.usage.reread, 2);
+    assert.equal(oUsed.usage.written, 8);
+
     runThread.postMessage({ kind: "close" } satisfies Command);
     assert.deepEqual(await nextMsg(), { kind: "closed" });
   } finally {
     await runThread.terminate();
   }
+});
+
+test("stale usage count before later output becomes unknown while a later cumulative count or empty terminator settles cleanly across all three providers", { tags: ["model.usage", "alphaino.program"] }, async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+
+  const runGoogle = async (callId: string, mode: "stale-text" | "stale-thought" | "stale-tool" | "replaced" | "empty-tail") => {
+    const route = googleRoute();
+    peer.send({ kind: "submit", callId, revision: "r1", model: route.model, text: "Count check", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    peer.send({ kind: "status", exchangeId: req.exchangeId, status: 200 });
+    peer.send({
+      kind: "bytes",
+      exchangeId: req.exchangeId,
+      bytes: sseData({
+        candidates: [{ content: { role: "model", parts: [{ text: "A" }] }, index: 0 }],
+        usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 1, totalTokenCount: 31 },
+      }),
+    });
+    if (mode === "stale-text" || mode === "replaced") {
+      peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ text: "B".repeat(200) }] }, index: 0 }] }) });
+    } else if (mode === "stale-thought") {
+      peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ text: "deep", thought: true }] }, index: 0 }] }) });
+    } else if (mode === "stale-tool") {
+      peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData({ candidates: [{ content: { role: "model", parts: [{ functionCall: { id: "fc_stale", name: "invoke", args: { operation: "sample.mark", input: { id: "n1" } } } }] }, index: 0 }] }) });
+    }
+    peer.send({
+      kind: "bytes",
+      exchangeId: req.exchangeId,
+      bytes: sseData({
+        candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: "STOP", index: 0 }],
+        ...(mode === "replaced" ? { usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 51, totalTokenCount: 81 } } : {}),
+      }),
+    });
+    peer.send({ kind: "end", exchangeId: req.exchangeId });
+    const { seen } = await peer.collectUntil(mode === "stale-tool" ? "waiting" : "settled");
+    if (mode === "stale-tool") {
+      peer.send({ kind: "cancel", callId });
+      await peer.collectUntil("settled");
+    }
+    return seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  };
+
+  assert.equal((await runGoogle("g-stale-text", "stale-text")).usage.status, "unknown");
+  assert.equal((await runGoogle("g-stale-thought", "stale-thought")).usage.status, "unknown");
+  assert.equal((await runGoogle("g-stale-tool", "stale-tool")).usage.status, "unknown");
+  const gReplaced = await runGoogle("g-replaced", "replaced");
+  assert.equal(gReplaced.usage.status, "known");
+  assert.equal(gReplaced.usage.written, 51);
+  const gEmptyTail = await runGoogle("g-empty-tail", "empty-tail");
+  assert.equal(gEmptyTail.usage.status, "known");
+  assert.equal(gEmptyTail.usage.written, 1);
+
+  const runAnthropic = async (callId: string, mode: "stale-after-start" | "stale-after-delta" | "replaced") => {
+    const route = anthropicRoute();
+    peer.send({ kind: "submit", callId, revision: "r1", model: route.model, text: "Count check", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    peer.send({ kind: "status", exchangeId: req.exchangeId, status: 200 });
+    const chunks: Uint8Array[] = [
+      sseEvent("message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } } }),
+      sseEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+      sseEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello " } }),
+      sseEvent("content_block_stop", { type: "content_block_stop", index: 0 }),
+    ];
+    if (mode === "stale-after-start") {
+      chunks.push(sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null } }));
+    } else if (mode === "stale-after-delta") {
+      chunks.push(
+        sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: null, stop_sequence: null }, usage: { output_tokens: 2 } }),
+        sseEvent("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
+        sseEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "more text" } }),
+        sseEvent("content_block_stop", { type: "content_block_stop", index: 1 }),
+        sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null } }),
+      );
+    } else {
+      chunks.push(
+        sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: null, stop_sequence: null }, usage: { output_tokens: 2 } }),
+        sseEvent("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
+        sseEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "more text" } }),
+        sseEvent("content_block_stop", { type: "content_block_stop", index: 1 }),
+        sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 60 } }),
+      );
+    }
+    chunks.push(sseEvent("message_stop", { type: "message_stop" }));
+    for (const chunk of chunks) peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: chunk });
+    peer.send({ kind: "end", exchangeId: req.exchangeId });
+    const { seen } = await peer.collectUntil("settled");
+    return seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  };
+
+  assert.equal((await runAnthropic("a-stale-start", "stale-after-start")).usage.status, "unknown");
+  assert.equal((await runAnthropic("a-stale-delta", "stale-after-delta")).usage.status, "unknown");
+  const aReplaced = await runAnthropic("a-replaced", "replaced");
+  assert.equal(aReplaced.usage.status, "known");
+  assert.equal(aReplaced.usage.written, 60);
+
+  const runOpenai = async (callId: string, mode: "stale" | "replaced" | "empty-tail") => {
+    const route = openaiRoute();
+    peer.send({ kind: "submit", callId, revision: "r1", model: route.model, text: "Count check", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    peer.send({ kind: "status", exchangeId: req.exchangeId, status: 200 });
+    const events: object[] = [
+      { type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } },
+      { type: "response.output_item.added", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] } },
+      { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "A" },
+      { type: "response.completed", response: { id: "resp_1", status: "completed", output: [], usage: { input_tokens: 30, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 31 } } },
+    ];
+    if (mode === "stale" || mode === "replaced") {
+      events.push(
+        { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "B".repeat(200) },
+        { type: "response.output_item.done", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "A" + "B".repeat(200) }] } },
+        { type: "response.completed", response: { id: "resp_1", status: "completed", output: [], ...(mode === "replaced" ? { usage: { input_tokens: 30, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 55, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 85 } } : {}) } },
+      );
+    } else {
+      events.push({ type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "" });
+    }
+    for (const ev of events) peer.send({ kind: "bytes", exchangeId: req.exchangeId, bytes: sseData(ev) });
+    peer.send({ kind: "end", exchangeId: req.exchangeId });
+    const { seen } = await peer.collectUntil("settled");
+    return seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  };
+
+  assert.equal((await runOpenai("o-stale", "stale")).usage.status, "unknown");
+  const oReplaced = await runOpenai("o-replaced", "replaced");
+  assert.equal(oReplaced.usage.status, "known");
+  assert.equal(oReplaced.usage.written, 55);
+  const oEmpty = await runOpenai("o-empty", "empty-tail");
+  assert.equal(oEmpty.usage.status, "known");
+  assert.equal(oEmpty.usage.written, 1);
+
+  await peer.close();
+});
+
+test("anthropic route enforces limits on budget and adaptive models, strips fallbacks, streams text/thinking, handles cut/reopen, stop, mid-stream error and refused key", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage", "model.thinking", "model.longest-answer", "model.why-not"] }, async () => {
+  const { worker, disks } = lab();
+  const peer = worker();
+  await peer.open();
+
+  for (const modelId of ["claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-opus-4-5", "claude-opus-4-5-20251101"]) {
+    const model = `anthropic/${modelId}`;
+    peer.send({ kind: "submit", callId: `refuse-${modelId}`, revision: "r1", model, text: "Too short", route: anthropicRoute({ model, level: "high", longest: 1024 }) });
+    assert.equal((await peer.next("refused")).reason, "invalid", modelId);
+
+    const route = anthropicRoute({ model, level: "high", longest: 2000 });
+    peer.send({ kind: "submit", callId: `cap-${modelId}`, revision: "r1", model, text: "Check cap", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    const body = JSON.parse(req.body);
+    assert.equal(body.max_tokens, 2000, modelId);
+    assert.equal(body.thinking.type, "enabled", modelId);
+    assert.ok(body.thinking.budget_tokens >= 1024 && body.thinking.budget_tokens < 2000, modelId);
+    peer.send({ kind: "no", exchangeId: req.exchangeId, reason: "stopped" });
+    await peer.collectUntil("settled");
+  }
+
+  const offRoute = anthropicRoute({ model: haiku45, level: "off", longest: 500 });
+  peer.send({ kind: "submit", callId: "a-off-500", revision: "r1", model: haiku45, text: "No thinking", route: offRoute });
+  await peer.next("accepted");
+  const offReq = await peer.next("send");
+  assert.equal(JSON.parse(offReq.body).max_tokens, 500);
+  assert.equal(JSON.parse(offReq.body).thinking.type, "disabled");
+  peer.send({ kind: "no", exchangeId: offReq.exchangeId, reason: "stopped" });
+  await peer.collectUntil("settled");
+
+  const fableRoute = anthropicRoute({ model: fable5, level: "high", longest: 2000 });
+  peer.send({ kind: "submit", callId: "a-fable", revision: "r1", model: fable5, text: "No fallback", route: fableRoute });
+  await peer.next("accepted");
+  const fableReq = await peer.next("send");
+  assert.equal(JSON.parse(fableReq.body).fallbacks, undefined);
+  assert.doesNotMatch(fableReq.headers["anthropic-beta"] ?? "", /server-side-fallback/);
+  peer.send({ kind: "no", exchangeId: fableReq.exchangeId, reason: "stopped" });
+  await peer.collectUntil("settled");
+
+  const streamRoute = anthropicRoute({ longest: 3000 });
+  peer.send({ kind: "submit", callId: "a-stream", revision: "r1", model: opus, text: "Explain tides", route: streamRoute });
+  await peer.next("accepted");
+  const sReq = await peer.next("send");
+  assert.equal(sReq.api, "anthropic-messages");
+  assert.equal(sReq.headers["anthropic-version"], "2023-06-01");
+  assert.equal("x-api-key" in sReq.headers, false);
+  assert.equal("user-agent" in sReq.headers, false);
+  peer.send({ kind: "status", exchangeId: sReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("message_start", { type: "message_start", message: { id: "msg_s", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 40, cache_read_input_tokens: 10, cache_creation_input_tokens: 5, output_tokens: 1 } } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Moon gravity." } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_stop", { type: "content_block_stop", index: 0 }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_start", { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Moon " } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "pulls." } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("content_block_stop", { type: "content_block_stop", index: 1 }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 25, output_tokens_details: { thinking_tokens: 15 } } }) });
+  peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseEvent("message_stop", { type: "message_stop" }) });
+  peer.send({ kind: "end", exchangeId: sReq.exchangeId });
+  const sRes = await peer.collectUntil("settled");
+  assert.equal(sRes.last.status, "done");
+  assert.equal(sRes.last.text, "Moon pulls.");
+  assert.equal(sRes.last.cut, undefined);
+  assert.deepEqual(sRes.seen.filter((e): e is Extract<WorkerEvent, { kind: "draft" }> => e.kind === "draft").map(e => e.text), ["Moon ", "pulls."]);
+  const sUsed = sRes.seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  assert.equal(sUsed.usage.status, "known");
+  assert.equal(sUsed.usage.read, 40);
+  assert.equal(sUsed.usage.reread, 10);
+  assert.equal(sUsed.usage.cacheWrite, 5);
+  assert.equal(sUsed.usage.written, 25);
+  assert.equal(sUsed.usage.thinking, 15);
+  assert.ok(sUsed.usage.costMicrodollars !== null && sUsed.usage.costMicrodollars > 0);
+
+  peer.send({ kind: "submit", callId: "a-cut", revision: "r1", model: opus, text: "Cut me", route: streamRoute });
+  await peer.next("accepted");
+  const cReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: cReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("message_start", { type: "message_start", message: { id: "msg_c", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 20, output_tokens: 1 } } }) });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Halfway" } }) });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("content_block_stop", { type: "content_block_stop", index: 0 }) });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("message_delta", { type: "message_delta", delta: { stop_reason: "max_tokens", stop_sequence: null }, usage: { output_tokens: 3000 } }) });
+  peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseEvent("message_stop", { type: "message_stop" }) });
+  peer.send({ kind: "end", exchangeId: cReq.exchangeId });
+  const cRes = await peer.collectUntil("settled");
+  assert.equal(cRes.last.status, "done");
+  assert.equal(cRes.last.cut, true);
+  assert.equal(cRes.last.text, "Halfway");
+
+  peer.send({ kind: "submit", callId: "a-stop", revision: "r1", model: opus, text: "Cancel me", route: streamRoute });
+  await peer.next("accepted");
+  const stopReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: stopReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: stopReq.exchangeId, bytes: sseEvent("message_start", { type: "message_start", message: { id: "msg_x", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 15, output_tokens: 1 } } }) });
+  peer.send({ kind: "cancel", callId: "a-stop" });
+  const stopRes = await peer.collectUntil("settled");
+  assert.equal(stopRes.last.status, "cancelled");
+  assert.ok(stopRes.seen.some(e => e.kind === "abort" && e.exchangeId === stopReq.exchangeId));
+
+  peer.send({ kind: "submit", callId: "a-miderr", revision: "r1", model: opus, text: "Mid error", route: streamRoute });
+  await peer.next("accepted");
+  const errReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: errReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: errReq.exchangeId, bytes: sseEvent("message_start", { type: "message_start", message: { id: "msg_e", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 15, output_tokens: 1 } } }) });
+  peer.send({ kind: "bytes", exchangeId: errReq.exchangeId, bytes: sseEvent("error", { type: "error", error: { type: "overloaded_error", message: "ANTHROPIC-SECRET-TEXT" } }) });
+  peer.send({ kind: "end", exchangeId: errReq.exchangeId });
+  const errRes = await peer.collectUntil("settled");
+  assert.equal(errRes.last.status, "failed");
+  assert.equal(JSON.stringify(errRes.seen).includes("ANTHROPIC-SECRET-TEXT"), false);
+  for (const disk of disks.values()) assert.equal(JSON.stringify(disk.writes).includes("ANTHROPIC-SECRET-TEXT"), false);
+
+  peer.send({ kind: "submit", callId: "a-key", revision: "r1", model: opus, text: "Bad key", route: streamRoute });
+  await peer.next("accepted");
+  const keyReq = await peer.next("send");
+  peer.send({ kind: "no", exchangeId: keyReq.exchangeId, reason: "key-refused" });
+  const keyRes = await peer.collectUntil("settled");
+  assert.equal(keyRes.last.status, "failed");
+  assert.equal(keyRes.last.reason, "key-refused");
+
+  await peer.close();
+
+  const reopened = worker();
+  await reopened.open();
+  reopened.send({ kind: "submit", callId: "a-cut", revision: "r1", model: opus, text: "Cut me", route: streamRoute });
+  await reopened.next("accepted");
+  const again = await reopened.next("settled");
+  assert.equal(again.status, "done");
+  assert.equal(again.cut, true);
+  assert.equal(again.text, "Halfway");
+  await reopened.close();
+});
+
+test("openai route enforces max_output_tokens across models, streams text/thinking, handles cut/reopen, stop, mid-stream error and refused key", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage", "model.thinking", "model.longest-answer", "model.why-not"] }, async () => {
+  const { worker, disks } = lab();
+  const peer = worker();
+  await peer.open();
+
+  peer.send({ kind: "submit", callId: "o-short", revision: "r1", model: gpt54, text: "Too short", route: openaiRoute({ longest: 15 }) });
+  assert.equal((await peer.next("refused")).reason, "invalid");
+
+  for (const [id, level] of [[gpt54, "high"], [gpt4o, "off"], ["openai/gpt-6.2-astra", "high"]] as const) {
+    const route = openaiRoute({ model: id, level, longest: 2000 });
+    peer.send({ kind: "submit", callId: `o-cap-${id}`, revision: "r1", model: id, text: "Cap check", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    assert.equal(req.api, "openai-responses");
+    assert.deepEqual(req.headers, {});
+    const body = JSON.parse(req.body);
+    assert.equal(body.max_output_tokens, 2000, id);
+    assert.equal(body.store, false, id);
+    assert.equal(body.stream, true, id);
+    peer.send({ kind: "no", exchangeId: req.exchangeId, reason: "stopped" });
+    await peer.collectUntil("settled");
+  }
+
+  const streamRoute = openaiRoute({ longest: 2500 });
+  peer.send({ kind: "submit", callId: "o-stream", revision: "r1", model: gpt54, text: "Explain tides", route: streamRoute });
+  await peer.next("accepted");
+  const sReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: sReq.exchangeId, status: 200 });
+  for (const ev of [
+    { type: "response.created", response: { id: "resp_s", status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { id: "rs_1", type: "reasoning", summary: [] } },
+    { type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, summary_index: 0, delta: "Gravity." },
+    { type: "response.output_item.done", output_index: 0, item: { id: "rs_1", type: "reasoning", summary: [{ type: "summary_text", text: "Gravity." }] } },
+    { type: "response.output_item.added", output_index: 1, item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] } },
+    { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: "Oceans " },
+    { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: "rise." },
+    { type: "response.output_item.done", output_index: 1, item: { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Oceans rise." }] } },
+    { type: "response.completed", response: { id: "resp_s", status: "completed", output: [], usage: { input_tokens: 50, input_tokens_details: { cached_tokens: 10, cache_write_tokens: 5 }, output_tokens: 30, output_tokens_details: { reasoning_tokens: 12 }, total_tokens: 80 } } },
+  ]) {
+    peer.send({ kind: "bytes", exchangeId: sReq.exchangeId, bytes: sseData(ev) });
+  }
+  peer.send({ kind: "end", exchangeId: sReq.exchangeId });
+  const sRes = await peer.collectUntil("settled");
+  assert.equal(sRes.last.status, "done");
+  assert.equal(sRes.last.text, "Oceans rise.");
+  assert.equal(sRes.last.cut, undefined);
+  assert.deepEqual(sRes.seen.filter((e): e is Extract<WorkerEvent, { kind: "draft" }> => e.kind === "draft").map(e => e.text), ["Oceans ", "rise."]);
+  const sUsed = sRes.seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  assert.equal(sUsed.usage.status, "known");
+  assert.equal(sUsed.usage.read, 35);
+  assert.equal(sUsed.usage.reread, 10);
+  assert.equal(sUsed.usage.cacheWrite, 5);
+  assert.equal(sUsed.usage.written, 30);
+  assert.equal(sUsed.usage.thinking, 12);
+  assert.ok(sUsed.usage.costMicrodollars !== null && sUsed.usage.costMicrodollars > 0);
+
+  peer.send({ kind: "submit", callId: "o-cut", revision: "r1", model: gpt54, text: "Cut me", route: streamRoute });
+  await peer.next("accepted");
+  const cReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: cReq.exchangeId, status: 200 });
+  for (const ev of [
+    { type: "response.created", response: { id: "resp_c", status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { id: "msg_c", type: "message", role: "assistant", status: "in_progress", content: [] } },
+    { type: "response.output_text.delta", item_id: "msg_c", output_index: 0, content_index: 0, delta: "Truncated" },
+    { type: "response.output_item.done", output_index: 0, item: { id: "msg_c", type: "message", role: "assistant", status: "incomplete", content: [{ type: "output_text", text: "Truncated" }] } },
+    { type: "response.incomplete", response: { id: "resp_c", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage: { input_tokens: 20, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 2500, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 2520 } } },
+  ]) {
+    peer.send({ kind: "bytes", exchangeId: cReq.exchangeId, bytes: sseData(ev) });
+  }
+  peer.send({ kind: "end", exchangeId: cReq.exchangeId });
+  const cRes = await peer.collectUntil("settled");
+  assert.equal(cRes.last.status, "done");
+  assert.equal(cRes.last.cut, true);
+  assert.equal(cRes.last.text, "Truncated");
+
+  peer.send({ kind: "submit", callId: "o-stop", revision: "r1", model: gpt54, text: "Cancel me", route: streamRoute });
+  await peer.next("accepted");
+  const stopReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: stopReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: stopReq.exchangeId, bytes: sseData({ type: "response.created", response: { id: "resp_x", status: "in_progress", output: [] } }) });
+  peer.send({ kind: "cancel", callId: "o-stop" });
+  const stopRes = await peer.collectUntil("settled");
+  assert.equal(stopRes.last.status, "cancelled");
+  assert.ok(stopRes.seen.some(e => e.kind === "abort" && e.exchangeId === stopReq.exchangeId));
+
+  peer.send({ kind: "submit", callId: "o-miderr", revision: "r1", model: gpt54, text: "Mid error", route: streamRoute });
+  await peer.next("accepted");
+  const errReq = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: errReq.exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId: errReq.exchangeId, bytes: sseData({ type: "response.failed", response: { id: "resp_e", status: "failed", error: { code: "server_error", message: "OPENAI-SECRET-TEXT" } } }) });
+  peer.send({ kind: "end", exchangeId: errReq.exchangeId });
+  const errRes = await peer.collectUntil("settled");
+  assert.equal(errRes.last.status, "failed");
+  assert.equal(JSON.stringify(errRes.seen).includes("OPENAI-SECRET-TEXT"), false);
+  for (const disk of disks.values()) assert.equal(JSON.stringify(disk.writes).includes("OPENAI-SECRET-TEXT"), false);
+
+  peer.send({ kind: "submit", callId: "o-key", revision: "r1", model: gpt54, text: "Bad key", route: streamRoute });
+  await peer.next("accepted");
+  const keyReq = await peer.next("send");
+  peer.send({ kind: "no", exchangeId: keyReq.exchangeId, reason: "key-refused" });
+  const keyRes = await peer.collectUntil("settled");
+  assert.equal(keyRes.last.status, "failed");
+  assert.equal(keyRes.last.reason, "key-refused");
+
+  await peer.close();
+
+  const reopened = worker();
+  await reopened.open();
+  reopened.send({ kind: "submit", callId: "o-cut", revision: "r1", model: gpt54, text: "Cut me", route: streamRoute });
+  await reopened.next("accepted");
+  const again = await reopened.next("settled");
+  assert.equal(again.status, "done");
+  assert.equal(again.cut, true);
+  assert.equal(again.text, "Truncated");
+  await reopened.close();
+});
+
+test("every OpenAI chat model sends max_output_tokens equal to longest and every Anthropic chat model honors longest without fallbacks", { tags: ["model.longest-answer"] }, async () => {
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+
+  for (const model of Object.values(OPENAI_MODELS)) {
+    const id = `openai/${model.id}`;
+    const level = model.reasoning ? (model.thinkingLevelMap?.high !== null ? "high" : "medium") : "off";
+    const route = openaiRoute({ model: id, level, longest: 2000 });
+    peer.send({ kind: "submit", callId: `all-o-${model.id}`, revision: "r1", model: id, text: "Hi", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    assert.equal(JSON.parse(req.body).max_output_tokens, 2000, id);
+    peer.send({ kind: "no", exchangeId: req.exchangeId, reason: "stopped" });
+    await peer.collectUntil("settled");
+  }
+
+  for (const model of Object.values(ANTHROPIC_MODELS)) {
+    const id = `anthropic/${model.id}`;
+    const route = anthropicRoute({ model: id, level: "high", longest: 2000 });
+    peer.send({ kind: "submit", callId: `all-a-${model.id}`, revision: "r1", model: id, text: "Hi", route });
+    await peer.next("accepted");
+    const req = await peer.next("send");
+    const body = JSON.parse(req.body);
+    assert.equal(body.max_tokens, 2000, id);
+    assert.equal(body.fallbacks, undefined, id);
+    assert.doesNotMatch(req.headers["anthropic-beta"] ?? "", /server-side-fallback/, id);
+    if (body.thinking?.type === "enabled") {
+      assert.ok(body.thinking.budget_tokens >= 1024 && body.thinking.budget_tokens < 2000, id);
+    }
+    peer.send({ kind: "no", exchangeId: req.exchangeId, reason: "stopped" });
+    await peer.collectUntil("settled");
+  }
+
+  await peer.close();
 });
