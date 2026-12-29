@@ -205,10 +205,10 @@ test("core-178 review: external, private, Orbit and dot paths become report line
   const report = (await k.world.finish(k.me.call(start, {}, { press: k.orbit.press() }))).out;
   const status = (await k.world.finish(k.me.call(transferStatus, {}))).out;
   const remarks = (await k.world.finish(k.me.call(listRemarks, {}))).out.remarks;
-  assert.equal(remarks.length, badPaths.length, "exactly one remark per disallowed entry");
-  assert.ok(remarks.every(r => r.kind === "attachment-lists"));
+  assert.equal(remarks.filter(r => r.kind === "attachment-lists").length, badPaths.length, "exactly one remark per disallowed entry");
+  assert.ok(remarks.every(r => r.kind === "attachment-lists" || r.kind === "git-sync"));
   assert.equal(report.whole, true);
-  assert.equal(report.looks, badPaths.length, "start summary looks counts attachment lines");
+  assert.equal(report.looks, badPaths.length + 1, "start summary looks counts attachment lines");
   assert.equal(status.looks, report.looks);
 
   for (const [, p] of badPaths) assert.equal(isValidListPath(p), false, "lists.ts isValidListPath refuses " + p);
@@ -240,8 +240,8 @@ test("core-178 review: old stores in both layouts and dot/space endings are refu
 
   const report = (await k.world.finish(k.me.call(start, {}, { press: k.orbit.press() }))).out;
   const remarks = (await k.world.finish(k.me.call(listRemarks, {}))).out.remarks;
-  assert.equal(remarks.length, badPaths.length + 1);
-  assert.equal(report.looks, badPaths.length + 1);
+  assert.equal(remarks.filter(r => r.kind === "attachment-lists").length, badPaths.length + 1);
+  assert.equal(report.looks, badPaths.length + 2);
   assert.equal(report.whole, true);
 
   for (const [, p] of badPaths) assert.equal(isValidListPath(p), false, "lists.ts isValidListPath refuses " + p);

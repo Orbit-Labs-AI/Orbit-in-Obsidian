@@ -776,7 +776,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
   test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and what one can do with a task opens with the task", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
-      small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),
+      small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]") && getComputedStyle(one).pointerEvents !== "none").map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),
       sideways: [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length,
     }))
     deepStrictEqual(found.sideways, 0)
@@ -785,6 +785,16 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const [first] = await page.titles()
     await page.screen.click(await page.screen.at(`${lineOf(first!)} .orbit-list-words`))
     await page.until("the task and its acts", () => document.querySelector(".orbit-dialog")?.textContent?.includes("All actions"))
+  }))
+
+  test("on a phone a held row offers to choose several in Today too, and the boxes come with the first choice", { timeout: 40_000, tags: ["board.today"] }, () => stand({ lang: "en", view: { layout: "today" }, size: [360, 740, true] }, async page => {
+    const boxes = () => page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-stem-pick")].filter(one => one.checkVisibility()).length)
+    await page.until("the rows of today", () => document.querySelector(".orbit-list-line[data-kind=row]"))
+    strictEqual(await boxes(), 0, "no box at rest")
+    await page.screen.run(() => { document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-words")!.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" })) })
+    await page.press("Choose several", ".orbit-layer")
+    await page.until("one is chosen", () => document.querySelectorAll(".orbit-list-line[aria-selected=true]").length === 1)
+    ok(await boxes() > 1, "every row shows its box now")
   }))
 
   test("at 1,024 px a fact that has no column stands in the line below the title: the status word is there and changes the task", { timeout: 40_000, tags: ["board.layout-list"] }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "due", "project", "priority", "start", "estimate", "created", "changed", "finished"] }, size: [1024, 719] }, async page => {

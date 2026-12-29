@@ -72,6 +72,13 @@ const setViewport = async (width: number, height: number, mobile = false) => {
   await new Promise(done => setTimeout(done, 150));
 };
 
+/** Its sign stands in the margin on purpose; everything else keeps to the column, and the note never scrolls sideways. */
+const overflows = () => hand.run(() => {
+  const form = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].find(one => one.getClientRects().length > 0)!;
+  const note = form.closest<HTMLElement>(".cm-scroller, .markdown-preview-view")!, sign = form.querySelector(".orbit-root > .orbit-unfolding-action"), edge = form.getBoundingClientRect().right + 1;
+  return note.scrollWidth > note.clientWidth + 1 || [...form.querySelectorAll("*")].some(one => !sign?.contains(one) && one.getBoundingClientRect().right > edge);
+});
+
 await walk(session, hand, "genui-form", ready, [
   ["390x844 phone: form with keyboard open adds row, Undo restores words, and button shows full sentence before asking agent", async () => {
     await setViewport(390, 844, true);
@@ -92,7 +99,6 @@ await walk(session, hand, "genui-form", ready, [
       const lastRect = lastField.getBoundingClientRect();
       const submitRect = submitRow.getBoundingClientRect();
       return {
-        formOverflow: form.scrollWidth > form.clientWidth + 1,
         inputFontSize: parseFloat(getComputedStyle(inputs[0]!).fontSize),
         inputHeight: inputs[0]!.getBoundingClientRect().height,
         submitHeight: submitBtn.getBoundingClientRect().height,
@@ -103,7 +109,7 @@ await walk(session, hand, "genui-form", ready, [
         formDescribed: (submitBtn.getAttribute("aria-describedby") ?? "").split(/\s+/).includes(formSays.id),
       };
     });
-    assert.equal(restCheck.formOverflow, false, JSON.stringify(restCheck));
+    assert.equal(await overflows(), false, JSON.stringify(restCheck));
     assert.ok(restCheck.inputFontSize >= 16, `input font >= 16px, got ${restCheck.inputFontSize}`);
     assert.ok(restCheck.inputHeight >= 44, `input height >= 44px, got ${restCheck.inputHeight}`);
     assert.ok(restCheck.submitHeight >= 44, `submit height >= 44px, got ${restCheck.submitHeight}`);
@@ -234,9 +240,9 @@ await walk(session, hand, "genui-form", ready, [
     const tab = await hand.run(() => {
       const form = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].find(el => el.getClientRects().length > 0)!;
       const submitRow = form.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
-      return { overflow: form.scrollWidth > form.clientWidth + 1, pos: getComputedStyle(submitRow).position };
+      return { pos: getComputedStyle(submitRow).position };
     });
-    assert.equal(tab.overflow, false);
+    assert.equal(await overflows(), false);
     assert.equal(tab.pos, "static");
     await hand.picture("6-tablet-820");
 
@@ -244,9 +250,9 @@ await walk(session, hand, "genui-form", ready, [
     const desk = await hand.run(() => {
       const form = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].find(el => el.getClientRects().length > 0)!;
       const submitRow = form.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
-      return { overflow: form.scrollWidth > form.clientWidth + 1, pos: getComputedStyle(submitRow).position };
+      return { pos: getComputedStyle(submitRow).position };
     });
-    assert.equal(desk.overflow, false);
+    assert.equal(await overflows(), false);
     assert.equal(desk.pos, "static");
     await hand.picture("7-desktop-1180");
     assert.equal((await readVault("Phone.md")).includes("黑腹滨鹬"), true);

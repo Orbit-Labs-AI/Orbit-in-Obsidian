@@ -79,6 +79,14 @@ test("on 300 ways of chance no line crosses a card or a word, no two lie on each
   for (let seed = 1; seed <= 300; seed += 1) { const map = chance(seed), roll = dice(seed); assert.deepEqual(wrong(show(map, ROOMS[seed % ROOMS.length]!, roll(columnsOf(map.items))), roll), [], `way ${seed}`); }
 });
 
+test("lines that lead to the same card share one lane, so that many of them don't lie side by side like a rope", tag, () => {
+  const item = (key: string, column: number, row: number, is: "task" | "goal" = "task"): MapItem => ({ is, task: key, key, step: column + 1, column, row, outside: false, late: false }), line = (source: string, target: string): MapLine => ({ source, target, from: source, to: target, deciding: false, late: false });
+  const many = Array.from({ length: 7 }, (_, row) => item(`a${row}`, 0, row)), sheet = sheetOf({ items: [...many, item("goal", 1, 0, "goal")], lines: [] }, new Set([0, 1]));
+  assert.deepEqual(waysOf(sheet, many.map(({ key }) => line(key, "goal"))).beside, [1]);
+  const both = sheetOf({ items: [...many, item("b", 1, 1), item("goal", 1, 0, "goal")], lines: [] }, new Set([0, 1]));
+  assert.deepEqual(waysOf(both, many.flatMap(({ key }) => [line(key, "goal"), line(key, "b")])).beside, [3], "one for each of the two cards, and one for the line that would close a circle");
+});
+
 test("every item of the way stands there once, as a card or behind one word, and no two things in one place", tag, () => {
   for (const map of [...Object.values(hard), ...Array.from({ length: 60 }, (_, seed) => chance(seed + 1))]) for (const room of ROOMS) {
     const { sheet, open } = show(map, room), held = sheet.pieces.flatMap(piece => piece.is === "card" ? [piece.item.key] : piece.items.map(item => item.key));
