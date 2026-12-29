@@ -1,9 +1,10 @@
 import {
-  collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
-  type By, type Eye, type Key, type Name, type Of, type Revision, type Speaker, type Values,
+  checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
+  type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
 import { fileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import type { CarrierPort, HeldWhy } from "./sync.ts";
 
 export const conflictLimits = { page: 200, line: 400, passage: 20_480, perFile: 100 } as const;
@@ -32,7 +33,17 @@ const take = one({
   both: { en: "Keep both", zh: "两版都保留" },
   current: { en: "Keep my reviewed edit", zh: "保留我已核对的修改" },
 }, { en: "One of the choices offered after review", zh: "核对后列出的可选操作之一" });
-const choice = shape({ take, selected: sum });
+function keepIdentity<const F extends Fields>(fields: F) {
+  const input = shape(fields);
+  return { ...input, ...checked(input.json, (raw, path) => {
+    const clean = input.check(raw, path);
+    if (Object.isFrozen(raw) && Object.entries(clean).every(([field, value]) =>
+      Object.getOwnPropertyDescriptor(raw, field)?.value === value)) return raw as typeof clean;
+    return clean;
+  }) };
+}
+
+const choice = keepIdentity({ take, selected: sum });
 const review = text(256, { en: "Review token from sync.read-conflict, for these exact versions", zh: "由 sync.read-conflict 返回、只适用于所见版本的核对凭据" });
 export type ConflictKey = Of<typeof conflict>;
 export type ConflictIssue = Of<typeof issue>;
@@ -40,13 +51,13 @@ export type ConflictChoice = Of<typeof choice>;
 
 export const conflicts = collection({
   id: "sync.conflicts", feature: "sync.conflict-records", name: { en: "Conflicting versions", zh: "有冲突的版本" },
-  key: { key: shared }, shownAs: "path", fields: { path, issue, choice: maybe(choice) },
+  key: { key: shared }, shownAs: "path", fields: { path, issue, choice: maybe(choice) }, oldRights: { choice: [] },
 });
 export const conflictReceipts = collection({
   id: "sync.conflict-receipts", feature: "sync.conflict-safe-choice", place: "device",
   name: { en: "Choices on this device", zh: "本机的冲突选择" },
   key: { key: conflict }, fields: {
-    intent: shape({ review, choice, before: orNull(sum), after: orNull(sum) }), stage: one("prepared", "saved"),
+    intent: shape({ review, choice, before: orNull(sum), after: orNull(sum) }), stage: one("prepared", "saved"), binding: maybe(sum),
   },
 });
 export const conflictCollections = [conflictReceipts, conflicts] as const;
@@ -106,7 +117,7 @@ export const recordConflict = operation({
   id: "sync.record-conflict", feature: "sync.conflict-records", does: "write", agent: "may",
   name: saveName,
   what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记本机正在核对的两版内容或已确认写入的选择。" },
-  input: shape({ conflict: shared }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
+  input: keepIdentity({ conflict: shared }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
   example: { input: { conflict: "conflict:plan" } },
   says: (_, language) => saveName[language],
 });
@@ -114,8 +125,8 @@ export const keepConflictReceipt = operation({
   id: "sync.keep-conflict-receipt", feature: "sync.conflict-safe-choice", does: "write", silent: true, agent: "may",
   name: { en: "Remember where a choice stopped", zh: "记下选择进行到哪一步" },
   what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在本机记下待完成的写入，避免重试时重复应用。" },
-  input: shape({ conflict }),
-  writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage"] })],
+  input: keepIdentity({ conflict }),
+  writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage", "binding"] })],
   example: { input: { conflict: "local-conflict:draft" } },
 });
 
@@ -127,7 +138,14 @@ export const showConflicts = operation({
   output: shape({ shown: one("dialog", "offered") }),
   example: { input: { path: "Plan.md" } },
 });
-export const conflictOperations = { keepConflictReceipt, listConflicts, readConflict, recordConflict, resolveFileConflict, showConflicts };
+export const oldConflictWriter = oldWriter(conflicts, "sync.conflict-records");
+export const conflictHistory = give(oldKinds, {
+  id: "sync.old-conflicts", feature: oldConflictWriter.team.feature, data: { feature: oldConflictWriter.team.feature },
+});
+export const conflictOperations = {
+  importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+  keepConflictReceipt, listConflicts, readConflict, recordConflict, resolveFileConflict, showConflicts,
+};
 export const conflictDialog = dialog({
   id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
 });
