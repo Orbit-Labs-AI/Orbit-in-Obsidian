@@ -422,6 +422,7 @@ export class Answers implements Answering {
       },
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
+      if (!tx.readPrivate()) throw refusal("not-allowed");
       this.#kept(request, tx.get(answers, request));
       tx.change(answers, request, { text: "", sources: [], to: null, why: null, says: null, press: null, state: "dropped" });
     },

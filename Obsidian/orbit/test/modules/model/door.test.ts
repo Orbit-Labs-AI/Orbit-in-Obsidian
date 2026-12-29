@@ -618,10 +618,21 @@ test("a window cannot settle a sent request for zero and free its budget for a s
   deepStrictEqual([it.rows()[0]!.cost, it.providers.answers.length, second.no()], [reserved, 1, ["month-limit"]]);
 });
 
+test("a module label and a real press cannot authorize a window to report usage", { tags: ["model.usage"] }, async t => {
+  const it = await open(t), request = "request:usage", first = await it.begun(request), exchange = first.send();
+  await it.until(() => it.providers.answers.length === 1, "the request");
+  const { orbit } = it.here, [row] = orbit.me.all(exchanges);
+  const used = { read: 1, reread: 0, cacheWrite: 0, written: 1, cost: 1 };
+  const caller = orbit.as(orbit.me.by, "module");
+  await rejects(it.world.finish(caller.call(settleRequest, { request, exchange, used }, { press: orbit.press() })), code("not-allowed"));
+  deepStrictEqual(it.rows().map(({ cost, counted }) => [cost, counted]), [[row!.cost, false]]);
+});
+
 test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] }, async t => {
   const it = await open(t), agent = it.here.orbit.as({ person: it.here.orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
   const input = { request: "request:one", exchange: "one", model: NEON.model, level: NEON.level, seal: it.terms.seal, bytes: 10, asked: 10 } as const;
   await rejects(it.world.finish(agent.call(reserveRequest, input)), code("not-allowed"));
+  await rejects(it.world.finish(agent.call(settleRequest, { request: input.request, exchange: input.exchange, used: null })), code("not-allowed"));
   deepStrictEqual(it.rows(), []);
 });
 
