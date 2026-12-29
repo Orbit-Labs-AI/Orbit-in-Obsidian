@@ -40,6 +40,11 @@ On 2026-12-30 the owner approved retiring 98 legacy Team and Personal keys (可�
 
 At 03:37 on 2026-12-30 the owner retired all 29 remaining legacy keys: the 15 old Board display settings, the last-opened project, the third-party plugin sync settings and snapshot record, the saved Obsidian Git values, the 4 page marker properties, and the 3 operations and command (都不带). Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`. Files already on disk remain untouched, and this decision covers no key outside those 29.
 
+<a id="owner-2026-12-30-0341"></a>
+## Owner decision 2026-12-30 03:41: old data need not be carried over
+
+At 03:41 on 2026-12-30 the owner decided that every function moves to the new version, while old data and compatibility with old versions need not be considered (功能是要迁移过来重构的，只是很多就数据处理和版本兼容不用考虑). The takeover therefore offers only the parts without a known fault. On this basis one released key is retired: `team/orbit-sync/setting/signersPin`, the signing keys that an old device trusted. The function itself lives on as the operation `guard.pin-signers`. The retired key's row in `old/guard.jsonl` carries `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0341"`, and the old file stays in `.git/orbit-sync`.
+
 ## Import a module’s feature list
 
 Do not create an empty `features.ts` or fill it with placeholders. Once the module’s feature list is ready in `<staging>/features/<module>.jsonl`, import it with:

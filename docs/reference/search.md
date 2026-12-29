@@ -53,9 +53,9 @@ Keeps recent searches so that you can use them again. They stay on this device a
 | `true` | This device remembers recent searches. |
 | `false` | This device doesn't remember recent searches. |
 
-### Use Orbit for the magnifier (`search.replace-magnifier`)
+### Orbit search in the magnifier (`search.replace-magnifier`)
 
-The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
+The magnifier opens Orbit's search, which finds tasks and comments besides notes; when off, it opens Obsidian's own. To change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
 
 | Property | Value |
 | --- | --- |

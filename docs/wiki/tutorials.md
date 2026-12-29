@@ -2,7 +2,7 @@
 
 English | [简体中文](tutorials.zh-CN.md)
 
-These six walkthroughs start from a fresh vault where Orbit is already installed. Follow them in order or pick the workflow you need. Every bold phrase matches the button, page or command shown on screen. If you have not installed Orbit yet, start with [Install](../install.md).
+These are six walkthroughs. Tutorial 5 needs the vault of an existing team; the others start from a fresh vault where Orbit is already installed. Follow them in order or pick the workflow you need. Every bold phrase matches the button, page or command shown on screen. If you have not installed Orbit yet, start with [Install](../install.md).
 
 | Tutorial | What you finish with | Time |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ For page ranges, custom headers, Markdown bundles and batch folder export, see [
 
 ## 5. A small team space with review and a decision
 
-At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository (team spaces require Git; disconnect Obsidian Sync from this vault first).
+At the end of this walkthrough, two members share a Git-backed team vault with confirmed devices, one protected folder rule, a note reviewed and approved at a specific version, and a settled team vote recorded with its reason. Plan about 25 minutes. Both people need a computer with Git installed and access to the same shared Git repository, and Orbit has to recognize its vault as a team space already: a new team can't be founded inside Orbit yet, as [Set up a team space](../guide/lead-start.md) explains. Team spaces require Git; disconnect Obsidian Sync from this vault first.
 
 1. On the maintainer's computer, open the Git-backed team vault in Obsidian, go to Orbit settings under **General**, and check the **Workspace** row; then open **Sync and backup** and turn on **Git sync**.
    You should see Orbit recognize the vault as a team workspace automatically and report **Synced** once the first Git pass completes.

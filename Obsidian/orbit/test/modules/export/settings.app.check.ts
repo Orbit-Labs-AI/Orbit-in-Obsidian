@@ -122,15 +122,15 @@ await walk(session, hand, "export-settings", ready, [
     await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     await open();
     await search("导出 PDF 还是旧的样式");
-    await hand.until("the first is found", found, "替换自带 PDF 导出", "命令打开 Orbit 的导出弹窗");
+    await hand.until("the first is found", found, "Orbit 的 PDF 导出", "命令打开 Orbit 的导出弹窗");
     await hand.picture("9-find-replace-zh");
     await search("PDF 导出附加样式");
     await hand.until("the second is found", found, "PDF 导出附加样式", "添加仅在导出 PDF 时生效的自定义 CSS 规则");
     await hand.picture("10-find-css-zh");
   }],
   ["switched back in the results, Obsidian has its own export again", async () => {
-    await search("替换自带 PDF 导出");
-    await hand.reach("the switch", switchOf, "替换自带 PDF 导出");
+    await search("Orbit 的 PDF 导出");
+    await hand.reach("the switch", switchOf, "Orbit 的 PDF 导出");
     await hand.until("the export has it", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.replaceBuiltin === false);
     await close();
     const entries = await menu();

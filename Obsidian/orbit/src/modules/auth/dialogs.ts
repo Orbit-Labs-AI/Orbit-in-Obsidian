@@ -62,17 +62,17 @@ const EnterKey = component({
     if (owner) { provider.value = owner.id; offerName(); }
   }));
   ui.life.own(() => { key.value = ""; });
-  const after = ({ account: made, blocked }: Connected): Blocked | null => {
+  const after = (typed: string, { account: made, blocked }: Connected): Blocked | null => {
     account.value = made;
-    if (blocked?.why !== "not-kept") key.value = "";
+    if (blocked?.why !== "not-kept" && key.peek() === typed) key.value = "";
     return blocked;
   };
   const send = (event: Event) => {
     if (missing()) return;
-    const typed = key.peek(), known = account.peek();
-    void act(event, async press => after(known
-      ? await entry.replace({ account: known, key: typed }, { caller: person(), press })
-      : await entry.connect({ provider: provider.peek(), label: label.peek(), key: typed }, { caller: person(), press })));
+    const typed = key.peek(), known = account.peek(), kept = () => { if (key.peek() === typed) key.value = ""; };
+    void act(event, async press => after(typed, known
+      ? await entry.replace({ account: known, key: typed }, { caller: person(), press, kept })
+      : await entry.connect({ provider: provider.peek(), label: label.peek(), key: typed }, { caller: person(), press, kept })));
   };
   const missing = (): readonly [string, string] | undefined =>
     closed.value ? pair(closed.value.says)

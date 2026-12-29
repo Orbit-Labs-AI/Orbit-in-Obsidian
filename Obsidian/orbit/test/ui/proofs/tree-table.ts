@@ -253,12 +253,23 @@ export const treeTable: readonly Proof[] = [
     await screen.touch("touchEnd");
     await screen.rest(450);
     assert.deepEqual(await screen.run(order), keyed, "a swipe moves nothing");
-    await scroll(screen, 0);
+    const top = await screen.run(async () => {
+      const at = document.querySelector(".orbit-tree-table")!, began = performance.now();
+      for (let still = 0; still < 6 && performance.now() - began < 3000; still = at.scrollTop === 0 ? still + 1 : 0) { at.scrollTop = 0; await new Promise(done => requestAnimationFrame(done)); }
+      return at.scrollTop;
+    });
+    assert.equal(top, 0, "the list glides on after a swipe and then rests at its top");
     const rested = await screen.run(places);
     await screen.touch("touchStart", { x: rested.t2!.x, y: rested.t2!.middle });
-    await screen.rest(420);
+    const taken = await screen.run(async () => {
+      const began = performance.now(), held = () => document.querySelector('[data-id="t2"][data-moving]') !== null;
+      while (!held() && performance.now() - began < 3000) await new Promise(done => requestAnimationFrame(done));
+      return held();
+    });
+    assert.equal(taken, true, "a finger that rests takes the row up");
+    const target = await screen.run(places);
     await screen.touch("touchMove", { x: rested.t2!.x, y: rested.t2!.middle - 10 });
-    await screen.touch("touchMove", { x: rested.t2!.x, y: rested.t1!.top });
+    await screen.touch("touchMove", { x: rested.t2!.x, y: target.t1!.top });
     await screen.touch("touchEnd");
     await screen.rest(40);
     const fingered = await screen.run(order);

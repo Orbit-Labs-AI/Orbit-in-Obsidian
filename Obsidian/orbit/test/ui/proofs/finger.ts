@@ -64,7 +64,7 @@ export const finger: readonly Proof[] = [
     await screen.run(() => {
       for (const id of ["thread", "metric", "heatmap", "columns", "answers", "chart-grid"]) {
         const examples = orbit.stock.find(part => part.declaration.id === id)!.examples;
-        orbit.stand(id, (ground, life) => examples.map(example => example.draw(ground, life)), "width:320px");
+        orbit.stand(id, (ground, life) => examples.map(example => example.draw(ground, life)), `width:${id === "columns" ? 220 : 320}px`);
       }
     });
     await screen.rest(100);
