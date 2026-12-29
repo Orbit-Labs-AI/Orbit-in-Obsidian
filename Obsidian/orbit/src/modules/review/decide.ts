@@ -9,15 +9,19 @@ import { createReview, entryId, filed, momentOf, noteTitle, prepare, refuse, res
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
+const textsOf = (look: Pick<Look, "all">, files: ReadonlySet<FileKey>, version: string) => [...look.all(reviewTexts)].filter(one => one.version === version && one.file && files.has(one.file));
 /** The text that a verdict was about, under any key that the note has had. A text that doesn't fit its version counts as missing. */
 export async function reviewedText(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<string | null> {
-  for (const key of new Set([file, ...register?.keysOf(file) ?? []])) {
-    const kept = reviewTextKeyOf(key, version);
-    if (!eye.get(reviewTexts, kept)?.text.length) continue;
+  for (const { kept, text: { length } } of textsOf(eye, new Set([file, ...register?.keysOf(file) ?? []]), version)) if (length) {
     const { text } = await eye.text(reviewTexts, kept, "text");
     if (versionOf(text) === version) return text;
   }
   return null;
+}
+function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"]): void {
+  const key = reviewTextKeyOf(file, version), taken = tx.fate(reviewTexts, key) === "deleted";
+  if (taken ? textsOf(tx, new Set([file]), version).length : tx.get(reviewTexts, key)) return;
+  tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, taken ? {} : { key });
 }
 
 export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveReview" | "sendBackReview" | "checkReview"> {
@@ -27,16 +31,15 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     return seen;
   };
   const decide = (tx: Tx, seen: Seen, kind: ReviewDecision["kind"], reason: string) => {
-    const { file, rows } = filed(tx, seen), { raw, version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
+    const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
     const round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
     const entry: ReviewDecision = {
       id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
       supersedes: known.map(one => one.id).slice(-reviewLimits.supersedes),
     };
-    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }), kept = reviewTextKeyOf(file, version), fate = tx.fate(reviewTexts, kept);
+    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] });
     if (rows.length) tx.change(reviews, key, { decisions: { add: [entry] } });
-    if (fate === "deleted") tx.restore(reviewTexts, kept);
-    else if (!tx.get(reviewTexts, kept)) tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { key: kept });
+    keepText(tx, file, seen.note);
     const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version);
     return { review: key, file, round, state, version };
   };

@@ -74,7 +74,7 @@ const shownPart = shape({
   at: text(limits.path, { zh: "笔记里显示的图片、嵌入的笔记或会变的内容", en: "A picture, an embedded note or a live part that the note shows" }), version: versionDigest,
 });
 export type ShownPart = Of<typeof shownPart>;
-/** What a verdict was about, written with it and never changed. Its key comes from the file and the version, so the same text is kept once, whoever judges it. */
+/** What a verdict was about, written with it and never changed. Its key comes from the file and the version, so the same text is kept once, whoever judges it; only after an Undo it gets another one, because no key is given twice. */
 export const reviewTexts = collection({
   id: "review.texts", feature: "review.what-changed", name: { zh: "审阅过的版本", en: "Versions that were reviewed" },
   key: { kept: textKey },
@@ -304,7 +304,7 @@ export const approveReview = operation({
   name: { zh: "通过", en: "Approve" },
   what: { zh: "由本人通过他看到的这一版笔记，并保存当时的全文；之后有修改会自动标出。只能由人操作。", en: "Approves the version of a note that the person saw and keeps its text, so later edits show up by themselves. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "附注理由（可选）", en: "Optional note" })) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true, delete: true })], with: [ensureFile],
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
   refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "通过", en: "Approve" }), replaces: ["personal/orbit-personal/operation/review.approve"],
   example: { input: { path: "Notes/Plan.md" } },
@@ -358,7 +358,7 @@ export const sendBackReview = operation({
   name: { zh: "要求修改", en: "Request changes" },
   what: { zh: "由本人对当前版本的笔记提出修改要求并写明理由。只能由人操作。", en: "Requests changes to the current version of a note, with a reason. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: text(limits.reason, { zh: "需要改什么，为什么", en: "What should change, and why" }) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true, delete: true })], with: [ensureFile],
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
   refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "要求修改", en: "Request changes" }), replaces: ["personal/orbit-personal/operation/review.changes"],
   example: { input: { path: "Notes/Plan.md", reason: "Clarify section 2" } },

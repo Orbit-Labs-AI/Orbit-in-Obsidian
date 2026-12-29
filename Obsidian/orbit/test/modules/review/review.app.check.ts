@@ -99,7 +99,7 @@ const alone: [string, () => Promise<void>][] = [
   }],
   ["a comment of mine stands behind the sign and folded in the dialog, and leads to its place", async () => {
     const { file } = await call("review.check", { path: "Notes/Plan.md" });
-    await call("comment.create", { on: file, text: "Which tag exactly?" });
+    await call("comment.create", { on: { item: file }, text: "Which tag exactly?" });
     await hand.press("the rest", say("更多", "More"));
     await hand.until("the thread is named", words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes(words)), say("1 段讨论", "1 thread"));
     await hand.key("Escape", "Escape", 27);
