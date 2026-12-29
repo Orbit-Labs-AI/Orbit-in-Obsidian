@@ -5,13 +5,13 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > Written with an agent. Awaiting review by a person.
 
-Run **Open GitHub**, choose a project, then choose a repository or use **Add repository**. Enter its name as `owner/name`, for example `Orchard/Guide`. This gives the project a reading list, not permission to publish. A project can list up to 50 repositories. Capitalization does not change which repository a name refers to.
+Run “Open GitHub”, choose a project, then choose a repository or use “Add repository”. Enter its name as `owner/name`, for example `Orchard/Guide`. This gives the project a reading list, not permission to publish. A project can list up to 50 repositories. Capitalization does not change which repository a name refers to.
 
-Enter a personal access token for github.com in the window. Orbit asks GitHub who owns it before saving it in Obsidian’s keychain on this device. Other plugins of this vault can read that keychain. **Disconnect** removes the saved token and forgets the copies. It does not revoke the token on GitHub. Never put it in a note or a conversation with an agent.
+Enter a personal access token for github.com in the window. Orbit asks GitHub who owns it before saving it in Obsidian’s keychain on this device. Other plugins of this vault can read that keychain. “Disconnect” removes the saved token and forgets the copies. It does not revoke the token on GitHub. Never put it in a note or a conversation with an agent.
 
-Search by title, number, author or label, then filter by kind and state. **Closed** includes merged pull requests. Open a row to read its description and thread, copy the link or open GitHub in a browser. Orbit displays external text literally and offers HTTPS links instead of loading images.
+Search by title, number, author or label, then filter by kind and state. “Closed” includes merged pull requests. Open a row to read its description and thread, copy the link or open GitHub in a browser. Orbit displays external text literally and offers HTTPS links instead of loading images.
 
-**Create task** uses the repository and number as the title so a private title won’t appear on a shared board. If a task already refers to that item, Orbit opens it. To connect a different task, select it under **Related tasks**. Choose **Make task wait for this item** if the task needs the issue closed or the pull request closed or merged. An unknown item cannot release a task. Open it to check its state again.
+“Create task” uses the repository and number as the title so a private title won’t appear on a shared board. If a task already refers to that item, Orbit opens it. To connect a different task, select it under “Related tasks”. Choose “Make task wait for this item” if the task needs the issue closed or the pull request closed or merged. An unknown item cannot release a task. Open it to check its state again.
 
 ## Which answer am I seeing?
 
