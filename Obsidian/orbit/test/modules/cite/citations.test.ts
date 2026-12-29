@@ -23,6 +23,18 @@ test("cite.set keeps block IDs and the syntax around the cursor intact", { tags:
   for (const [before, expected] of [
     ["First\\¦\nNext", "First¦\\\nNext"],
     ["First\\\\¦\nNext", "First\\\\¦\nNext"],
+    ["Work: ¦", "Work: ¦"],
+    ["Work: ¦ ^abc", "Work: ¦ ^abc"],
+    ["Work:¦ ^abc", "Work:¦ ^abc"],
+    ["Work: ¦^abc", "Work:¦ ^abc"],
+    ["one  ¦\ntwo", "one¦  \ntwo"],
+    ["one  ¦\r\ntwo", "one¦  \r\ntwo"],
+    ["one ¦\ntwo", "one ¦\ntwo"],
+    ["one  ¦\n\ntwo", "one  ¦\n\ntwo"],
+    ["> one  ¦\n> two", "> one¦  \n> two"],
+    ["# Work: ¦", "# Work: ¦"],
+    ["# Title ¦ ###", "# Title ¦ ###"],
+    ["> [!note] Work: ¦", "> [!note] Work: ¦"],
     ["The tide turns. ^bank", "The tide turns.¦ ^bank"],
     ["The tide turns. ^ba¦nk\n\nMore", "The tide turns.¦ ^bank\n\nMore"],
     ["¦# Title ###", "# Title¦ ###"],
@@ -44,7 +56,7 @@ test("cite.set keeps block IDs and the syntax around the cursor intact", { tags:
     ["=¦=hi==", "==¦hi=="],
     ["See \\¦[not link] here", "See \\[¦not link] here"],
   ] as const) assert.ok(cite(before).startsWith(expected.replace("¦", "[^" + work.label + "]")), before);
-  for (const text of ["---\nkey: ¦value\n---", "```\nco¦de\n```", "A `co¦de`", "Read <code>wo¦rds</code>", "Text <span cla¦ss=\"note\">name</span>", "A $x¦+1$", "A %%no¦te%%", "[^a]: fo¦otnote"]) {
+  for (const text of ["---\nkey: ¦value\n---", "```\nco¦de\n```", "A `co¦de`", "Read <code>wo¦rds</code>", "Text <span cla¦ss=\"note\">name</span>", "A $x¦+1$", "A %%no¦te%%", "[^a]: fo¦otnote", "  ^abc¦"]) {
     assert.throws(() => cite(text), { code: "here" }, text);
   }
   assert.throws(() => positions(read("A **bold** B"), { from: 0, to: 12 }, undefined, "**bo"), { code: "here" });
