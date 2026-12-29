@@ -1,7 +1,7 @@
 import { lifecyclePath } from "../../../contracts/old-lifecycle.ts";
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal } from "../../../kernel/index.ts";
-import { canonical, hiddenEvent, oldTeamConfig, plain } from "../../../shared/old.ts";
+import { canonical, hiddenEvent, isOldMarker, oldTeamConfig, plain } from "../../../shared/old.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
 const team = /^(?:collaboration|agent\/collaboration|\.orbit-collab)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
@@ -68,7 +68,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && oldTeamConfig.test(path)))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (oldTeamConfig.test(path) || isOldMarker(path))))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       files.push({ path });
       continue;

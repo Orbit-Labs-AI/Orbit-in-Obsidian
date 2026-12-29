@@ -3,7 +3,7 @@ import { oldDevice, oldVersion, type DeviceFiles, type Kept, type OldVersion, ty
 import type { OldDevice } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN } from "../../contracts/identity.ts";
 import { offer, Refusal } from "../../kernel/index.ts";
-import { hiddenEvent, oldTeamConfig, plain, UUID } from "../../shared/old.ts";
+import { hiddenEvent, isOldMarker, oldTeamConfig, plain, UUID } from "../../shared/old.ts";
 import { borrow } from "../obsidian-sync/borrowed.ts";
 import { logFolder, taskPage } from "../../shared/orbit-root.ts";
 import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "../host/names.ts";
@@ -15,7 +15,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
   const { vault } = app, { adapter } = vault;
   const instance = app as App & { appId: string };
   const check = physicalVaultCheck(adapter, vault.configDir);
-  const ordinaryNote = (path: string) => /\.md$/i.test(path) && path !== taskPage &&
+  const ordinaryNote = (path: string) => (/\.md$/i.test(path) || who()?.team && isOldMarker(path)) && path !== taskPage &&
     !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
   const read = async (path: string) => {
     const hidden = hiddenEvent.test(path) && who()?.team === true;

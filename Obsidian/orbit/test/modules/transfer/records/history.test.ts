@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { guardModule, privateFolder } from "../../../../src/contracts/guard.ts";
-import { identityModule, identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
+import { earlierNames, identityModule, identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
 import { tasks } from "../../../../src/contracts/task.ts";
 import { taskModules } from "../../task/fixture.ts";
 import { ensureFile, getFile, registeredFiles, type FileRegister } from "../../../../src/contracts/document.ts";
@@ -47,6 +47,19 @@ async function open(t: TestContext, store: string) {
   const run = () => world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
   return { device, orbit, world, files, run, reports, host, reads };
 }
+
+test("historical member and weekly folders need matching maps and markers and grant no membership", { tags: ["identity.member-folders","transfer.import-records"] }, async t => {
+  const { files, orbit, run, reports } = await open(t, "team-dev23");
+  const member = "团队/成员与分工/林微 (@linwei)", weekly = "团队/进展汇报/周报/林微 (@linwei)";
+  const other = [...files.keys()].find(path => path.includes("(@chenmo)/orbit-member-folder.json"))!;
+  files.set(other, Buffer.from(JSON.stringify({ ...JSON.parse(files.get(other)!.toString()), login: "linwei" })));
+  await run();
+  const row = orbit.me.get(earlierNames, "linwei")!;
+  assert.deepEqual([row.own, row.weekly], [member, weekly]);
+  const wrong = orbit.me.get(earlierNames, "chenmo")!;
+  assert.ok(wrong.own === null || wrong.weekly === null);
+  assert.ok(reports.some(report => [...report.remarks, ...report.private?.remarks ?? []].some(issue => issue.is === "folder")));
+});
 
 test("the old roster decorates a historical byline but grants no membership, signer or author status", { tags: ["identity.alias", "transfer.import-records"] }, async t => {
   const { orbit, run } = await open(t, "team-dev23");
