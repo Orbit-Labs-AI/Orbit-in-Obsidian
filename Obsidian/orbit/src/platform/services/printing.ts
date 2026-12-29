@@ -1,5 +1,5 @@
 import type { BorrowedReport } from "../borrowed.ts";
-import type { Printing } from "./contract.ts";
+import type { Printing } from "../../contracts/services.ts";
 
 export interface PrintingController {
   readonly service: Printing;
