@@ -1,3 +1,4 @@
+import { createElement } from "preact";
 import type {
   Json,
   Line,
@@ -57,6 +58,7 @@ import {
   foreignEditWords,
   lockWords,
   optionsOf,
+  SCOPES,
   settingKind,
   shortValueOf,
   targetScopeOf,
@@ -351,7 +353,7 @@ const PartControl = component({
 }, ui => {
   const first = ui.props.peek().word, now = state("choose" in first ? first.now : "");
   return ({ word, name, stay }) => {
-    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : sentence(toWords(word.words) as unknown as readonly [`${string}`, `${string}`], {} as never);
+    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : createElement("span", ui.at("value"), ui.say(toWords(word.words)));
     if (now.peek() !== word.now) now.value = word.now;
     const options = word.choose.map(({ id, words }) => ({ id, label: toWords(words) }));
     const pick = (id: string) => { const one = word.choose.find(choice => choice.id === id); if (one && id !== word.now) void attempt(ui.ground, () => stay.invoke?.(one.act)); };
@@ -477,7 +479,10 @@ export const PartRowView = component({
         return h(SettingState, { key: line.id, tone: line.tone, name: toWords(line.name), ...line.says && { says: toWords(line.says) } },
           ...acts.map((act, at) => h(Button, { key: act.name!.en, label: toWords(act.name!), ...at === 0 && line.tone === "warn" && { tone: "main" as const }, onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)) })));
       }
-      if (line.kind === "section") return h(SettingHead, { key: line.id, title: toWords(line.name), ...line.says && { lead: toWords(line.says) } });
+      if (line.kind === "section") {
+        const scope = line.scope && (line.scope !== "team" || currentStay.workspace.kind === "team") ? toWords(SCOPES[line.scope]) : undefined;
+        return h(SettingPart, { key: line.id, title: toWords(line.name), ...line.says && { says: toWords(line.says) }, ...scope && { scope } });
+      }
       if (line.kind === "row" && offers && "choose" in line.control) return h(PicturedChoice, { key: line.id, id: line.id, word: line.control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
       if (line.kind === "row") return h(SettingRow, { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } }, h(PartControl, { word: line.control, name: toWords(line.name), stay: currentStay }));
       if (line.kind === "todo") {

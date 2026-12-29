@@ -27,7 +27,7 @@ export const WindowSample = component({
   role: "presentation",
   keys: [],
   states: { rest: ["窗口现在的样子", "The window as it is now"], colors: ["另一个外观的样子", "As it is with another look"] },
-}, ui => ({ colors }) => createElement("span", { ...ui.at(), "aria-hidden": true, style: colors as Record<string, string> | undefined },
+}, ui => ({ colors }) => createElement("span", { ...ui.at(undefined, { custom: Boolean(colors) }), "aria-hidden": true, style: colors as Record<string, string> | undefined },
   createElement("span", ui.at("inside"),
     createElement("span", ui.at("side"), FOLDERS.map(folder => createElement("span", { ...ui.at("folder", { open: folder === "projects" }), key: folder }, ui.say(folder)))),
     createElement("span", ui.at("page"),
