@@ -95,7 +95,7 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
       const bytes = Buffer.alloc(Math.min(size, 32_768));
       readSync(fd, bytes, 0, bytes.length, size - bytes.length);
       const lines = bytes.toString().trim().split("\n");
-      const failures = lines.slice(0, -50).filter(line => failureLine.test(line));
+      const failures = lines.slice(0, -50).filter((line, index) => failureLine.test(line) || (index > 0 && failureLine.test(lines[index - 1]!)));
       const tail = [...failures, ...lines.slice(-50)].join("\n");
       return { ...result, seconds: elapsed(start), timedOut, tail };
     } finally {

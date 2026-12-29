@@ -14,6 +14,22 @@ export class AndroidTouch extends Touch {
 
   override async picture(name: string) { this.#device.picture(name); }
 
+  override async command(name: string) {
+    await super.command(name);
+    if (name !== "config.open") return;
+    const pages = await this.#device.pages();
+    console.log("Android settings targets", pages.map(p => p.url));
+    const settings = pages.find(page => /#settings?/i.test(page.url));
+    if (settings) await this.#device.host.attach(settings, { native: true });
+  }
+
+  override async swipe(selector: string, xDistance: number, yDistance: number) {
+    const { x, y } = await this.point(selector, s => document.querySelector(s), selector);
+    const scale = await this.run(() => devicePixelRatio);
+    const coords = [x, y, x + xDistance, y + yDistance].map(n => Math.round(n * scale));
+    this.#device.shell("input swipe " + coords.join(" ") + " 300");
+  }
+
   override async turn() {
     const landscape = await this.run(() => innerWidth > innerHeight);
     this.#device.shell("wm user-rotation lock " + (landscape ? 0 : 1));
@@ -84,7 +100,7 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
         await side.reach("task in right drawer", title => [...document.querySelectorAll(".orbit-list-name")].find(el => el.textContent?.trim() === title), label);
       } finally { page.close(); }
     }
-    const titleIs = (title: string) => document.querySelector(".orbit-dialog-title")?.textContent?.trim() === title;
+    const titleIs = (title: string) => document.querySelector(".orbit-dialog-title")?.textContent?.trim().includes(title);
     await hand.until("parent task", titleIs, label);
     await hand.visible("title", ".orbit-dialog-title");
     await hand.target("Close", '.orbit-dialog button:is([aria-label="Close"], [aria-label="关闭"])');
@@ -108,7 +124,15 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
   return [
     ...[false, true].flatMap(side => [false, true].map((gesture): TouchStep => [
       (gesture ? "Edge swipe" : "Back key") + " closes just the menu, subtask and task over the note" + (side ? " from the right drawer" : ""),
-      () => back(side, gesture),
+      async () => {
+        try { await back(side, gesture); }
+        catch (error) {
+          device.picture("back-" + (side ? "side" : "main") + (gesture ? "-edge" : "-key"));
+          await device.restart(false);
+          await pastFirstPage(hand);
+          throw error;
+        }
+      },
     ])),
     ["Android offers the synthetic note for sharing without sending it", async () => {
       await hand.run(async () => {

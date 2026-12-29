@@ -27,6 +27,7 @@ async function until<T>(label: string, check: () => T | Promise<T>, ms = 30000) 
 }
 
 export class AndroidSession {
+  readonly failureLimit = 10;
   readonly #root = required("ORBIT_ANDROID_ROOT");
   readonly #sdk = join(this.#root, "sdk");
   readonly #dir = join(required("ORBIT_E2E_TMP"), "android");
@@ -105,12 +106,15 @@ export class AndroidSession {
     }
   }
 
+  async pages() {
+    const response = await fetch("http://127.0.0.1:" + this.#port + "/json/list", { signal: AbortSignal.timeout(3000) });
+    const targets = await response.json() as { url: string; type: string; webSocketDebuggerUrl: string }[];
+    return targets.filter(t => t.type === "page");
+  }
+
   async target(sidebar = false) {
-    return until("Obsidian WebView", async () => {
-      const response = await fetch("http://127.0.0.1:" + this.#port + "/json/list", { signal: AbortSignal.timeout(3000) });
-      const targets = await response.json() as { url: string; type: string; webSocketDebuggerUrl: string }[];
-      return targets.find(t => t.type === "page" && (sidebar ? t.url.startsWith("about:blank#sidebar-right") : t.url === "http://localhost/"));
-    });
+    return until("Obsidian WebView", async () => (await this.pages()).find(t =>
+      sidebar ? t.url.startsWith("about:blank#sidebar-right") : t.url === "http://localhost/"));
   }
 
   ui() {

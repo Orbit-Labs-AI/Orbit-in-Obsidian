@@ -135,12 +135,12 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
 }
 
 export interface WalkSession {
+  readonly failureLimit?: number;
   readonly host: OrbitAppSession["host"];
   launch(options: { enableOrbit: boolean }): Promise<unknown>;
   close(): Promise<{ dirGone: boolean; allPidsGone: boolean }>;
 }
 
-/** Runs the steps in one Obsidian, which ends with them. A step that fails leaves a picture; after three the rest is not tried. */
 export async function walk(session: WalkSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
   let failed = 0;
   const start = Date.now();
@@ -152,7 +152,7 @@ export async function walk(session: WalkSession, hand: Hand, name: string, ready
     for (const [name, work] of steps) {
       const began = Date.now();
       try { await work(); console.log(`✔ ${name} (${Date.now() - began} ms)`); }
-      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === 3) break; }
+      catch (error) { failed += 1; console.log(`✖ ${name}\n    ${String(error instanceof Error ? error.message : error).slice(0, 1200)}`); await hand.picture("wrong-" + failed).catch(() => {}); if (failed === (session.failureLimit ?? 3)) break; }
     }
     const errors = session.host.consoleErrors.filter((one: string) => !expected?.test(one));
     if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1500)); }
