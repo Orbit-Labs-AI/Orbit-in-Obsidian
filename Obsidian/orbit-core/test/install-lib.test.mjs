@@ -138,6 +138,57 @@ describe("orbit-core install-lib", () => {
     assert.equal(await readFile(absentDisk.at("Vault/.obsidian/community-plugins.json"), "utf8"), '["orbit-sync"]\n');
     assert.deepEqual(await readdir(absentDisk.at("Vault/.obsidian")), ["community-plugins.json"]);
   });
+
+  it("preserves community-plugins.json synced right after the list move, with and without an earlier list, while restoring plugins", async t => {
+    const withList = createFolderDisk(t, {
+      "dist/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }),
+      "dist/orbit/main.js": "// new orbit\n",
+      "dist/orbit/styles.css": "/* new */\n",
+      "Vault/.obsidian/community-plugins.json": '["other"]\n',
+      "Vault/.obsidian/plugins/orbit/main.js": "// old orbit\n",
+      "Vault/.obsidian/plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
+      "Vault/.obsidian/plugins/orbit/styles.css": "/* old */\n",
+    });
+    const enabledWith = withList.at("Vault/.obsidian/community-plugins.json");
+    const syncedWith = '["other","enabled-by-sync"]\n';
+    withList.faults.after("rename", { path: "Vault/.obsidian/community-plugins.json" }, () => writeFile(enabledWith, syncedWith));
+    await assert.rejects(
+      installPlugins({
+        sources: [{ sourceDir: withList.at("dist/orbit"), id: "orbit" }],
+        vaultPath: withList.at("Vault"),
+        replace: true,
+        enable: true,
+        rename: withList.fs.promises.rename,
+      }),
+      /Verification failed .*keeping the concurrent changes in community-plugins\.json\./,
+    );
+    withList.faults.assertUsed();
+    assert.equal(await readFile(enabledWith, "utf8"), syncedWith);
+    assert.equal(await readFile(withList.at("Vault/.obsidian/plugins/orbit/main.js"), "utf8"), "// old orbit\n");
+
+    const withoutList = createFolderDisk(t, {
+      "dist/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }),
+      "dist/orbit/main.js": "// new orbit\n",
+      "dist/orbit/styles.css": "/* new */\n",
+      "Vault/.obsidian/": "",
+    });
+    const enabledWithout = withoutList.at("Vault/.obsidian/community-plugins.json");
+    const syncedWithout = '["enabled-by-sync"]\n';
+    withoutList.faults.after("rename", { path: "Vault/.obsidian/community-plugins.json" }, () => writeFile(enabledWithout, syncedWithout));
+    await assert.rejects(
+      installPlugins({
+        sources: [{ sourceDir: withoutList.at("dist/orbit"), id: "orbit" }],
+        vaultPath: withoutList.at("Vault"),
+        replace: false,
+        enable: true,
+        rename: withoutList.fs.promises.rename,
+      }),
+      /Verification failed .*keeping the concurrent changes in community-plugins\.json\./,
+    );
+    withoutList.faults.assertUsed();
+    assert.equal(await readFile(enabledWithout, "utf8"), syncedWithout);
+    assert.deepEqual(await readdir(withoutList.at("Vault/.obsidian")), ["community-plugins.json"]);
+  });
 });
 
 describe("orbit-core install-lib swap", () => {

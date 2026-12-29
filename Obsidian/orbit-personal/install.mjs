@@ -1,14 +1,7 @@
 #!/usr/bin/env node
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-
-let coreInstaller = null;
-try {
-  coreInstaller = await import(new URL('../orbit-core/build/install-lib.mjs', import.meta.url).href);
-} catch (error) {
-  if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'ENOENT') throw error;
-}
 
 const tool = path.dirname(fileURLToPath(import.meta.url));
 const IDS = ['orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-pdf'];
@@ -20,83 +13,14 @@ const STORE = 'Orbit', MARKER = { schema: 1, store: 'orbit-personal', layout: 1 
 const usage = 'Usage: node install.mjs <vault> [--from <build folder>] [--config <name>] [--projects <folder>] [--exclude <folder>]... [--enable]';
 const fail = message => { console.error(`Orbit Personal: ${message}`); process.exit(1); };
 
-async function statOrNull(target) {
-  try { return await lstat(target); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-}
-async function copyTree(sourceDir, targetDir) {
-  await mkdir(targetDir, { recursive: true });
-  for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
-    const src = path.join(sourceDir, entry.name), dst = path.join(targetDir, entry.name);
-    const st = await lstat(src);
-    if (st.isSymbolicLink()) throw new Error(`Refusing symlink inside target directory: ${src}`);
-    if (st.isDirectory()) await copyTree(src, dst);
-    else if (st.isFile()) await copyFile(src, dst);
-    else throw new Error(`Unsupported file entry inside target directory: ${src}`);
+let coreInstaller = null;
+try {
+  coreInstaller = await import(new URL('../orbit-core/build/install-lib.mjs', import.meta.url).href);
+} catch (error) {
+  if (error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'ENOENT') {
+    fail('Missing shared installer library ../orbit-core/build/install-lib.mjs. Run install.mjs from the repository checkout. Nothing was installed.');
   }
-}
-async function readBytesOrNull(file) {
-  const st = await statOrNull(file);
-  if (!st) return null;
-  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Refusing symlinked or non-regular ${file}.`);
-  return readFile(file);
-}
-async function verifyBytes(file, expected) {
-  const actual = await readBytesOrNull(file);
-  if (expected === null ? actual !== null : !actual?.equals(expected)) throw new Error(`Verification failed for ${file}.`);
-}
-async function standaloneInstallAll({ sources, configDir, enabledFile, enabledBefore, nextEnabled, files = FILES }) {
-  const pluginsPath = path.join(configDir, 'plugins');
-  await mkdir(pluginsPath, { recursive: true });
-  const swapped = [];
-  try {
-    await verifyBytes(enabledFile, enabledBefore);
-    for (const { sourceDir, id } of sources) {
-      const sourceReal = await realpath(path.resolve(sourceDir));
-      const targetPath = path.join(pluginsPath, id);
-      const targetStat = await statOrNull(targetPath);
-      if (targetStat) {
-        if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error(`Invalid target plugin directory: ${targetPath}`);
-        for (const name of files) {
-          const st = await statOrNull(path.join(targetPath, name));
-          if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error(`Invalid destination file: ${name}`);
-        }
-      }
-      const stageDir = await mkdtemp(path.join(pluginsPath, `.${id}-stage-`));
-      const backupDir = targetStat ? `${targetPath}.bak-${process.pid}-${Date.now()}-${swapped.length}` : null;
-      try {
-        if (targetStat) await copyTree(targetPath, stageDir);
-        for (const name of files) await copyFile(path.join(sourceReal, name), path.join(stageDir, name));
-        if (backupDir) await rename(targetPath, backupDir);
-        await rename(stageDir, targetPath);
-        swapped.push({ targetPath, backupDir });
-      } catch (error) {
-        if (backupDir && !(await statOrNull(targetPath))) await rename(backupDir, targetPath).catch(() => {});
-        await rm(stageDir, { recursive: true, force: true }).catch(() => {});
-        throw error;
-      }
-    }
-    await verifyBytes(enabledFile, enabledBefore);
-    if (nextEnabled !== null) {
-      const stageList = path.join(configDir, `.community-plugins.stage-${process.pid}-${Date.now()}`);
-      const nextBytes = Buffer.from(`${JSON.stringify(nextEnabled, null, 2)}\n`);
-      try {
-        await writeFile(stageList, nextBytes, { flag: 'wx' });
-        await verifyBytes(enabledFile, enabledBefore);
-        await rename(stageList, enabledFile);
-      } catch (error) {
-        await rm(stageList, { force: true }).catch(() => {});
-        throw error;
-      }
-    }
-    for (const { backupDir } of swapped) if (backupDir) await rm(backupDir, { recursive: true, force: true });
-  } catch (error) {
-    for (const { targetPath, backupDir } of swapped.reverse()) {
-      await rm(targetPath, { recursive: true, force: true }).catch(() => {});
-      if (backupDir) await rename(backupDir, targetPath).catch(() => {});
-    }
-    throw error;
-  }
+  throw error;
 }
 
 const args = process.argv.slice(2), options = { exclude: [] };
@@ -157,7 +81,6 @@ for (const id of IDS) {
 }
 const settings = { 'orbit-personal': await readJson(path.join(pluginsFolder, 'orbit-personal/data.json')), 'orbit-board': await readJson(path.join(pluginsFolder, 'orbit-board/data.json')) };
 for (const [id, data] of Object.entries(settings)) if (data !== null && !isObject(data)) fail(`${id}/data.json is not a settings object. Nothing was installed.`);
-const enabledFile = path.join(config, 'community-plugins.json');
 const orbitRefusal = {
   match: id => id === 'orbit',
   message: () => 'This vault has Orbit in Obsidian (orbit) enabled: Orbit Personal must not be mixed with it. Nothing was installed.',
@@ -174,42 +97,19 @@ const transformEnabled = options.enable || update
   : null;
 const sources = IDS.map(id => ({ sourceDir: path.join(from, id), id }));
 let installPlan = null;
-let enabledBefore = null;
-let standaloneNextEnabled = null;
-let standaloneAdded = [];
-if (coreInstaller) {
-  try {
-    installPlan = await coreInstaller.planInstallPlugins({
-      sources,
-      vaultPath: vault,
-      configDirName: configName,
-      replace: true,
-      files: FILES,
-      enable: false,
-      refuseEnabled: orbitRefusal,
-      transformEnabled,
-    });
-  } catch (error) {
-    fail(error instanceof Error ? error.message : String(error));
-  }
-} else {
-  try { enabledBefore = await readBytesOrNull(enabledFile); }
-  catch (error) { fail(error instanceof Error ? error.message : String(error)); }
-  let currentEnabled = null;
-  if (enabledBefore !== null) {
-    try { currentEnabled = JSON.parse(enabledBefore.toString('utf8')); }
-    catch (error) { fail(`${path.relative(vault, enabledFile)} cannot be read as JSON (${error.message}). Nothing was installed.`); }
-  }
-  if (currentEnabled !== null && (!Array.isArray(currentEnabled) || currentEnabled.some(id => typeof id !== 'string'))) fail('community-plugins.json is not a list of plugin IDs. Nothing was installed.');
-  if (currentEnabled?.includes('orbit')) fail(orbitRefusal.message('orbit'));
-  if (transformEnabled) {
-    const base = currentEnabled ?? [];
-    const computed = transformEnabled(base, IDS.map(id => ({ id })), enabledBefore !== null);
-    if (computed !== null) {
-      standaloneAdded = IDS.filter(id => !base.includes(id) && computed.includes(id));
-      if (enabledBefore === null || JSON.stringify(computed) !== JSON.stringify(base)) standaloneNextEnabled = computed;
-    }
-  }
+try {
+  installPlan = await coreInstaller.planInstallPlugins({
+    sources,
+    vaultPath: vault,
+    configDirName: configName,
+    replace: true,
+    files: FILES,
+    enable: false,
+    refuseEnabled: orbitRefusal,
+    transformEnabled,
+  });
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
 }
 
 const storeName = (await readdir(vault)).find(name => name.toLowerCase() === STORE.toLowerCase());
@@ -243,8 +143,7 @@ const cancellation = new AbortController();
 const cancel = () => cancellation.abort(new Error('Installation interrupted.'));
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, cancel);
 try {
-  if (coreInstaller) await coreInstaller.applyInstallPlan(installPlan, { signal: cancellation.signal });
-  else await standaloneInstallAll({ sources, configDir: config, enabledFile, enabledBefore, nextEnabled: standaloneNextEnabled, files: FILES });
+  await coreInstaller.applyInstallPlan(installPlan, { signal: cancellation.signal });
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
@@ -266,7 +165,7 @@ if (writeScope) {
 }
 if (projects !== null) await writeSettings('orbit-board', { ...(settings['orbit-board']), projectRoot: projects }, 'Set projectRoot');
 const manual = 'Turn the five plugins on in Settings → Community plugins, Orbit Personal first; reload them there after an update.';
-const added = coreInstaller ? installPlan.enableAdded : standaloneAdded;
+const added = installPlan.enableAdded;
 if (options.enable || update) {
   report.push(added.length ? `Added ${added.join(', ')} to community-plugins.json. Restart Obsidian to load the plugins.`
     : options.enable ? 'The plugins are already in community-plugins.json. Restart Obsidian to load the new version.' : manual);

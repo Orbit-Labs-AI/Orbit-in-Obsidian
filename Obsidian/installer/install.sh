@@ -50,6 +50,7 @@ team_vault=0
 downgrade=0
 with_network=0
 installing=0
+preserved_list=0
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'Orbit installer: %s\n' "$*" >&2; }
@@ -62,7 +63,10 @@ on_exit() {
   trap - EXIT
   local s=$1 keep=0
   if [[ $installing -eq 1 ]]; then
-    if restore; then warn "the operation failed; the previous installation was restored."
+    if restore; then
+      if [[ $preserved_list -eq 1 ]]; then warn "the operation failed; the previous plugins were restored, keeping the concurrent changes in $enabled_file."
+      else warn "the operation failed; the previous installation was restored."
+      fi
     else keep=1; warn "could not restore every file; recover the originals from $backup"
     fi
     if [[ $s -eq 0 ]]; then s=1; fi
@@ -510,12 +514,16 @@ discard_stage() {
   staged_file=""
 }
 
-put_file() {
+stage_file() {
   safe_target "$2" || return 1
   staged_file="$(trap '' INT TERM HUP; exec mktemp "${2%/*}/.orbit-new.XXXXXX")" || return 1
   cp -p -- "$1" "$staged_file" || return 1
   command -p cmp -s "$1" "$staged_file" || return 1
   if [[ "$1" != "$backup/"* ]]; then chmod 644 "$staged_file" || return 1; fi
+}
+
+put_file() {
+  stage_file "$1" "$2" || return 1
   mv -f -- "$staged_file" "$2" || return 1
   staged_file=""
 }
@@ -556,20 +564,59 @@ create_dir() {
 change_file() {
   local target="$1" old="$2" next="$3"
   if [[ ! -f "$old" ]]; then old=""; fi
-  matches "$target" "$old" || die "$target changed during installation."
-  if [[ -z "$old" && -z "$next" ]]; then return 0; fi
-  originals+=("$old"); replacements+=("$next"); targets+=("$target")
-  if [[ -n "$next" ]]; then put_file "$next" "$target" || die "cannot replace $target."
-  else rm -f -- "$target" || die "cannot remove $target."
+  if [[ -z "$old" && -z "$next" ]]; then
+    matches "$target" "$old" || die "$target changed during installation."
+    return 0
+  fi
+  if [[ -n "$next" ]]; then
+    stage_file "$next" "$target" || die "cannot replace $target."
+    matches "$target" "$old" || die "$target changed during installation."
+    originals+=("$old"); replacements+=("$next"); targets+=("$target")
+    mv -f -- "$staged_file" "$target" || die "cannot replace $target."
+    staged_file=""
+  else
+    matches "$target" "$old" || die "$target changed during installation."
+    originals+=("$old"); replacements+=("$next"); targets+=("$target")
+    rm -f -- "$target" || die "cannot remove $target."
   fi
 }
 
 restore() {
-  local i file old failed=0
+  local i file old next failed=0
   discard_stage || failed=1
   for ((i = ${#targets[@]} - 1; i >= 0; i--)); do
-    file="${targets[$i]}"; old="${originals[$i]}"
+    file="${targets[$i]}"; old="${originals[$i]}"; next="${replacements[$i]}"
     if matches "$file" "$old"; then continue; fi
+    if [[ "$file" == "$enabled_file" ]]; then
+      if ! matches "$file" "$next"; then
+        preserved_list=1
+        warn "keeping $file because it changed after the installer wrote it."
+        continue
+      fi
+      if [[ -n "$old" ]]; then
+        if stage_file "$old" "$file"; then
+          if ! matches "$file" "$next"; then
+            discard_stage || failed=1
+            preserved_list=1
+            warn "keeping $file because it changed after the installer wrote it."
+            continue
+          fi
+          mv -f -- "$staged_file" "$file" || failed=1
+          staged_file=""
+        else failed=1
+        fi
+        discard_stage || failed=1
+      else
+        if ! matches "$file" "$next"; then
+          preserved_list=1
+          warn "keeping $file because it changed after the installer wrote it."
+          continue
+        fi
+        rm -f -- "$file" || failed=1
+      fi
+      matches "$file" "$old" || { warn "cannot restore $file."; failed=1; }
+      continue
+    fi
     if safe_target "$file"; then
       if [[ -n "$old" ]]; then
         put_file "$old" "$file" || failed=1
@@ -580,6 +627,7 @@ restore() {
     matches "$file" "$old" || { warn "cannot restore $file."; failed=1; }
   done
   for ((i = ${#created[@]} - 1; i >= 0; i--)); do
+    if [[ "${created[$i]}" == "$config_dir" && $preserved_list -eq 1 ]]; then continue; fi
     if [[ -d "${created[$i]}" ]]; then rmdir -- "${created[$i]}" || failed=1; fi
   done
   return "$failed"

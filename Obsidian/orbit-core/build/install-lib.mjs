@@ -110,15 +110,31 @@ async function checkParent(dest) {
   if (!(await statOrNull(parent))?.isDirectory() || path.relative(parent, await realpath(parent))) throw new Error(`Unsafe installation directory: ${parent}.`);
 }
 
-async function restore({ dest, before, backup, stage }, move) {
+async function restore({ dest, key, before, next, backup, stage }, move) {
   await checkParent(dest);
   const current = await contents(dest);
-  if (before && !current?.equals(before)) {
+  if (before === null ? current === null : current?.equals(before)) return false;
+  if (key === ENABLED_LIST) {
+    if (!current?.equals(next)) return true;
+    if (before) {
+      await copyFile(backup, stage);
+      await verify(stage, before);
+      if (!(await contents(dest))?.equals(next)) return true;
+      await move(stage, dest);
+    } else {
+      if (!(await contents(dest))?.equals(next)) return true;
+      await rm(dest);
+    }
+    await verify(dest, before);
+    return false;
+  }
+  if (before) {
     await copyFile(backup, stage);
     await verify(stage, before);
     await move(stage, dest);
-  } else if (!before && current) await rm(dest);
+  } else if (current) await rm(dest);
   await verify(dest, before);
+  return false;
 }
 
 export async function planInstallPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, refuseEnabled = null, transformEnabled = null }) {
@@ -205,9 +221,11 @@ export async function applyInstallPlan(plan, { rename: move = rename, signal } =
     signal?.throwIfAborted();
   } catch (error) {
     const failures = [];
+    let preservedList = false;
     for (const change of touched.reverse()) {
-      try { await restore(change, move); }
-      catch (failure) { failures.push(failure.message); }
+      try {
+        if (await restore(change, move)) preservedList = true;
+      } catch (failure) { failures.push(failure.message); }
     }
     for (const dir of created.reverse()) {
       try { await rmdir(dir); }
@@ -215,6 +233,7 @@ export async function applyInstallPlan(plan, { rename: move = rename, signal } =
     }
     keep = failures.length > 0;
     const status = keep ? `Could not restore every file (${failures.join("; ")}). Recover the originals from ${work}`
+      : preservedList ? `The previous plugins were restored, keeping the concurrent changes in ${ENABLED_LIST}.`
       : touched.length ? "The previous installation was restored." : "Nothing was changed.";
     throw new Error(`${error.message} ${status}`, { cause: error });
   } finally {

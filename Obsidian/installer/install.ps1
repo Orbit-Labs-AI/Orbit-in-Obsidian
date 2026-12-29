@@ -312,15 +312,31 @@ function Set-ReadOnly([string]$Path, [bool]$Value) {
   if ($item.IsReadOnly -ne $Value) { $item.IsReadOnly = $Value }
 }
 
-function Put-File([string]$Source, [string]$Target) {
+function Stage-File([string]$Source, [string]$Target) {
   $dir = Split-Path -Parent $Target
   Assert-Path $dir $true; Assert-Path $Target $false
-  if (Has $Target Leaf) { Set-ReadOnly $Target $false }
-  if (-not $Source) { [System.IO.File]::Delete($Target); return }
   $staged = Staged-Name $dir
   try {
     [System.IO.File]::Copy($Source, $staged, $false)
     Assert-SameFile $staged $Source
+    return $staged
+  } catch {
+    if (Has $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+    throw
+  }
+}
+
+function Put-File([string]$Source, [string]$Target) {
+  $dir = Split-Path -Parent $Target
+  Assert-Path $dir $true; Assert-Path $Target $false
+  if (-not $Source) {
+    if (Has $Target Leaf) { Set-ReadOnly $Target $false }
+    [System.IO.File]::Delete($Target)
+    return
+  }
+  $staged = Stage-File $Source $Target
+  try {
+    if (Has $Target Leaf) { Set-ReadOnly $Target $false }
     [OrbitInstallFiles]::Replace($staged, $Target)
   } finally {
     if (Has $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction Stop }
@@ -333,14 +349,29 @@ function Ensure-Folder([string]$Path) {
 
 function Change-File([string]$Dest, [string]$Old, [string]$Next) {
   if (-not (Has $Old Leaf)) { $Old = '' }
+  $staged = ''
   try {
-    Assert-SameFile $Dest $Old
-    if (-not $Old -and -not $Next) { return }
-    $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
-    $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
-    Put-File $Next $Dest
+    if (-not $Old -and -not $Next) { Assert-SameFile $Dest $Old; return }
+    if ($Next) {
+      $staged = Stage-File $Next $Dest
+      if (-not (Same-File $Dest $Old)) { Stop-Install "$Dest changed during installation." }
+      $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+      $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+      if ($readOnly) { Set-ReadOnly $Dest $false }
+      [OrbitInstallFiles]::Replace($staged, $Dest)
+      $staged = ''
+    } else {
+      if (-not (Same-File $Dest $Old)) { Stop-Install "$Dest changed during installation." }
+      $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+      $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+      if (Has $Dest Leaf) { Set-ReadOnly $Dest $false }
+      [System.IO.File]::Delete($Dest)
+    }
   } catch [InstallStop] { throw }
   catch { Stop-FileError $Dest $_.Exception }
+  finally {
+    if ($staged -and (Has $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+  }
 }
 
 function Restore-Changes {
@@ -349,14 +380,51 @@ function Restore-Changes {
     $change = $script:Touched[$i]
     try {
       Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path (Split-Path -Parent $change.Dest) $true
-      if (-not (Same-File $change.Dest $change.Old)) {
-        Put-File $change.Old $change.Dest
-        Assert-SameFile $change.Dest $change.Old
+      if (Same-File $change.Dest $change.Old) {
+        if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
+        continue
       }
+      if ($change.Dest -ceq $enabledFile) {
+        if (-not (Same-File $change.Dest $change.Next)) {
+          $script:PreservedList = $true
+          [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+          continue
+        }
+        if ($change.Old) {
+          $staged = Stage-File $change.Old $change.Dest
+          try {
+            if (-not (Same-File $change.Dest $change.Next)) {
+              $script:PreservedList = $true
+              [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+              continue
+            }
+            if (Has $change.Dest Leaf) { Set-ReadOnly $change.Dest $false }
+            [OrbitInstallFiles]::Replace($staged, $change.Dest)
+            $staged = ''
+          } finally {
+            if ($staged -and (Has $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+          }
+          Assert-SameFile $change.Dest $change.Old
+          Set-ReadOnly $change.Dest $change.ReadOnly
+        } else {
+          if (-not (Same-File $change.Dest $change.Next)) {
+            $script:PreservedList = $true
+            [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+            continue
+          }
+          if (Has $change.Dest Leaf) { Set-ReadOnly $change.Dest $false }
+          [System.IO.File]::Delete($change.Dest)
+          Assert-SameFile $change.Dest ''
+        }
+        continue
+      }
+      Put-File $change.Old $change.Dest
+      Assert-SameFile $change.Dest $change.Old
       if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
     } catch { $restored = $false; [Console]::Error.WriteLine("Cannot restore $($change.Dest): $($_.Exception.Message)") }
   }
   for ($i = $script:Created.Count - 1; $i -ge 0; $i--) {
+    if ($script:PreservedList -and $script:Created[$i] -ceq $configDir) { continue }
     try { if (Has $script:Created[$i]) { [System.IO.Directory]::Delete($script:Created[$i]) } }
     catch { $restored = $false; [Console]::Error.WriteLine($_.Exception.Message) }
   }
@@ -476,6 +544,7 @@ function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
 
 $work = $null
 $installing = $false
+$script:PreservedList = $false
 $backup = $null
 $created = @()
 $script:Touched = @()
@@ -655,6 +724,7 @@ try {
   if ($installing) {
     $restored = Restore-Changes
     if (-not $restored) { [Console]::Error.WriteLine("Orbit installer: could not restore every file; recover the originals from $backup") }
+    elseif ($script:PreservedList) { [Console]::Error.WriteLine("Orbit installer: the operation failed; the previous plugins were restored, keeping the concurrent changes in $enabledFile.") }
     else { [Console]::Error.WriteLine('Orbit installer: the operation failed; the previous installation was restored.') }
     if ($exitCode -eq 0) { $exitCode = 1 }
   }
