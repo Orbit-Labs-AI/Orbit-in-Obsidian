@@ -276,7 +276,7 @@ test("quality-60: heldOf, mayChangeReview, and countedReviews handle imported te
     "asked:me": oldStamp("me"),
   };
   const wrote = (f: keyof typeof reviews.fields, m?: string) => writers[m ? `${f}:${m}` : f] ?? null;
-  const held = heldOf([baseRow], { wrote: (_of, _key, f, m) => wrote(f, m) }, identities("team", "bob", "bob", { old: true }), false);
+  const held = heldOf([baseRow], { wrote: (_of, _key, f, m) => wrote(f as keyof typeof reviews.fields, m) }, identities("team", "bob", "bob", { old: true }), false);
   assert.deepEqual(held.asked, ["bob", "carol"]);
   assert.deepEqual(held.requests.map(one => one.by), ["alice"]);
   assert.deepEqual(held.decisions.map(one => one.by), ["bob"]);
