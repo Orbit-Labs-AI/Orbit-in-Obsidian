@@ -69,8 +69,11 @@ test("nobody reads synced while a change still waits for its three seconds, or w
   ann.carrier.touched("Plan.md");
   assert.deepEqual(told, ["working 1"], "told at once, before any clock has moved");
   const stop = new AbortController();
+  const paused = Promise.withResolvers<void>();
+  const unwatch = ann.carrier.watch(() => { if (phase() === "paused") paused.resolve(); });
   await ann.carrier.hold({ zh: "整理", en: "Tidying" }, stop.signal);
-  while (phase() !== "paused") await new Promise(done => setTimeout(done, 5));
+  await paused.promise;
+  unwatch();
   await pass(60_000);
   assert.deepEqual([phase(), ann.carrier.state.waiting, await there("Plan.md")], ["paused", 1, "one"]);
   stop.abort();

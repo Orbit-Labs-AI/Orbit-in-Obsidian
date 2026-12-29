@@ -52,7 +52,9 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
     win.addEventListener("compositionend", () => carrier.closed(), { signal, capture: true });
-    for (const event of ["keydown", "pointerdown"]) win.addEventListener(event, () => carrier.attended(), { signal, passive: true });
+    for (const event of ["keydown", "pointerdown", "input"]) {
+      win.addEventListener(event, () => carrier.attended(false, event === "input"), { signal, passive: true });
+    }
   };
   attend(window);
   window.addEventListener("online", () => carrier.online(), { signal });

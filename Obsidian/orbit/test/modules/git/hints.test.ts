@@ -10,7 +10,7 @@ test("the carrier asks Forge for one repository and branch through a cancellable
     name: { en: "Read branch", zh: "读取分支" }, what: { en: "Read the tip", zh: "读取最新提交" },
     input: shape({ repository: text(200), branch: text(200) }), output: shape({ head: orNull(text(40)) }),
   });
-  const forge = contract({ id: "forge", operations: { getHead } }), git = contract({ id: "git" });
+  const forge = contract({ id: "forge", operations: { getHead } }), git = contract({ id: "git", alarms: true });
   const calls: string[] = [], tip = "a".repeat(40);
   let probe!: ReturnType<typeof gitHint>;
   const modules: Module[] = [
@@ -20,7 +20,9 @@ test("the carrier asks Forge for one repository and branch through a cancellable
         return { head: branch === "main" ? tip : null };
       },
     } })) }) },
-    { of: git, load: async () => ({ default: implement(git, context => { probe = gitHint(context, getHead); return {}; }) }) },
+    { of: git, load: async () => ({ default: implement(git, context => ({
+      alarms() { probe = gitHint(context, getHead); },
+    })) }) },
   ];
   const world = new World(), device = new Device(world, modules);
   await device.open();

@@ -87,9 +87,9 @@ export class RemoteChecks {
     return this.#interval;
   }
 
-  due() {
-    const now = this.#clock.now();
-    return now - this.#last >= this.#intervalNow(now) || !!this.#ask && this.#live && now - this.#asked >= hint;
+  due(front = false) {
+    const now = this.#clock.now(), interval = this.#intervalNow(now);
+    return now - this.#last >= (front ? Math.min(interval, 10_000) : interval) || !!this.#ask && this.#live && now - this.#asked >= hint;
   }
 
   async fetch(tip: string, signal: AbortSignal) {
