@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { comments, threads } from "../../../src/contracts/comment.ts";
 import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
   byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
@@ -220,6 +221,26 @@ test("installing the guard alone starts neither the owners nor the file register
   assert.equal(orbit.part("access").state, "running");
   for (const owner of ["document", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
   await device.close();
+});
+
+test("a new comment with both lists open does not refresh rights for a write-only dependency", { tags: ["access.sight"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["access", "comment", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  orbit.me.live(comments, {}, rows => { counts.push(rows.length); });
+  orbit.me.live(threads, {}, () => {});
+  await world.finish(orbit.still());
+  let refreshes = 0;
+  orbit.me.rights(() => { refreshes++; });
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: "comment.create", do: [
+    { in: comments.id, id: "comment:replyocean1", made: true, seen: [], set: {
+      thread: "thread:report00001", after: null, about: null, said: { text: "Check the tide", names: [] },
+    } },
+  ] }, orbit.me.signal));
+  await world.finish(orbit.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(refreshes, 0);
 });
 
 test("one act of 10,000 changes asks exactly one question per record", async t => {

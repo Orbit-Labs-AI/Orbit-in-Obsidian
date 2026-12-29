@@ -83,7 +83,7 @@ export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[]; readonly past?: true }
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard {
-  reads?(of: AnyCollection): readonly AnyCollection[];
+  reads?(of: AnyCollection, sight?: true): readonly AnyCollection[];
   may(asked: Asked): May;
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
@@ -599,12 +599,15 @@ export class Gate {
       for (const home of this.#guards) if (home.on) try {
         const guard = home.living?.guard;
         if (!guard?.reads) continue;
-        const reads: unknown = guard.reads(of);
+        const reads: unknown = guard.reads(of, warming ? true : undefined);
         if (reads instanceof Promise) void reads.catch(error => this.#report(home.id, error));
         if (!Array.isArray(reads)) throw new Error("access reads must be a list");
         for (const read of reads) {
           if (!read || this.#find(read.id) !== read) throw new Error("unknown collection in access rule");
-          if (warming) this.#sightReads.add(read.id);
+          if (warming) {
+            this.#sightReads.add(read.id);
+            if (!this.#store.table(of).rows.size) continue;
+          }
           if (!this.#store.has(read)) cold.add(read);
         }
       } catch (error) {

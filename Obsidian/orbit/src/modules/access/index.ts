@@ -1,9 +1,10 @@
-import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, localRights, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
 import { changesOf } from "./change.ts";
 import { effects } from "./effects.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
+import { sightOf } from "./sight.ts";
 
 const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
@@ -22,10 +23,12 @@ function ownerRule(context: Context, owner: string, id: string): RecordRule["may
 
 function guard(context: Context, touched: (asked: Asked) => May): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
+  const sight = sightOf(context);
   let issue = 0;
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
   const stop = context.modules(parts => {
     for (const owner of parts) for (const gift of owner.of.gives ?? []) {
+      if (gift.to === sightRules && "data" in gift) sight.add(owner.of, gift.data as NonNullable<typeof sightRules.data>);
       if (gift.to !== recordRules || !("data" in gift)) continue;
       const data = gift.data as NonNullable<typeof recordRules.data>;
       const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
@@ -63,8 +66,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 
   let checked: { changes: readonly Change[]; by: By; answer: May } | undefined;
   return {
-    sees: () => true,
-    reads: of => rules.get(of.id)?.rule.reads ?? [],
+    sees: sight.sees,
+    reads: (of, looking) => sight.reads(of, looking ? [] : rules.get(of.id)?.rule.reads ?? []),
     may(asked) {
       const { by, changes, past, operation } = asked;
       if (past) return yes;
