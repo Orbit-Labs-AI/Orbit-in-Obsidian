@@ -49,6 +49,8 @@
 
   .orbit-chat-clip {
     grid-area: 4 / 1;
+    /* What is mounted here measures itself by this width. */
+    inline-size: var(--orbit-target);
   }
 
   .orbit-chat-line {

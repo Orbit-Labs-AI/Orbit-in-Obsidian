@@ -309,11 +309,6 @@
     inline-size: var(--orbit-target);
     padding: 0 !important;
   }
-  .orbit-composer-word {
-    position: absolute;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled):is(:hover, :active) {
     background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink, var(--text-normal))) !important;
   }
