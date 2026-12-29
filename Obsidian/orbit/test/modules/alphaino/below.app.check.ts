@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { build } from "esbuild";
 import { buildWorkers } from "../../../scripts/build.ts";
-import { hostPackages } from "../../../scripts/policy.ts";
 import { cite } from "../../../src/modules/alphaino/cite.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/place.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, installWith, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 
 const [shots] = process.argv.slice(2);
@@ -37,41 +34,7 @@ const session = await openOrbitApp({
     "Notes/Old.md": oldInitial,
   },
 });
-const orbitDir = resolve(import.meta.dirname, "../../..");
-const registry = join(orbitDir, "src/modules/index.ts");
-const workers = await buildWorkers(orbitDir);
-const built = await build({
-  absWorkingDir: orbitDir,
-  entryPoints: ["src/main.ts"],
-  bundle: true,
-  platform: "browser",
-  format: "cjs",
-  target: "es2022",
-  write: false,
-  outdir: "x",
-  supported: { "dynamic-import": false },
-  external: [...hostPackages, "electron", "node:*"],
-  define: { ORBIT_WORKERS: JSON.stringify(workers.sources) },
-  plugins: [{
-    name: "below-walk",
-    setup(it) {
-      it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({
-        contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`,
-        loader: "js",
-      }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => (
-        path === registry && !suffix
-          ? {
-            contents: 'import { modules as given } from "../../test/modules/alphaino/below-walk.ts"; import { modules as own } from "./index.ts?own"; export const modules = [...own, ...given]; export const loadExport = () => import("./export/index.ts");',
-            resolveDir: join(orbitDir, "src/modules"),
-            loader: "ts",
-          }
-          : undefined
-      ));
-    },
-  }],
-});
-await writeFile(join(session.pluginDir, "main.js"), built.outputFiles[0]!.contents);
+await installWith(session.pluginDir, resolve(import.meta.dirname, "below-walk.ts"), "modules", true, (await buildWorkers()).sources);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "below-"));
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -130,21 +93,11 @@ const steps: [string, () => Promise<void>][] = [
     await hand.press("comment", "评论").catch(() => hand.press("comment", "Comment"));
 
     const asking = await asked();
-    asking.say("Done.");
-    asking.end();
-    await hand.until("request answered", () => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const col = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
-      return [...orbit.me.all(col)].some((row: any) => row.state === "answered");
-    });
-    await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
-    await hand.until("dialog closed", () => !document.querySelector('[role="dialog"]'));
-
     const info = await hand.run(async () => {
       const { app } = window as any;
       const { orbit } = app.plugins.plugins.orbit.running;
       const col = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
-      const req = [...orbit.me.all(col)].find((row: any) => row.state === "answered").request as string;
+      const req = [...orbit.me.all(col)].find((row: any) => row.state === "working").request as string;
       const fileH = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Notes/Harbour.md" })).out.file as string;
       const fileT = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Notes/Tide.md" })).out.file as string;
       const fileO = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Notes/Old.md" })).out.file as string;
@@ -161,9 +114,8 @@ const steps: [string, () => Promise<void>][] = [
       { n: 2, title: "Tide", address: info.fileT },
     ]);
 
-    harbourAfterEdit = await hand.run(async (args: { req: string; placeH: string; fileT: string; fileO: string; verH: string; verT: string; verO: string; cited: string; answerPlain: string }) => {
-      const { app } = window as any;
-      const { orbit } = app.plugins.plugins.orbit.running;
+    await hand.run(async (args: typeof info & { placeH: string }) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("belowwalk.record"), {
         request: args.req,
         sources: [
@@ -174,6 +126,20 @@ const steps: [string, () => Promise<void>][] = [
         left: 0,
         earlier: 1,
       });
+    }, { ...info, placeH });
+    asking.say("Done.");
+    asking.end();
+    await hand.until("request answered", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
+      return [...orbit.me.all(col)].some((row: any) => row.state === "answered");
+    });
+    await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
+    await hand.until("dialog closed", () => !document.querySelector('[role="dialog"]'));
+
+    harbourAfterEdit = await hand.run(async (args: { req: string; fileO: string; cited: string }) => {
+      const { app } = window as any;
+      const { orbit } = app.plugins.plugins.orbit.running;
       const harbourFile = app.vault.getAbstractFileByPath("Notes/Harbour.md");
       const current = await app.vault.read(harbourFile);
       const updated = current.replace("twelve wooden fishing boats", "fourteen wooden fishing boats");
@@ -181,19 +147,9 @@ const steps: [string, () => Promise<void>][] = [
       const oldFile = app.vault.getAbstractFileByPath("Notes/Old.md");
       await app.vault.delete(oldFile);
       await orbit.me.call(orbit.named("document.update-register"), { deleted: [args.fileO] });
-      await orbit.me.call(orbit.named("belowwalk.open"), { request: args.req, words: args.answerPlain, cited: args.cited });
+      await orbit.me.call(orbit.named("belowwalk.open"), { request: args.req, words: args.cited, cited: args.cited });
       return updated;
-    }, {
-      req: info.req,
-      placeH,
-      fileT: info.fileT,
-      fileO: info.fileO,
-      verH: info.verH,
-      verT: info.verT,
-      verO: info.verO,
-      cited: cited.words,
-      answerPlain: cited.words,
-    });
+    }, { req: info.req, fileO: info.fileO, cited: cited.words });
 
     await hand.until("folded sources summary renders", () => {
       const btn = document.querySelector<HTMLButtonElement>(".orbit-walk-below button[aria-expanded]");
