@@ -77,12 +77,22 @@ Chinese text that is a regression fixture or matching data is intentional; prese
 
 ### Which page changes with what
 
+For the unified plugin (`Obsidian/orbit/`):
+
 | You change | Update |
 | --- | --- |
-| What members see or do: a view, a menu, a command, a setting, a message | The [guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#for-members) on this subject. Its tables name every command and setting |
-| What only maintainers do: team settings, protected files, plugin releases, signatures | The [guide for maintainers](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/en-US/orbit-collab/maintainers.md) and the contract page on [team files](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.md) |
-| A shared record, a rule between devices, an error code, what a plugin offers the others | The [contract page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#the-contract) on this subject |
-| Who may do something, or what an undo takes back | [Rights](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/rights.md), and the [contract page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#the-contract) on this subject |
+| What people see or do | The section that [`docs/guide/pages.json`](docs/guide/pages.json) names for the feature, in both languages |
+| A name, setting, operation or refusal | Its declaration (`Obsidian/orbit/src/contracts/<module>.ts`) and nothing by hand; `npm run docs` updates generated pages |
+| How a module is built or its boundaries | The README of the module (`Obsidian/orbit/src/modules/<module>/README.md` and `README.zh-CN.md`) |
+
+For the ten plugins of the Team edition (`orbit-collab`), until those plugins are removed:
+
+| You change | Update |
+| --- | --- |
+| What members see or do: a view, a menu, a command, a setting, a message | The [guide](docs/team.md#for-members) on this subject. Its tables name every command and setting |
+| What only maintainers do: team settings, protected files, plugin releases, signatures | The [guide for maintainers](docs/human/en-US/orbit-collab/maintainers.md) and the contract page on [team files](docs/agent/orbit-collab/contract/team-files.md) |
+| A shared record, a rule between devices, an error code, what a plugin offers the others | The [contract page](docs/maintainers.md#the-contract) on this subject |
+| Who may do something, or what an undo takes back | [Rights](docs/agent/orbit-collab/contract/rights.md), and the [contract page](docs/maintainers.md#the-contract) on this subject |
 | A request that agents send: its parameters, its answer, its refusals | The [bridge reference](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.md) |
 | How packages, plugins, start, changes and bundles fit together | [Architecture](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.md) |
 | A part of the UI kit | [UI kit](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.md) |
@@ -95,7 +105,7 @@ Chinese text that is a regression fixture or matching data is intentional; prese
 
 The Personal edition describes itself in its [README](Obsidian/orbit-personal/README.md), its [design](Obsidian/orbit-personal/docs/design.md) and its [development guide](Obsidian/orbit-personal/docs/development.md).
 
-When adding or changing a feature in `Obsidian/orbit/`, update its row in `Obsidian/orbit/src/modules/<module>/features.ts`, its contract in `Obsidian/orbit/src/contracts/<module>.ts`, and its test tags, then run `npm run check:registry` at the repository root.
+When adding or changing a feature in `Obsidian/orbit/`, update its row in `Obsidian/orbit/src/modules/<module>/features.ts`, its contract in `Obsidian/orbit/src/contracts/<module>.ts`, its place in `docs/guide/pages.json`, and its test tags, then run `npm run check:registry` and `npm run check:docs` at the repository root.
 
 ## Design and iteration guidelines
 
@@ -128,6 +138,16 @@ Maintainers preview changes to [the labels](.github/labels.json) with `node scri
 - Run the checks that apply and report the actual outcome, including skipped and unverified behaviour.
 
 Use the [pull request template](.github/pull_request_template.md) to state the summary, risk, verification commands and evidence in both languages.
+
+## Pre-public release checklist
+
+Complete every gate below before changing the repository visibility to public or submitting to the Obsidian community directory.
+
+- AlphainO provenance and PR #23: obtain and archive written MIT consent plus confirmation that no Beaver or third-party copyleft material remains (or replace with a clean-room implementation), and confirm explicit maintainer approval before closing or merging PR #23.
+- Community distribution and display name: verify that Community directory builds exclude client-side telemetry, and keep the display name "Orbit in Obsidian" in a single source location so it can be renamed cleanly before submitting to the Obsidian community directory.
+- Pre-public readiness check: run `npm run check:public` and confirm provenance, Community distribution, and `.github/rulesets/` validation all pass.
+- Public-only branch rulesets: preview `.github/rulesets/` with `node scripts/rulesets.mjs`, and run `node scripts/rulesets.mjs --apply` only after the repository is public.
+- Pull request comment hygiene: review PR #87 and remove or redact any internal local machine paths from its override comments before making the repository public.
 
 ## License
 
