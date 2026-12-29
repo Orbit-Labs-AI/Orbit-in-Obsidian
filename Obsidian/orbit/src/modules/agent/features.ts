@@ -2,7 +2,7 @@ import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
   {"id":"agent.activity-credit","zh":"在动态和统计里标出 Agent 参与的修改","en":"Identify assisted changes","what":"Say in the activity and in the statistics which changes an agent made, for whom and with which model.","solo":"changed: only my own agents and programs outside Orbit"},
-  {"id":"agent.answer-in-note","zh":"把回答写在提问的地方","en":"Get the answer where one asked","what":"The answer stands in the thread, below the passage or in its place, written once under the name of the agent by the device on which it was asked. What can't be written there is kept on this device until the person places it or throws it away."},
+  {"id":"agent.answer-in-note","zh":"把回答写在提问的地方","en":"Get the answer where one asked","what":"The answer stands in the thread, below the passage or in its place, written once under the name of the agent by the device on which it was asked. What can't be written there, has no certain place any more or draws on something private is kept on this device until the person places it or throws it away."},
   {"id":"agent.approval","zh":"请求或其中一步先经批准","en":"Approval for a request or one of its steps","what":"Nothing that needs a yes happens before the owner has seen exactly what it is. A yes to begin is none to a change, and a changed plan asks anew.","solo":"changed: only steps of my own agents"},
   {"id":"agent.ask-again","zh":"再请一次，或换一个 Agent","en":"Ask again or ask another agent","what":"A new request takes the place of one that expired, failed or missed the point, and names it."},
   {"id":"agent.ask-back","zh":"让 Agent 先问清楚","en":"Let an agent ask back","what":"The run rests until whoever asked has answered a question, and costs nothing meanwhile."},
