@@ -37,6 +37,27 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "a path and a short status have separate full touch targets on a phone", async run({ screen }) {
+    for (const language of ["zh", "en"] as const) for (const width of [360, 390]) {
+      await screen.size(width, 740, true);
+      await screen.run((language: "zh" | "en") => {
+        orbit.clear();
+        orbit.speak(language);
+        const name = ["状态", "Status"] as const;
+        const facts = [{ id: "status", name, width: 220, draw: () => orbit.createElement(orbit.EditableWord, { name, value: ["低", "I"], change: { turn: () => {} } }) }];
+        orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-status", rows: ["Handbook"], id: row => row, name: row => row, facts,
+          belongs: () => orbit.createElement(orbit.Path, { steps: [{ id: "guide", name: ["候鸟手册修订项目的交付清单与时间表，提交印厂前核对", "Handbook update deliverables and schedule for final production"], onOpen: () => {} }] }),
+        }), "width:calc(100vw - 32px)");
+      }, language);
+      await screen.rest();
+      const { gap, size } = await screen.run(() => {
+        const path = document.querySelector("#list .orbit-path-step")!.getBoundingClientRect();
+        const word = document.querySelector("#list .orbit-editable-word")!.getBoundingClientRect();
+        return { gap: word.top - path.bottom, size: Math.min(word.width, word.height) };
+      });
+      assert.ok(gap >= 0 && size >= 44, `${language} at ${width}: ${gap}px gap, ${size}px target`);
+    }
+  } },
   { name: "wrapped editable facts in a list neither cover one another nor steal the first tap", async run({ screen }) {
     await screen.size(360, 740, true);
     await screen.run(() => {
