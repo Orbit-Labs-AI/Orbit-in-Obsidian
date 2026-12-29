@@ -340,8 +340,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         }
 
         const afterSend = () => { void enqueueDraft().then(() => screen.close()); };
-        element.addEventListener("orbit-sent", afterSend);
-        own.own(() => element.removeEventListener("orbit-sent", afterSend));
+        own.on(element as EventTarget, "orbit-sent", afterSend);
 
         const win = element.ownerDocument.defaultView;
         if (selectedIds.peek().length > 0 && (win?.innerWidth ?? 1100) >= 600) {
