@@ -11,6 +11,7 @@ import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { sessionHost } from "./session-host.ts";
 import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -177,22 +178,7 @@ export class Shell extends Component {
       person: null,
       used: false,
     };
-    const scope = (key: string) => {
-      if (!session.person) return key;
-      if (key.startsWith("draft:")) return `draft:${encodeURIComponent(session.person)}:${key.slice(6)}`;
-      if (key.startsWith("recent:")) return `recent:${encodeURIComponent(session.person)}:${key.slice(7)}`;
-      return key;
-    };
-    const host: Host = {
-      ...base,
-      life,
-      keep: {
-        read: key => base.keep.read(scope(key)),
-        write: (key, value) => base.keep.write(scope(key), value),
-      },
-      get home(): Ground { return { ...base.home, host, view: life }; },
-    };
-    session.host = host;
+    session.host = sessionHost(base, life, () => session.person);
     return session;
   }
 
