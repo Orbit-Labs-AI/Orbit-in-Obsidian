@@ -205,3 +205,12 @@ export function toast(ground: Ground, spec: ToastSpec): { close: End; readonly o
   const note = shelf.add(spec);
   return { close: () => note.shelf?.close(note), get open() { return note.shelf !== null; } };
 }
+
+/** Puts the keyboard on the action of the newest message in this window, so a keyboard alone can reach it from every view. */
+export function focusNewestMessage(ground: Ground): boolean {
+  const doc = ground.win.peek().document, card = [...doc.querySelectorAll<HTMLElement>(".orbit-toast-card")].at(-1);
+  const target = card?.querySelector<HTMLElement>(".orbit-toast-actions button:not([disabled]), .orbit-toast-actions [role='button'], .orbit-toast-actions [tabindex='0']");
+  if (!target) return false;
+  target.focus({ preventScroll: true });
+  return doc.activeElement === target;
+}

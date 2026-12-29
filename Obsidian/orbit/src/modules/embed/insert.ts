@@ -2,6 +2,8 @@ import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { openPicker, pickerDialog } from "../../contracts/embed.ts";
 import { Refusal, type Context, type Eye, type Key, type Look, type Of } from "../../kernel/index.ts";
 import { parseItemAddress, writeItemMarkdown } from "../../shared/item-link.ts";
+import { insertion } from "../../shared/markdown/insertion.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { sharedEye, type KnownItems } from "./known.ts";
 
@@ -22,8 +24,8 @@ export function createInserter(
   context: Context,
   known: KnownItems,
   getManaged: () => ManagedNotes | undefined,
-  isPrivatePath: (path: string, eye: Look) => boolean,
-  isPrivatePathAsync: (path: string, eye: Look) => Promise<boolean>,
+  isPrivatePath: (path: string, eye: Look) => boolean = () => false,
+  isPrivatePathAsync: (path: string, eye: Look) => Promise<boolean> = async () => false,
 ) {
   const formatPastedAddress = async (pasted: string, eye: Look): Promise<string | null> => {
     const parsed = parseItemAddress(pasted);
@@ -38,27 +40,28 @@ export function createInserter(
     const ui = context.has(screens) ? context.use(screens) : undefined;
     if (!managed) return false;
     const initial = activeCursor(ui, path);
-    const allowPrivate = (await isPrivatePathAsync(initial.path, eye)) && eye.readPrivate();
+    const turn = ui!.stay(eye.signal);
+    const note = await managed.read({ file: initial.path }, turn);
+    const where = insertion(parse(note.text), initial.caret);
+    if (!where) throw new Refusal("here", { zh: "这里不能插入条目。", en: "An item cannot be inserted here." });
+    const allowPrivate = (await isPrivatePathAsync(note.path, eye)) && eye.readPrivate();
     const lookupEye = allowPrivate ? eye : sharedEye(eye);
     const entry = await known.snapshot(item, lookupEye);
     if (entry.is === "unknown" || entry.is === "on-its-way") {
       throw new Refusal("no-item", NO_ITEM);
     }
     const markdown = writeItemMarkdown(item, entry.title || item, "link");
-    const turn = ui!.stay(eye.signal);
     await managed.write(
       {
         file: initial.path,
         undo: "own step",
         make(now) {
-          const current = activeCursor(ui, initial.path);
+          activeCursor(ui, initial.path);
           if (allowPrivate && !isPrivatePath(now.path, eye)) {
             throw new Refusal("no-item", NO_ITEM);
           }
-          if (current.caret < 0 || current.caret > now.text.length) {
-            throw new Refusal("no-cursor", NO_CURSOR);
-          }
-          return [{ from: current.caret, to: current.caret, insert: markdown }];
+          if (now.version !== note.version) throw new Refusal("changed", { zh: "笔记已变动，未插入条目。", en: "The note changed. Nothing was inserted." });
+          return [{ ...where, insert: now.text[where.from - 1] === "!" ? " " + markdown : markdown }];
         },
       },
       { operation: openPicker, input: { path: initial.path }, turn },

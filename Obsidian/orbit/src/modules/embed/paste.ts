@@ -70,7 +70,7 @@ export function createEmbedPasting(
             return replaceLink(trimmed, parsed.item, eye, "card").then(next => { if (next) at.replace(next); });
           },
         });
-        if (known.block(parsed.item)) {
+        if (typeof known.format(parsed.item, syncTitle ?? parsed.item, "block") === "string") {
           list.push({
             id: "embed.paste.block",
             label: BLOCK_LABEL,

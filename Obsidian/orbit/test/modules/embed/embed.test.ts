@@ -7,7 +7,7 @@ import { decisionKindCode } from "../../../src/modules/decision/blocks.ts";
 import { taskKindCode } from "../../../src/modules/task/blocks.ts";
 import { read } from "../../../src/shared/block/read.ts";
 import { act, detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
-import { docmodelModule } from "../../../src/contracts/docmodel.ts";
+import { docmodelModule, type ManagedNotes, type ManagedWrite } from "../../../src/contracts/docmodel.ts";
 import { documentModule, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
 import { embedModule, getLink, linkedKinds, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles, type LinkedNow } from "../../../src/contracts/embed.ts";
@@ -17,7 +17,10 @@ import { itemSources } from "../../../src/contracts/search.ts";
 import { screens, type Pasted, type PastedAt, type Pasting, type Screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { contract, dialogs, files, give, implement, offer, pages, Refusal, type Draw } from "../../../src/kernel/index.ts";
-import type { FileInfo, Files, Key, Module, Setup } from "../../../src/kernel/index.ts";
+import { createInserter } from "../../../src/modules/embed/insert.ts";
+import type { KnownItems } from "../../../src/modules/embed/known.ts";
+import { apply } from "../../../src/shared/markdown/text.ts";
+import type { Context, Eye, FileInfo, Files, Key, Module, Setup } from "../../../src/kernel/index.ts";
 import { findItemLinks, paperItemText, parseItemAddress, writeItemAddress, writeItemMarkdown } from "../../../src/shared/item-link.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -260,6 +263,43 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   void detailItems;
 });
 
+test("inserting an item respects block IDs and refuses code or a note changed during lookup", { tags: ["embed.insert"] }, async () => {
+  const file = "Harbour.md";
+  async function insert(marked: string, changed = false, title = "Check tide") {
+    const before = { path: file, version: "1", text: marked.replace("¦", ""), headings: [] };
+    const ui = { note: { value: { path: file, selected: false }, peek: () => ({ path: file, selected: false }) }, notes: { caret: () => marked.indexOf("¦") }, stay: () => ({}) };
+    const context = { has: () => true, use: () => ui } as unknown as Context;
+    const known = { snapshot: async () => ({ is: "here", title }) } as unknown as KnownItems;
+    let result = before.text;
+    const notes = {
+      read: async () => before,
+      async write(request: ManagedWrite) {
+        const now = changed ? { ...before, version: "2", text: "New\n" + before.text } : before;
+        result = apply(now.text, request.make(now));
+      },
+    } as unknown as ManagedNotes;
+    const inserter = createInserter(context, known, () => notes);
+    await inserter.insertItemAtCursor(file, "task:t1", { signal: new AbortController().signal } as Eye);
+    return result;
+  }
+  const link = "[Check tide](obsidian://orbit?task=t1)";
+  const afterBang = await insert("Done!¦");
+  assert.equal(afterBang, "Done! " + link);
+  assert.equal(findItemLinks(parse(afterBang))[0]?.item, "task:t1");
+  assert.equal(await insert("First\\¦\nNext"), "First" + link + "\\\nNext");
+  assert.equal(await insert("First\\\\\\¦\nNext"), "First\\\\" + link + "\\\nNext");
+  assert.equal(await insert("High water ^bank¦\n"), "High water" + link + " ^bank\n");
+  assert.equal(await insert("¦# Harbour"), "# Harbour" + link);
+  assert.equal(await insert("See [Tide](htt¦ps://sea.test) now"), "See [Tide](https://sea.test)" + link + " now");
+  await assert.rejects(insert("A `co¦de`"), { code: "here" });
+  await assert.rejects(insert("Hi¦gh water", true), { code: "changed" });
+  const inTable = await insert("| a¦ | b |\n| - | - |\n| c | d |", false, "Fix A | B");
+  assert.equal(inTable, "| a[Fix A \\| B](obsidian://orbit?task=t1) | b |\n| - | - |\n| c | d |");
+  const parsedTable = parse(inTable);
+  assert.deepEqual([...parsedTable.blocks()].filter(b => b.kind === "row").map(r => r.children.length), [2, 2]);
+  assert.equal(findItemLinks(parsedTable)[0]?.label, "Fix A | B");
+});
+
 const realKinds = [{ ...taskBlockKind.data, ...taskKindCode }, { ...decisionBlockKind.data, ...decisionKindCode }];
 
 function checkBlock(markdown: string, item: Key, title: string) {
@@ -314,6 +354,20 @@ test("a block-only note follows a rename without changing neighbouring code or l
   assert.equal((await dev.world.finish(dev.orbit.me.call(listPlaces, { item }))).out.places[0]?.path, file);
   assert.equal((await dev.world.finish(dev.orbit.me.call(updateTitles, { file }))).out.changed, 1);
   assert.equal(dev.pages.files.get(file), note.replace("Old", "Ship release"));
+});
+
+test("a title too long for the live block reader is refused without changing the link or stale block", { tags: ["embed.block", "embed.titles"] }, async t => {
+  const file = "Names.md", title = "a".repeat(300), item = "task:t1";
+  const original = writeItemMarkdown(item, title) + "\n\n```orbit\ntask: Old\nid: task:t1\n```";
+  const dev = await openEmbed({ [file]: original });
+  t.after(() => dev.close());
+  dev.state.get(item)!.title = title;
+  const { out } = await dev.world.finish(dev.orbit.me.call(listItems, { file }));
+  const refused = (error: unknown) => error instanceof Refusal && error.code === "no-block" && /title/i.test(error.message);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(updateLink, { file, item, at: out.items[0]!.at, as: "block" })), refused);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(getLink, { item, as: "block" })), refused);
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(updateTitles, { file })), refused);
+  assert.equal(dev.pages.files.get(file), original);
 });
 
 test("a review without a declared block kind cannot be made a live block", { tags: ["embed.block"] }, async t => {
@@ -645,7 +699,7 @@ test("embed.open-picker opens the item picker dialog, respects scope, inserts ch
   await world.run();
   assert.deepEqual(dom.errors.map(String), []);
   assert.equal(closed, true);
-  assert.equal(memPages.files.get("Plan.md"), "Work: [Ship release](obsidian://orbit?task=t1)\n");
+  assert.equal(memPages.files.get("Plan.md"), "Work:[Ship release](obsidian://orbit?task=t1) \n");
 
   currentNote = "Private/Diary.md";
   const privEl = dom.win.document.createElement("div");
@@ -855,7 +909,7 @@ test("embed.open-picker and embed.picker reject mismatched paths or missing care
   await world.finish(dev.orbit.still());
   await world.run();
   assert.equal(closed3, true);
-  assert.equal(memPages.files.get("A.md"), "Alpha: [Ship release](obsidian://orbit?task=t1)\n");
+  assert.equal(memPages.files.get("A.md"), "Alpha:[Ship release](obsidian://orbit?task=t1) \n");
 });
 
 test("embed.update-titles and embed.stale-title never write or suggest private item titles in shared notes", { tags: ["embed.titles"] }, async t => {

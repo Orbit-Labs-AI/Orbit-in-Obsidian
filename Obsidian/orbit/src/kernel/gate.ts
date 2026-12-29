@@ -1,5 +1,5 @@
 import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import { pages, type Collection, type Contract, type Event, type Gesture, type Operation, type Writes } from "./declare.ts";
+import { pages, type Collection, type Contract, type Event, type Gesture, type Operation, type RequestVia, type Writes } from "./declare.ts";
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
@@ -168,7 +168,21 @@ export class Call<O, P = never> implements PromiseLike<Done<O>>, AsyncIterable<P
   }
 }
 
+export function requestOf(who: Caller, person: string): RequestVia | undefined {
+  if (who.own || who.importing || who.external || who.cause || who.by.person !== person || who.signal.aborted) return;
+  if (who.by.agent) return who.via === "agent" && who.run && !who.run.shared && !who.run.signal.aborted ? "agent" : undefined;
+  return who.via === "window" || who.via === "note" ? who.via : undefined;
+}
+
 export class Gate {
+  readonly #approvedAgentRequests = new WeakSet<Act>();
+
+  localOperation(cause: Act): string | undefined {
+    if (cause.device !== this.#store.device || cause.by.person !== this.#store.person) return;
+    if (cause.by.agent) return this.#approvedAgentRequests.has(cause) ? cause.op : undefined;
+    return !cause.cause && (cause.via === "window" || cause.via === "note") ? cause.op : undefined;
+  }
+
   #next = 0;
   #deciding: Caller | undefined;
   #sightDepth = 0;
@@ -1359,7 +1373,8 @@ export class Gate {
     const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(proposal && { proposal: true as const }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, act => {
+      if (asks && requestOf(caller, this.#store.person) === "agent") this.#approvedAgentRequests.add(act);
       for (const fn of saved) {
         try { fn(); } catch (error) { this.#report(operation.id, error); }
       }

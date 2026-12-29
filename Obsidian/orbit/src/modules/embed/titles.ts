@@ -75,19 +75,20 @@ export function createTitleTools(
         const entry = await known.snapshot(one.item, lookupEye);
         const fresh = entry.is === "here" && itemTitle(entry.title);
         if (!fresh || !stale(one, fresh)) continue;
+        const insert = known.format(one.item, fresh, one.form, one.prefix);
         out.push({
           rule: "embed.stale-title",
           level: "hint",
           from: one.from,
           to: one.to,
-          says: {
+          says: typeof insert !== "string" ? insert : {
             zh: `条目“${one.label}”已改名为“${fresh}”。`,
             en: `“${one.label}” was renamed to “${fresh}”.`,
           },
-          repairs: [
+          repairs: typeof insert !== "string" ? [] : [
             {
               says: { zh: `更新为“${fresh}”`, en: `Update to “${fresh}”` },
-              changes: [{ from: one.from, to: one.to, insert: known.markdown(one.item, fresh, one.form, one.prefix) }],
+              changes: [{ from: one.from, to: one.to, insert }],
             },
           ],
         });
