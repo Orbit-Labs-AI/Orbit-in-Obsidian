@@ -24,14 +24,9 @@ const until = async <T>(test: () => Promise<T> | T, limit: number, every = 100) 
   return null;
 };
 
-const PORTS: Record<string, number> = {
-  "carrier-closed": 9350, "back-and-week": 9360, "twice-and-drafts": 9370,
-  "asleep-and-list": 9380, "refused-and-rollback": 9390, "shots": 9400,
-};
-
 async function runPart(name: string) {
   const files = await buildPlugin();
-  const env = await createEnv({ basePort: PORTS[name] ?? 9350, devices: [{ name: "mend-" + name, login: "maint" }] });
+  const env = await createEnv({ devices: [{ name: "mend-" + name, login: "maint" }] });
   const device = env.devices[0] as any;
   const config = join(device.vault, ".obsidian");
   const install = join(config, "plugins", "orbit");
