@@ -482,7 +482,7 @@ export class Orbit {
       const left = this.#holds.get(of.id)! - 1;
       if (left) return void this.#holds.set(of.id, left);
       this.#holds.delete(of.id);
-      if (!this.#stop.signal.aborted) void this.store.unload(of);
+      if (!this.#stop.signal.aborted) void this.store.unload(of, () => this.#holds.has(of.id));
     });
   }
 
