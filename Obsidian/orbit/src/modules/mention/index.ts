@@ -1,12 +1,13 @@
-import { agentModule, drivers, requestsBy } from "../../contracts/agent.ts";
+import { agentModule, drivers, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
 import { comments } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { requestKey, type Known, type Requests } from "../../contracts/mention.ts";
 import { listModels, modelModule } from "../../contracts/model.ts";
-import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker } from "../../kernel/index.ts";
+import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { derived, screens, state, type Screens } from "../../ui/index.ts";
+import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Window } from "./module.ts";
@@ -94,6 +95,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path); return file ? { to: "file", file } : { to: "file", path }; },
   });
+  const seen = state<{ readonly draw: Draw } | undefined>(undefined);
+  only(context, requestsView, code => { seen.value = code; });
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
@@ -101,6 +104,10 @@ export function wireMention(context: Context): { readonly around: Around; readon
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
     press: event => ui.pressed(event),
     nameOf: agent => nameOf(agents.peek(), agent),
+    draw(request, el, life) {
+      const { draw } = seen.peek() ?? {};
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+    },
     hasChoice: () => models.peek().length > 0,
     async fileOf(path) {
       const known = register.peek()?.keyOf(path);
@@ -113,6 +120,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return { version, text: blocks.map(({ text }) => text).join("\n\n") };
     },
   });
+  context.defer(ui.host.language.subscribe(() => waiting.again()));
   return { around, window: {
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,

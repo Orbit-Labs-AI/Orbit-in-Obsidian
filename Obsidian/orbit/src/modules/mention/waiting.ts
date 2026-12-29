@@ -1,13 +1,13 @@
 import { whyNot } from "../../contracts/agent.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { NotePaneId, NotePanelHost, NotePanelsCode, NotePickQuery, NotePickRun, PickedItem, PicksUpdate, TriggerCode } from "../../contracts/editor.ts";
-import { aboutOf, addressKey, choiceOf, namesOf, recipients, type Asker, type Handle } from "../../contracts/mention.ts";
+import { aboutOf, addressKey, choiceOf, namesOf, recipients, requestKey, type Asker, type Handle, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { AlertBar, h, mount, state, type Child, type Host, type Words } from "../../ui/index.ts";
+import { ActionRow, AlertBar, Button, h, mount, Native, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
 import type { Going } from "./strip.ts";
 import { words } from "./words.ts";
 
@@ -26,6 +26,7 @@ export interface Ground {
   fileOf(path: string): Promise<FileKey>;
   read(path: string, at: Place): Promise<{ readonly version: string; readonly text: string }>;
   hasChoice(): boolean;
+  draw(request: RequestKey, el: HTMLElement, life: Life): void;
   lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
 }
 interface Pane { note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null }
@@ -57,10 +58,12 @@ export class Waiting {
   readonly #taken = new Set<string>();
   readonly #values = new Map<string, string>();
   readonly #said = new Map<string, Name>();
+  readonly #asked = new Map<string, RequestKey>();
   readonly #drawn = state(0);
   #asker: Asker | undefined;
   constructor(ground: Ground) { this.#ground = ground; }
   by(asker: Asker): void { this.#asker = asker; }
+  again(): void { for (const { refresh } of this.#panes.values()) refresh(); }
 
   readonly code: Required<Pick<TriggerCode, "onPicks" | "waiting" | "act">> = {
     onPicks: update => { this.#safely(() => this.#heard(update)); },
@@ -128,7 +131,7 @@ export class Waiting {
   #draw(one: Pane, tree: MarkdownTree): void {
     this.#drawn.value += 1;
     if (!one.panels) return;
-    const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#waits(pick) && this.#ground.hasChoice());
+    const shown = one.picks.filter(pick => this.#said.has(pick.id) || this.#asked.has(pick.id) || this.#waits(pick) && this.#ground.hasChoice());
     one.panels.set([...Map.groupBy(shown, pick => tree.blockAt(pick.from)).values()].map(picks => {
       const [{ id, to }] = picks as [PickedItem, ...PickedItem[]], ids = new Set(picks.map(({ id }) => id));
       return {
@@ -148,7 +151,15 @@ export class Waiting {
       const key = addressKey(choice.target);
       going.set(key, { agent: choice.target, how: "asked", choice, picks: [...going.get(key)?.picks ?? [], pick] });
     }
+    const asked = new Set(picks.flatMap(({ id }) => this.#asked.get(id) ?? []));
     return [
+      ...[...asked].flatMap(request => [
+        h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life) }),
+        h(ActionRow, { key: `hide ${request}`, label: words.asked }, h(Button, { label: words.hide, onPress: () => {
+          for (const [id, of] of this.#asked) if (of === request) this.#asked.delete(id);
+          this.#look(one);
+        } })),
+      ]),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.zh, said.en] }),
       this.#ground.hasChoice() && this.#ground.lines([...going.values()], (id, value) => { this.#values.set(id, value); this.#look(one); }, words.asked),
     ];
@@ -165,21 +176,20 @@ export class Waiting {
     for (const { id } of picks) { this.#taken.add(id); this.#said.delete(id); }
     one.refresh();
     this.#draw(one, tree);
-    const open = await this.#ask({ note, tree, block, inside: inside.map(pick => this.#now(pick)), picks: picks.map(pick => this.#now(pick)), press });
+    const key = `note:${crypto.randomUUID()}`, open = await this.#ask({ key, note, tree, block, inside: inside.map(pick => this.#now(pick)), picks: picks.map(pick => this.#now(pick)), press });
     for (const pick of picks) {
       const target = choiceOf(pick.value)?.target, no = open.get(target?.to === "agent" ? addressKey(target) : "") ?? open.get("");
-      if (!no) continue;
+      if (!no) { if (target?.to === "agent") this.#asked.set(pick.id, requestKey(key, target)); continue; }
       this.#said.set(pick.id, no.says);
       if (no.isSure) this.#taken.delete(pick.id);
     }
-    if (!open.size) return;
     one.refresh();
     this.#look(one);
   }
 
   /** Who was not asked and why, by address; "" stands for everybody. `isSure`: he certainly wasn't, so the name may wait again. */
-  async #ask({ note, tree, block, inside, picks, press }: { readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly picks: readonly PickedItem[]; readonly press: Gesture | undefined }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean }>> {
-    const { me, signal, fileOf } = this.#ground, asker = this.#asker, key = `note:${crypto.randomUUID()}`, at = new Date(this.#ground.now()).toISOString();
+  async #ask({ key, note, tree, block, inside, picks, press }: { readonly key: string; readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly picks: readonly PickedItem[]; readonly press: Gesture | undefined }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean }>> {
+    const { me, signal, fileOf } = this.#ground, asker = this.#asker, at = new Date(this.#ground.now()).toISOString();
     const all = (says: Name, isSure = true) => new Map([["", { says, isSure }]]);
     if (!asker) return all(whyNot("unavailable"));
     try {

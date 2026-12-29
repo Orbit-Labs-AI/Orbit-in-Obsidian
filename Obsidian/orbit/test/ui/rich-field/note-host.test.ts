@@ -932,7 +932,7 @@ test(
     const widgetsAfterEdit = pane1.mountedWidgets.filter(w => w.block && w.el.classList.contains("orbit-note-panel"));
     assert.equal(widgetsAfterEdit.length, 1);
     assert.equal(renderCalls, 1, "unchanged key preserves mounted panel DOM across edits");
-    assert.equal(widgetsAfterEdit[0]?.from, pane1.state.doc.toString().indexOf("here") + 4);
+    assert.equal(widgetsAfterEdit[0]?.from, pane1.state.doc.toString().indexOf("here") + 5, "at the beginning of the next line, since Obsidian takes the line breaks behind a box at the end of a line away");
 
     p2Host.set([
       {
