@@ -18,6 +18,7 @@ export function newer(version: string, than: string): boolean {
 export interface BuildHost {
   readonly version: string;
   rollback(): "restored" | "failed" | undefined;
+  hash(text: string): Promise<string>;
   installed(): Promise<string>;
   accepts(minimum: string): boolean;
   verify(release: Release, signal: AbortSignal): Promise<void>;
@@ -38,7 +39,8 @@ export const buildDialog = dialog({ id: "system.version", name: buildPart.name, 
 
 export const buildStatus = shape({
   phase: one({
-    unchecked: { zh: "尚未核实，联网后可检查。", en: "Not checked yet. Connect to check for updates." },
+    unchecked: { zh: "尚未核实。仅从官方发布页读取版本清单和校验值。", en: "Not checked yet. Only release details and checksums are fetched." },
+    offline: { zh: "尚未核实，联网后可再试。", en: "Not checked yet. Try again when connected." },
     checking: { zh: "正在核对官方发布信息…", en: "Checking the official release…" },
     current: { zh: "本机文件与官方版本一致。", en: "The installed files match the official release." },
     available: { zh: "有新版本可用。", en: "A newer release is available." },

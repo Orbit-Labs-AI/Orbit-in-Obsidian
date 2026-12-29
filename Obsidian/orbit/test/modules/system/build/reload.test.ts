@@ -1,12 +1,12 @@
 import { deepStrictEqual, equal } from "node:assert/strict";
 import { test } from "node:test";
 import { Reload } from "../../../../src/modules/system/build/reload.ts";
-import { Device, World } from "../../../kit/world/world.ts";
+import { World } from "../../../kit/world/world.ts";
 
 test("reload waits for an idle event, saves tabs first and never restarts during a new edit", {
   tags: ["system.deferred-reload"],
 }, async () => {
-  const world = new World(), device = new Device(world, []), orbit = await device.open();
+  const world = new World();
   const trace: string[] = [];
   let busy = true, changed: (() => void) | undefined;
   const reload = new Reload({
@@ -30,7 +30,6 @@ test("reload waits for an idle event, saves tabs first and never restarts during
   await world.run();
   deepStrictEqual(trace, ["tabs", "tabs", "verify", "restart"]);
   equal(changed, undefined);
-  await world.finish(orbit.close());
 });
 
 test("there are at most three transient retries; a failed verification or a stop cannot retry into an activation", {

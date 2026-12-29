@@ -1,8 +1,6 @@
-import { buildFiles, releaseRoot, versionPattern, type BuildFile, type Release } from "../../../contracts/system-build.ts";
+import { buildFiles, releaseRoot, versionPattern, type BuildFile, type BuildHost, type Release } from "../../../contracts/system-build.ts";
 import type { Net } from "../../../contracts/services.ts";
 import { Refusal } from "../../../kernel/index.ts";
-
-export { newer } from "../../../contracts/system-build.ts";
 
 const installers = ["install.sh", "install.ps1", "Install-Orbit.command", "Install-Orbit.cmd", "orbit-installer-macos-linux.zip", "orbit-installer-windows.zip"];
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -13,7 +11,7 @@ function exact(value: unknown, keys: readonly string[]): asserts value is Record
   check(value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)));
 }
 
-export async function official(net: Pick<Net, "fetch" | "online">, version: string | undefined, signal: AbortSignal): Promise<Release> {
+export async function official(net: Pick<Net, "fetch" | "online">, version: string | undefined, signal: AbortSignal, hash: BuildHost["hash"]): Promise<Release> {
   check(net.online && (version === undefined || versionPattern.test(version)));
   async function get(path: string) {
     signal.throwIfAborted();
@@ -40,8 +38,8 @@ export async function official(net: Pick<Net, "fetch" | "online">, version: stri
     check(match && !sums.has(match[2]!));
     sums.set(match[2]!, match[1]!);
   }
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  check(sums.size === names.length + 1 && sums.get("release.json") === Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""));
+  check(sums.size === names.length + 1 && sums.get("release.json") === await hash(raw));
+  signal.throwIfAborted();
   const files = {} as Record<BuildFile, Release["files"][BuildFile]>;
   for (const name of names) {
     const file = d.assets[name];

@@ -60,6 +60,9 @@ export class BuildMemory {
     await this.#checked(receipt);
     signal?.throwIfAborted();
     await this.#storage.save({ good: saved.good, pending: receipt });
+    signal?.throwIfAborted();
+    await this.#checked(receipt);
+    signal?.throwIfAborted();
   }
 
   async started(running: string) {
@@ -163,12 +166,17 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
       if (!saved.restoring) app.saveLocalStorage(repairing, null);
     },
     async read(name) {
+      signal.throwIfAborted();
       const bytes = await adapter.readBinary(await path(name));
       requireBuild(bytes.byteLength > 0 && bytes.byteLength <= 8_000_000);
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     },
     async change(name, before, after) {
-      await adapter.process(await path(name), actual => { requireBuild(actual === before); return after; });
+      await adapter.process(await path(name), actual => {
+        signal.throwIfAborted();
+        requireBuild(actual === before);
+        return after;
+      });
     },
   };
 }
@@ -222,7 +230,7 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
   const fingerprint = async () => Promise.all(buildFiles.map(async name => hash(await disk.read(name))));
   const launch = fingerprint().then(files => ({ files }), error => ({ error }));
   const host: BuildHost = {
-    ...runtime, version, accepts: supports,
+    ...runtime, version, hash, accepts: supports,
     rollback() {
       const result = app.loadLocalStorage(rollback);
       if (result !== "restored" && result !== "failed") return;
@@ -278,16 +286,16 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
       return !runtime.blocked() && runtime.restart();
     },
     async attached(running: boolean) {
-      if (running && mark.current()) {
-        const saved = await disk.load();
-        if (saved?.pending?.version === version) {
-          const start = await launch;
-          requireBuild("files" in start && buildFiles.every((name, index) => start.files[index] === saved.pending!.files[name].sha256));
-          await memory.started(version);
-        }
-        ready = true;
-      }
+      if (!mark.current()) return;
       mark.settle(!running);
+      if (!running) return;
+      ready = true;
+      const saved = await disk.load();
+      if (saved?.pending?.version === version) {
+        const start = await launch;
+        requireBuild("files" in start && buildFiles.every((name, index) => start.files[index] === saved.pending!.files[name].sha256));
+        await memory.started(version);
+      }
     },
   };
 }

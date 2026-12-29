@@ -1,11 +1,17 @@
+import { Device, World } from "../../../kit/world/world.ts";
+import { offer, type Setup } from "../../../../src/kernel/index.ts";
+import { builds, checkBuild, newer, releaseNotes, restartBuild, type BuildHost } from "../../../../src/contracts/system-build.ts";
+import { systemModule } from "../../../../src/contracts/system.ts";
+import { net } from "../../../../src/contracts/services.ts";
 import { deepStrictEqual, equal, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { Net } from "../../../../src/contracts/services.ts";
-import { official, newer } from "../../../../src/modules/system/build/verify.ts";
+import { official } from "../../../../src/modules/system/build/verify.ts";
 
 const version = "0.1.0-dev.27";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const hash = async (value: string) => sha(value);
 const record = (value: string) => ({ size: Buffer.byteLength(value), sha256: sha(value) });
 const root = "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/download/orbit-v" + version + "/";
 
@@ -27,7 +33,7 @@ function fixture() {
   const checksums = () => Object.entries({ ...assets, "release.json": record(JSON.stringify(descriptor)) })
     .map(([name, entry]) => entry.sha256 + "  " + name + "\n").join("");
   let sums = checksums();
-  return { descriptor, network, requests, check: () => official(network, version, new AbortController().signal), sums: (edit: (value: string) => string) => { sums = edit(checksums()); } };
+  return { descriptor, network, requests, check: () => official(network, version, new AbortController().signal, hash), sums: (edit: (value: string) => string) => { sums = edit(checksums()); } };
 }
 
 test("official metadata is bound to the exact tag and is never fetched from a supplied origin", {
@@ -36,8 +42,8 @@ test("official metadata is bound to the exact tag and is never fetched from a su
   const f = fixture();
   deepStrictEqual((await f.check()).files, f.descriptor.pluginFiles);
   deepStrictEqual(f.requests.sort(), [root + "SHA256SUMS", root + "release.json"]);
-  await rejects(official(f.network, "../../elsewhere", new AbortController().signal));
-  await rejects(official({ ...f.network, online: false }, version, new AbortController().signal));
+  await rejects(official(f.network, "../../elsewhere", new AbortController().signal, hash));
+  await rejects(official({ ...f.network, online: false }, version, new AbortController().signal, hash));
   equal(f.requests.length, 2);
   equal(newer("0.1.0-dev.10", "0.1.0-dev.9"), true);
   equal(newer("0.1.0", "0.1.0-dev.99"), true);
@@ -64,4 +70,54 @@ test("a changed descriptor, an incomplete or duplicate sum, extra executable and
     if (key === "missing") delete f.descriptor.assets["install.sh"];
     f.sums(s => s); await rejects(f.check());
   }
+});
+
+test("a verified delivery is rechecked after saving the tabs, even through the kernel's registered operations", {
+  tags: ["system.deferred-reload", "system.verified-build-delivery", "system.release-announcements"],
+}, async () => {
+  const world = new World(), f = fixture(), calls: string[] = [];
+  let busy = true, wake: (() => void) | undefined, connected = true;
+  const host: BuildHost = {
+    version: "0.1.0-dev.24", hash, async installed() { return version; }, accepts: () => true, rollback: () => undefined,
+    changed: () => () => {}, idle: fn => { wake = fn; return () => { wake = undefined; }; }, blocked: () => busy,
+    async save() { calls.push("save"); }, async verify(release) { equal(release.version, version); calls.push("verify"); },
+    open(which, target) { equal(target, version); calls.push(which); }, restart() { calls.push("restart"); return true; },
+  };
+  class Here extends Device {
+    override setup(): Setup {
+      return { ...super.setup(), services: [offer(builds, host), offer(net, {
+        get online() { return connected; }, streams: false, fetch: f.network.fetch,
+        async open() { throw new Error("no streams"); },
+      })] };
+    }
+  }
+  const device = new Here(world, [{ of: systemModule, load: () => import("../../../../src/modules/system/index.ts") }]);
+  const orbit = await device.open();
+  await world.finish(orbit.part("system").start());
+  await rejects(world.finish(orbit.me.call(restartBuild, {})), { code: "stale" });
+  const result = await world.finish(orbit.me.call(checkBuild, {}));
+  equal(result.out.phase, "ready");
+  await world.finish(orbit.me.call(releaseNotes, {}));
+  await world.finish(orbit.me.call(restartBuild, {}));
+  deepStrictEqual(calls, ["verify", "notes"]);
+  busy = false;
+  wake!();
+  await world.run();
+  deepStrictEqual(calls, ["verify", "notes", "save", "verify", "restart"]);
+  connected = false;
+  equal((await world.finish(orbit.me.call(checkBuild, {}))).out.phase, "offline");
+  await rejects(world.finish(orbit.me.call(releaseNotes, {})), { code: "stale" });
+  await device.close();
+});
+
+test("a delayed reply cannot complete a cancelled check", { tags: ["system.verified-build-delivery"] }, async () => {
+  const { network } = fixture(), stop = new AbortController();
+  const waiting = Promise.withResolvers<void>();
+  const check = official({ ...network, async fetch(request, signal) {
+    await waiting.promise;
+    return network.fetch(request, signal);
+  } }, version, stop.signal, hash);
+  stop.abort();
+  waiting.resolve();
+  await rejects(check, { name: "AbortError" });
 });

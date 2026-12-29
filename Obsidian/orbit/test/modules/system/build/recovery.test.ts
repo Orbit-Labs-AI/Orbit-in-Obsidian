@@ -116,3 +116,15 @@ test("a partial, incompatible, altered or late delivery and unapproved restore n
   await rejects(m.restore(bad.receipt.version, 2));
   equal(disk.peek("main.js"), bad.contents["main.js"]);
 });
+
+test("an edit arriving while the restart receipt is persisted invalidates the candidate", {
+  tags: ["system.verified-build-delivery"],
+}, async () => {
+  const { storage, disk } = await setup();
+  const owner = new BuildMemory({ ...storage, async save(record) {
+    await storage.save(record);
+    disk.put("styles.css", "someone changed this");
+  } });
+  await rejects(owner.stage(bad.receipt, good.receipt.version), { code: "stale" });
+  equal(disk.peek("styles.css"), "someone changed this");
+});

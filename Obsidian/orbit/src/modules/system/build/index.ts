@@ -50,16 +50,16 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
       checkBuild: {
         async run(_, turn) {
           reset();
-          request = new AbortController();
-          const signal = AbortSignal.any([context.signal, request.signal, turn.signal]);
+          const active = request = new AbortController();
+          const signal = AbortSignal.any([context.signal, active.signal, turn.signal]);
           show({ phase: "checking" });
           try {
-            if (!host || !context.has(net)) return show({ phase: "unchecked" });
+            if (!host || !context.has(net)) return show({ phase: "offline" });
             const source = context.use(net, turn);
-            if (!source.online) return show({ phase: "unchecked" });
+            if (!source.online) return show({ phase: "offline" });
             const running = host.version, local = await host.installed();
             if (local !== running && !newer(local, running)) return show({ phase: "failed" });
-            const installed = await official(source, local, signal);
+            const installed = await official(source, local, signal, host.hash);
             signal.throwIfAborted();
             if (!host.accepts(installed.minAppVersion)) return show({ phase: "incompatible" });
             await host.verify(installed, signal);
@@ -69,16 +69,19 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
               context.emit(diagnostic, { step: "system.update", level: "info" }, turn);
               return show({ phase: "ready", version: local });
             }
-            const latest = await official(source, undefined, signal);
+            const latest = await official(source, undefined, signal, host.hash);
             signal.throwIfAborted();
             if (!newer(latest.version, running)) return show({ phase: "current" });
             if (!host.accepts(latest.minAppVersion)) return show({ phase: "incompatible" });
             release = latest;
             return show({ phase: "available", version: latest.version });
           } catch (error) {
-            if (signal.aborted) throw new Refusal("cancelled", buildStatus.fields.phase.options.unchecked);
+            if (signal.aborted) {
+              if (!active.signal.aborted && !context.signal.aborted) show({ phase: "unchecked" });
+              throw new Refusal("cancelled", buildStatus.fields.phase.options.unchecked);
+            }
             context.emit(diagnostic, { step: "system.update", level: "refused" }, turn);
-            return show({ phase: error instanceof Refusal && ["invalid", "stale"].includes(error.code) ? "failed" : "unchecked" });
+            return show({ phase: error instanceof Refusal && error.code === "failed" ? "offline" : "failed" });
           }
         },
       },
