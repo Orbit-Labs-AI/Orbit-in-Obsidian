@@ -6,7 +6,7 @@ import { resolveTemplateFolder, templateBaseName } from "./list.ts";
 import { sanitizeFileName } from "./read.ts";
 
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
-const BUSY = { zh: "暂时无法写入这篇笔记。", en: "The note can't be written at this moment." };
+const BUSY = { zh: "暂时无法写入这篇笔记。", en: "This note cannot be written right now." };
 
 export function createSaver(context: Context, getManaged: () => ManagedNotes | undefined) {
   return async (

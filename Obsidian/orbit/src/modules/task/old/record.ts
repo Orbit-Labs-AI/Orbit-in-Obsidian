@@ -24,17 +24,17 @@ export interface TakenTask {
 export interface TakenTasks { readonly tasks: readonly TakenTask[]; readonly remarks: readonly Remark[] }
 
 const says = {
-  person: { zh: "找不到这个人，任务已保留，请重新选择。", en: "Nobody is known by this name. The task is kept; choose somebody." },
-  file: { zh: "找不到这个文件，路径附在这里。", en: "This file can't be found. Its path stands here." },
+  person: { zh: "找不到这个人，任务已保留，请重新选择。", en: "No person matches this name. The task was kept; choose someone else." },
+  file: { zh: "找不到这个文件，路径附在这里。", en: "This file could not be found. Its path is preserved here." },
   repeat: { zh: "这项任务会重复。Orbit 会记住这条规则，等重复功能可用时再启用。", en: "This task repeats. Orbit keeps the rule until repeating is available." },
-  passage: { zh: "这项任务由原文转来。出处已保留，等任务能显示原文时再放入。", en: "This task was made from words in a note. Where they stood is kept until passages are available." },
+  passage: { zh: "这项任务由原文转来。出处已保留，等任务能显示原文时再放入。", en: "This task was created from a passage in a note. Its source location is kept until passages are available." },
   cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The text in Cycle is not a valid repeat rule, so it was kept as a tag." },
-  project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task named no project. It now belongs to the project of its parent." },
-  unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project can't be found yet. The task has no project for now; the old name stands here." },
-  home: { zh: "找不到这项任务所在的笔记，任务已保留。原位置附在这里。", en: "The note that holds this task can't be found. The task is kept, and its place stands here." },
-  place: { zh: "这项任务在笔记中的位置太长，无法保存，以后按文字查找。原位置附在这里。", en: "The place of this task in its note is too long to be kept. It will be found by its words; the place stands here." },
-  left: { zh: "这个字段放不下这些内容，已略去。原文附在这里。", en: "This field can't hold these entries, so they were left out. They stand here." },
-  shortened: { zh: "这个字段的内容过长，已截短。完整内容附在这里。", en: "The text of this field was too long, so it was shortened. All of it stands here." },
+  project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task had no project and now belongs to its parent’s project." },
+  unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project could not be found yet. The task has no project for now, and the original name is preserved here." },
+  home: { zh: "找不到这项任务所在的笔记，任务已保留。原位置附在这里。", en: "The note holding this task could not be found. The task was kept, and its original location is preserved here." },
+  place: { zh: "这项任务在笔记中的位置太长，无法保存，以后按文字查找。原位置附在这里。", en: "This task’s location in its note is too long to save. It will be matched by text instead, and the original location is preserved here." },
+  left: { zh: "这个字段放不下这些内容，已略去。原文附在这里。", en: "This field could not hold these entries, so they were omitted and preserved here." },
+  shortened: { zh: "这个字段的内容过长，已截短。完整内容附在这里。", en: "This field was too long and was shortened. The full text is preserved here." },
 } as const;
 
 const rules: Readonly<Record<string, string>> = { daily: "FREQ=DAILY", weekdays: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", weekly: "FREQ=WEEKLY", biweekly: "FREQ=WEEKLY;INTERVAL=2", monthly: "FREQ=MONTHLY" };
