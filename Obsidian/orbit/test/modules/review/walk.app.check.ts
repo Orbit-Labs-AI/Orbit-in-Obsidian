@@ -70,6 +70,30 @@ await walk(session, hand, "walk-review", ready, [
     await hand.run(() => (window as any).app.commands.executeCommandById("orbit:inbox.open"));
     await hand.until("inbox lists the review", () => {
       const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
+      return text.includes("Plan") && text.includes("AlphainO 请你审阅");
+    });
+    const direct = await hand.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Plan"));
+      row?.focus();
+      return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].some(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "展开原文");
+    });
+    if (direct) {
+      await hand.reach("expand inbox excerpt", () => {
+        const row = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Plan"));
+        row?.focus();
+        return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].find(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "展开原文") ?? null;
+      });
+    } else {
+      await hand.reach("inbox row more", () => {
+        const row = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Plan"));
+        row?.focus();
+        return [...row?.querySelectorAll<HTMLElement>(".orbit-list-actions button") ?? []].find(one => (one.getAttribute("aria-label") ?? one.innerText.trim()) === "更多") ?? null;
+      });
+      await hand.until("the rest of the row offers expand excerpt", (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer button, .orbit-layer [role=menuitem]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === words), "展开原文");
+      await press("展开原文");
+    }
+    await hand.until("inbox shows expanded request", () => {
+      const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
       return text.includes("Plan") && text.includes("初稿写好了");
     });
     await hand.picture("list");

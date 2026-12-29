@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../../kernel/brand.ts";
 import { addDays, daysBetween, isDay } from "../../../shared/day.ts";
 import type { Day } from "../../../shared/day.ts";
 import { expandRecurrence, normalizeRule, type RecurrenceRule } from "../../../shared/days/recurrence.ts";
@@ -50,7 +51,7 @@ export interface ICalendarOptions {
   readonly method?: "PUBLISH" | "CANCEL";
 }
 
-const DEFAULT_PROD_ID = "-//Orbit Labs//Orbit in Obsidian//EN";
+const DEFAULT_PROD_ID = `-//Orbit Labs//${PRODUCT_NAME}//EN`;
 const DEFAULT_DOMAIN = "orbit.local";
 const KIND_CATEGORY: Readonly<Record<CalendarEntryKind, string>> = {
   task: "Task",

@@ -39,6 +39,11 @@
     margin: 0;
   }
 
+  /* A row that wraps keeps half of itself for a sentence beside a button; the line never wraps, so that half would push the acts out of the pane. */
+  .orbit-note-top .orbit-action-row:has(> .orbit-action-row-end > .orbit-button) > .orbit-sentence-pattern {
+    min-inline-size: 0;
+  }
+
   .orbit-note-top .orbit-action-row > .orbit-sentence-pattern[data-size="side"] {
     flex: 1;
     max-inline-size: max-content;

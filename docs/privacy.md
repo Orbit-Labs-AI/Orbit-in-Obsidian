@@ -50,23 +50,37 @@ In builds compiled with `--usage`, open Settings → Orbit in Obsidian → Maint
 
 ## AlphainO and model providers
 
-AlphainO runs locally per person and sends requests only to the provider you connect, using your own API key (subscription sign-ins are not yet active in the current build; planned multi-profile support via Pi Durable and supported Pi login integrations keeps all credentials external to the vault). Keys and credentials never enter the vault, prompts, logs, or sync, and existing private conversations, context, or private attachments are never retroactively published to a team.
+AlphainO runs locally per person and sends requests only to a provider account or model server you connect. On a computer, you can connect a hosted provider with your own API key or a configured model server of your own, such as Ollama, LM Studio, vLLM, or llama.cpp, with or without a key. Keys and credentials never enter the vault, prompts, logs, or sync, and existing private conversations, context, or private attachments are never retroactively published to a team. See [Choose models and limit the cost](guide/models.md) for connecting an account, choosing a model, and approving each use.
+
+AlphainO itself does not sign in with a subscription. Pi subscription sign-ins are separate: on a computer with Pi 1.12 or later, you can add ChatGPT (Codex), GitHub Copilot, or Google AI Ultra under **Other agent programs** and choose the model when asking `@Pi`. Each profile stores its credentials in its own isolated Pi directory outside the vault and never signs AlphainO in or passes it a token.
 
 | Provider | Endpoint host | Key storage | Billing |
 | --- | --- | --- | --- |
 | Anthropic | `api.anthropic.com` | OS keychain (`secretStorage`) | Your Anthropic API account |
-| OpenAI | `api.openai.com` | OS keychain (`secretStorage`) | Your OpenAI API account |
 | Google | `generativelanguage.googleapis.com` | OS keychain (`secretStorage`) | Your Google API account |
+| OpenAI | `api.openai.com` | OS keychain (`secretStorage`) | Your OpenAI API account |
+| DeepSeek | `api.deepseek.com` | OS keychain (`secretStorage`) | Your DeepSeek API account |
+| Kimi (Moonshot AI) | `api.moonshot.ai` | OS keychain (`secretStorage`) | Your Moonshot AI API account |
+| MiniMax | `api.minimax.io` | OS keychain (`secretStorage`) | Your MiniMax API account |
+| xAI | `api.x.ai` | OS keychain (`secretStorage`) | Your xAI API account |
+| OpenRouter | `openrouter.ai` | OS keychain (`secretStorage`) | Your OpenRouter API account |
+| Groq | `api.groq.com` | OS keychain (`secretStorage`) | Your Groq API account |
+| Mistral AI | `api.mistral.ai` | OS keychain (`secretStorage`) | Your Mistral AI API account |
+| Model server of your own (computer only) | Host you configure | OS keychain, or none for a keyless server (`method: "none"`) | Your own server |
+
+For OpenRouter, Orbit requests one model, requires the selected host to support the request parameters, and disables provider fallback; OpenRouter still selects the first host. The dialog explains this before sending.
+
+For a model server of your own, local or private-network addresses may use `http`, while internet addresses require `https`. Only you can check its model list. That check sends no notes and does not give permission to send content: you agree separately for each use, such as answering questions or searching, and a keyless server does not unlock other network requests.
 
 Other plugins in the same vault can also read Obsidian's keychain (`secretStorage`), so Orbit does not promise that only Orbit can read stored keys.
 
 ### What reaches the provider
 
 - Your question, plus the notes and images AlphainO reads to answer it.
-- Nothing is sent until you explicitly approve the disclosure dialog (`model.disclosure`), which names the provider, host, account label, and estimated token price.
+- Nothing is sent until you explicitly approve the disclosure dialog (`model.disclosure`), which names the provider, host, account label, and estimated token price (or notes when the price is unknown).
 - For Google keys, the dialog notes that on the free tier Google may use submitted content to improve its products; Orbit cannot tell whether your key uses a free or paid tier.
 - Changing the provider, endpoint, key, model, price, or disclosure wording asks for approval again. An agent can withdraw permission, never grant it.
-- Monthly estimated cost limit: defaults to 20 USD per device (`model.month-limit`, range `0` to `10,000`, where `0` removes the limit). Orbit estimates cost from published prices; stopped requests or answers without complete usage counts remain charged at their highest estimate. Actual provider bills can differ. If Orbit has no price for a model, the monthly limit cannot enforce spending on it.
+- Monthly estimated cost limit: defaults to 20 USD per device (`model.month-limit`, range `0` to `10,000`, where `0` removes the limit). Orbit estimates cost from published prices; stopped requests or answers without complete usage counts remain charged at their highest estimate. Actual provider bills can differ. When a hosted model has no published price, Orbit adds no estimated cost for it, but once the monthly estimated limit is reached, Orbit still blocks all hosted models, including unpriced ones. A model server of your own is exempt from the monthly limit, and the consent notice says so.
 - Removing an account: open Settings → Orbit in Obsidian → Agent and remove the account. Orbit deletes the key from this device's keychain immediately; the key stays valid at the provider until you revoke it there.
 
 > The preview notes report no tests of AlphainO with live provider APIs. Use non-sensitive text for your first test.
@@ -79,6 +93,7 @@ Other plugins in the same vault can also read Obsidian's keychain (`secretStorag
 
 ## Related pages
 
+- [Choose models and limit the cost](guide/models.md) — provider accounts, Pi subscription profiles for `@Pi`, model servers of your own, and the monthly limit.
 - [Install Orbit in Obsidian](install.md) — disconnecting accounts and removing the plugin.
 - [Troubleshooting](troubleshooting.md) — AlphainO consent, key, and error messages.
 - [FAQ](faq.md) — quick answers about offline mode, editions, and subscriptions.
