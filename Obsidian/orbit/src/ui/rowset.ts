@@ -9,6 +9,8 @@ import type { Life } from "./life.ts";
 import { long, type Long } from "./long.ts";
 import { outline, pathOf, type Line } from "./outline.ts";
 import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { toast } from "./parts/toast/toast.ts";
+import { arrowSpot } from "./rowkeys.ts";
 import { rowDrag } from "./rowdrag.ts";
 import { steady } from "./steady.ts";
 import { walk, type Walk } from "./walk.ts";
@@ -76,6 +78,31 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
       const { chosen } = props.peek(), line = lineOf(id);
       if (!line) return false;
       if (key?.(event, line)) return true;
+      if (event.key === "F10" && event.shiftKey && line.row !== null && props.peek().actions) {
+        actions(line);
+        return true;
+      }
+      const { moves, parent } = props.peek();
+      if (moves && line.row !== null && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        if (event.key === "m" && !event.altKey && moves.onMenu) {
+          moves.onMenu(line.row, event);
+          return true;
+        }
+        if (event.altKey && /^Arrow(Up|Down|Left|Right)$/.test(event.key)) {
+          if (event.key !== "ArrowRight" && moves.beginOrder?.()) return true;
+          const to = arrowSpot(lines.peek(), rows.index(id), event.key, !!parent);
+          if ("refused" in to) toast(ground, { key: id, text: to.refused, tone: "warn" });
+          else {
+            const verdict = moves.means(line.row, to);
+            if ("refused" in verdict) toast(ground, { key: id, text: verdict.refused, tone: "warn" });
+            else {
+              if (to.at === "onto") set(to.id, true);
+              void Promise.resolve(moves.onMove(line.row, to, event)).catch(ground.report);
+            }
+          }
+          return true;
+        }
+      }
       if (event.key === " ") { if (chosen && line.row !== null) pick(line, false); else if (line.row === null) turn(line); return true; }
       if (chosen && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         from ??= id;

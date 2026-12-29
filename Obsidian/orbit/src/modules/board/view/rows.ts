@@ -1,5 +1,5 @@
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
-import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
@@ -9,7 +9,7 @@ import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
-  tasks: ["任务", "Tasks"], canceled: ["已取消 {count} 项", "{count} canceled"],
+  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
@@ -37,7 +37,11 @@ export class Rows {
   sign = (row: Row) => mark(row.item)
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
-  actions = (row: Row) => actionsOf(this.board, row)
+  actions = (row: Row) => {
+    const actions = actionsOf(this.board, row)
+    if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
+    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
+  }
   group = (row: Row) => String(row.group ?? "")
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */

@@ -4,6 +4,7 @@ import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../e
 import { named } from "../../named.ts";
 import { needing } from "../../needs.ts";
 import { standing, type Line } from "../../outline.ts";
+import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
@@ -77,6 +78,7 @@ export const List = component({
   words: WORDS,
   role: "treegrid",
   keys: [
+    ...moveKeys,
     { press: "ArrowDown", does: ["下一行", "Next row"] }, { press: "ArrowUp", does: ["上一行", "Row before"] },
     { press: "ArrowRight", does: ["展开，再按到下一级", "Opens it, then goes one level down"] }, { press: "ArrowLeft", does: ["收起，再按到上一级", "Collapses it, then goes one level up"] },
     { press: "Home", does: ["第一行", "First row"] }, { press: "End", does: ["最后一行", "Last row"] }, { press: "PageDown", does: ["往下一屏", "One view further"] }, { press: "PageUp", does: ["往上一屏", "One view back"] },

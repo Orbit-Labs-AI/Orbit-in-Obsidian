@@ -7,12 +7,17 @@ import { asAct, dropOf, type Doing, type Drop } from "../moves.ts"
 import { indexForDrop, planDrop, type DropTarget } from "../rows/drop.ts"
 import { valueOf, type Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
+import { moveMenu } from "./move-menu.ts"
 import { byHand, placesOf } from "./places.ts"
 import { finishing } from "./change.ts"
 
 const words = {
   to: ["移到“{place}”", "Move to {place}"], along: ["移到“{place}”，连同 {n} 项未完成的子任务", "Move to {place}, together with {n} open subtasks"],
   below: ["成为“{title}”的子任务", "Subtask of {title}"],
+  again: ["已切换到手动排序。再按一次即可移动。", "Switched to manual order. Press again to move."],
+  before: ["已将“{title}”移到“{other}”前面", "Moved {title} before {other}"],
+  after: ["已将“{title}”移到“{other}”后面", "Moved {title} after {other}"],
+  nested: ["“{title}”已成为“{other}”的子任务", "{title} is now a subtask of {other}"],
   manual: ["放在这里，列表将改为手动排序", "Put it here; the list will switch to manual order"],
   filtered: ["{what}（仅显示筛选结果）", "{what} (only matching tasks are shown)"],
   joined: ["{first} · {second}", "{first} · {second}"],
@@ -105,8 +110,16 @@ export function movesOf(board: Board): Moves<Row> {
     return action(board, item, target, put, order && put.rank !== undefined)
   }
   const reason = (found: Refused) => pair(found.says ?? refusals[found.refused])
-  return {
+  const moves: Moves<Row> = {
     stamp: ({ item }) => item.row.$.revision,
+    onMenu: (row, event) => moveMenu(board, row, moves)(board.from(row.key, event)),
+    beginOrder() {
+      if (byHand(board.asked.peek())) return false
+      const { order } = board.view.peek()
+      board.set({ order: hand })
+      board.did("board-order", words.again, { run: async () => { if (board.view.peek().order === hand) board.set({ order }) } })
+      return true
+    },
     means(row, to) {
       const found = find(row, to)
       return "refused" in found ? { refused: reason(found) } : found.says
@@ -117,7 +130,12 @@ export function movesOf(board: Board): Moves<Row> {
       if (found.along.length) return finishing(board, item)(board.from(key, event))
       const before = board.view.peek()
       const after = () => { if (board.view.peek().order === hand) board.set({ order: before.order }) }
-      const came = await board.act(item, () => asAct(found.doing, [item.row.$.revision]), event, found.state ? board.isNow(item) : board.isChanged(item), {
+      const anchor = to.at === "onto" ? to.id : to.at === "between" ? to.before ?? to.after : null
+      const other = anchor && places.peek().itemOf(anchor)?.title
+      const said = other && (to.at === "between" || to.at === "onto")
+        ? () => fill(to.at === "onto" ? words.nested : to.before ? words.before : words.after, { title: item.title, other })
+        : found.state ? board.isNow(item) : board.isChanged(item)
+      const came = await board.act(item, () => asAct(found.doing, [item.row.$.revision]), event, said, {
         holds: current => current.$.revision === item.row.$.revision,
         ...found.manual && { after },
       })
@@ -125,4 +143,5 @@ export function movesOf(board: Board): Moves<Row> {
       return came
     },
   }
+  return moves
 }

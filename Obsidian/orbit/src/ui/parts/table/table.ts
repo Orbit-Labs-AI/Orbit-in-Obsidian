@@ -8,6 +8,7 @@ import { Icon } from "../../icon.ts";
 import { composing, tabbable } from "../../layers.ts";
 import { needing } from "../../needs.ts";
 import type { Line } from "../../outline.ts";
+import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
@@ -249,9 +250,11 @@ export const Table = component({
   words: WORDS,
   role: "treegrid",
   keys: [
+    ...moveKeys.filter(one => one.press !== "Alt+ArrowRight"),
+    { press: "Alt+ArrowRight", does: ["移到上一行下面；在列名上把列往后移", "Nest under the previous row; on a name, move the column to the right"] },
     { press: "ArrowDown", does: ["下一行", "Next row"] }, { press: "ArrowUp", does: ["上一行；从第一行到列名", "Row before; from the first one to the names of the columns"] }, { press: "ArrowRight", does: ["展开，再按到下一级；在列名上到下一列", "Opens it, then goes one level down; on a name, the next column"] }, { press: "ArrowLeft", does: ["收起，再按到上一级；在列名上到上一列", "Collapses it, then goes one level up; on a name, the column before"] },
     { press: "Enter", does: ["打开这一行；在列名上排序", "Opens the row; on a name, orders by it"] }, { press: "F2", does: ["到这一行第一个能改的值", "Goes to the first value of the row that can be changed"] },
-    { press: "Shift+ArrowRight", does: ["在列名上：加宽这一列", "On a name: makes the column wider"] }, { press: "Shift+Enter", does: ["在列名上：宽度合乎内容", "On a name: fits the column to what it holds"] }, { press: "Alt+ArrowRight", does: ["在列名上：把这一列往后移", "On a name: moves the column to the right"] },
+    { press: "Shift+ArrowRight", does: ["在列名上：加宽这一列", "On a name: makes the column wider"] }, { press: "Shift+Enter", does: ["在列名上：宽度合乎内容", "On a name: fits the column to what it holds"] }, { press: "Shift+F10", does: ["这一行的操作", "What one can do with the row"] },
   ],
   states: {
     rest: ["项目、层级和列", "Projects, levels and columns"], sorted: ["按一列排序", "Ordered by a column"], wide: ["很多列，横向滚动，标题不动", "Many columns: it scrolls sideways and the title stays"], cut: ["截断的格子，停留时显示全文", "A cell that is cut shows itself in full"],

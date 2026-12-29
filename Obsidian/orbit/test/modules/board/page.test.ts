@@ -6,7 +6,7 @@ import { openChrome } from "../../ui/kit/chrome.ts"
 import type { Screen } from "../../ui/kit/screen.ts"
 import { serve } from "../../ui/kit/serve.ts"
 
-interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; estimate: number | null; archived: boolean; assignees: number }
+interface Known { rank: string | null; status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; estimate: number | null; archived: boolean; assignees: number }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
@@ -122,7 +122,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   }))
 
   for (const layout of ["list", "table"] as const) {
-    test(`dragging across the middle of a ${layout} row previews nesting; Escape cancels, dropping nests and Undo restores`, { timeout: 40_000, tags: ["board.nest"] }, () => stand({ lang: "en", view: { layout, group: "status", order: [{ field: "rank" }] } }, async page => {
+    test(`dragging across the middle of a ${layout} row previews nesting; Escape cancels, dropping nests and Undo restores`, { timeout: 40_000, tags: ["board.nest"] }, () => stand({ data: "order", lang: "en", view: { layout, group: "status", order: [{ field: "rank" }] } }, async page => {
       const { screen } = page
       const [from, into] = await screen.run(() => {
         const rows = [...document.querySelectorAll<HTMLElement>("[role=row][data-id]")]
@@ -148,6 +148,47 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       await page.is(from, "parent", null)
     }))
   }
+  test("Order from the keyboard takes two presses when sorted; the first only changes the view", { timeout: 40_000, tags: ["board.order", "board.keyboard"] }, () => stand({ data: "order", lang: "en", view: { layout: "list", group: null, order: [{ field: "title" }] } }, async page => {
+    const { screen } = page
+    const roots = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row][aria-level='1']")].map(one => one.dataset.id!))
+    const focus = (id: string) => screen.run((id: string) => { document.querySelector<HTMLElement>(`[data-id="${id}"]`)!.focus() }, id)
+    const ranks = () => screen.run(() => [...board.keys].map(([id]) => board.get(id).rank))
+    const before = await ranks()
+    await focus((await roots())[1]!)
+    await screen.key("Alt+ArrowUp")
+    ok(await screen.run(() => document.querySelector(".orbit-foot-line")?.textContent?.includes("Press again")))
+    deepStrictEqual(await ranks(), before)
+    const [a, b] = await roots()
+    await focus(b!)
+    await screen.key("Alt+ArrowUp")
+    await page.until("up even across a family", (b: string) => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")?.dataset.id === b, b!)
+    await screen.key("Alt+ArrowDown")
+    await page.until("back below the whole family", (a: string) => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")?.dataset.id === a, a!)
+    strictEqual((await roots())[1], b)
+  }))
+
+  test("Moves by key and through More use the same row, including the searchable place picker", { timeout: 40_000, tags: ["board.keyboard", "board.nest"] }, () => stand({ data: "order", lang: "en", view: { layout: "table", group: null, order: [{ field: "rank" }] } }, async page => {
+    const { screen } = page
+    const [a, b] = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row][aria-level='1']")].slice(0, 2).map(one => [...board.keys].find(([, key]) => one.dataset.id!.endsWith(key))![0]) as [string, string])
+    const selector = `[data-id$="${page.key(b)}"]`
+    await screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, selector)
+    await screen.key("Alt+ArrowRight")
+    await page.is(b, "parent", page.key(a))
+    await page.until("focus on the indented row", (selector: string) => document.activeElement?.matches(selector) && document.activeElement.getAttribute("aria-level") === "2", selector)
+    await screen.key("Alt+ArrowLeft")
+    await page.is(b, "parent", null)
+    await page.until("focus back on the first level", (selector: string) => document.activeElement?.matches(selector) && document.activeElement.getAttribute("aria-level") === "1", selector)
+    await screen.key("m")
+    await page.press("Place", ".orbit-layer")
+    await page.press("Before " + (await page.get(a)).title, ".orbit-layer")
+    await page.until("chosen row comes first", (selector: string) => document.querySelector(".orbit-table-line[data-kind=row]")?.matches(selector), selector)
+    await screen.click(await screen.at(selector + " .orbit-table-actions .orbit-unfolding-action"))
+    await page.press("Move to…", ".orbit-layer")
+    await page.press("Parent", ".orbit-layer")
+    await page.press((await page.get(a)).title, ".orbit-layer")
+    await page.is(b, "parent", page.key(a))
+  }))
+
   test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])

@@ -44,6 +44,18 @@ export const many = (count: number): Data => {
   return { ...from, tasks, projects: Array.from({ length: 6 }, (_, round) => from.projects.map(one => ({ id: `${one.id}.${round}`, name: `${one.name} ${round + 1}` }))).flat() }
 }
 
+const order: Data = {
+  ...solo, tasks: [
+    { id: "proof", title: "Check the proof", status: "todo", project: "guide" },
+    { id: "print", title: "Print", status: "todo", project: "guide" },
+    { id: "wrap", title: "Wrap the copies", status: "todo", project: "guide" },
+    { id: "send", title: "Send to the authors", status: "in-progress", project: "guide" },
+    { id: "cover", title: "Check the cover", status: "todo", parent: "proof" },
+    { id: "index", title: "Check the index", status: "done", parent: "proof" },
+    { id: "ad", title: "Proofread the ad", status: "canceled", parent: "proof" },
+  ],
+}
+
 export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.has("team"), me = team ? "林澈" : "me"
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16")
@@ -72,7 +84,7 @@ export async function start() {
     ],
   })
   await orbit.caughtUp()
-  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
+  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : kind === "order" ? order : (kind === "solo" ? solo : ugly) as unknown as Data
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
   const view = asked.get("view"), startParam = asked.get("start")
   const initialInput: Record<string, unknown> = {}
@@ -86,7 +98,7 @@ export async function start() {
     seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
     changeView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(updateView, input as never),
     deleteView: (view: string) => orbit.me.call(deleteView, { view } as never, { expect: [orbit.me.get(savedViews, view as never)!.$.revision] }),
-    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
+    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, rank: row.rank, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
     change: (id: string, set: object) => orbit.me.call(updateTask, { tasks: [keys.get(id)!], set } as never).then(() => null),

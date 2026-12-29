@@ -51,6 +51,8 @@ export type Verdict = Words | { readonly refused: Words };
 /** Moving rows, the same by pointer, finger, key and menu. Nothing is done before the person lets go or chooses, and it gets the event of that. */
 export type Moves<T> = {
   readonly stamp?: (row: T) => unknown;
+  readonly onMenu?: (row: T, event: Event) => unknown;
+  readonly beginOrder?: () => boolean;
   readonly means: (row: T, to: Spot) => Verdict;
   readonly onMove: (row: T, to: Spot, event: Event) => unknown;
 };
