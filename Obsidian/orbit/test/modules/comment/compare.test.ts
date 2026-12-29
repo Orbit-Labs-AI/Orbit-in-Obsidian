@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { moveAnchor, passages, type AnchorKey, type Evidence, type PassageNow, type Shown, type Spot } from "../../../src/contracts/anchor.ts";
-import { createComment, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { addPassage, createComment, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { choicesOf } from "../../../src/modules/anchor/rules.ts";
 import { nowAround, sideBySide, thenAround } from "../../../src/modules/comment/thread/compare.ts";
 import { read, SINCE, told, watched } from "./anchor-stand.ts";
@@ -62,6 +62,27 @@ async function stand(t: Parameters<typeof side>[0], options: HarnessOptions = {}
   const open = async (id: ThreadKey) => { view.row(id).click(); await h.settle(); };
   return { ...h, file, thread, anchor: anchor!, view, tell, open };
 }
+
+test("the comment and passage counts share one line, while Resolve stays below Reply", { tags: ["comment.passage-state", "comment.resolve", "comment.side-view"] }, async t => {
+  const h = await stand(t);
+  await h.tell({});
+  await h.open(h.thread);
+  await h.world.finish(h.me.call(addPassage, { thread: h.thread, on: { passages: [{ at: h.file, since: SINCE, span: { from: 11, to: 16 } }] } }));
+  await h.settle();
+  const head = h.view.all(".orbit-thread-head")[0]!;
+  const about = head.querySelector(".orbit-thread-about")!;
+  assert.match(about.textContent!, /^1 comment · /);
+  assert.equal(about.querySelector(".orbit-disclosure-word")?.textContent?.trim(), "2 passages");
+  const back = head.querySelector(".orbit-thread-head-tools button")!;
+  assert.match(back.textContent!, /All threads/);
+  assert.equal(back.getAttribute("data-words"), "unfold");
+  assert.equal(h.view.all(".orbit-thread-passage").length, 0);
+  await h.view.press("2 passages");
+  assert.equal(h.view.all(".orbit-thread[data-pointed] .orbit-thread-passage").length, 2);
+  assert.match(h.view.all('.orbit-thread-foot-extra [data-words="shown"]')[0]!.textContent!, /Resolve/);
+  await h.view.press("Resolve");
+  assert.match(h.view.text(), /Reopen/);
+});
 
 test("found, changed, gone and chosen anew are four different sentences, and what is unchanged says nothing", { tags: ["comment.passage-state", "anchor.not-found"] }, async t => {
   const h = await stand(t), note = () => h.view.all(".orbit-thread-passage-note").map(one => one.textContent).join();

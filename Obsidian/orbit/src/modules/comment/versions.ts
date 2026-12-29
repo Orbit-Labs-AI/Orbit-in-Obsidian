@@ -1,6 +1,6 @@
 import { passages } from "../../contracts/anchor.ts";
 import { openThread, readThreads, threads } from "../../contracts/comment.ts";
-import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { VersionMark } from "../../contracts/history.ts";
 import type { Context, Key, Look, Moment } from "../../kernel/index.ts";
 import { normalizePath, samePath } from "./read/scope.ts";
@@ -48,7 +48,8 @@ export function commentVersionMarks(env: CommentVersionsEnv): (path: string, sig
     const clean = normalizePath(path);
     const register = await env.register();
     if (signal.aborted) throw abortError(signal);
-    if (register && register.privacy(clean, context) === "private" && !context.readPrivate()) return [];
+    const shared = (at: string) => (register?.privacy(at, context) ?? pagePrivacy(context.workspace, at)) === "shared";
+    if (!shared(clean) && !context.readPrivate()) return [];
 
     const keys = noteKeysOf(clean, context, register);
     if (!keys.size) return [];
@@ -69,6 +70,8 @@ export function commentVersionMarks(env: CommentVersionsEnv): (path: string, sig
         }
       }
       if (!matches) continue;
+      const file = context.get(registeredFiles, rawThread.on as FileKey);
+      if ((!file || file.$.private || !shared(file.path)) && !context.readPrivate()) continue;
 
       const view = viewOf(rawThread.thread);
       if (!view.thread || !view.visible.length) continue;

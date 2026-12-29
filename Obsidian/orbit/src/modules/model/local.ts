@@ -1,6 +1,7 @@
-import { type choices, choose, type listModels, type modelModule, type status, type Terms } from "../../contracts/model.ts";
+import { choiceFor, choices, choose, localInfo, type listModels, type modelModule, type status, type Terms } from "../../contracts/model.ts";
 import { localEmbeddings, surroundings, type LocalInventory } from "../../contracts/services.ts";
 import { Refusal, type Context, type Implementation, type Look, type Of, type Rec } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { blockedBy } from "./selection.ts";
 
 export const localId = "local/embeddinggemma-2";
@@ -36,14 +37,21 @@ export function localStatus(info: LocalInventory | undefined, active: boolean, e
 }
 
 export function localOption(info: LocalInventory, selected: boolean): Of<typeof listModels.output>["models"][number] {
-  return { ...model, levels: [], seesPictures: false, longest: 0, chosen: selected, blocked: info.sha ? null : unready };
+  return {
+    model: model.model, name: model.name, provider: model.provider, providerName: model.providerName,
+    levels: [], seesPictures: false, window: model.window, longest: 0, price: model.price, dearest: model.dearest,
+    chosen: selected, blocked: info.sha ? null : unready,
+  };
 }
 
 type LocalOperations = Pick<NonNullable<Implementation<typeof modelModule>["operations"]>, "manageLocal" | "localInfo">;
-export function localOperations(context: Context, selected: (look: Look) => Rec<typeof choices> | undefined, changed: (now: LocalInventory) => void, stopFor: (ticket: string) => AbortSignal | undefined): LocalOperations {
+export function localOperations(context: Context, selected: (look: Look) => Rec<typeof choices> | undefined, changed: (now: Of<typeof localInfo.output>) => void, stopFor: (ticket: string) => AbortSignal | undefined): LocalOperations {
+  const mine = belongsTo(context);
+  const usedByOthers = (look: Look) => [...look.all(choices)].some(row => !mine(row) && row.$.made.device === context.device && row.key.startsWith(choiceFor("vectors")) && row.model === localId);
   return {
-    localInfo: () => context.use(localEmbeddings).inspect(),
+    localInfo: async (_, look) => ({ ...(await context.use(localEmbeddings).inspect()), usedByOthers: usedByOthers(look) }),
     manageLocal: { async *run({ action, ticket }, turn) {
+      if (turn.by.agent || turn.by.person !== context.me) throw new Refusal("person-only", { en: "Only the owner can change the local model.", zh: "只有本人可以更改本地模型。" });
       const here = context.use(localEmbeddings, turn);
       if (action === "review") return await here.review();
       if (!ticket) throw new Refusal("changed", unready.says);
@@ -52,10 +60,12 @@ export function localOperations(context: Context, selected: (look: Look) => Rec<
         yield* here.install(ticket, stopFor(ticket));
         if (selected(context)?.$.revision === was) await turn.call(choose, { work: "vectors", model: localId });
       } else {
-        await here.remove(ticket);
+        if (usedByOthers(turn)) {
+          if ((await here.inspect()).sha !== ticket) throw new Refusal("changed", unready.says);
+        } else await here.remove(ticket);
         if (selected(context)?.model === localId) await turn.call(choose, { work: "vectors", model: null });
       }
-      changed(await here.inspect());
+      changed({ ...(await here.inspect()), usedByOthers: usedByOthers(context) });
       return null;
     } },
   };

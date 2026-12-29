@@ -21,7 +21,7 @@ test("words of a picture that cover each other or leave its frame are found; a c
         picture("unseen", '<text x="10" y="20">Handbook</text><text x="10" y="24" visibility="hidden">Product</text><text x="10" y="24" display="none">Hidden</text>'),
       ].join("");
       document.body.append(stage);
-      return ["clear", "crowded", "over", "unseen"].map(from => faults(stage.querySelector<HTMLElement>(`[data-from="${from}"]`)!, { edge: { left: 0, right: innerWidth }, page: "#ffffff" }).wrong);
+      return ["clear", "crowded", "over", "unseen"].map((from): string[] => faults(stage.querySelector<HTMLElement>(`[data-from="${from}"]`)!, { edge: { left: 0, right: innerWidth }, page: "#ffffff" }).wrong);
     }, `${files.url}/test/ui/gallery/faults.ts`);
     assert.deepEqual(found[0], []);
     assert.deepEqual(found[3], []);

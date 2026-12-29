@@ -159,7 +159,7 @@ export abstract class View {
     const value = (field.make.made as (out: unknown) => unknown)(outcome.out), current = this.source.values()[name];
     return field.type.merges === "each" ? Array.isArray(current) && current.some(one => idOf(one) === idOf(value)) : idOf(current) === idOf(value);
   }
-  plainSchema(type: Type<any>) {
+  plainSchema(type: Type<unknown>) {
     const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
     const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
     const validate = (raw: string): Words | undefined => {
@@ -183,7 +183,7 @@ export abstract class View {
     if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
-  options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
+  options(type: Type<unknown>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
   commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
 
   async apply(name: string, work: () => unknown, held: Held, done: () => void, onRefused?: () => void): Promise<boolean> {
@@ -315,30 +315,35 @@ export abstract class View {
       }),
     ];
   }
+  protected holdSlip(name: string, slot: string, kind: "number" | "add" | "field" | "part"): Held {
+    const next = new Set(this.openSlips.peek());
+    if (kind !== "part") next.add(name);
+    next.add(slot);
+    this.openSlips.value = next;
+    const held = this.hold(name), existing = this.drafts.get(slot);
+    if (existing) {
+      held.draft = { revision: existing.revision, text: existing.text };
+      if (kind === "number") held.typed.value = existing.text;
+      else if ((kind === "add" || kind === "part") && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
+    }
+    return held;
+  }
+
+  protected leaveSlip(slot: string, name = slot) {
+    const next = new Set(this.openSlips.peek());
+    next.delete(name);
+    next.delete(slot);
+    this.openSlips.value = next;
+  }
+
   opened(name: string, close: () => void): Child {
     const field = this.source.data.fields[name]!, control = controlOf(field.type);
     const hasMake = control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name));
     const slot = hasMake ? `add:${name}` : name;
     return h(Opened, {
-      hold: () => {
-        const next = new Set(this.openSlips.peek());
-        next.add(name);
-        next.add(slot);
-        this.openSlips.value = next;
-        const held = this.hold(name);
-        const existing = this.drafts.get(slot);
-        if (existing) {
-          held.draft = { revision: existing.revision, text: existing.text };
-          if (control === "number") held.typed.value = existing.text;
-          else if (hasMake && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
-        }
-        return held;
-      },
+      hold: () => this.holdSlip(name, slot, control === "number" ? "number" : hasMake ? "add" : "field"),
       onLeave: held => {
-        const next = new Set(this.openSlips.peek());
-        next.delete(name);
-        next.delete(slot);
-        this.openSlips.value = next;
+        this.leaveSlip(slot, name);
         if (held.problem.peek()) this.source.forget(name);
       },
       draw: held => {
@@ -520,48 +525,34 @@ export abstract class View {
     if (!dayDraft && !addDraft) return null;
     const control = controlOf(field.type);
     const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
-    if (control === "day" && dayDraft) {
-      const overtaken = dayDraft.base !== null && storedText !== dayDraft.base.text;
-      const parsed = parseNaturalDate(dayDraft.text);
-      const parsedDay = parsed && "value" in parsed ? parsed.value : null;
-      const discard = h(Button, { label: words.discard, onPress: () => { this.drafts.clear(name, dayDraft); } });
-      if (overtaken) {
-        const keep = h(Button, { label: words.keepMine, onPress: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); } });
-        return named
-          ? sentence(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(dayDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side")
-          : sentence(words.draftHereChanged, { text: asWritten(dayDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side");
-      }
-      if (parsedDay) {
-        const save = h(Button, { label: words.save, onPress: async ({ event }: From) => { if (await this.commit(name, parsedDay, event, this.source.seen()) !== false) this.drafts.clear(name, dayDraft); } });
-        return named
-          ? sentence(words.draftFieldSave, { field: this.nameOf(name), text: asWritten(dayDraft.text), save, discard }, "side")
-          : sentence(words.draftHereSave, { text: asWritten(dayDraft.text), save, discard }, "side");
-      }
+    const date = control === "day";
+    const canAdd = control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name));
+    const draft = date ? dayDraft : canAdd ? addDraft : undefined;
+    if (!draft) return null;
+    const slot = date ? name : `add:${name}`;
+    const discard = h(Button, { label: words.discard, onPress: () => { this.drafts.clear(slot, draft); } });
+    const fields = { text: asWritten(draft.text), discard };
+    if (control !== "words" && draft.base !== null && storedText !== draft.base.text) {
+      const keep = h(Button, { label: words.keepMine, onPress: () => { this.drafts.rebase(slot, storedText, this.source.seen()?.revision ?? ""); } });
+      const changed = { ...fields, saved: savedSaid ?? words.nothing, keep };
       return named
-        ? sentence(words.draftFieldOnly, { field: this.nameOf(name), text: asWritten(dayDraft.text), discard }, "side")
-        : sentence(words.draftHereOnly, { text: asWritten(dayDraft.text), discard }, "side");
+        ? sentence(words.draftFieldChanged, { field: this.nameOf(name), ...changed }, "side")
+        : sentence(words.draftHereChanged, changed, "side");
     }
-    if ((control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name))) && addDraft) {
-      const slot = `add:${name}`;
-      const overtaken = control !== "words" && addDraft.base !== null && storedText !== addDraft.base.text;
-      const discard = h(Button, { label: words.discard, onPress: () => { this.drafts.clear(slot, addDraft); } });
-      if (overtaken) {
-        const keep = h(Button, { label: words.keepMine, onPress: () => { this.drafts.rebase(slot, storedText, this.source.seen()?.revision ?? ""); } });
-        return named
-          ? sentence(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(addDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side")
-          : sentence(words.draftHereChanged, { text: asWritten(addDraft.text), saved: savedSaid ?? words.nothing, keep, discard }, "side");
-      }
-      const save = h(Button, { label: words.save, onPress: async ({ event }: From) => {
-        const ok = control === "words"
-          ? await this.commit(name, { add: [addDraft.text] }, event, this.source.seen())
-          : await this.source.make(name, addDraft.text, event, this.source.seen(), addDraft.sending ?? undefined);
-        if (ok !== false) this.drafts.clear(slot, addDraft);
-      } });
-      return named
-        ? sentence(words.draftFieldSave, { field: this.nameOf(name), text: asWritten(addDraft.text), save, discard }, "side")
-        : sentence(words.draftHereSave, { text: asWritten(addDraft.text), save, discard }, "side");
-    }
-    return null;
+    const parsed = date && parseNaturalDate(draft.text);
+    const parsedDay = parsed && "value" in parsed ? parsed.value : null;
+    if (date && !parsedDay) return named
+      ? sentence(words.draftFieldOnly, { field: this.nameOf(name), ...fields }, "side")
+      : sentence(words.draftHereOnly, fields, "side");
+    const save = h(Button, { label: words.save, onPress: async ({ event }: From) => {
+      const ok = date || control === "words"
+        ? await this.commit(name, date ? parsedDay : { add: [draft.text] }, event, this.source.seen())
+        : await this.source.make(name, draft.text, event, this.source.seen(), draft.sending ?? undefined);
+      if (ok !== false) this.drafts.clear(slot, draft);
+    } });
+    return named
+      ? sentence(words.draftFieldSave, { field: this.nameOf(name), ...fields, save }, "side")
+      : sentence(words.draftHereSave, { ...fields, save }, "side");
   }
 
   word(name: string): Child | Words {
