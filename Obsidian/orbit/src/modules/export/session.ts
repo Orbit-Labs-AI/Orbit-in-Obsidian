@@ -25,8 +25,8 @@ const words = {
   sentToPdf: ["已交由系统导出 PDF", "Sent to system PDF export"],
   mobileSingleOnly: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
   notExported: ["没有导出{notes}：{why}", "Not exported: {notes}. {why}"],
-  notMade: ["无法生成文件：{why}", "The file could not be made: {why}"],
-  lookAt: ["请留意 Word 文件中的这些地方：{list}", "Look at this in the Word file: {list}"],
+  notMade: ["无法生成文件：{why}", "Could not create the file: {why}"],
+  lookAt: ["请留意 Word 文件中的以下内容：{list}", "Check these items in the Word file: {list}"],
 } satisfies Record<string, Words>;
 const holds = (ranges: readonly (readonly [number, number])[]) => (page: number) => !ranges.length || ranges.some(([from, to]) => page >= from && page <= to);
 const filesOf = (count: number) => counted(count, "个文件", "file", "files");
@@ -67,7 +67,7 @@ export class ExportSession {
     this.title = title;
     this.isMobilePdf = module.isMobilePdf;
     const initialSettings = this.isMobilePdf && !Object.hasOwn(MOBILE_PAPER_CHOICES, module.settings.pageSize)
-      ? { ...module.settings, pageSize: defaultPaperForLanguage(module.adapter.getLanguage()) }
+      ? { ...module.settings, pageSize: defaultPaperForLanguage(module.adapter.paperLocale()) }
       : module.settings;
     this.options = new Options(initialSettings, module.ui.here.win.peek().document);
     this.format = state(format);
@@ -151,7 +151,7 @@ export class ExportSession {
 
   async #inspect() {
     const [found, formula] = await Promise.all([this.#module.inspect(this.files, this.title), this.#module.adapter.formulas()]);
-    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.getLanguage()) } });
+    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.paperLocale()) } });
     this.look.value = { found, formula, theme };
   }
 

@@ -51,6 +51,7 @@ export interface ExportRunOutput {
 }
 
 export interface ExportRunDeps {
+  readonly language: "zh" | "en";
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings"> & Partial<Pick<ExportPdfModule, "exportNative">>;
@@ -89,10 +90,6 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
 };
 
-function isZhLang(lang: string): boolean {
-  const n = lang.trim().toLowerCase();
-  return n === "zh" || n.startsWith("zh-");
-}
 
 function checkAborted(signal: AbortSignal | undefined, zh: boolean): void {
   if (signal?.aborted) {
@@ -155,7 +152,7 @@ export async function runExportOperation(
   deps: ExportRunDeps,
 ): Promise<ExportRunOutput> {
   const { adapter, wordAdapter, pdf, onProgress, signal } = deps;
-  const zh = isZhLang(adapter.getLanguage());
+  const zh = deps.language === "zh";
   checkAborted(signal, zh);
 
   const notes = resolveInputNotes(input.files, adapter, zh);
@@ -258,7 +255,7 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.getLanguage()));
+    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.paperLocale()));
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);

@@ -11,8 +11,8 @@ import { holds, tied, untied, whyNot } from "./ties.ts";
 
 const WORDS = {
   waitFor: ["等待…", "Wait for…"],
-  already: ["已有这条关系", "This relation already exists"],
-  missing: ["这条关系已不存在", "This relation is no longer there"],
+  already: ["已有这条关联", "This relation already exists"],
+  missing: ["这条关联已不存在", "This relation is no longer there"],
   empty: ["没有可选的任务", "No tasks available"],
 } as const satisfies Record<string, Words>;
 

@@ -357,7 +357,7 @@ describe("mobile native PDF port and printing service border", () => {
       world.module.settings.headerLeft = "{{title}}";
       const single = await world.clock.until(world.exports.run({ files: ["One.md"], format: "pdf" }));
       assert.equal(sent.length, 1);
-      assert.equal(sent[0]!.pageSize, "A4");
+      assert.equal(sent[0]!.pageSize, "Letter");
       assert.ok(!sent[0]!.html.includes(' sg"') && !sent[0]!.html.includes(" sg "));
       assert.ok(!sent[0]!.html.includes("@top-left"));
       assert.ok(single.bytes > 0);

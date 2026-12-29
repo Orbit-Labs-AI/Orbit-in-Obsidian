@@ -184,8 +184,8 @@ export interface PdfRenderHost {
 
 export interface ExportHostAdapter extends PdfRenderHost {
   availability(): ExportAvailability;
-  /** The language of Orbit. */
-  getLanguage(): string;
+  readonly paperLocale: () => string;
+
   /** What this plugin's file and that of the old plugin still say; the newer one counts. */
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
@@ -277,7 +277,7 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
-export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdapter, "getLanguage"> {
+export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => string): ExportHostAdapter {
   const app = plugin.app;
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
@@ -338,6 +338,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     availability,
     desktop: loadDesktop,
     mobilePdf: loadMobilePdf,
+    paperLocale,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {
