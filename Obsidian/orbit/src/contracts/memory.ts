@@ -389,7 +389,7 @@ export const setLook = operation({
   refuses: { "not-allowed": { zh: "只能由本机核对来源", en: "Only this device can record source checks" } },
 });
 
-const settingPlace = { for: "person", at: "agents/answers" } as const;
+const settingPlace = { for: "person", agent: "asks", at: "agents/answers" } as const;
 export const goesAlong = setting({
   id: "memory.along", feature: "memory.along", ...settingPlace, level: "main", order: 50, type: flag(), normal: true,
   name: { zh: "提问时带上相关记忆", en: "Let fitting memories go along" },

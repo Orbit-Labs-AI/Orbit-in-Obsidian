@@ -2532,7 +2532,18 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.lend",
+            "memory.look-up",
+            "memory.share",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
           "says": "By person, project, time and further dimensions."
         },
         {
@@ -2543,7 +2554,12 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
           "says": "What happens to what was drawn from it."
         },
         {
@@ -2554,7 +2570,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },

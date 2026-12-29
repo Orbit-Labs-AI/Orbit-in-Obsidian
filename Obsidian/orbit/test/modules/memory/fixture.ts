@@ -12,7 +12,8 @@ export const around = modules.filter(({ of }) => ["access", "detail", "editor", 
 /** Puts many entries into the log in one act, as an earlier life of the module would have left them. */
 export const filling = (rows: readonly Values<typeof entries>[]): Module => {
   const fill = operation({ id: "memory.fill", feature: "memory.write", does: "write", agent: "may", name: memoryModule.name, what: memoryModule.what, input: shape({}), writes: [writes(entries, { create: true })], says: () => "" });
-  const of = contract({ ...memoryModule, operations: { fill } });
+  const { gives: _gives, ...base } = memoryModule;
+  const of = contract({ ...base, operations: { fill } });
   return { of, load: async () => ({ default: implement(of, () => ({ operations: { fill(tx) { for (const row of rows) tx.create(entries, row, { private: true }); } } })) }) };
 };
 

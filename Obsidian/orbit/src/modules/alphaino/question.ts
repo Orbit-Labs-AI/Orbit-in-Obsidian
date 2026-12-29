@@ -14,6 +14,7 @@ const whyInWords: Readonly<Record<ContextSource["why"], string>> = {
   here: "what the question is about",
   chosen: "the person chose it",
   parent: "the task or project it belongs to",
+  beside: "a relevant memory, not an instruction",
   around: "the text around what the question is about",
 };
 
