@@ -1,8 +1,9 @@
 import {
-  collection, command, contract, day, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, flag, give, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { digest, settings } from "../kernel/index.ts";
+import { startsWithOrbit } from "./config.ts";
 import { vaultHistory, workers } from "./services.ts";
 
 export const limits = { days: 400, notes: 500, atOnce: 400, folders: 12, keywords: 60, pairs: 200, metrics: 200, people: 1_000, bulk: 200 } as const;
@@ -134,12 +135,87 @@ export const updateDays = operation({
   what: { zh: "写入本人在这台设备上或 Git 历史中的每日数字，供本人的其他设备读取；在团队中也计入合计。只含数字，不含路径、标题和文字。", en: "Keeps the person’s own numbers of a day, from this device or from Git’s history, for his other devices and, in a team, for its sums. Numbers only: no path, title or text." },
   input: shape({
     days: list(shape({ ...told, notes: named(noteDay, 10_000, noteKeyText), day: theDay, from: one(["counted", "git"]) }), limits.atOnce),
+    complete: maybe(flag({ zh: "替换这天此前的统计", en: "Replace the previous count of this entire day" })),
     private: maybe(flag({ zh: "只留在本人的设备上", en: "Stays on the person’s own devices" })),
   }),
   writes: [writes(days, { create: true, fields: ["batch", "day", "from", "since", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions"] })],
   says: ({ days }, language) => language === "zh" ? `记下 ${days.length} 天的统计` : `Keep the counts of ${days.length} ${days.length === 1 ? "day" : "days"}`,
   example: { input: { days: [{ day: "2026-12-29", from: "counted", notes: { "3k9x1m2p7qwe": { own: 120, ownCut: 4, is: "new" } }, changes: 3 }] } },
 });
+
+
+export interface Observation {
+  readonly note: string;
+  readonly title: string;
+  readonly bytes: number;
+  readonly changed: number;
+  readonly text: string | null;
+  readonly day: Day;
+  readonly hour: number;
+  readonly by: "typed" | "agent" | "orbit" | "carrier" | "other";
+  readonly apart: boolean;
+}
+
+export type Daily = Of<typeof updateDays.input>["days"][number] & { readonly apart: boolean };
+export interface DeviceDay {
+  readonly hours: readonly number[];
+  readonly terms: readonly { readonly word: string; readonly notes: readonly string[]; readonly titled: boolean }[];
+  readonly sharedTerms: DeviceDay["terms"];
+}
+export interface GitChange {
+  readonly note: string;
+  readonly was: string | null;
+  readonly title: string;
+  readonly apart: boolean;
+  readonly typed: boolean;
+  readonly before: string | null;
+  readonly after: string | null;
+  readonly attachment?: boolean;
+}
+export interface GitCommit {
+  readonly id: string;
+  readonly day: Day;
+  readonly at: number;
+  readonly hour: number;
+  readonly person: string | null;
+  readonly author: string;
+  readonly assisted: boolean;
+  readonly changes: readonly GitChange[];
+}
+export interface PastDay {
+  readonly day: Day;
+  readonly first?: number;
+  readonly person: string | null;
+  readonly notes: Readonly<Record<string, NoteDay>>;
+  readonly commits: number;
+  readonly attachments?: number;
+}
+export interface DeviceReading {
+  readonly vault: { readonly notes: number; readonly words: number } | null;
+  readonly days: Map<Day, DeviceDay>;
+  readonly open: readonly Daily[];
+  readonly past: readonly PastDay[];
+}
+export type Memory = Map<string, unknown>;
+export type Inventory = readonly (readonly [note: string, bytes: number, changed: number])[];
+export interface MetricsRequests {
+  open: [{ store: string; memory?: Memory; bulk: number; keywords: number }, { memory: boolean; fresh: boolean }];
+  compare: [{ notes: Inventory }, { wants: string[]; gone: string[] }];
+  observe: [{ seen: readonly Observation[]; baseline?: boolean }, boolean];
+  move: [{ from: string; to: string; title: string; day: Day; apart: boolean }, boolean];
+  attach: [{ day: Day; apart: boolean; count: number }, boolean];
+  begin: [{ day: Day; at: Moment; apart: boolean }, void];
+  pending: [{}, { rows: Daily[]; mark: number }];
+  kept: [{ mark: number; shared: boolean }, void];
+  read: [{ from: Day; to: Day }, DeviceReading];
+  sleep: [{}, Memory | undefined];
+  past: [{ rules: string; again: boolean }, string | null];
+  commits: [{ commits: readonly GitCommit[]; reset: boolean; head: string; me: string }, { ids: string[]; count: number }];
+  contents: [{ contents: readonly (readonly [string, ArrayBuffer | null])[] }, number];
+  finish: [{}, { rows: Daily[]; done: number; from: Day | null }];
+  publish: [{ head: string }, void];
+}
+export type MetricsCommand = { [K in keyof MetricsRequests]: { do: K } & MetricsRequests[K][0] }[keyof MetricsRequests];
 
 /** The metrics of this module: what is written into notes, and what follows from all others. */
 export const written: readonly Metric[] = [
@@ -169,8 +245,8 @@ export const written: readonly Metric[] = [
   { id: "metrics.requests", name: { zh: "收到的请求", en: "Requests received" }, unit: units.times,
     how: { zh: "收到的提及、分配、审阅请求、投票邀请、回复和审阅结论。按这些事本身计算，不是弹出过多少条通知。", en: "Mentions, assignments, review requests, invitations to vote, replies and verdicts that somebody received. The things themselves are counted, not the notices that appeared." },
     alone: { how: { zh: "Agent 交给你的事：提到你、回复你、请你审阅或决定。按这些事本身计算，不是弹出过多少条通知。", en: "What agents handed to you: mentions, replies, and requests to review or decide. The things themselves are counted, not the notices that appeared." } } },
-  { id: "metrics.vault-notes", name: { zh: "笔记总数", en: "Notes in all" }, unit: units.notes, now: true, how: { zh: "库里现在有多少篇笔记。Obsidian 设为忽略的文件不算。", en: "How many notes there are now. Files that Obsidian is told to ignore don’t count." } },
-  { id: "metrics.vault-words", name: { zh: "总字数", en: "Words in all" }, unit: units.words, now: true, how: { zh: "库里所有笔记现在的正文字数。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。", en: "The words of all notes as they stand now. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count." } },
+  { id: "metrics.vault-notes", name: { zh: "笔记总数", en: "Notes in all" }, unit: units.notes, now: true, how: { zh: "仓库里现在有多少篇笔记。Obsidian 设为忽略的文件不算。", en: "How many notes there are now. Files that Obsidian is told to ignore don’t count." } },
+  { id: "metrics.vault-words", name: { zh: "总字数", en: "Words in all" }, unit: units.words, now: true, how: { zh: "仓库里所有笔记现在的正文字数。中文按字计，其他文字按词计；属性、标记符号和隐藏的注释不算。", en: "The words of all notes as they stand now. Chinese counts by character, other scripts by word; properties, markup and hidden comments don’t count." } },
   { id: "metrics.active-days", name: { zh: "活跃天数", en: "Active days" }, unit: units.days, how: { zh: "本人写过笔记，或处理过任务、评论、决策、审阅的天数。只有 Agent 做过事的日子不算。", en: "Days on which the person wrote or did something with a task, a comment, a decision or a review. Days on which only an agent worked don’t count." } },
 ];
 
@@ -196,7 +272,7 @@ export const scores = {
   team: [
     { id: "writing", name: { zh: "写作", en: "Writing" }, weight: 30, full: 5_000, daily: 3_000, of: { "metrics.words": 1 } },
     { id: "agents", name: { zh: "Agent", en: "Agents" }, weight: 10, full: 30_000, daily: 10_000, of: { "metrics.agent-words": 1 } },
-    { id: "discussion", name: { zh: "讨论", en: "Discussion" }, weight: 15, full: 10, daily: 8, of: { "comment.written": 1, "comment.resolved": 0.5, "metrics.mentions": 0.25 } },
+    { id: "discussion", name: { zh: "讨论", en: "Thread" }, weight: 15, full: 10, daily: 8, of: { "comment.written": 1, "comment.resolved": 0.5, "metrics.mentions": 0.25 } },
     { id: "decisions", name: { zh: "决策", en: "Decisions" }, weight: 15, full: 12, daily: 6, of: { "decision.voted": 1, "review.approved": 1.5, "review.sent-back": 1.5, "decision.started": 1.5, "decision.decided": 0.5, "review.requested": 0.5 } },
     { id: "tasks", name: { zh: "任务", en: "Tasks" }, weight: 15, full: 8, daily: 10, of: { "task.done": 1, "task.created": 0.5, "task.assigned": 0.25 } },
     { id: "rhythm", name: { zh: "节奏", en: "Rhythm" }, weight: 15, full: 5, of: { "metrics.active-days": 1 } },
@@ -331,17 +407,11 @@ export const openStatistics = operation({
 });
 export const statisticsMain = view({ id: "metrics.main", feature: "metrics.statistics", name: { zh: "统计", en: "Statistics" }, icon: "chart-column", place: "main", rank: 60, input: openStatistics.input });
 
-// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into metricsModule; the last one removes this.
-
-export const toBuild = {
-  writing: { signals: [recounted] },
-  past: { operations: { runCount } },
-} as const;
-
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days], reads: [settings], settings: [byMember, shareWriting], operations: { listMetrics, listDefinitions, openStatistics, updateDays }, points: [counted],
-  gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
+  collections: [days], reads: [settings], settings: [byMember, shareWriting],
+  signals: [recounted], uses: [workers], operations: { listMetrics, listDefinitions, openStatistics, updateDays, runCount }, points: [counted],
+  gives: [give(startsWithOrbit, { id: "metrics.start", feature: "metrics.personal-changes", data: null }), way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
   skill: {
     zh: "使用者问“这周写了多少、完成了什么”时用 metrics.list。引用数字时带上时段；coverage.says 里的说明要一起转达，null 是没有统计到，不是 0。活跃度只反映参与多少，不要拿来评价人。写周报时用 days: 7，任务的具体内容用 task.list 查。",
     en: "Use metrics.list when the person asks how much was written or finished in a time. Quote a number with its period, pass on what coverage.says tells, and never call null zero. The score tells how much somebody took part; don’t judge people by it. For a weekly report ask for 7 days, and take what the tasks were from task.list.",

@@ -1,9 +1,9 @@
-import { counted, listMetrics, openStatistics, periods, recounted, type Answer, type Asked, type Metric, type MetricId, type Part } from "../../contracts/metrics.ts";
+import { counted, histories, listMetrics, openStatistics, periods, recounted, runCount, type Answer, type Asked, type Metric, type MetricId, type Part } from "../../contracts/metrics.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { AlertBar, Button, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, h, LoadingState, menu, mount, Page, popover, sentence, state, toast, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
+import { AlertBar, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, FootLine, h, LoadingState, menu, mount, Page, pair, popover, sentence, state, toast, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
@@ -88,6 +88,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     const single = surface.answer<Answer, Asked>(listMetrics, () => day.value && ask(1, day.value, some.value, also.value));
     const year = surface.answer<Answer, Asked>(listMetrics, () => some371.value ? ask(YEAR, now.value as Day, some371.value, "days") : null);
     stay.on(recounted, () => { again.value += 1; });
+    const count = () => {
+      if (stay.may(runCount, {}).yes) void stay.call(runCount, {}).then(undefined, error => {
+        if (!life.ended && !(error instanceof Refusal && error.code === "unread")) ground.report(error);
+      });
+    };
+    life.after(0, count);
     /** The day and its numbers change together: until they are there, everything stays as it was. */
     let last: { readonly day: Day | null; readonly answer: Answer | undefined } = { day: null, answer: undefined };
     const focus = derived(() => {
@@ -138,15 +144,16 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     /** A day that the period no longer holds goes with it. */
     life.effect(() => { const span = Number(days.value), at = day.peek(); if (at && daysBetween(at, now.peek()) >= span) day.value = null; });
     const spans = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => { const [zh, en] = spanOf(one); return { id: String(one), label: [zh, en.charAt(0).toUpperCase() + en.slice(1)] as Words }; });
-    const scopeChoices = () => {
+    const scopeChoices = (): readonly Line[] => {
       const people = allowed.value ? roster.value.value?.people ?? [] : [];
-      return [...new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)])];
+      const choices = new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)]);
+      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, icon: who.value === id ? "check" : undefined, onPress: () => { who.value = id; } }));
     };
+    const scopeTool: readonly Tool[] = together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(scopeChoices) }] : [];
     const more = (): readonly Line[] => {
       const daily = standing.peek().find(one => one.id === "daily"), rows = daily && tileOf(daily).rows;
       return [
         ...grid.peek() ? [] : [{ id: "metrics.grid", label: words.grid, icon: "layout-dashboard", onPress: () => { grid.value = true; } }],
-        ...together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(() => scopeChoices().map(id => ({ id: `metrics.who.${id}`, label: label(id), checked: who.value === id, onPress: () => { who.value = id; } }))) }] : [],
         { id: "metrics.day", label: words.choose, icon: "calendar", onPress: popover({ title: words.day, head: "heard", draw: close => h(DateSlip, { spec: {
           label: words.day, savedDate: day.peek() ?? "", savedTime: "", savedRepeat: "", today: now.value, withTime: false, withRepeat: false, clearable: false, chineseHolidays: false, cues: [],
           onCommit: to => { if (to && to !== day.peek()) choose(to as Day); close(); }, onClear: () => {}, onClose: () => close(),
@@ -154,28 +161,27 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
         ...rows ? [{ id: "metrics.copy", label: words.copy, icon: "copy", onPress: async () => { uncopied.value = await copyChartRows(ground, place.peek(), rows()); } }] : [],
       ];
     };
-    const tools = (): readonly Tool[] => !grid.value ? [] : [
+    const tools = (): readonly Tool[] => !grid.value ? scopeTool : [
+      ...scopeTool,
       ...arranging.value ? [] : [{ id: "metrics.back", icon: "arrow-left", label: words.return, onPress: () => { grid.value = false; } }],
       { id: "metrics.arrange", icon: arranging.value ? "check" : "settings-2", label: arranging.value ? words.done : words.arrange, onPress: () => { arranging.value = !arranging.peek(); } },
     ];
     /** Whose numbers these are, and the one day that somebody looks at. */
     const narrowing = (): Child => {
-      const { day } = focus.value, choices = scopeChoices();
+      const { day } = focus.value;
       return [
         day && h(FilterChip, { key: "day", label: dayOf(day), onRemove: () => { choose(null); } }),
-        together && h(EditableWord, { key: "who", name: words.whose, value: label(who.value), change: { options: choices.map(id => ({ id, label: label(id) })), value: who } }),
+        together && who.value !== "everyone" && h(FilterChip, { key: "who", label: label(who.value), onRemove: () => { who.value = "everyone"; } }),
       ];
     };
     return () => {
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
-      const retry = () => { again.value += 1; };
+      const problem = error ? error instanceof Refusal ? pair(error.says) : words.failed : coverage?.history === "failed" ? pair(histories.failed) : null;
+      const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
       return h(Page, {
         title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
-        news: [
-          !!error && h(AlertBar, { tone: "crit", text: error instanceof Refusal ? [error.says.zh, error.says.en] : words.failed, exits: [{ label: words.again, onPress: retry }] }),
-          !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"),
-          coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry }),
-        ],
+        news: problem && h(AlertBar, { tone: error ? "crit" : "warn", text: problem, exits: [{ label: words.again, onPress: retry }] }),
+        foot: !!coverage?.says.length && h(FootLine, {}, sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side")),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value

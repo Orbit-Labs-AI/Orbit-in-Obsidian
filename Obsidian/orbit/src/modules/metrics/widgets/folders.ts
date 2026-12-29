@@ -2,7 +2,7 @@ import { asWritten, BarChart, h, type Words } from "../../../ui/index.ts";
 import type { Widget } from "../widget.ts";
 import { stack, writerNames } from "./sources.ts";
 
-const folderName = (folder: string): Words => folder ? asWritten(folder) : ["库的根目录", "Vault root"];
+const folderName = (folder: string): Words => folder ? asWritten(folder) : ["仓库的根目录", "Vault root"];
 
 export function folders(own: boolean): Widget {
   const names = writerNames(own);

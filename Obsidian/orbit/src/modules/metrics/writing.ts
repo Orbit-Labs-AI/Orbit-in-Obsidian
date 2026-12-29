@@ -3,6 +3,7 @@ import type { Day } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { addDays } from "../../shared/day.ts";
 import type { HereDays } from "./here.ts";
+import type { writingConsent } from "./population.ts";
 import type { Amounts } from "./score.ts";
 import { addWords, sizeOf } from "./update.ts";
 
@@ -12,6 +13,7 @@ export interface Scope {
   device: string;
   here?: HereDays;
   private?: boolean;
+  consent?: ReturnType<typeof writingConsent>;
 }
 
 type Entry = Partial<DayCount> & { day: Day; person: string; notes: DayCount["notes"] };
@@ -48,8 +50,13 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
   if (note.is === "deleted") add(values, "metrics.deleted-notes", n);
 }
 
-function entries(records: Iterable<DayCount>, { me, device, who, here, private: allow = true }: Scope): Entry[] {
+function entries(records: Iterable<DayCount>, { me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
+  for (const row of here?.pending ?? []) {
+    if (row.apart && (!allow || who !== me)) continue;
+    replaced.add(countKey(row.day, row.from, me, device, row.apart));
+    out.push({ ...row, person: me });
+  }
   for (const [day, open] of here?.open ?? []) {
     for (const apart of [false, true]) {
       if (apart && (!allow || who !== me)) continue;
@@ -65,7 +72,11 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, private: 
     if (!person || row.$.private && (!allow || person !== me || who !== me)) continue;
     out.push({ ...row, person, day: row.day });
   }
+  const reported = new Set(out.filter(row => row.from === "git").map(row => row.day + "/" + row.person));
   for (const past of here?.past ?? []) {
+    if (past.person && reported.has(past.day + "/" + past.person)) continue;
+    const cutoff = consent?.after(past.person) ?? -Infinity;
+    if (cutoff !== -Infinity && !(past.first !== undefined && past.first > cutoff)) continue;
     if (past.person || who === "everyone") out.push({ ...past, person: past.person ?? "", from: "git" });
   }
   return out.sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
@@ -83,9 +94,9 @@ function larger(a: NoteDay | undefined, b: NoteDay) {
   return a && sizeOf(a) >= sizeOf(b) ? a : b;
 }
 
-function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map<string, Set<string>>) {
+function countDay(rows: Entry[], day: Day, me: string, last: Map<string, Day>, imported: Map<string, Set<string>>) {
   const authors = new Map<string, Writing>(), git = new Map<Writing, Notes>();
-  const outside = new Map<string, { owner: Writing; note: NoteDay }>();
+  const outside = new Map<string, { owner: Writing; note: NoteDay }>(), gitFiles = new Map<Writing, number>();
   for (const row of rows) {
     let author = authors.get(row.person);
     if (!author) {
@@ -96,7 +107,8 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
     if (row.from !== "git") author.counted = true;
     if (row.rest) measure(values, row.rest, row.rest.notes);
     if (row.changes) add(values, "metrics.changes", row.changes);
-    if (row.attachments) add(values, "metrics.attachments", row.attachments);
+    if (row.attachments && row.from === "git") gitFiles.set(author, (gitFiles.get(author) ?? 0) + row.attachments);
+    else if (row.attachments) add(values, "metrics.attachments", row.attachments);
     if (row.commits) add(values, "metrics.commits", row.commits);
     if (row.arrived && rows.length === 1) {
       const { notes, words, cut } = row.arrived;
@@ -132,7 +144,16 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
       if (categories.some(([kind]) => kind !== "outside" && (own[kind] !== undefined || own[`${kind}Cut`] !== undefined))) notes.set(key, combine(notes.get(key), own));
     }
   }
+  for (const [{ values }, files] of gitFiles) values["metrics.attachments"] = Math.max(values["metrics.attachments"] ?? 0, files);
   for (const [owner, notes] of git) for (const [key, note] of notes) owner.notes.set(key, larger(owner.notes.get(key), note));
+  const anonymous = authors.get("");
+  if (anonymous) for (const [person, attributed] of authors) {
+    if (!person || person === me) continue;
+    for (const key of attributed.notes.keys()) anonymous.notes.delete(key);
+    for (const id of ["metrics.attachments", "metrics.commits"] as const) {
+      anonymous.values[id] = Math.max(0, (anonymous.values[id] ?? 0) - (attributed.values[id] ?? 0));
+    }
+  }
   for (const { notes } of authors.values()) {
     for (const [key, note] of notes) {
       if (note.own !== undefined || note.ownCut !== undefined || note.agent !== undefined || note.agentCut !== undefined) last.set(key, day);
@@ -151,17 +172,18 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
 export function writingOf(records: Iterable<DayCount>, scope: Scope) {
   const days = new Map<Day, Map<string, Writing>>(), last = new Map<string, Day>(), imported = new Map<string, Set<string>>();
   const estimated = new Set<Day>(), gaps: [Day, Day][] = [];
-  let from: Day | null = null, previous: Day | null = null;
+  let from: Day | null = null, previous: Day | null = null, hasGit = false;
   for (const [day, rows] of Map.groupBy(entries(records, scope), row => row.day)) {
-    const authors = countDay(rows, day, last, imported);
+    const authors = countDay(rows, day, scope.me, last, imported);
     days.set(day, authors);
     if (scope.who !== "everyone" && !authors.has(scope.who)) continue;
     const ours = scope.who === "everyone" ? rows : rows.filter(row => row.person === scope.who);
+    hasGit ||= ours.some(row => row.from === "git");
     from ??= day;
     if (ours.some(row => row.estimated)) estimated.add(day);
     if (previous && ours.every(row => row.since)) gaps.push([previous, day]);
     previous = day;
   }
   const covered = (day: string) => !!from && day >= from && !gaps.some(([start, end]) => start < day && day < end);
-  return { days, from, covered, estimated, imported };
+  return { days, from, covered, estimated, imported, hasGit };
 }

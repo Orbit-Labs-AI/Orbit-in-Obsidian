@@ -58,6 +58,17 @@ test("one row per device, day and privacy; replace named notes, cap at 500 and n
   await device.close();
 });
 
+test("a phone can see Git days from a computer without double-counting attachments already seen live", { tags: ["metrics.commits", "metrics.attachments"] }, async () => {
+  const world = new World(23), device = new Device(world, [metrics]), orbit = await device.open();
+  await world.finish(orbit.me.call(updateDays, { days: [
+    { ...counted({ memo: { own: 2 } }), attachments: 1 },
+    { ...counted({ memo: { own: 2 } }), from: "git", commits: 2, attachments: 1 },
+  ] }));
+  const { out } = await world.finish(orbit.me.call(listMetrics, { days: 1, to: day, metrics: ["metrics.commits", "metrics.attachments"] }));
+  assert.deepEqual([out.coverage.history, ...out.figures.map(f => f.value)], ["elsewhere", 2, 1]);
+  await device.close();
+});
+
 function row(date: Day, person: string, notes: Record<string, NoteDay>, extra: Partial<DayCount> = {}, apart = false) {
   return { ...counted(notes, date), $: { made: { by: { person } }, private: apart }, ...extra } as DayCount;
 }

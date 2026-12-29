@@ -38,9 +38,17 @@ export function createVaultHistory(root: string, lifetime: AbortSignal): VaultHi
       if (!ids.length) return;
       const { repo, signal } = await open(call);
       try {
-        for await (const row of repo.objects(ids.map(oid => ({ oid })), { signal, allowMissing: true })) {
+        const maxBytes = 1_048_576;
+        const allowed = new Set<string>();
+        for await (const row of repo.objects(ids.map(oid => ({ oid })), { signal, check: true, allowMissing: true })) {
+          if (row?.type === "blob" && row.size <= maxBytes) allowed.add(row.oid);
+        }
+        const wanted = ids.filter(id => allowed.has(id)).map(oid => ({ oid }));
+        const blobs = repo.objects(wanted, { signal, maxBytes, allowMissing: true });
+        for (const id of ids) {
           signal.throwIfAborted();
-          yield row?.type === "blob" ? row.bytes : null;
+          const row = allowed.has(id) ? (await blobs.next()).value : null;
+          yield row && row.type === "blob" && !row.truncated ? row.bytes : null;
         }
       } finally { await repo.dispose(); }
     },
