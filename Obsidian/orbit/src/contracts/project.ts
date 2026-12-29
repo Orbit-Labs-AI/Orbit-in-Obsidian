@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
@@ -276,6 +277,7 @@ export const projectModule = contract({
   events: [created, deleted, restored, updated],
   gives: [
     command(createProject, { icon: "folder-plus" }),
+    give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
   ],
   labels: {

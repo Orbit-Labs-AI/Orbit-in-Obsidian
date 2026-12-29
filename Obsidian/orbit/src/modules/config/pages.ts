@@ -183,10 +183,19 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "search."
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "怎样搜索",
+        "en": "how to search"
+      },
+      {
+        "of": [
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
+        ],
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -212,6 +221,30 @@ export const PAGES: readonly Page[] = [
           "zh": "文件列表",
           "en": "File list"
         }
+      },
+      {
+        "id": "search",
+        "module": "search",
+        "level": "main",
+        "name": {
+          "zh": "搜索",
+          "en": "Search"
+        }
+      },
+      {
+        "id": "search-more",
+        "level": "advanced",
+        "module": "search",
+        "name": {
+          "zh": "搜索记录和索引",
+          "en": "Search history and index"
+        },
+        "parts": [
+          {
+            "part": "search.index",
+            "after": "search.keep-recent"
+          }
+        ]
       },
       {
         "id": "folders",
@@ -259,10 +292,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -271,6 +306,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "写进笔记的内容",
         "en": "what is written into notes"
+      },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "最近的搜索和索引",
+        "en": "recent searches and the index"
       }
     ]
   },

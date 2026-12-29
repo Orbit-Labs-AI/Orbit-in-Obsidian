@@ -115,6 +115,8 @@ export const stays = [
   { kind: "operation", id: "property.hand-over", gate: "asks", zone: "content", rule: "rights", why: "Grants the recipient ownership and the right to hand the note on." },
   { kind: "operation", id: "review.approve", gate: "never", zone: "work", rule: "final-acts", why: "Approves a note version; one press by a person." },
   { kind: "operation", id: "review.keep-seen", gate: "never", zone: "work", rule: "internal", why: "Remembers the note version shown in the review window on this device." },
+  { kind: "operation", id: "search.forget", gate: "never", zone: "agent", rule: "irreversible", why: "One press permanently erases recent searches from this device without an Undo record." },
+  { kind: "operation", id: "search.remember", gate: "never", zone: "agent", rule: "internal", why: "Records the person's search on this device only after the person opened a result, never on an agent's request." },
   { kind: "operation", id: "review.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens an approved review; opening a final act again stays with a person." },
   { kind: "operation", id: "review.send-back", gate: "never", zone: "work", rule: "final-acts", why: "Sends a note version back with a reason; done only by a person." },
   { kind: "operation", id: "store.stop-waiting", gate: "asks", zone: "core", rule: "irreversible", why: "Permanently stops waiting for missing changes on all devices when only the person knows a device is lost." },

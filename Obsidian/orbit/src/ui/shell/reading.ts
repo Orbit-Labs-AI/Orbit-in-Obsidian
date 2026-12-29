@@ -1,4 +1,5 @@
 import type { MarkdownPostProcessorContext } from "obsidian";
+import type { Life } from "../life.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { drawnFrom } from "../../shared/markdown/shown.ts";
 import { FileText } from "../../shared/markdown/text.ts";
@@ -8,11 +9,61 @@ import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-container, mjx-assistive-mml, .mod-header, .mod-footer";
 const WORDLESS = "img, video, audio, iframe, canvas, svg, .internal-embed, hr";
 
+function* noteText(element: HTMLElement) {
+  const walker = element.ownerDocument.createTreeWalker(element, 4);
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (!node.parentElement?.closest(NOT_OF_THE_NOTE)) yield node;
+  }
+}
+
 /** Obsidian tells which lines a drawn section shows only while it draws, so the way to ask again is kept with each. */
 export class Sections {
   readonly #asked = new WeakMap<Element, MarkdownPostProcessorContext>();
   readonly hear = (element: HTMLElement, context: MarkdownPostProcessorContext) => { this.#asked.set(element, context); };
 
+  #selection: (() => void) | undefined;
+  select(root: HTMLElement, path: string, text: string, span: Span, owner: Life) {
+    this.#selection?.();
+    const life = owner.child();
+    this.#selection = () => life.end();
+    life.own(() => { this.#selection = undefined; });
+    const lines = [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)];
+    const select = () => {
+      const page = root.ownerDocument;
+      const walker = page.createTreeWalker(root, 1);
+      for (let section = walker.nextNode() as HTMLElement | null; section; section = walker.nextNode() as HTMLElement | null) {
+        const context = this.#asked.get(section);
+        if (context?.sourcePath !== path) continue;
+        const info = context.getSectionInfo(section);
+        if (!info) continue;
+        const from = lines[info.lineStart]!, to = lines[info.lineEnd + 1] ?? text.length;
+        if (from > span.from || to < span.to || new FileText(info.text).text !== text) continue;
+        const nodes = [...noteText(section)];
+        const drawing = nodes.map(part => part.data).join("");
+        const hit = drawnFrom(parse(text), { from, to }, drawing).toDrawn(span.from, span.to);
+        if (!hit) continue;
+        const range = page.createRange();
+        let offset = 0;
+        for (const part of nodes) {
+          const end = offset + part.length;
+          if (hit.from >= offset && hit.from < end) range.setStart(part, hit.from - offset);
+          if (hit.to > offset && hit.to <= end) {
+            range.setEnd(part, hit.to - offset);
+            const selection = page.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+            part.parentElement?.scrollIntoView({ block: "center" });
+            life.end();
+            return;
+          }
+          offset = end;
+        }
+      }
+    };
+    life.after(2_000, () => life.end());
+    life.frame(select);
+    life.observe(root, { childList: true, subtree: true }, select);
+  }
   #sectionsIn(range: Range): readonly HTMLElement[] {
     const at = (node: Node) => {
       let element = node.nodeType === 1 ? node as HTMLElement : node.parentElement;
@@ -43,10 +94,8 @@ export class Sections {
   }
 
   #within(tree: MarkdownTree, section: Span, element: HTMLElement, range: Range): Span | null {
-    const walker = element.ownerDocument.createTreeWalker(element, 4);
     let drawing = "", from = -1, to = -1;
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      if (node.parentElement!.closest(NOT_OF_THE_NOTE)) continue;
+    for (const node of noteText(element)) {
       if (range.intersectsNode(node)) {
         const start = node === range.startContainer ? range.startOffset : 0, end = node === range.endContainer ? range.endOffset : node.data.length;
         if (end > start) { if (from < 0) from = drawing.length + start; to = drawing.length + end; }

@@ -315,7 +315,8 @@ function toFileInfo(file: TAbstractFile): FileInfo | undefined {
     return { path, bytes: 0, changed: 0, folder: true };
   }
   if (isVaultFile(file)) {
-    return { path, bytes: file.stat.size, changed: file.stat.mtime, folder: false };
+    const { ctime, mtime, size } = file.stat;
+    return { path, bytes: size, changed: mtime, folder: false, ...(Number.isFinite(ctime) ? { created: ctime } : {}) };
   }
   const stat = (file as { stat?: { size: number; mtime: number } }).stat;
   return { path, bytes: stat?.size ?? 0, changed: stat?.mtime ?? 0, folder: false };

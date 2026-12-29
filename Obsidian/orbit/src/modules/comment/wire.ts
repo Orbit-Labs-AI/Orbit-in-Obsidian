@@ -42,7 +42,7 @@ function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed:
     const mine = ++turn, item = items.find(item => matches(item.data));
     if (!item || item.code) return set(item?.code);
     if (now) { now = undefined; changed(undefined); }
-    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); else tell(); }, () => { if (mine === turn) set(undefined); });
+    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); }, () => { if (mine === turn) set(undefined); });
   });
   if (context.signal.aborted) tell();
   context.defer(() => { turn += 1; stop(); tell(); });
@@ -276,7 +276,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, registerReady: register.ready, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

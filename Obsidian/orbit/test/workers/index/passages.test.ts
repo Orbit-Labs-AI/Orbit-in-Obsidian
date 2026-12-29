@@ -6,8 +6,8 @@ import {
 
 const note = { sourceId: "file:37:9", sequence: 1, revision: "v1", path: "出行/Plan.md" };
 
-function passage(passageId: string, text: string) {
-  return { passageId, address: "row/表:" + passageId, text };
+function passage(passageId: string) {
+  return { passageId, address: "row/表:" + passageId };
 }
 
 function finish(index: PassageIndex, query: PassageQuery) {
@@ -22,44 +22,9 @@ function ids(index: PassageIndex, query: PassageQuery) {
   return finish(index, query).hits.map(hit => hit.passageId);
 }
 
-test("literal retrieval verifies a Chinese phrase before limiting, without a model", { tags: ["store.parsed-index"] }, () => {
-  const index = new PassageIndex();
-  const text = "🚆 退款期限（离站前）";
-  const address = "file:37:9/cell:表|7";
-  index.replace(note, [
-    passage("a", "退款确认，款期不符，期限待核"),
-    { passageId: "b", text, address },
-  ]);
-  const result = finish(index, { literal: "退款期限", limit: 1 });
-  assert.equal(result.matched, 1);
-  assert.deepEqual(result.hits, [
-    { ...note, passageId: "b", address, span: { from: 3, to: 7 } },
-  ]);
-  assert.deepEqual(ids(index, { literal: "期" }), ["a", "b"]);
-  assert.deepEqual(ids(index, { literal: "期限（离" }), ["b"]);
-});
-
-test("mixed scripts, identifiers, combining marks and punctuation are literal UTF-16 slices", () => {
-  const index = new PassageIndex();
-  const text = "İ🚆 Ref_12车站.A+[i] (e\u0301)\r\n𠀀";
-  index.replace(note, [passage("b", text), passage("a", "Ref_12车站xAAAAi é")]);
-  for (const needle of ["f_12车", ".A+[i]", "(", "e\u0301", "\r\n𠀀", "🚆", " "]) {
-    const hit = finish(index, { literal: needle }).hits.find(hit => hit.passageId === "b");
-    assert.ok(hit?.span);
-    assert.equal(text.slice(hit.span.from, hit.span.to), needle);
-  }
-  assert.deepEqual(ids(index, { literal: "REF_12车站.a+[i]" }), ["b"]);
-  assert.deepEqual(ids(index, { literal: "ref", matchCase: true }), []);
-  assert.deepEqual(ids(index, { literal: "Ref", matchCase: true }), ["a", "b"]);
-  assert.deepEqual(ids(index, { literal: "é" }), ["a"]);
-});
-
-test("regular expression operators are ordinary source text even when used alone", () => {
-  const index = new PassageIndex();
-  const symbols = ".*+?^$()[]{}|\\";
-  index.replace(note, [passage("present", symbols), passage("absent", "plain")]);
-  for (const literal of symbols) assert.deepEqual(ids(index, { literal }), ["present"]);
-});
+function embedded(passageId: string) {
+  return { ...passage(passageId), vector: vector(1, 0) };
+}
 
 test("equal hits use opaque source then passage IDs, not paths or insertion order", () => {
   const inputs = [
@@ -67,11 +32,11 @@ test("equal hits use opaque source then passage IDs, not paths or insertion orde
     { ...note, sourceId: "a" },
   ];
   for (const order of [inputs, inputs.slice().reverse()]) {
-    const index = new PassageIndex();
+    const index = new PassageIndex(space);
     for (const source of order) {
-      index.replace(source, [passage("c", "中文 text"), passage("b|c", "中文 text")]);
+      index.replace(source, [embedded("c"), embedded("b|c")]);
     }
-    const result = finish(index, { literal: "text", limit: 3, batchSize: 1 });
+    const result = finish(index, { vector: vector(1, 0), limit: 3, batchSize: 1 });
     assert.equal(result.matched, 4);
     assert.deepEqual(result.hits.map(hit => [hit.sourceId, hit.passageId]), [
       ["a", "b|c"], ["a", "c"], ["a|b", "b|c"],
@@ -80,29 +45,29 @@ test("equal hits use opaque source then passage IDs, not paths or insertion orde
 });
 
 test("replacement only retires that source; a rename changes the route, not the citation", { tags: ["store.parsed-index"] }, () => {
-  const index = new PassageIndex();
+  const index = new PassageIndex(space);
   const other = { ...note, sourceId: "other" };
   const edit = { ...note, sequence: 2, revision: "v2" };
-  const before = passage("1", "before");
-  assert.ok(index.replace(note, [before, passage("2", "removed")]));
+  const before = embedded("1");
+  assert.ok(index.replace(note, [before, embedded("2")]));
   assert.ok(index.replace(other, [before]));
-  assert.ok(index.replace(edit, [passage("1", "after")]));
-  assert.deepEqual(ids(index, { literal: "removed" }), []);
-  assert.deepEqual(finish(index, { literal: "before" }).hits.map(hit => hit.sourceId), ["other"]);
+  assert.ok(index.replace(edit, [embedded("1")]));
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), ["1", "1"]);
+  assert.equal(finish(index, { vector: vector(1, 0) }).hits.find(hit => hit.sourceId === "other")?.path, note.path);
   assert.equal(index.replace(note, [before]), false);
   assert.equal(index.replace({ ...edit, revision: "other" }, [before]), false);
   assert.equal(index.rename(note, 4, "wrong"), false);
   assert.equal(index.rename(edit, 1, "backwards"), false);
   assert.ok(index.rename(edit, 3, "Moved.md"));
   assert.equal(index.remove(note.sourceId, 2), false);
-  assert.deepEqual(finish(index, { literal: "after" }).hits, [
-    { ...edit, sequence: 3, path: "Moved.md", passageId: "1", address: before.address, span: { from: 0, to: 5 } },
+  assert.deepEqual(finish(index, { vector: vector(1, 0), include: id => id === note.sourceId }).hits, [
+    { ...edit, sequence: 3, path: "Moved.md", passageId: "1", address: before.address, score: 1 },
   ]);
 });
 
 test("deletion fences both delayed first loads and stale replays of the same revision", () => {
-  const index = new PassageIndex();
-  const rows = [passage("p", "gone")];
+  const index = new PassageIndex(space);
+  const rows = [embedded("p")];
   assert.ok(index.remove(note.sourceId, 2));
   assert.equal(index.replace(note, rows), false);
   const current = { ...note, sequence: 3 };
@@ -111,65 +76,51 @@ test("deletion fences both delayed first loads and stale replays of the same rev
   assert.equal(index.rename(current, 5, "lost"), false);
   assert.equal(index.replace(current, rows), false);
   assert.equal(index.replace({ ...note, sequence: 4 }, rows), false);
-  assert.deepEqual(ids(index, { literal: "gone" }), []);
-  assert.ok(index.replace({ ...note, sequence: 5 }, [passage("p", "restored")]));
-  assert.deepEqual(ids(index, { literal: "restored" }), ["p"]);
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), []);
+  assert.ok(index.replace({ ...note, sequence: 5 }, [embedded("p")]));
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), ["p"]);
 });
 
 test("a rejected batch cannot publish a partial source or mutate a prior result", () => {
-  const index = new PassageIndex();
+  const index = new PassageIndex(space);
   const source: PassageSource = { ...note };
-  const row = passage("p", "safe");
+  const row = embedded("p");
   index.replace(source, [row]);
-  const hit = finish(index, { literal: "safe" }).hits[0]!;
+  const hit = finish(index, { vector: vector(1, 0) }).hits[0]!;
   const edit = { ...note, sequence: 2 };
-  const duplicate = passage("p", "unpublished");
+  const duplicate = embedded("p");
   assert.throws(() => index.replace(edit, [duplicate, duplicate]));
   assert.throws(() => index.replace({ ...edit, sequence: Infinity }, []));
   assert.throws(() => index.replace(edit, [{ ...duplicate, address: "" }]));
-  row.text = "mutated";
+  row.vector.values.fill(-1);
   row.address = "";
   Object.assign(source, { path: "mutated" });
-  assert.deepEqual(ids(index, { literal: "unpublished" }), []);
-  assert.deepEqual(ids(index, { literal: "safe" }), ["p"]);
+  assert.equal(finish(index, { vector: vector(1, 0) }).hits[0]?.score, 1);
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), ["p"]);
   assert.ok(index.rename(note, 2, "new"));
   assert.equal(hit.path, note.path);
-  assert.equal(finish(index, { literal: "safe" }).hits[0]?.address, duplicate.address);
+  assert.equal(finish(index, { vector: vector(1, 0) }).hits[0]?.address, duplicate.address);
 });
 
-test("invalid bounds never advance the source sequence or partially retire valid text", () => {
-  const index = new PassageIndex();
-  const row = passage("one", "allowed");
+test("invalid bounds never advance the source sequence or partially retire valid vectors", () => {
+  const index = new PassageIndex(space);
+  const row = embedded("one");
   const next = { ...note, sequence: 2 };
   assert.ok(index.replace(note, [row]));
   assert.throws(() => index.replace(next, Array(4_097).fill(row)), /Too many passages/);
-  assert.throws(() => index.replace(next, [passage("two", "读".repeat(8_193))]));
+  assert.throws(() => index.replace(next, [{ ...embedded("two"), address: "读".repeat(8_193) }]));
   assert.throws(() => index.remove(note.sourceId, Number.MAX_SAFE_INTEGER + 1));
   assert.throws(() => index.rename(note, 2, "x".repeat(8_193)));
-  assert.deepEqual(ids(index, { literal: "allowed" }), ["one"]);
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), ["one"]);
   assert.ok(index.replace(next, []));
   assert.equal(index.replace(note, [row]), false);
-  assert.deepEqual(ids(index, { literal: "allowed" }), []);
-});
-
-test("a common term stays searchable after most occurrences are retired and when it returns", () => {
-  const index = new PassageIndex();
-  const batch = Array.from({ length: 100 }, (_, i) => passage(String(i), "蓝车 common"));
-  for (let i = 0; i < 41; i++) index.replace({ ...note, sourceId: String(i) }, batch);
-  assert.equal(finish(index, { literal: "蓝车" }).matched, 4_100);
-  for (let i = 0; i < 40; i++) index.remove(String(i), 2);
-  assert.equal(finish(index, { literal: "common" }).matched, 100);
-  index.remove("40", 2);
-  index.replace(note, [passage("a", "红车"), passage("b", "蓝车")]);
-  const result = finish(index, { literal: "蓝" });
-  assert.equal(result.checked, 1);
-  assert.equal(result.hits[0]?.passageId, "b");
+  assert.deepEqual(ids(index, { vector: vector(1, 0) }), []);
 });
 
 test("a change invalidates both paused and not-yet-started searches", () => {
-  const index = new PassageIndex();
-  index.replace(note, [passage("x", "match"), passage("y", "match")]);
-  const query = { literal: "match", batchSize: 1 };
+  const index = new PassageIndex(space);
+  index.replace(note, [embedded("x"), embedded("y")]);
+  const query = { vector: vector(1, 0), batchSize: 1 };
   const paused = index.search(query);
   const pending = index.search(query);
   assert.equal(paused.next().value?.state, "partial");
@@ -180,19 +131,16 @@ test("a change invalidates both paused and not-yet-started searches", () => {
   }
 });
 
-test("a rare phrase narrows work; each page reports bounded work and never claims a partial count is final", () => {
-  const index = new PassageIndex();
-  index.replace(note, Array.from({ length: 19 }, (_, i) => passage(String(i), i === 9 ? "绿车 once" : "火车 common")));
-  const rare = finish(index, { literal: "绿车" });
-  assert.equal(rare.checked, 1);
-  const pages = [...index.search({ literal: "车", batchSize: 5, limit: 2 })];
+test("a bounded vector page reports work without treating a partial count as final", () => {
+  const index = new PassageIndex(space);
+  index.replace(note, Array.from({ length: 19 }, (_, i) => embedded(String(i))));
+  const query = { vector: vector(1, 0) };
+  const pages = [...index.search({ ...query, batchSize: 5, limit: 2 })];
   assert.deepEqual(pages.map(p => p.state === "stale" ? p.state : [p.state, p.checked, p.hits.length]), [
     ["partial", 5, 2], ["partial", 10, 2], ["partial", 15, 2], ["complete", 19, 2],
   ]);
-  assert.throws(() => index.search({ literal: "" }));
-  assert.throws(() => index.search({ literal: "a".repeat(2_001) }));
-  for (const limit of [0, -1, 1.25, 201, NaN]) assert.throws(() => index.search({ literal: "火", limit }));
-  for (const batchSize of [0, Infinity, 257]) assert.throws(() => index.search({ literal: "火", batchSize }));
+  for (const limit of [0, -1, 1.25, 201, NaN]) assert.throws(() => index.search({ ...query, limit }));
+  for (const batchSize of [0, Infinity, 257]) assert.throws(() => index.search({ ...query, batchSize }));
 });
 
 const space = { fingerprint: "offline-fixture.1", dimensions: 2, format: "int8" } as const;
@@ -201,31 +149,28 @@ function vector(x: number, y: number) {
   return { fingerprint: space.fingerprint, values: Int8Array.of(x, y) };
 }
 
-test("cosine orders typed vectors without a provider and never bypasses a required literal", () => {
+test("cosine orders typed vectors without a provider and never bypasses a required condition", () => {
   const index = new PassageIndex(space);
   index.replace(note, [
-    { ...passage("image", ""), vector: vector(1, 0) },
-    { ...passage("low", "车票"), vector: vector(7, 24) },
-    { ...passage("high", "🚆车票"), vector: vector(3, 4) },
-    { ...passage("other", "车票"), vector: vector(-1, 0) },
-    passage("unembedded", "车票"),
+    { ...passage("image"), vector: vector(1, 0) },
+    { ...passage("low"), vector: vector(7, 24) },
+    { ...passage("high"), vector: vector(3, 4) },
+    { ...passage("other"), vector: vector(-1, 0) },
+    passage("unembedded"),
   ]);
   const query = { vector: vector(5, 0), limit: 2 };
   const dense = finish(index, query);
   assert.equal(dense.matched, 4);
   assert.equal(dense.checked, 4);
   assert.deepEqual(dense.hits.map(hit => [hit.passageId, hit.score]), [["image", 1], ["high", 0.6]]);
-  assert.equal(dense.hits[0]?.span, undefined);
-  const required = finish(index, { ...query, literal: "车票" });
+  const required = finish(index, { ...query, include: (_, id) => id !== "image" });
   assert.equal(required.matched, 3);
   assert.deepEqual(required.hits.map(hit => hit.passageId), ["high", "low"]);
-  assert.deepEqual(required.hits[0]?.span, { from: 2, to: 4 });
-  assert.deepEqual(ids(index, { literal: "车票" }), ["high", "low", "other", "unembedded"]);
 });
 
 test("completion belongs to one revision and sequence, including delete and recreate with identical bytes", () => {
   const index = new PassageIndex(space);
-  const rows = [passage("p", "meeting"), passage("q", "会议")];
+  const rows = [passage("p"), passage("q")];
   const next = { ...note, sequence: 2, revision: "v2" };
   const query = { vector: vector(1, 0) };
   index.replace(note, rows);
@@ -249,13 +194,13 @@ test("completion belongs to one revision and sequence, including delete and recr
   assert.equal(index.attach(moved, "p", query.vector), false);
   assert.deepEqual(ids(index, query), []);
   assert.ok(index.attach({ ...next, sequence: 5 }, "p", query.vector));
-  assert.ok(index.replace({ ...next, sequence: 6 }, [passage("p", "replaced")]));
+  assert.ok(index.replace({ ...next, sequence: 6 }, [passage("p")]));
   assert.equal(finish(index, query).checked, 0);
 });
 
 test("space, width, encoding and nonzero finite norms are mandatory on every vector route", () => {
   const index = new PassageIndex(space);
-  const row = passage("p", "original");
+  const row = passage("p");
   const good = vector(1, -2);
   index.replace(note, [row]);
   const wrong: PassageVector[] = [
@@ -265,14 +210,13 @@ test("space, width, encoding and nonzero finite norms are mandatory on every vec
     vector(0, 0),
   ];
   for (const bad of wrong) {
-    assert.throws(() => index.search({ literal: "original", vector: bad }));
+    assert.throws(() => index.search({ vector: bad }));
     assert.throws(() => index.attach(note, "p", bad));
     assert.throws(() => index.replace({ ...note, sequence: 2 }, [
-      { ...passage("x", "proposed"), vector: good },
-      { ...passage("y", "rejected"), vector: bad },
+      { ...passage("x"), vector: good },
+      { ...passage("y"), vector: bad },
     ]));
   }
-  assert.deepEqual(ids(index, { literal: "original" }), ["p"]);
   assert.deepEqual(ids(index, { vector: good }), []);
   assert.ok(index.attach(note, "p", good));
   const float = new PassageIndex({ ...space, format: "float32" });
@@ -281,7 +225,6 @@ test("space, width, encoding and nonzero finite norms are mandatory on every vec
     assert.throws(() => float.attach(note, "p", { ...good, values: Float32Array.of(x, 1) }));
   }
   assert.throws(() => float.search({ vector: good }));
-  assert.throws(() => new PassageIndex().search({ vector: good }));
   assert.throws(() => new PassageIndex({ ...space, fingerprint: "" }));
   for (const dimensions of [0, 1.5, Infinity, 4_097]) assert.throws(() => new PassageIndex({ ...space, dimensions }));
 });
@@ -292,8 +235,8 @@ test("the engine owns its vector buffers and snapshots a query before the first 
   const stored = { fingerprint: space.fingerprint, values: Float32Array.of(0.125, 0) };
   const asked = { fingerprint: space.fingerprint, values: Float32Array.of(10, 0) };
   index.replace(note, [
-    { ...passage("x", "first"), vector: stored },
-    { ...passage("y", "second"), vector: { ...stored, values: Float32Array.of(0, 1) } },
+    { ...passage("x"), vector: stored },
+    { ...passage("y"), vector: { ...stored, values: Float32Array.of(0, 1) } },
   ]);
   Object.assign(profile, { fingerprint: "mutated" });
   stored.values.fill(-1);
@@ -308,21 +251,18 @@ test("the engine owns its vector buffers and snapshots a query before the first 
   assert.deepEqual(last.hits.map(h => [h.passageId, h.score]), [["x", 1], ["y", 0]]);
 });
 
-test("vector completions invalidate semantic searches but do not starve text-only readers", () => {
+test("vector completions invalidate semantic searches", () => {
   const index = new PassageIndex(space);
   index.replace(note, [
-    { ...passage("a", "test"), vector: vector(0, 1) },
-    { ...passage("b", "test"), vector: vector(-1, 1) },
-    passage("c", "test"),
+    { ...passage("a"), vector: vector(0, 1) },
+    { ...passage("b"), vector: vector(-1, 1) },
+    passage("c"),
   ]);
   const query = { vector: vector(1, 0), limit: 1, batchSize: 1 };
   const semantic = index.search(query);
-  const literal = index.search({ literal: "test", batchSize: 1 });
   assert.equal(semantic.next().value?.state, "partial");
-  assert.equal(literal.next().value?.state, "partial");
   assert.ok(index.attach(note, "c", vector(2, 0)));
   assert.deepEqual(semantic.next().value, { state: "stale" });
-  assert.equal([...literal].at(-1)?.state, "complete");
   assert.deepEqual(ids(index, query), ["c"]);
   const pending = index.search(query);
   index.remove(note.sourceId, 2);
@@ -335,8 +275,8 @@ test("out-of-order updates and path reuse agree with rebuilding the admitted sou
   const moved = { ...note, sequence: 3, path: "new.md" };
   const copy = { ...note, sourceId: "copy" };
   const deleted = { ...note, sourceId: "gone" };
-  const current = passage("1", "new Text 中文");
-  const original = { ...passage("1", "old text 旧"), vector: vector(-1, 0) };
+  const current = passage("1");
+  const original = { ...passage("1"), vector: vector(-1, 0) };
   const updated = { ...current, vector: vector(1, 0) };
   replay.replace(deleted, [original]);
   replay.replace(note, [original]);
@@ -351,15 +291,14 @@ test("out-of-order updates and path reuse agree with rebuilding the admitted sou
   rebuilt.replace(copy, [original]);
   rebuilt.replace(moved, [updated]);
   const queries: PassageQuery[] = [
-    { literal: "旧" }, { literal: "TEXT" }, { literal: "中文" },
-    { vector: vector(1, 0) }, { literal: "old", vector: vector(1, 0) },
+    { vector: vector(1, 0) }, { include: id => id === copy.sourceId, vector: vector(1, 0) },
   ];
   for (const query of queries) assert.deepEqual(finish(replay, query).hits, finish(rebuilt, query).hits);
 });
 
 test("the bounded top list agrees with an independent full sort across slices and ties", () => {
   const rows = Array.from({ length: 523 }, (_, i) => ({
-    ...passage(String(i), ""), vector: vector(i % 31 - 15, i % 11 + 1),
+    ...passage(String(i)), vector: vector(i % 31 - 15, i % 11 + 1),
   }));
   const ranked = rows.map(row => {
     const x = row.vector.values[0]!;

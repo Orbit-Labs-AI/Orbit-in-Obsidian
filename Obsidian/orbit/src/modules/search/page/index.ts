@@ -1,0 +1,108 @@
+import { find, itemSources, limits, openSearch, searchMoved, type Answer, type Question } from "../../../contracts/search.ts";
+import { Refusal, type Draw } from "../../../kernel/index.ts";
+import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, state, toast, together, type From, type Words } from "../../../ui/index.ts";
+import { filters } from "./chips.ts";
+import { history } from "./empty.ts";
+import { field, hasTerms, keys, start, title } from "./field.ts";
+import { findRows, finds, open, type Row } from "./finds.ts";
+import { exitLabel, foot, nothing } from "./foot.ts";
+
+const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["搜索遇到问题，请重试。", "Search failed. Try again."];
+
+export const page: Draw = (screen, stay) => {
+  mount(screen, stay, surface => {
+    const { ground, life } = surface, { el } = screen;
+    surface.title(title);
+    el.classList.add("orbit-search");
+    life.own(() => el.classList.remove("orbit-search"));
+    const initial = start(screen.input, screen.look);
+    const words = state(initial.ask.words), selected = state(initial.ask), composing = state(false);
+    const ask = derived(() => ({ ...selected.value, words: words.value }));
+    const names = state<Record<string, Words>>({});
+    life.own(stay.items(itemSources, items => {
+      names.value = Object.fromEntries(items.map(({ data }) => [data.kind, pair(data.name)]));
+    }));
+    const answer = state<Answer | null>(null), problem = state<Words | null>(null), refresh = state(0);
+    const rows = derived(() => findRows(answer.value?.found ?? []));
+    const pages = state<readonly string[]>([]);
+    let active = false, previous: Question | undefined, top = initial.top;
+    const body = () => el.querySelector<HTMLElement>(".orbit-page-body");
+    const save = () => { if (previous) screen.keep?.({ ask: previous, top }); };
+    life.on(el, "scroll", event => {
+      const scroller = body();
+      if (scroller && event.target === scroller) { top = scroller.scrollTop; save(); }
+    }, { capture: true });
+    life.on(el, "compositionstart", () => { composing.value = true; }, { capture: true });
+    life.on(el, "compositionend", () => { composing.value = false; });
+    const again = () => { refresh.value++; };
+    stay.on(searchMoved, notes => { if (!active || notes.all === 0 && answer.peek()?.found.length) again(); });
+    const apply = (next: Question) => together(() => { selected.value = next; words.value = next.words; });
+    const alert = (error: unknown) => {
+      if (!life.ended) toast(ground, { key: "search.open", text: why(error) });
+    };
+    const kept = history(surface, apply, alert);
+    const go = (row: Row, beside: boolean, from?: From) => kept.opened(ask.peek(), open(stay, row, beside), from);
+    const exit = () => { void stay.call(openSearch, { with: "obsidian", words: words.peek() }).then(undefined, alert); };
+    keys(screen, life, beside => { const row = rows.peek()[0]; if (row) go(row, beside); });
+    life.effect(() => {
+      if (composing.value) return;
+      const current = ask.value;
+      if (previous) top = 0;
+      previous = current;
+      pages.value = [];
+      save();
+    });
+    life.effect(() => {
+      if (composing.value) return;
+      const current = ask.value, after = pages.value.at(-1);
+      void refresh.value;
+      answer.value = null;
+      problem.value = null;
+      active = false;
+      if (!hasTerms(current)) return;
+      const call = stay.call(find, { ...current, limit: limits.found, ...(after && { after }) });
+      active = true;
+      let live = true;
+      const failed = (error: unknown) => {
+        if (!live) return;
+        active = false;
+        answer.value = null;
+        problem.value = why(error);
+      };
+      const done = call.then(({ out }) => {
+        if (!live) return;
+        active = false;
+        answer.value = out;
+        if (top > 0) life.frame(() => { const at = body(); if (live && at) at.scrollTop = top; });
+      }, failed);
+      void (async () => {
+        for await (const step of call) {
+          if (!live || !active) break;
+          answer.value = step;
+        }
+        await done;
+      })().catch(failed);
+      return () => { live = false; active = false; call.cancel(); };
+    });
+
+    return () => {
+      const result = answer.value, failed = problem.value, current = ask.value;
+      const next = () => { if (result?.next) { top = 0; pages.value = [...pages.peek(), result.next]; } };
+      const back = pages.value.length ? () => { top = 0; pages.value = pages.peek().slice(0, -1); } : undefined;
+      const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
+      const loading = !failed && !off && hasTerms(current) && !result?.complete;
+      const exits = [{ label: exitLabel, onPress: exit }];
+      return h(Page, {
+        title, heading: field(words), ...filters(current, names.value, apply, kept.buttons),
+        foot: result && !off && foot(result, exit, next, back),
+      },
+      failed || off ? h(FailedState, {
+        cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,
+        retry: { label: ["重试", "Try again"], onPress: again },
+      }) : !hasTerms(current) ? kept.empty(names.value) : [
+        loading && h(LoadingState, { kind: "line", label: ["正在搜索…", "Searching…"], delay: 0 }),
+        result && (result.found.length ? finds(rows.value, go) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
+      ]);
+    };
+  });
+};
