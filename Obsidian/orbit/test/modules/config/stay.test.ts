@@ -3,6 +3,7 @@ import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
 import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ModuleState, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { deletionLimit } from "../../../src/contracts/guard.ts";
 import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
@@ -14,6 +15,7 @@ import { instructions } from "../../../src/contracts/alphaino.ts";
 import { scopeWords } from "../../../src/modules/config/sentence.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
@@ -412,5 +414,54 @@ test("settingsStay forwards lock and unlock for maintainers and enforces Setting
   assert.equal(member.stay.workspace.kind, "team");
   assert.equal(member.stay.workspace.role, "member");
   await assert.rejects(() => world.finish(member.stay.update("probe.any", false, "team", true)));
+  await world.finish(member.orbit.close());
+});
+
+test("a maintainer suggests, replaces and withdraws a team value for guard.deletion-limit on the real kernel; a member keeps his own and is refused", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const installed: readonly Module[] = [own.find(({ of }) => of.id === "access")!, own.find(({ of }) => of.id === "guard")!];
+  const world = new World(10), hub = new Hub(world);
+  const openRole = async (person: string, role: "maintainer" | "member") => {
+    const dev = new Device(world, installed, person);
+    const orbit = await world.finish(Orbit.open(dev.host(), installed, { ...dev.setup(), workspace: { kind: "team", name: "Team" }, ...(role === "maintainer" ? { environment: { role } } : {}) }));
+    const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+    return { dev, orbit, stay };
+  };
+  const maintainer = await openRole("lin", "maintainer"), member = await openRole("ada", "member");
+  const meet = async () => {
+    for (const one of [maintainer, member]) {
+      await world.finish(hub.meet(one.dev, "sync"));
+      await world.finish(one.orbit.still());
+    }
+  };
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, 20, "team"));
+  await meet();
+  const suggested = maintainer.stay.explain(deletionLimit as never);
+  assert.equal(suggested.value, 20);
+  assert.equal(suggested.from, "team");
+  assert.equal(suggested.locked, false);
+  assert.equal(member.stay.explain(deletionLimit as never).value, 20);
+  assert.equal(member.stay.explain(deletionLimit as never).from, "team");
+
+  await world.finish(member.stay.update(deletionLimit.id, 5, "person"));
+  const stricter = member.stay.explain(deletionLimit as never);
+  assert.equal(stricter.value, 5);
+  assert.equal(stricter.from, "person");
+  assert.equal(stricter.team, 20);
+  await assert.rejects(() => world.finish(member.stay.update(deletionLimit.id, 50, "team")), { code: "not-allowed" });
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, 30, "team"));
+  await meet();
+  assert.equal(member.stay.explain(deletionLimit as never).team, 30);
+  assert.equal(member.stay.explain(deletionLimit as never).value, 5);
+
+  await world.finish(maintainer.stay.update(deletionLimit.id, null, "team"));
+  await meet();
+  const kept = member.stay.explain(deletionLimit as never);
+  assert.equal(kept.value, 5);
+  assert.equal(kept.from, "person");
+  assert.equal(kept.team, undefined);
+  assert.equal(maintainer.stay.explain(deletionLimit as never).from, "normal");
+  await world.finish(maintainer.orbit.close());
   await world.finish(member.orbit.close());
 });

@@ -275,6 +275,7 @@ export const stays = [
   { kind: "operation", id: "search.remember", gate: "never", zone: "agent", rule: "internal", why: "Records the person's search on this device only after the person opened a result, never on an agent's request." },
   { kind: "operation", id: "store.cancel-erase", gate: "asks", zone: "core", rule: "only-person-knows", why: "Cancels a scheduled permanent erasure before the undo window expires; only the person knows whether to abort it." },
   { kind: "operation", id: "store.erase", gate: "never", zone: "core", rule: "irreversible", why: "Permanently removes words from logs, images, attachments and local copies without undo; requires a direct press by the person." },
+  { kind: "operation", id: "store.open-erase", gate: "never", zone: "core", rule: "only-person-knows", why: "Opens the confirmation for erasing one item for good in the window; agents cannot open it, and only the person can decide whether to go on." },
   { kind: "operation", id: "store.schedule-erase", gate: "never", zone: "core", rule: "irreversible", why: "Queues permanent erasure after an undo grace window; requires a direct press by the person." },
   { kind: "operation", id: "store.stop-waiting", gate: "asks", zone: "core", rule: "irreversible", why: "Permanently stops waiting for missing changes on all devices when only the person knows a device is lost." },
   { kind: "operation", id: "sync.choose", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses whether to send this file or accept the other version." },

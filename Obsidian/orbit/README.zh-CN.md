@@ -109,7 +109,7 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 
 ## 本地按意思查找
 
-装有 `llama-embedding` 的电脑可在[模型和账号](../../docs/guide/models.zh-CN.md)中使用 Google 的 EmbeddingGemma 2 文本模型。下载前先查看许可和所需空间。搜索词和允许查找的段落只在本机处理。按文字查找无需下载。
+装有 llama.cpp 的电脑可在[模型和账号](../../docs/guide/models.zh-CN.md)中使用 Google 的 EmbeddingGemma 2 文本模型。下载前先查看许可和所需空间。搜索词和允许查找的段落只在本机处理。按文字查找无需下载。
 
 ## 从电脑发送请求
 

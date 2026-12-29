@@ -49,7 +49,8 @@
   }
 
   /* The sign at the end of the tabs stands on the edge of what is above and below it. */
-  .orbit-disclosure-end > .orbit-unfolding-action:last-child {
+  .orbit-disclosure-end > .orbit-unfolding-action:last-child,
+  .orbit-disclosure-more > .orbit-unfolding-action:last-child {
     margin-inline-end: var(--orbit-hang);
   }
 
@@ -72,6 +73,10 @@
     .orbit-disclosure[data-as="tabs"] .orbit-disclosure-line {
       gap: 2px;
       margin-inline-start: -9px;
+    }
+
+    .orbit-disclosure :is(.orbit-disclosure-end, .orbit-disclosure-more) > .orbit-unfolding-action:last-child {
+      margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
     }
 
     .orbit-disclosure-tab {

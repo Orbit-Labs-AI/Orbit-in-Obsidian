@@ -13,6 +13,7 @@ import { drawPartRow } from "../../../src/modules/config/rows.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { gemma, type GemmaFiles } from "../../../src/platform/desktop/gemma.ts";
+import { StandInServer } from "../../kit/model-server.ts";
 import { addSecret, openSenses, titles, why } from "./senses.ts";
 
 const tags = { tags: ["model.search-models", "search.meaning"] };
@@ -24,7 +25,7 @@ const notes = { "Note.md": "a whale" };
 function fixture() {
   const state = {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
-    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "",
+    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[],
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
     pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
@@ -41,8 +42,8 @@ function fixture() {
         path: "partial",
         async append(part) { state.partial.push(...part); state.appended.resolve(); },
         async finish() {},
-        async publish(sha) { deepEqual(state.partial, [...bytes]); state.installed = sha; },
-        async discard() { state.discarding = true; state.closing.resolve(); await state.discard; state.staged = false; state.partial = []; },
+        async publish(sha) { state.order.push("publish"); deepEqual(state.partial, [...bytes]); state.installed = sha; },
+        async discard() { state.order.push("discard"); state.discarding = true; state.closing.resolve(); await state.discard; state.staged = false; state.partial = []; },
       };
     },
     async *read(path) { yield path === "partial" ? Uint8Array.from(state.partial) : bytes; },
@@ -50,7 +51,8 @@ function fixture() {
   };
   const local = gemma(files, {
     available: async () => state.supported,
-    async run(file, inputs, signal, leaves) {
+    async run(file, inputs, { signal, leaves }) {
+      state.order.push("run");
       if (file !== "partial") {
         if (state.failRun) throw new Refusal("unavailable", "llama-embedding exited");
         state.held = true;
@@ -60,6 +62,7 @@ function fixture() {
       }
       return inputs.map(text => /whale|cetacean|sea\b/.test(text) ? [1, 0] : [0, 1]);
     },
+    release: async () => { state.order.push("release"); },
   }, async (url, offset, most, signal) => {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
@@ -291,6 +294,13 @@ test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file
   deepEqual([state.staged, state.partial, state.installed], [false, [], ""]);
 });
 
+test("what holds the model for the trial run is ended before the file is published", tags, async () => {
+  const { pressed, state } = fixture();
+  const work = pressed().install((await pressed().review()).ticket);
+  while (!(await work.next()).done);
+  deepEqual(state.order, ["run", "release", "publish", "release", "discard"]);
+});
+
 test("Stop before publication discards staged bytes and consumes the consent; a cut stream resumes at the exact byte", tags, async () => {
   const { state, pressed } = fixture();
   const stop = new AbortController(), { ticket } = await pressed().review(), download = pressed(stop.signal).install(ticket);
@@ -385,7 +395,7 @@ test("a second member using local search cannot change the first member's server
   equal((await current("vectors")).terms, null);
   await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
   equal((await current("vectors")).terms?.provider, "local");
-  equal((await current("ranking")).blocked?.why, "local-only");
+  equal((await current("ranking")).blocked?.why, "no-choice");
   await s.close();
   s.here.setup = setup;
   s.here.host = host;
@@ -416,6 +426,72 @@ test("switching to local discards the old question vector and suspends even a pr
   ok(state.prompts.some(text => text.includes("query: whale")));
   deepEqual([s.sent().length, s.server.asks("/rerank").length], before);
   deepEqual(state.requests, []);
+});
+
+test("a ranker works beside the local model once it is agreed after the switch; an agreement from before the switch does not count", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes: { ...notes, "Second.md": "whale at sea" } });
+  const key = await s.add(), ranking = async () => (await s.soon(s.me().call(status, { work: "ranking" }))).out;
+  await s.use("ranking", key);
+  equal((await ranking()).blocked, null);
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.agree("ranking");
+  const agreed = await ranking();
+  equal(agreed.blocked, null);
+  match(agreed.terms!.disclosure.en, /up to 20 finds each time \(found by EmbeddingGemma 2 on this computer\), go to .* for bge-reranker-v2-m3/);
+  await s.pass(31_000);
+  await s.made();
+  await s.look("whale");
+  ok(state.prompts.some(text => text.includes("query: whale")), "the local model made the question vector");
+  equal(s.server.asks("/rerank").length, 1);
+  await s.press(choose, { work: "ranking", model: null });
+  await s.use("ranking", key);
+  equal((await ranking()).blocked, null);
+  await s.look("sea");
+  equal(s.server.asks("/rerank").length, 2);
+  await s.press(choose, { ...options, model: null });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 2);
+  deepEqual(state.requests, []);
+});
+
+test("taking the local model away does not bring back an agreement from before it", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes });
+  const key = await s.add(), ranking = async () => (await s.soon(s.me().call(status, { work: "ranking" }))).out;
+  await s.use("ranking", key);
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(choose, { ...options, model: null });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(manageLocal, { action: "remove", ticket: hash });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 0);
+});
+
+test("beside the local model an agent's search is ordered only by a ranker on this computer, and a private search by none", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes: { ...notes, "Second.md": "whale at sea" }, server: new StandInServer("https://models.example.org") });
+  const far = await s.add();
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  await s.use("ranking", far);
+  equal((await s.soon(s.me().call(status, { work: "ranking" }))).out.terms?.here, false);
+  await s.pass(31_000);
+  await s.made();
+  await s.look("whale", s.agent());
+  equal(s.server.asks("/rerank").length, 0);
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 1);
+  await s.look({ words: "whale", private: true });
+  equal(s.server.asks("/rerank").length, 1);
 });
 
 test("a source deleted while the local runtime is starting cannot be dispatched", tags, async t => {

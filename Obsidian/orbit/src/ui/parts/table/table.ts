@@ -24,7 +24,7 @@ export type Sort = { readonly id: string; readonly down: boolean } | null;
 type Look = { readonly widths: Readonly<Record<string, number>>; readonly order: readonly string[] };
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && typeof value.widths === "object" && "order" in value && Array.isArray(value.order);
 
-const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 18, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
+const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 32, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
 const WORDS = entryWords;
 
 /** What stands in a row. It reads the language, so it is drawn again only when that or one of its properties is another. */
@@ -36,7 +36,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<EntryLayout>) {
   const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
     title(
-      [...entryName(row, how, say), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
+      [...entryName(row, how, say, doing.host), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
       !isNothing(belongs) && createElement("span", at("belongs"), drawCell(say, belongs)),
     ),
     how.facts.map(fact => factCell(at, fact, drawCell(say, fact.draw(row)))),
@@ -87,7 +87,7 @@ const DenseTable = component({
     guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { steps } = set;
-  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
+  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen, formatted } = outer.value; return { name, title, sign, after, belongs, unread, actions, formatted, facts: facts.value, picks: chosen !== undefined }; });
   const grid = entryGrid(set, at, host.language, how, Cells, false);
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });

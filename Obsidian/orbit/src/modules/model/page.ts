@@ -209,7 +209,6 @@ export const drawAccounts = (ownServers: (look: Look) => readonly Server[], pane
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
       if (!now || now.blocked?.why === "not-on-phone") return [];
-      if (now.blocked?.why === "local-only" && !now.choice) return [];
       const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
       const option = now.choice?.model === localId ? { ...now, choice: null } : now;
       return google || own || option.choice ? [searchAction(work, option)] : [];
