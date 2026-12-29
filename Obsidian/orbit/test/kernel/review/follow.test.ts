@@ -37,7 +37,7 @@ test("R7 a follower that fails for a second is not given up because other work a
   assert.deepEqual(keys.filter(key => !done.has(key)), [], "never followed");
 });
 
-test("R8 a follower of the past is not told all of it again after every quit", async () => {
+test("R8 a follower of the past is not told all of it again after every quit", { tags: ["store.delivery-receipts"] }, async () => {
   const told: string[] = [], world = new World();
   const device = new Device(world, [deskModule, drive(follow({ past: true, runs: "everywhere" }), () => ({ follows: { add: (happened: any) => { told.push(happened.record); } } }))], "ada");
   let orbit = await device.open();

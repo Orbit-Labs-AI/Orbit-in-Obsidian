@@ -52,6 +52,7 @@ export class Asking implements Omit<Asker, "line"> {
   readonly #around: Around;
   readonly #kept: Kept;
   readonly #leaving = new Set<string>();
+  readonly #accepted = new Set<RequestKey>();
   readonly #hindrance = new Map<string, Unasked | Stopped>();
   constructor(around: Around, kept: Kept) { this.#around = around; this.#kept = kept; }
 
@@ -70,7 +71,7 @@ export class Asking implements Omit<Asker, "line"> {
       let stop = already();
       if (stop) return stop;
       if (!first) {
-        if (had) await this.#kept.settle(key);
+        if (had) await this.#settle(had);
         if (signal.aborted) return { stopped: "closed" };
         await from.leave();
         return { asked: [], open: [] };
@@ -79,12 +80,12 @@ export class Asking implements Omit<Asker, "line"> {
       const agreed = await this.#agree(sending, sending.asks, "send", true, from.terms, signal);
       if ("stopped" in agreed) return agreed;
       if ((stop = already())) return stop;
-      if (had) await this.#kept.settle(key);
+      if (had) await this.#settle(had);
       if (signal.aborted) return { stopped: "closed" };
       await this.#kept.store(sending);
       const after = this.#standing(sending);
       if (typeof after === "object") return after;
-      if (signal.aborted && after === "draft") { await this.#clear(key); return { stopped: "closed" }; }
+      if (signal.aborted && after === "draft") { await this.#clear(sending); return { stopped: "closed" }; }
       await from.leave();
       return this.#dispatch(sending, agreed);
     });
@@ -107,12 +108,12 @@ export class Asking implements Omit<Asker, "line"> {
       if (is === "committed") {
         for (const { request } of had.asks) {
           if (this.#around.me() !== had.asks[0].asker) return { stopped: "other-person" };
-          if (this.#around.known(request) === "never") await this.#around.stop(request);
+          if (this.#unasked(request)) await this.#around.stop(request);
         }
         const done = this.#standing(had);
         if (done !== "finished") return typeof done === "object" ? done : { stopped: "unsure" };
       }
-      await this.#kept.settle(key);
+      await this.#settle(had);
       return null;
     });
   }
@@ -122,9 +123,10 @@ export class Asking implements Omit<Asker, "line"> {
     for (const { key } of this.#kept.sendings()) {
       const live = () => { const one = this.#leaving.has(key) ? undefined : this.#stored(key); return one && one.asks[0].asker === this.#around.me() ? { one, is: standing(one, this.#around) } : null; };
       let at = live();
-      if (at && (at.is === "draft" || at.is === "finished")) at = await this.#clear(key) ? null : live();
-      if (at?.is === "hidden") continue;
-      if (at && at.is !== "draft" && at.is !== "finished") found.push({ sending: at.one, open: at.is === "committed" ? this.#open(at.one) : [], why: this.#hindrance.get(key) ?? null });
+      if (at && (at.is === "draft" || at.is === "finished")) at = await this.#clear(at.one) ? null : live();
+      if (!at || at.is === "hidden" || at.is === "draft" || at.is === "finished") continue;
+      const open = at.is === "committed" ? this.#open(at.one) : [];
+      if (open.length || at.is === "unsure") found.push({ sending: at.one, open, why: this.#hindrance.get(key) ?? null });
     }
     return found;
   }
@@ -139,9 +141,14 @@ export class Asking implements Omit<Asker, "line"> {
     } finally { this.#leaving.delete(key); }
   }
 
-  async #clear(key: string): Promise<boolean> { try { await this.#kept.settle(key); return true; } catch { return false; } }
+  async #settle(sending: Sending): Promise<void> {
+    await this.#kept.settle(sending.key);
+    for (const { request } of sending.asks) this.#accepted.delete(request);
+  }
+  async #clear(sending: Sending): Promise<boolean> { try { await this.#settle(sending); return true; } catch { return false; } }
   #stored(key: string): Sending | undefined { return this.#kept.sendings().find(one => one.key === key); }
-  #open(sending: Sending): readonly Ask[] { return sending.asks.filter(({ request }) => this.#around.known(request) === "never"); }
+  #unasked(request: RequestKey): boolean { return !this.#accepted.has(request) && this.#around.known(request) === "never"; }
+  #open(sending: Sending): readonly Ask[] { return sending.asks.filter(({ request }) => this.#unasked(request)); }
   #standing(sending: Sending): Stopped | "draft" | "committed" | "finished" {
     if (this.#around.me() !== sending.asks[0].asker) return { stopped: "other-person" };
     const is = standing(sending, this.#around);
@@ -165,11 +172,13 @@ export class Asking implements Omit<Asker, "line"> {
       if (why) { open.push({ ask, why }); continue; }
       try {
         const refused = await this.#around.create({ ask, until: sending.until }, seals[i]!);
-        if (refused === null) asked.push(ask.request);
-        else open.push(typeof refused === "object" ? { ask, why: refused.cannot, says: refused.says } : { ask, why: refused === "plan-changed" ? "changed" : refused });
+        if (refused === null) {
+          asked.push(ask.request);
+          this.#accepted.add(ask.request);
+        } else open.push(typeof refused === "object" ? { ask, why: refused.cannot, says: refused.says } : { ask, why: refused === "plan-changed" ? "changed" : refused });
       } catch (cause) { open.push({ ask, why: "unsure", cause }); }
     }
-    if (this.#stored(sending.key) && standing(sending, this.#around) === "finished") await this.#clear(sending.key);
+    if (this.#stored(sending.key) && standing(sending, this.#around) === "finished") await this.#clear(sending);
     return { asked, open };
   }
 

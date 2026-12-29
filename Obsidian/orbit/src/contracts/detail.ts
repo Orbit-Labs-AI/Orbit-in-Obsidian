@@ -270,7 +270,7 @@ export const dropBlank = operation({
 });
 
 export const copyLink = operation({
-  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "never", uses: [clipboard],
+  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "may", uses: [clipboard],
   name: { zh: "复制链接", en: "Copy link" },
   what: { zh: "把条目的链接放进剪贴板；写了位置，打开后就停在那里。", en: "Puts a link to the item into the clipboard; with a place it opens there." },
   input: place, says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
@@ -289,7 +289,7 @@ export const openNote = operation({
   refuses: { missing: { zh: "这篇笔记不在这台设备上", en: "This note isn't on this device" } },
 });
 export const openNotes = setting({
-  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", at: "general/work", order: 20, normal: "known",
+  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
   type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
   name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
   what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },

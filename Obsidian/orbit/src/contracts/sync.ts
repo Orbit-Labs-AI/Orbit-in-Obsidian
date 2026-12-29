@@ -94,7 +94,7 @@ export const transport: Service<Transport> = service<Transport>("transport", {
 }, ["sync"]);
 
 export const gitCarries = setting({
-  id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", when: { device: "computer" },
+  id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks", when: { device: "computer" },
   at: "sync/method", order: 10,
   name: { zh: "用 Git 同步仓库", en: "Keep the vault in step through Git" },
   what: { zh: "在这台电脑上，把修改发到仓库的 Git 远端，并收取别处的修改。", en: "On this computer, sends changes to the remote of the vault's Git repository and brings in those of others." },
