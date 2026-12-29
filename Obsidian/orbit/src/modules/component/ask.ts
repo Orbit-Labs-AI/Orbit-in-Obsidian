@@ -33,12 +33,12 @@ export class Questions {
   readonly #late = new Set<string>();
   readonly #follow: (ask: Ask, tell: Tell) => Stop;
   readonly #frame: (run: () => void) => void;
-  readonly #onSignal: ((signal: Signal<any>, hear: () => void) => Stop) | undefined;
+  readonly #onSignal: ((signal: Signal<never>, hear: () => void) => Stop) | undefined;
 
   constructor(
     follow: (ask: Ask, tell: Tell) => Stop,
     frame: (run: () => void) => void,
-    onSignal?: (signal: Signal<any>, hear: () => void) => Stop,
+    onSignal?: (signal: Signal<never>, hear: () => void) => Stop,
   ) {
     this.#follow = follow;
     this.#frame = frame;

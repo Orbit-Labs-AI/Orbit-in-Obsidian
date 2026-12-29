@@ -1,4 +1,16 @@
 @layer orbit.parts {
+  .orbit-selection-action {
+    position: fixed;
+    z-index: var(--layer-popover);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .orbit-selection-action .orbit-button {
+    min-block-size: 44px;
+  }
+
   .orbit-picture {
     inset: 0;
     z-index: 1;
