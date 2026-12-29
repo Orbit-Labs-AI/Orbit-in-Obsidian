@@ -162,14 +162,14 @@ export const taskRights = {
   finish: rule("task.finish", "never", ["edits", "accepts"], ["backlog", "todo", "in-progress"]),
   accept: rule("task.finish", "never", ["edits", "accepts"], ["in-review"]),
   "accept-again": rule("task.finish", "never", ["edits", "accepts"], ["done"]),
-  cancel: rule("task.cancel", "asks", ["edits"], open),
-  repeat: rule("task.set-repeat", "asks", ["edits"], open),
+  cancel: rule("task.cancel", "may", ["edits"], open),
+  repeat: rule("task.set-repeat", "may", ["edits"], open),
   reopen: rule("task.reopen", "asks", ["edits"], ["done", "canceled"]),
 
-  archive: rule("task.archive", "asks", ["edits"]),
-  unarchive: rule("task.restore", "asks", ["edits"], ["archived"]),
-  delete: rule("task.delete", "asks", remove, [...all, "archived"]),
-  restore: rule("task.restore", "asks", remove, ["deleted"]),
+  archive: rule("task.archive", "may", ["edits"]),
+  unarchive: rule("task.restore", "may", ["edits"], ["archived"]),
+  delete: rule("task.delete", "may", remove, [...all, "archived"]),
+  restore: rule("task.restore", "may", remove, ["deleted"]),
   permission: rule("task.set-permission", "asks", owner),
   acceptor: rule("task.set-acceptor", "never", owner),
 } as const;
@@ -741,8 +741,8 @@ export const taskModule = contract({
     "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "undo-kept": { zh: "说明后来又改过，所以保留了子任务“{title}”，步骤没有丢。", en: "The description was changed since, so the subtask “{title}” stays and its step isn't lost." }, "made-task": { zh: "已转为任务", en: "Now a task" },
   },
   skill: {
-    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。先创建不重复的任务，再用 task.set-repeat 请求同意；更改或结束重复、取消、跳过、重新打开、归档、删除和恢复也要先得到同意。",
-    en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Create without a repeat, then ask with task.set-repeat. Changing or ending a repeat, canceling, skipping, reopening, archiving, deleting and restoring need a yes first.",
+    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。可以直接设置重复、取消、跳过、归档、删除和恢复，所有修改均可撤销；重新打开已完成或已验收的任务只能由人来做，更改编辑权限需要先征得同意。",
+    en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Repeating, canceling, skipping, archiving, deleting and restoring can be done directly with Undo; only a person can reopen finished or accepted work, and changing editing permissions needs a yes first.",
   },
 });
 

@@ -94,14 +94,25 @@ test("A1: what comes below while the person reads the plan is not accepted with 
   await assert.rejects(alice.finish([key], { plan: plan.seal }), only("open-below"));
 });
 
-test("N1: canceling, archiving, reopening, and deleting ask the person first, and his yes is for this plan", async () => {
+test("N1: agents can cancel, archive, restore, and delete directly with Undo; reopening finished work stays with a person", async () => {
   const { alice, key } = await two();
-  for (const operation of [cancelTask, archiveTask, deleteTask])
-    await assert.rejects(alice.agent(operation, { tasks: [key] }, { key: operation.id, expect: alice.get(key).$.revision }), only("ask-first"));
-  assert.equal(alice.get(key).status, "todo");
-  await alice.yes(cancelTask, { tasks: [key], reason: "Not this year" }, "cancel-1", { expect: alice.get(key).$.revision });
-  await assert.rejects(alice.agent(reopenTask, { tasks: [key] }, { expect: alice.get(key).$.revision }), only("ask-first"));
+  const { act: cancelAct } = await alice.agent(cancelTask, { tasks: [key], reason: "Not this year" }, { expect: alice.get(key).$.revision });
   assert.equal(alice.get(key).status, "canceled");
+  await alice.agent(undo, { act: cancelAct }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).status, "todo");
+  await alice.agent(archiveTask, { tasks: [key] }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).archived, true);
+  await alice.agent(restoreTask, { tasks: [key] }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).archived, false);
+  const delRev = alice.get(key).$.revision;
+  await alice.agent(deleteTask, { tasks: [key] }, { expect: delRev });
+  assert.equal(alice.get(key), undefined);
+  await alice.agent(restoreTask, { tasks: [key] }, { expect: alice.orbit.store.table(tasks).revision(key) });
+  assert.equal(alice.get(key).status, "todo");
+  await alice.finish([key]);
+  assert.equal(alice.get(key).status, "done");
+  await assert.rejects(alice.yes(reopenTask, { tasks: [key] }, "reopen-done", { expect: alice.get(key).$.revision }), only("person-only"));
+  assert.equal(alice.get(key).status, "done");
 });
 
 test("N1: of a person and an agent who didn't know of each other the person counts, whichever is further along", async () => {

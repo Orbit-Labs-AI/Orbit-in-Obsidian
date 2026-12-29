@@ -128,10 +128,7 @@ export function writes(work: Work): Writes {
     if (personal || parent?.$?.private) refuse("off");
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
-    if (input.repeat) {
-      if (tx.by.agent) throw new Refusal("ask-first", { zh: "请先创建不重复的任务，再用 task.set-repeat 征求同意。", en: "Create without a repeat, then ask with task.set-repeat." });
-      checkRepeat(input.repeat);
-    }
+    if (input.repeat) checkRepeat(input.repeat);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
@@ -345,7 +342,10 @@ export function writes(work: Work): Writes {
       const requested = repeat && checkRepeat(repeat);
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
-    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),
+    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", row => {
+      if (tx.by.agent && row.status === "done") throw new Refusal("person-only", { zh: "只有本人能重新打开已完成或已验收的任务。", en: "Only a person can reopen finished or accepted work." });
+      return { status: "todo", accepted: null };
+    }, input.reason),
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
     setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {
