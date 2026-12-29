@@ -14,9 +14,9 @@ import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted } from "../cache.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
-import { placed, placeOf, type Place } from "../belongs.ts"
+import { placeBeyond, placed, placeOf, type Place } from "../belongs.ts"
 import { Notes, type NoteFiles } from "../notes.ts"
-import { builtins } from "../views.ts"
+import { builtins, viewOf } from "../views.ts"
 import { titled } from "./belongs.ts"
 import { Opened, type Back } from "./opened.ts"
 
@@ -58,6 +58,8 @@ export class Board {
   readonly opened: Opened
   readonly view: State<BoardView>
   readonly name: Live<Words>
+  /** The project, note or folder that the title says. */
+  readonly at: Live<Place>
   readonly today: State<string>
   readonly rows = state<readonly Task[] | null>(null)
   readonly code = state<ItemCode | undefined>(undefined)
@@ -112,6 +114,7 @@ export class Board {
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
+    this.at = derived(() => opened.today.value ? {} : placeBeyond(this.view.value, opened.saved.value && viewOf(opened.saved.value)))
     this.name = derived(() => {
       const row = opened.saved.value
       if (opened.today.value) return pair(layouts.today)
@@ -359,7 +362,12 @@ export class Board {
     this.#leaveToday()
     this.view.value = placed(this.view.peek(), place)
   }
-  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  /** Takes off what was typed and filtered; the place that the title says stays. */
+  clear() {
+    this.#cameFromToday = false
+    const { search: _, filters: __, ...view } = this.view.peek()
+    this.view.value = placed(view, this.at.peek())
+  }
   clearFilters() { this.set({ filters: undefined }) }
   resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
@@ -404,10 +412,6 @@ export class Board {
     this.#rights.value
     const may = this.stay.may(createTask, { title: "x" })
     return may.yes ? null : pair(may.says)
-  }
-  /** What other modules offer for all that is shown, such as an export: their operations get it as `items`. */
-  offered(): readonly MenuLine[] {
-    return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
   }
   /** The one list of board-level menu lines (export, fetch, scan scope) that any head menu can draw without naming other modules. */
   menu(): readonly MenuLine[] {

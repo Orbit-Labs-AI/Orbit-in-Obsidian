@@ -1,22 +1,28 @@
 import { createElement, createRef } from "preact";
-import { component, type Child, type State } from "../../component.ts";
+import { component, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { roomOf, watchRoom } from "../../layers.ts";
 import type { End, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
+import type { Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
-import { asWritten, fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import type { Line } from "../menu/lines.ts";
+import { menu, type Lines } from "../menu/menu.ts";
 import { PlainField } from "../plain-field/plain-field.ts";
-import { popover } from "../popover/popover.ts";
+import { Segmented, type Option } from "../segmented/segmented.ts";
 
 export type Find = { readonly label: Words; readonly value: State<string> };
-/** What stands in a line of its own and goes into one button when it needs more than that. */
-export type Gathers = { readonly label: Words; readonly icon: string; readonly draw: () => Child };
-
-/** The narrower the head, the more is folded: nothing, the words of the tools, the search, the words of the main button. */
-const FOLDS = [0, 1, 2, 3];
+type Views = Find & { readonly options: readonly Option[] };
+type Act = {
+  readonly label: Words;
+  readonly icon?: string;
+  readonly tone?: "main" | "quiet" | "danger";
+  readonly blocked?: Words;
+  readonly onPress: (from: From) => unknown;
+};
+export type Narrowed = { readonly text: Words; readonly clear: Pick<Act, "label" | "onPress"> };
 
 const visibleBar = (win: Win, bar: Element) => {
   let cs: CSSStyleDeclaration | null = null;
@@ -24,35 +30,37 @@ const visibleBar = (win: Win, bar: Element) => {
   return !cs || (cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) !== 0);
 };
 
-/** Goes to the search of the page around this element, also when it is folded into its icon. */
+const searches = new WeakMap<Element, () => void>();
 export function find(within: Element) {
-  const at = within.querySelector(".orbit-page-find"), field = at?.querySelector("input");
-  if (field?.getClientRects().length) field.focus(); else at?.querySelector<HTMLElement>(".orbit-page-seek > button")?.click();
+  const at = within.querySelector(".orbit-page-top");
+  if (at) searches.get(at)?.();
 }
 
 export const Page = component({
   id: "page",
   name: ["页面", "Page"],
-  purpose: ["视图的框架：标题、一句说明、右侧的工具和下方的控件；标题行放不下时先收起工具的文字，再收起搜索，名称最后才截短。正文占满余下的高度并独自滚动，最后一行在状态栏之上。", "The frame of a view: a heading, a sentence that says what is shown, tools at the right and controls below. Without room the words of the tools fold first, then the search, and the name is cut last. What stands under them takes the rest of the height and is the only thing that scrolls; the last line stands above the status bar."],
+  purpose: ["标题里换去处。视图、更多和主操作同排，窄处在更多里换视图。搜索就在原地打开。", "Choose a place from the title. Views, More and the main action share its line. Views move into More when space runs out. Search opens in place."],
   props: {
     title: s.words(),
-    heading: s.optional(s.slot()),
-    beside: s.optional(s.words()),
-    says: s.optional(s.slot()),
-    tools: s.optional(s.slot()),
-    /** The search of the page: a field, or an icon that opens over the whole line. */
+    turns: s.optional(s.own<readonly Line[]>()),
+    views: s.optional(s.own<Views>()),
+    act: s.optional(s.own<Act>()),
     find: s.optional(s.own<Find>()),
-    controls: s.optional(s.own<readonly unknown[]>()),
-    gathers: s.optional(s.own<Gathers>()),
-    margin: s.optional(s.slot()),
+    more: s.optional(s.own<Lines>()),
+    narrowed: s.optional(s.own<Narrowed>()),
+    news: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
-  words: { close: ["关闭搜索", "Close the search"], seek: ["{label}，现在是“{typed}”", "{label}, now “{typed}”"] },
+  words: { more: ["更多", "More"], close: ["关闭搜索", "Close the search"] },
   role: "region",
-  keys: [{ press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In the search: empties it, then goes back to where one was"] }],
+  keys: [{ press: "/", does: ["打开搜索", "Open search"] }, { press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In search: first clears it, then returns focus"] }],
   states: {
-    rest: ["标题、工具、控件和正文", "Heading, tools, controls and what is shown"], margin: ["旁边还有一栏", "With a margin beside it"], long: ["正文很长，只有它滚动", "Long, and only that scrolls"], narrow: ["窄处：工具只留图标，再窄就到标题下面；旁边一栏在正文之后", "In a narrow place the tools keep their icons only, then go below the heading; the margin follows below"], finding: ["窄处的搜索铺满一行", "The search over the whole line of a narrow place"],
+    rest: ["标题、视图和主操作", "Title, views and main action"],
+    narrowed: ["筛选条件和清除", "The filter and how to clear it"],
+    long: ["正文很长，只有它滚动", "Long, and only the content scrolls"],
+    narrow: ["窄处在更多里换视图", "In a narrow place, views are in More"],
+    finding: ["搜索铺满一行", "Search over the whole line"],
   },
 }, ui => {
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
@@ -126,95 +134,102 @@ export const Page = component({
     };
   });
 
-  const cut = () => { const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!; return words.scrollWidth > words.clientWidth + 1; };
-  const over = (at: HTMLElement) => {
-    const edge = at.getBoundingClientRect().right - parseFloat(ui.ground.win.peek().getComputedStyle(at).paddingInlineEnd);
-    return ["find", "tools"].some(name => { const one = part(name); return one !== null && (one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge + 1); });
+  const cut = () => {
+    const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!;
+    return words.scrollWidth > words.clientWidth + 1;
   };
-  const folded = () => Number(top.current!.dataset.fold) >= 2;
-  /**
-   * The attributes are written here and nowhere else: each step is tried on the page and the first one that fits stays, all before the next picture.
-   * While somebody is in the search, nothing moves at the same width; at another one the field he types in stays on the page at every step, in its place or over the whole line.
-   */
   const fold = () => {
     const at = top.current;
     if (!at || !at.clientWidth) return;
-    const search = part("find"), here = at.ownerDocument.activeElement, within = search !== null && here !== null && search.contains(here), typing = within && !here.closest(".orbit-page-seek");
-    const words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
-    if (now === measured || within && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
+    const actions = part("actions")!, now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font} ${at.textContent}`;
+    if (measured === now) return;
     measured = now;
-    at.toggleAttribute("data-typing", typing);
-    delete at.dataset.finding;
-    place: for (const below of [false, true]) for (const step of FOLDS) {
-      at.toggleAttribute("data-below", below);
+    const edge = at.getBoundingClientRect().right - parseFloat(ui.ground.win.peek().getComputedStyle(at).paddingInlineEnd);
+    for (const step of [0, 1, 2, 3]) {
       at.dataset.fold = String(step);
-      if (!over(at) && (below || !cut())) break place;
+      if (!cut() && actions.getBoundingClientRect().right <= edge + 1) break;
     }
-    at.toggleAttribute("data-finding", typing && folded());
-    delete at.dataset.typing;
-    if (within && !here.getClientRects().length) search.querySelector("input")!.focus();
-    if (!ui.props.peek().heading && cut()) title.current!.tabIndex = 0; else title.current!.removeAttribute("tabindex");
-    const gathers = part("gathers");
-    if (!gathers) return;
-    delete at.dataset.gathered;
-    const all = [...gathers.children] as HTMLElement[], first = all[0], last = all.at(-1);
-    at.toggleAttribute("data-gathered", first !== undefined && last!.offsetTop > first.offsetTop + first.offsetHeight / 2);
+    if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
+    else title.current!.removeAttribute("tabindex");
   };
-  const seek = (open: boolean) => {
-    const at = top.current!, field = part("find")!;
-    at.toggleAttribute("data-finding", open);
-    if (open) return field.querySelector("input")!.focus();
-    const back = from?.isConnected ? from : folded() ? field.querySelector<HTMLElement>(".orbit-page-seek > button") : null;
+  const seek = () => {
+    const at = top.current, input = at?.querySelector<HTMLInputElement>(".orbit-page-find input");
+    if (!at || !input) return;
+    const here = at.ownerDocument.activeElement as HTMLElement | null;
+    if (!at.hasAttribute("data-finding")) from = here?.closest(".orbit-page") ? here : null;
+    at.toggleAttribute("data-finding", true);
+    input.focus();
+  };
+  const close = () => {
+    const back = from?.isConnected ? from : part("actions")!.querySelector<HTMLElement>(".orbit-page-more > button");
+    top.current!.removeAttribute("data-finding");
     from = null;
     back?.focus();
   };
-  const came = (event: FocusEvent) => { const before = event.relatedTarget as HTMLElement | null; if (before && !part("find")!.contains(before)) from = before; };
   const byKey = (event: KeyboardEvent) => {
     const { find } = ui.props.peek();
     if (event.key !== "Escape" || event.isComposing || !find) return;
     event.preventDefault();
     event.stopPropagation();
-    if (find.value.peek()) find.value.value = ""; else seek(false);
+    if (find.value.peek()) find.value.value = "";
+    else close();
   };
-  /** Another window in front takes the focus away too, but the field stays the one to type in when somebody comes back. */
   const left = (event: FocusEvent) => {
-    const at = top.current, search = at && part("find");
-    if (!search || [event.relatedTarget, at.ownerDocument.activeElement].some(one => search.contains(one as Node | null))) return;
-    delete at.dataset.finding;
-    fold();
+    if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
-
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);
     reserveBottom();
+    if (!ui.props.peek().find) top.current?.removeAttribute("data-finding");
     if (watched || !top.current || !title.current) return;
     watched = true;
+    searches.set(top.current, seek);
+    ui.life.on(top.current.parentElement!, "keydown", event => {
+      if (!ui.props.peek().find || event.key !== "/" || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+      if ((event.target as Element).closest("input, textarea, [contenteditable='true']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      seek();
+    });
     ui.life.size(top.current, fold);
     ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; fold(); });
-    hint(ui.ground, ui.life, title.current, { text: () => !ui.props.value.heading && cut() ? ui.say(ui.props.value.title) : null });
+    hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
-  const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
-  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => {
-    const warning = ui.host.pageWarning?.value;
-    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
-    warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
-    createElement("header", { ...ui.at("top"), ref: top },
-      createElement("div", ui.at("head"),
-        createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title }, heading ?? ui.say(name)),
-        beside && createElement("span", ui.at("beside"), ui.say(beside))),
-      find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusIn: came, onFocusOut: left },
-        createElement("div", ui.at("seek", { on: Boolean(find.value.value) }), createElement(Button, { label: find.value.value ? fill(ui.words("seek"), { label: find.label, typed: asWritten(find.value.value) }) : find.label, icon: "search", onPress: () => seek(true) })),
-        createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words" })),
-        createElement("div", ui.at("close"), createElement(Button, { label: ui.words("close"), icon: "x", onPress: () => { find.value.value = ""; seek(false); } }))),
-      tools && createElement("div", ui.at("tools"), tools),
-      says && createElement("div", ui.at("says"), says),
-      (controls.some(Boolean) || gathers) && createElement("div", ui.at("controls"), controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)),
-        gathers && createElement("div", { ...ui.at("gathered"), key: "gathered" }, createElement(Button, { label: gathers.label, icon: gathers.icon, onPress: gathered }))),
-      gathers && createElement("div", ui.at("gathers"), gathers.draw())),
-    createElement("div", ui.at("body"),
-      createElement("div", ui.at("main"), children),
-      margin && createElement("aside", ui.at("margin"), margin)),
-    foot && createElement("div", ui.at("foot"), foot));
+  const destinations = menu(() => {
+    const { turns = [] } = ui.props.value, places = ui.ground.places?.value ?? [];
+    return turns.length ? [...turns, ...places.map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
+  });
+  const choices = menu(() => {
+    const { views, find, more = [] } = ui.props.value;
+    const lines: Line[] = [];
+    if (views && top.current?.dataset.fold !== "0") {
+      views.options.forEach(({ id, label, icon, blocked, note }, index) => lines.push({
+        id: `page.view.${id}`, label, icon: views.value.value === id ? "check" : icon, blocked, note, section: "open", order: index - views.options.length - 1,
+        onPress: () => { views.value.value = id; },
+      }));
+    }
+    if (find) lines.push({ id: "page.find", label: find.label, icon: "search", section: "open", order: -1, keys: "/", onPress: seek });
+    return [...lines, ...(typeof more === "function" ? more() : more)];
+  });
+  return ({ title: name, turns, views, act, find, more, narrowed, news, foot, children }) => {
+    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length);
+    return createElement("section", { ...ui.at(), ref: root, "aria-labelledby": ui.id("title") },
+      warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
+      createElement("header", { ...ui.at("top"), ref: top },
+        createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
+          turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name)),
+        views && createElement("div", ui.at("views"), createElement(Segmented, views)),
+        createElement("div", ui.at("actions"),
+          Boolean(offered || find || views) && createElement("div", ui.at("more", { folded: !offered && !find }),
+            createElement(Button, { label: ui.words("more"), icon: "ellipsis", onPress: choices })),
+          act && createElement(Button, act)),
+        find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusOut: left },
+          createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words" })),
+          createElement(Button, { label: ui.words("close"), icon: "x", onPress: close })),
+        narrowed && createElement("div", ui.at("narrowed"), createElement("span", ui.at("sentence"), ui.say(narrowed.text)), createElement(Button, { ...narrowed.clear, icon: "x" })),
+        news && createElement("div", ui.at("news"), news)),
+      createElement("div", ui.at("body"), createElement("div", ui.at("main"), children)),
+      foot && createElement("div", ui.at("foot"), foot));
   };
 });

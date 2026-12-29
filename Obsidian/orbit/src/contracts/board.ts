@@ -277,7 +277,7 @@ export const taskKind = {
   },
   views: {
     today: { layout: "today" },
-    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "due"], levels: true, done: 0 },
+    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["assignees", "due"], levels: true, done: 0 },
     table: { layout: "table", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due", "priority", "project", "waits"], levels: true, done: 0 },
     columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], fields: ["waits", "assignees", "priority", "due"], levels: true, done: "all", showCanceled: true },
   },

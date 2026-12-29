@@ -5,7 +5,7 @@ import { limits, listWaiting, waiting, type Kind, type Listed, type WaitingSourc
 import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
-  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, Segmented, sentence, state, Time,
+  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
   type Child, type Fact, type From, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type InboxTab, type MarkChange } from "./entries.ts";
@@ -192,15 +192,18 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const hasUnread = !!answer && of.value === "waiting" && answer.entries.some(entry => !entry.read);
       return h(Page, {
         title: words.title,
-        ...renewing && { says: sentence(words.renewing, {}) },
+        ...some && hasUnread && { act: { label: words.all, icon: "check-check", onPress: readAll } },
         ...some && { find: { label: words.search, value: search } },
-        tools: some && hasUnread && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
-        controls: some && (of.value === "away" || answer.counts.away > 0) ? [h(Segmented, { label: words.which, options: options.value, value: of })] : [],
+        ...some && (of.value === "away" || answer.counts.away > 0) && { views: { label: words.which, options: options.value, value: of } },
+        ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },
+        news: [
+          renewing && sentence(words.renewing, {}),
+          problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
+          !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
+          answer && answer.missing.length > 0 && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again] }),
+        ],
         foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
-      problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
-      !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
-      answer && answer.missing.length > 0 && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again] }),
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));
     };

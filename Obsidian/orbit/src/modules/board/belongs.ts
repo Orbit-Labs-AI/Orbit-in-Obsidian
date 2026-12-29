@@ -35,6 +35,14 @@ export function placeOf({ filters = {} }: BoardView): Place {
   return { ...project !== undefined && { project: project as ProjectKey | null }, ...note && { note }, ...folder && { folder } }
 }
 
+/** Where the board stands beyond what its view says by itself. */
+export function placeBeyond(view: BoardView, kept: BoardView = {}): Place {
+  const now = placeOf(view), own = placeOf(kept)
+  return now.project === own.project && now.note === own.note && now.folder === own.folder ? {} : now
+}
+/** The filters that say this place. */
+export const fieldsOfPlace = (place: Place): readonly string[] => Object.keys(place).map(name => FIELDS[name as keyof Place])
+
 /** The view narrowed to this place and to no other; what else it filters stays. */
 export function placed({ filters = {}, ...view }: BoardView, { project, note, folder }: Place): BoardView {
   const others = Object.entries(filters).filter(([field]) => !Object.values<string>(FIELDS).includes(field))
