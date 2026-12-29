@@ -903,7 +903,8 @@ export class Gate {
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
-      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved);
+      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
+      (operation, input) => allow(this.may(caller, operation, input)));
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
