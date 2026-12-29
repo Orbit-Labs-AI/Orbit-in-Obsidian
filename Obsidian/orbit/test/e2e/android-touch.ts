@@ -19,7 +19,7 @@ export class AndroidTouch extends Touch {
     if (name !== "config.open") return;
     const pages = await this.#device.pages();
     console.log("Android settings targets", pages.map(p => p.url));
-    const settings = pages.find(page => /#settings?/i.test(page.url));
+    const settings = pages.find(page => /#sheet:/i.test(page.url));
     if (settings) await this.#device.host.attach(settings, { native: true });
   }
 
@@ -57,7 +57,7 @@ export class AndroidTouch extends Touch {
   #keyboards = 0;
 }
 
-const menu = '.orbit-toolbar[aria-orientation="vertical"], .orbit-popover [role="menu"]';
+const menu = '.orbit-menu-list:is([role="menu"], [role="listbox"])';
 
 export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchStep[] {
   const tasks = async (title: string, wipe: boolean) => {
@@ -97,6 +97,7 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
       const page = await Cdp.connect((await device.target(true)).webSocketDebuggerUrl);
       try {
         const side = new Hand((method, params) => page.send(method, params));
+        await side.reach("list in right drawer", () => document.querySelector('.orbit-page button[role="radio"]:has([data-words="List"])'));
         await side.reach("task in right drawer", title => [...document.querySelectorAll(".orbit-list-words")].find(el => el.textContent?.trim() === title), label);
       } finally { page.close(); }
     }
@@ -137,12 +138,12 @@ export function androidSteps(device: AndroidSession, hand: AndroidTouch): TouchS
     ["Android offers the synthetic note for sharing without sending it", async () => {
       await hand.run(async () => {
         const { app } = window as any;
+        for (const leaf of app.workspace.getLeavesOfType("orbit-board")) leaf.detach();
+        app.workspace.rightSplit.collapse();
         await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Forms.md"));
       });
       assert.ok(device.tap(device.ui(), 'content-desc="More options"'), "Android note menu");
-      const options = device.ui();
-      console.log("Android note actions", [...options.matchAll(/text="([^"]+)"/g)].map(m => m[1]));
-      assert.ok(device.tap(options, 'text="Share'), "Share file in the note menu");
+      await hand.reach("Share file in the note menu", () => [...document.querySelectorAll(".menu-item")].find(el => el.textContent?.trim() === "Share"));
       const xml = device.ui();
       device.picture("share");
       assert.match(xml, /com.android.intentresolver|android:id\/chooser/);
