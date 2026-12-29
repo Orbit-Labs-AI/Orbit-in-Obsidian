@@ -1,3 +1,4 @@
+import { Refusal } from "../../kernel/index.ts";
 import { placeFor } from "../../shared/markdown/place.ts";
 import type { Block, Heading, Inline, MarkdownTree, Mark, Span } from "../../shared/markdown/tree.ts";
 import { readYaml } from "../../shared/markdown/yaml.ts";
@@ -89,7 +90,8 @@ async function resolveNoteEmbed(
   } else if (state.ways.note) {
     try {
       resolved = await state.ways.note(ref, ctx.file);
-    } catch {
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
       resolved = null;
     }
   }
@@ -270,7 +272,7 @@ async function tryStandaloneParagraphSpecial(
     recordSkippedComments();
     if (IMAGE_EXT_RE.test(sole.target)) {
       const parsedAlias = parsePictureAlias(sole.alias);
-      const pic = await resolvePicture(state, sole.target, parsedAlias.alt, parsedAlias.width, parsedAlias.height);
+      const pic = await resolvePicture(state, ctx.file, sole.target, parsedAlias.alt, parsedAlias.width, parsedAlias.height);
       return pic ? [pictureBlock(pic)] : [];
     }
     return resolveNoteEmbed(ctx, state, sole);
@@ -283,7 +285,7 @@ async function tryStandaloneParagraphSpecial(
     if (address === null) return null;
     recordSkippedComments();
     const { alt, width, height } = parsePictureAlias(decodeEntities(sole.label));
-    const pic = await resolvePicture(state, decodeUriSafe(decodeEntities(address)), alt, width, height);
+    const pic = await resolvePicture(state, ctx.file, decodeUriSafe(decodeEntities(address)), alt, width, height);
     return pic ? [pictureBlock(pic)] : [];
   }
 
