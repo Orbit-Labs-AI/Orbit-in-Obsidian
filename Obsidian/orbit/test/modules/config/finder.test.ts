@@ -53,6 +53,32 @@ test("somebody alone finds nothing of a team, and a phone still finds what only 
   assert.ok(ids({ form: "phone" }).includes("setting:" + only.id));
 });
 
+test("the first cause that holds is the answer; what was looked at before it is fine", async () => {
+  const cards = trouble("card.not-shown"), off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const } : one);
+  assert.equal((await judge(cards, off, values({}))).cause?.says.en, "This feature is off.");
+  const both = await judge(cards, modules, values({ "card.show-in": "off", "card.fetch-online": false }));
+  assert.deepEqual([both.cause?.fix.en, both.fine.map(({ en }) => en)], ["Show them as cards", ["The feature is on."]]);
+  const second = await judge(cards, modules, values({ "card.fetch-online": false }));
+  assert.deepEqual([second.cause?.fix.zh, second.fine.length], ["允许联网", 2]);
+});
+
+test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", async () => {
+  const cards = trouble("card.not-shown"), stay = values({});
+  assert.deepEqual([(await judge(cards, modules, stay)).cause, (await judge(cards, modules, stay)).fine.length], [null, 3]);
+  const check = async () => [{ id: "a", fine: true, says: word("fine") }, { id: "b", fine: false, says: word("refused"), fix: { operation: "card.refresh", input: {}, name: word("Again") } }];
+  const found = await judge(cards, modules, { ...stay, check });
+  assert.deepEqual([found.cause?.says.en, found.cause?.fix.en, found.fine.at(-1)?.en], ["refused", "Again", "fine"]);
+});
+
+test("the index stands in 20 ms with less than 200 KB of words, and a key takes less than 4 ms", () => {
+  finder(scope())("warm");
+  const least = (work: () => void) => Math.min(...Array.from({ length: 5 }, () => { const began = performance.now(); work(); return performance.now() - began; }));
+  const built = least(() => { finder(scope()); }), ask = finder(scope());
+  assert.ok(built < 20, `${built} ms`);
+  assert.ok(JSON.stringify(entriesOf(scope()).map(({ data: _, ...words }) => words)).length < 200_000);
+  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) { const one = least(() => { ask(words); }); assert.ok(one < 4, `${words}: ${one} ms`); }
+});
+
 test("the topic keeps its settings, even where the complaint is a better prefix match", () => {
   const ask = finder(scope());
   for (const query of ["link cards", "lianjie kapian", "链接 卡片", "导出", "pdf export"]) {
@@ -81,36 +107,10 @@ test("Obsidian can look up an alias by full pinyin or initials", () => {
   assert.ok(aliases("card.show-in").includes("ljkp"));
 });
 
-test("the first cause that holds is the answer; what was looked at before it is fine", async () => {
-  const cards = trouble("card.not-shown"), off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const } : one);
-  assert.equal((await judge(cards, off, values({}))).cause?.says.en, "This feature is off.");
-  const both = await judge(cards, modules, values({ "card.show-in": "off", "card.fetch-online": false }));
-  assert.deepEqual([both.cause?.fix.en, both.fine.map(({ en }) => en)], ["Show them as cards", ["The feature is on."]]);
-  const second = await judge(cards, modules, values({ "card.fetch-online": false }));
-  assert.deepEqual([second.cause?.fix.zh, second.fine.length], ["允许联网", 2]);
-});
-
 test("a repair starts the first missing prerequisite, not a feature which cannot start yet", async () => {
   const off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const, needs: ["network"] } : one);
   const network: ModuleState = { id: "network", name: word("Network"), what: word("Network access"), state: "off", takes: ["card"] };
   const { cause } = await judge(trouble("card.not-shown"), [...off, network], values({}));
   assert.deepEqual(cause?.by, { off: "network" });
   assert.match(cause!.fix.en, /Network/);
-});
-
-test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", async () => {
-  const cards = trouble("card.not-shown"), stay = values({});
-  assert.deepEqual([(await judge(cards, modules, stay)).cause, (await judge(cards, modules, stay)).fine.length], [null, 3]);
-  const check = async () => [{ id: "a", fine: true, says: word("fine") }, { id: "b", fine: false, says: word("refused"), fix: { operation: "card.refresh", input: {}, name: word("Again") } }];
-  const found = await judge(cards, modules, { ...stay, check });
-  assert.deepEqual([found.cause?.says.en, found.cause?.fix.en, found.fine.at(-1)?.en], ["refused", "Again", "fine"]);
-});
-
-test("the index stands in 20 ms with less than 200 KB of words, and a key takes less than 4 ms", () => {
-  finder(scope())("warm");
-  const least = (work: () => void) => Math.min(...Array.from({ length: 5 }, () => { const began = performance.now(); work(); return performance.now() - began; }));
-  const built = least(() => { finder(scope()); }), ask = finder(scope());
-  assert.ok(built < 20, `${built} ms`);
-  assert.ok(JSON.stringify(entriesOf(scope()).map(({ data: _, ...words }) => words)).length < 200_000);
-  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) { const one = least(() => { ask(words); }); assert.ok(one < 4, `${words}: ${one} ms`); }
 });
