@@ -39,12 +39,12 @@ export default implement(propertyModule, context => {
   }));
   context.defer(() => stop?.());
   if (team) context.defer(context.items(members, ([item]) => { directory = item?.code; redraw?.(); }));
-  const { reads, ...edit } = people(desk), window = windowFor(context);
+  const { reads, ...edit } = people(desk), tidyWindow = windowFor(context);
   return {
-    operations: { ...edit, ...credit(desk), ...tidy(desk, window.finished), openTidy: window.open },
+    operations: { ...edit, ...credit(desk), ...tidy(desk, tidyWindow.finished), openTidy: tidyWindow.open },
     gives: {
       "property.notes": notes => door.resolve(notes), "property.owner": ownerRegions, "property.reads": reads,
-      "property.maintenance": window.maintenance, "property.tidy-window": window.draw,
+      "property.maintenance": tidyWindow.maintenance, "property.tidy-window": tidyWindow.draw,
     },
   };
 });
