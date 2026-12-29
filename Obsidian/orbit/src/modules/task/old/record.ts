@@ -28,7 +28,7 @@ const says = {
   file: { zh: "找不到这个文件，路径附在这里。", en: "This file can't be found. Its path stands here." },
   repeat: { zh: "这项任务会重复。Orbit 会记住这条规则，等重复功能可用时再启用。", en: "This task repeats. Orbit keeps the rule until repeating is available." },
   passage: { zh: "这项任务由原文转来。出处已保留，等任务能显示原文时再放入。", en: "This task was made from words in a note. Where they stood is kept until passages are available." },
-  cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The words in Cycle were no rule for repeating, so they became a tag." },
+  cycle: { zh: "“周期”中的文字不是重复规则，已改为标签。", en: "The text in Cycle is not a valid repeat rule, so it was kept as a tag." },
   project: { zh: "旧任务没有写项目，现在随父任务归入项目。", en: "The old task named no project. It now belongs to the project of its parent." },
   unlisted: { zh: "还找不到这个项目。任务先不归入项目，原名称附在这里。", en: "This project can't be found yet. The task has no project for now; the old name stands here." },
   home: { zh: "找不到这项任务所在的笔记，任务已保留。原位置附在这里。", en: "The note that holds this task can't be found. The task is kept, and its place stands here." },
