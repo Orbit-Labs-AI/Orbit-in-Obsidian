@@ -9,7 +9,6 @@ import type { End } from "../life.ts";
 const USER_DISMISS_EVENTS = ["input", "delete", "undo", "redo", "move"];
 const byPasteInstead = Annotation.define<boolean>();
 const byPasteReplace = Annotation.define<boolean>();
-const handledEvents = new WeakSet<Event>();
 
 const INLINE_BLOCKED = new Set(["code", "formula", "comment", "link", "wikilink", "reference", "footnote"]);
 const UNCLOSED_LINK = /(?:^|[^\\])!?\[[^\]]*\]\([^)\s]*$/;
@@ -307,6 +306,7 @@ function measurePastePlace(view: EditorView, from: number, to: number): PasteStr
 }
 
 export function createPastingExtension(env: PastingEditorHost): Extension {
+  const handledEvents = new WeakSet<Event>();
   const controllers = new WeakMap<EditorView, { handlePaste(event: ClipboardEvent): boolean }>();
 
   const plugin = ViewPlugin.fromClass(
