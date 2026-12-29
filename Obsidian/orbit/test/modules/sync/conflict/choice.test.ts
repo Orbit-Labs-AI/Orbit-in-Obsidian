@@ -15,7 +15,6 @@ import { sha256 } from "../../../../src/shared/old.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
 
-const tags = ["sync.conflict-safe-choice"];
 const path = "Plan.md", initial = "Earlier\r\nStart\r\nTue\r\nEnd\r\n", result = initial.replace("Tue", "Wed");
 const by = { person: "ada", device: null, at: null };
 const side = (words: string) => ({ words, by, copy: null, sum: sha256(words) });
@@ -158,7 +157,7 @@ async function setup(t: TestContext, options: { draft?: boolean; issue?: Conflic
     body: () => device.vault.textOf(target), restart: async () => { await device.close(); await start(); } };
 }
 
-test("dry run does nothing; a no-op still records the selected passage, not the surrounding file", { tags }, async t => {
+test("dry run does nothing; a no-op still records the selected passage, not the surrounding file", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const s = await setup(t), input = await s.take("first");
   await s.resolve(input, "preview", true);
   assert.equal(s.receipt(), undefined);
@@ -170,7 +169,7 @@ test("dry run does nothing; a no-op still records the selected passage, not the 
 });
 
 for (const cut of ["before-prepared", "prepared", "backup", "guarded", "turn", "write", "wrote", "before-saved", "saved", "before-decision", "decided"]) {
-  test("reopening after " + cut + " retries only the missing steps", { tags }, async t => {
+  test("reopening after " + cut + " retries only the missing steps", { tags: ["sync.conflict-safe-choice"] }, async t => {
     const s = await setup(t), input = await s.take();
     s.fault.at = cut;
     await assert.rejects(s.resolve(input));
@@ -185,7 +184,7 @@ for (const cut of ["before-prepared", "prepared", "backup", "guarded", "turn", "
   });
 }
 
-test("edits before review survive, edits after review require an explicit current choice with their own digest", { tags }, async t => {
+test("edits before review survive, edits after review require an explicit current choice with their own digest", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const s = await setup(t), input = await s.take();
   const next = initial.replace("Tue", "Thu");
   s.device.vault.seed(path, next);
@@ -197,7 +196,7 @@ test("edits before review survive, edits after review require an explicit curren
 });
 
 for (const late of ["late", "revoked", "managed"]) {
-  test("a live turn that became " + late + " cannot write via a fallback or close the question", { tags }, async t => {
+  test("a live turn that became " + late + " cannot write via a fallback or close the question", { tags: ["sync.conflict-safe-choice"] }, async t => {
     const s = await setup(t), input = await s.take();
     s.fault.at = late;
     await assert.rejects(s.resolve(input));
@@ -207,7 +206,7 @@ for (const late of ["late", "revoked", "managed"]) {
   });
 }
 
-test("a changed file after an interrupted write must not be overwritten or silently confirmed", { tags }, async t => {
+test("a changed file after an interrupted write must not be overwritten or silently confirmed", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const s = await setup(t), input = await s.take();
   s.fault.at = "wrote";
   await assert.rejects(s.resolve(input));
@@ -220,7 +219,7 @@ test("a changed file after an interrupted write must not be overwritten or silen
   assert.equal(s.decision()?.selected, sha256(result + "Typed"));
 });
 
-test("an unclosed fence uses the compare-and-save Pages path with one preceding backup", { tags }, async t => {
+test("an unclosed fence uses the compare-and-save Pages path with one preceding backup", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const s = await setup(t, { body: "~~~\r\n" + initial });
   s.fault.at = "broken";
   await s.resolve(await s.take());
@@ -229,7 +228,7 @@ test("an unclosed fence uses the compare-and-save Pages path with one preceding 
   assert.equal(s.body(), "~~~\r\n" + result);
 });
 
-test("the exact actor, permissions and copy bytes are part of the comparison", { tags }, async t => {
+test("the exact actor, permissions and copy bytes are part of the comparison", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const copy = "Other.png";
   const s = await setup(t, { path: "Photo.png", body: "light", issue: { ...issue, kind: "binary", anchor: null,
     first: side("light"), second: { ...side("dark"), copy: { path: copy, sum: sha256("dark") } } } });
@@ -249,7 +248,7 @@ test("the exact actor, permissions and copy bytes are part of the comparison", {
   assert.equal(s.logs.length, 0);
 });
 
-test("a private Pages conflict is closed only here and never promoted to shared evidence", { tags }, async t => {
+test("a private Pages conflict is closed only here and never promoted to shared evidence", { tags: ["sync.conflict-safe-choice"] }, async t => {
   const s = await setup(t, { draft: true });
   await s.resolve(await s.take());
   assert.equal(s.body(), result);
