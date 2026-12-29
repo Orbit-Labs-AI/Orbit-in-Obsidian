@@ -183,6 +183,8 @@ export const Schedule = component({
     mark: s.optional(s.own<(day: Day) => DayMark | undefined>()),
     solo: s.preset(s.flag(), false),
     filters: s.optional(s.own<readonly ScheduleFilter[]>()),
+    /** What else narrows the days, beside what is overdue. */
+    beside: s.optional(s.slot()),
     empty: s.optional(s.own<Words | Child>()),
     canMove: s.optional(s.own<(item: ScheduleItem, change: ScheduleMove) => ScheduleCanMove>()),
     onMove: s.optional(s.act<[item: ScheduleItem, change: ScheduleMove, event: Event]>()),
@@ -1053,7 +1055,7 @@ export const Schedule = component({
           createElement(StateMark, { state: "waiting", label: entry.conflict })),
         entry.item.locked && createElement("span", ui.at("lock-text"),
           createElement(StateMark, { state: "locked", label: entry.item.locked })))),
-    canAct && createElement(UnfoldingAction, {
+    canAct && ui.host.hands.value.form !== "phone" && createElement(UnfoldingAction, {
       icon: "ellipsis",
       label: ui.words("itemActions"),
       words: "icon",
@@ -1611,11 +1613,12 @@ export const Schedule = component({
           on: f.on,
           tone: f.tone,
         }))),
+      props.beside,
       overdue.length > 0 && createElement(FilterChip, { label: WORDS.overdue, count: overdue.length, on: late, tone: "crit" }),
       createElement("div", ui.at("nav"),
         createElement("h2", { ...ui.at("range"), id: ui.id("range-title"), ...isNarrow && { hidden: true } }, rangeTitle),
+        !(isNarrow && a === today) && createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
         createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "start", onPress: () => stepPeriod(-1) }),
-        createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
         createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }))),
 
     createElement("div", { ...ui.at("body"), ref: bodyRef },

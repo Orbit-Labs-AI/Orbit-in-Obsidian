@@ -83,12 +83,12 @@ export const SettingItemRow = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => ({ id, icon, name, beside, waits, code, notes, children }) =>
-  createElement("div", { ...ui.at(undefined, { waits, id }), role: "group", "aria-labelledby": ui.id("name"), tabIndex: id === undefined ? undefined : -1 },
+  createElement("div", { ...ui.at(undefined, { waits, id }), role: "group", "aria-labelledby": ui.id("name"), "aria-describedby": beside ? ui.id("beside") : undefined, tabIndex: id === undefined ? undefined : -1 },
     icon && createElement("span", ui.at("icon"), createElement(Icon, { name: icon })),
     createElement("div", ui.at("body"),
       createElement("div", ui.at("main"),
         createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
-        beside && createElement("span", ui.at("beside", { waits }), ui.say(beside))),
+        beside && createElement("span", { ...ui.at("beside", { waits }), id: ui.id("beside") }, ui.say(beside))),
       children && createElement("div", ui.at("acts"), children),
       code && createElement("p", ui.at("code"), code),
       notes.map((note, index) => createElement("p", { ...ui.at("note"), key: index }, ui.say(note))))));
@@ -197,7 +197,7 @@ export const SettingSheet = component({
   keys: [],
   states: { rest: ["平时", "At rest"] },
 }, ui => ({ act, beside, children }) => createElement("div", ui.at(), children,
-  createElement("div", ui.at("act"), beside, createElement("div", ui.at("main"), act))));
+  createElement("div", ui.at("act"), createElement("div", ui.at("main"), act), beside)));
 
 const RESULTS = ".orbit-setting-find-results :is(button, [role=button], a, input):not([disabled])";
 export const SettingFind = component({

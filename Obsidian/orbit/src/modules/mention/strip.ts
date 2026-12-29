@@ -219,7 +219,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         : fill(choiceWords.pending, { agent: name, model: on, account: not ? [not.zh, not.en] : words.looking });
       return h(UnfoldingAction, {
         icon: "chevron-down", words: "shown", label: shownLabel,
-        ...says && { short: fill(choiceWords.briefShort, { agent: name, model: says.model, account: says.account, to: says.to }) },
+        short: says ? fill(choiceWords.briefShort, { agent: name, model: says.model, account: says.account, to: says.to }) : name,
         onPress: popover({ title: choiceWords.which, draw: drawPopover }),
       });
     }

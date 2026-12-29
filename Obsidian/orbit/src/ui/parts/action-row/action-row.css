@@ -6,7 +6,13 @@
   }
 
   /* A number in the row keeps to its line: its name, its value and what changed stand side by side. */
-  .orbit-action-row > .orbit-metric {
+  .orbit-action-row:has(> .orbit-metric[data-chosen]) {
+    align-items: flex-start;
+    gap: 12px 32px;
+    margin-block-end: 8px;
+  }
+
+  .orbit-action-row > .orbit-metric:not([data-chosen], [data-other]) {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;

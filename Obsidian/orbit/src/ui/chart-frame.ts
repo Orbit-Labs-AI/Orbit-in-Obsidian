@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { createTextMeasurer, formatTicks, pickXTicks, readChartFont, round1, type Scale, type TextMeasure, type ValueFormat } from "./charts.ts";
-import { state, type Child, type Ui } from "./component.ts";
+import { state, type Child, type State, type Ui } from "./component.ts";
 import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 import type { Language, Words } from "./words.ts";
 
@@ -44,7 +44,8 @@ export function plotAxis(scale: Scale, metrics: { compact: boolean; fontPx: numb
   const { compact, fontPx, measure } = metrics;
   const labels = formatTicks(scale.ticks, scale.step, lang, format ? { format } : {});
   const padLeft = Math.ceil(Math.max(0, ...labels.map(text => measure(text, fontPx, 400)))) + 12;
-  const padTop = Math.ceil(fontPx * 0.85) + 4;
+  /** What is read at a point stands above the uppermost line of a trend, not on it. */
+  const padTop = Math.ceil(fontPx * (kind === "trend" ? 1.7 : 0.85)) + 4;
   const plotH = compact ? 156 : 188;
   const yOf = (v: number) => padTop + plotH - ((v - scale.min) / (scale.max - scale.min || 1)) * plotH;
   const tickStyle = (axis: "x" | "y") => ({
@@ -67,11 +68,12 @@ export function plotAxis(scale: Scale, metrics: { compact: boolean; fontPx: numb
   };
 }
 
-export function chartFrame(ui: ChartUi, initialWidth: number) {
+/** `led` is given where the sign for the table stands outside of the chart, such as in the line above a page. */
+export function chartFrame(ui: ChartUi, initialWidth: number, led: () => State<boolean> | undefined = () => undefined) {
   const root = createRef<HTMLElement>();
   const width = state(initialWidth);
   const font = state(readChartFont(null));
-  const table = state(false);
+  const own = state(false), table = () => led() ?? own;
   let watching: Element | null = null;
   let stopSize: (() => void) | undefined;
 
@@ -98,34 +100,34 @@ export function chartFrame(ui: ChartUi, initialWidth: number) {
 
   return {
     root,
-    get table() { return table.value; },
+    get table() { return table().value; },
     metrics() {
       const boxW = Math.max(160, Math.min(width.value, 960));
       const current = font.value;
       return { boxW, compact: boxW < 440, fontPx: current.px, measure: createTextMeasurer(root.current, current) };
     },
     section(panel: Panel, asTable: () => Child, plot: () => Child) {
-      const { title, caption, loading, hasData, frozen, error, tools, showTools = hasData, keepEmptyPlot } = panel;
+      const { title, caption, loading, hasData, frozen, error, tools, showTools = hasData, keepEmptyPlot } = panel, outside = led() !== undefined, asked = table();
       const empty = !loading && !error && !hasData;
       const header = createElement("header", ui.at("head"),
         createElement("div", ui.at("titles"),
           createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)), caption),
-        !frozen && !loading && showTools && createElement("div", ui.at("tools"), tools,
-          createElement(UnfoldingAction, {
+        !frozen && !loading && showTools && (!outside || tools) && createElement("div", ui.at("tools"), tools,
+          !outside && createElement(UnfoldingAction, {
             icon: "table-2",
-            label: ui.words(table.value ? "asChart" : "asTable"),
-            pressed: table.value,
-            onPress: () => { table.value = !table.value; },
+            label: ui.words(asked.value ? "asChart" : "asTable"),
+            pressed: asked.value,
+            onPress: () => { asked.value = !asked.value; },
           })));
       const message = empty && createElement("p", ui.at("empty"), ui.say(panel.empty ?? "empty"));
       return createElement("section", {
-        ...ui.at(undefined, { ...panel.states, loading, empty, frozen }),
+        ...ui.at(undefined, { ...panel.states, loading, empty, frozen, led: outside }),
         ref: root, role: "group", "aria-labelledby": ui.id("title"),
       }, header,
       loading ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : error ? createElement("p", { ...ui.at("error"), role: "alert" }, ui.say(error))
         : empty && !keepEmptyPlot ? message
-        : table.value && !frozen ? asTable()
+        : asked.value && !frozen ? asTable()
         : keepEmptyPlot ? [plot(), message] : plot());
     },
   };

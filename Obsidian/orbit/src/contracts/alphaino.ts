@@ -307,7 +307,7 @@ export const instructions = setting({
   id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "共享对话不会发送个人说明；旧说明已停用，但可能留在共享历史中，如需沿用请重新输入。", en: "Shared chats omit personal instructions; re-enter any earlier instructions, which are no longer used but may remain in shared history." },
+  what: { zh: "AlphainO 每次回答你之前都会先读这段说明，例如使用哪种语言、先说什么。说明只用于你自己的对话，不会发送到共享对话。", en: "AlphainO reads this text before each answer to you, such as which language to use and what to say first. It counts in your own chats only and is never sent in shared chats." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },

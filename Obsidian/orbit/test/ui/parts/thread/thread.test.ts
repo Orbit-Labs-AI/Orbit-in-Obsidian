@@ -8,6 +8,17 @@ import { domHost } from "../../dom-host.ts";
 const body = { key: "b", draw(element: HTMLElement) { element.textContent = "Reply"; } };
 const long = "翅长量到最近的 0.5 毫米，由同一个人量两次，取平均值；两次相差超过 1 毫米时重新测量，并在备注里写明原因。".repeat(2);
 
+test("an empty exchange without starters says its hint and nothing else", async t => {
+  const env = domHost();
+  t.after(env.dispose);
+  const root = env.win.document.createElement("div");
+  env.win.document.body.append(root);
+  const mounted = mount(env.host, root, () => createElement(Thread, { label: ["对话", "Chat"], look: "exchange", entries: [], empty: { reason: ["想问什么都可以。", "Ask anything."], starters: [] } }));
+  env.flushFrames();
+  assert.equal(root.querySelector(".orbit-thread-stream")?.textContent, "Ask anything.");
+  mounted.end();
+});
+
 test("a passage folds only when it carries more words than it shows, and its full text unfolds in place", async t => {
   const env = domHost();
   t.after(env.dispose);

@@ -25,6 +25,8 @@ export type Front = {
   readonly presses: string;
   /** Bars along the lower edge. */
   readonly bars: readonly Element[];
+  /** The views between the side panes. */
+  readonly main?: Element | null;
   /** One of them is a dialog: until it closes, the keyboard does not leave it. */
   readonly dialog?: boolean;
 };
