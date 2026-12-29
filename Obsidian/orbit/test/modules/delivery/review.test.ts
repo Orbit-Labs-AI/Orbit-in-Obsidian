@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { stopRequest } from "../../../src/contracts/agent.ts";
+import { requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, createComment } from "../../../src/contracts/comment.ts";
 import { allow, send } from "../../../src/contracts/delivery.ts";
 import { updateAgent } from "../../../src/contracts/identity.ts";
-import { Refusal, settingsParts, type Line } from "../../../src/kernel/index.ts";
+import { dailyRemote } from "../../../src/contracts/crew.ts";
+import { Refusal, settingsParts, updateSettings, type Line } from "../../../src/kernel/index.ts";
 import { remoteWords } from "../../../src/modules/mention/question.ts";
 import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -55,6 +56,23 @@ test("two requests wake together: the second waits for the first and is answered
   gate.resolve(); await alice.rest();
   assert.deepEqual(alice.program.runs.map(x => x.request), [first.request, next.request]);
   assert.equal((await alice.state(next.request)).state, "answered");
+});
+
+test("a remembered grant stops at the daily limit and tells the sender whose device resets at midnight", { tags: ["agent.limits", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  await alice.orbit.me.call(updateSettings, { for: "device", set: { [dailyRemote.id]: 1 } }, { press: alice.orbit.press() });
+  const first = await bob.send(alice, "first");
+  await alice.copy(bob);
+  await alice.copy(bob);
+  const second = await bob.send(alice, "second");
+  await alice.copy(bob);
+  await bob.copy(alice);
+  assert.deepEqual(alice.program.runs.map(run => run.request), [first.request]);
+  assert.equal((await bob.state(second.request)).events.at(-1)?.why, "day-limit");
+  assert.match((await progress(t, bob, "en", "second")).textContent!, /Alice's device has taken its requests for today; try after local midnight\./);
+  assert.match((await progress(t, bob, "zh", "second")).textContent!, /Alice 的这台设备今天接收的请求已满，本地零点后再试。/);
+  assert.equal(alice.orbit.me.get(requests, second.request), undefined);
 });
 
 test("an actual account limit still ends the request", { tags: ["delivery.reach"] }, async t => {

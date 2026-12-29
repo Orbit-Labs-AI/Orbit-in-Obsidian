@@ -2569,7 +2569,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -4291,7 +4291,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
