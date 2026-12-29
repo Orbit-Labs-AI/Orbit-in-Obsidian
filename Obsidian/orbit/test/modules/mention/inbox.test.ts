@@ -23,7 +23,7 @@ test("the inbox keeps a single round for moved mentions; rewrites may wake it ag
   const first = "@Ada please look at this plan";
   const [one] = await edit(first);
   assert.ok(one);
-  assert.deepEqual([one.item, one.read, one.where], [file, false, path]);
+  assert.deepEqual([one.item, one.read, one.where], [file, false, "Harbour"]);
   await app.press(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set: { read: true } });
   assert.deepEqual((await edit("Another paragraph.\n\n" + first + ".")).map(row => [row.round, row.read]), [[one.round, true]]);
   const changed = await edit("@Ada which night rate applies after Friday?");

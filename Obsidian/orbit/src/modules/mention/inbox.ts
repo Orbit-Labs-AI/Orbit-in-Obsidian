@@ -8,6 +8,7 @@ import type { Live } from "../../ui/index.ts";
 import { matchedPassages, propertiesOf } from "./called.ts";
 import type { Names } from "./names.ts";
 import { linkedTask } from "./places/index.ts";
+import { noteOf } from "./notes.ts";
 import { scan } from "./places/scan.ts";
 import { audience, type Team } from "./team.ts";
 
@@ -97,20 +98,28 @@ export class NoteInbox implements WaitingSource {
   read: WaitingSource["read"] = look => {
     const register = this.#team?.register.peek(), entries: Found[] = [];
     if (!register || look.by.person !== this.#context.me) return { entries };
+    const paths = new Map<string, Set<string>>();
     for (const { file, person, parts } of look.all(noteCalls)) {
       if (person !== look.by.person) continue;
       const info = register.about(file, look);
       if (info.is !== "here" || register.privacy(info.path, look) !== "shared") continue;
       for (const { source, targets, words, since, entry, round } of parts) {
         if (!since || !targets.some(target => this.#mine(target)) || linkedTask(look, source, look.by.person)) continue;
+        const note = noteOf(info.path), title = note.name.toLowerCase();
+        const same = paths.get(title) ?? new Set<string>();
+        paths.set(title, same.add(note.path));
         entries.push({
-          entry, round, kind: "mention", item: file, where: short(info.path, limits.title),
+          entry, round, kind: "mention", item: file, where: note.path,
           broadcast: targets.every(target => target.to === "everyone"), passage: words,
           title: short(plain(words), limits.title), line: null, since, due: null, from: null, private: false, revision: null,
         });
       }
     }
-    return { entries };
+    return { entries: entries.map(one => {
+      const note = noteOf(one.where!);
+      const where = paths.get(note.name.toLowerCase())!.size > 1 ? note.path.slice(0, -3) : note.name;
+      return { ...one, where: short(where, limits.title) };
+    }) };
   };
 
   place(one: Listed) {
