@@ -292,7 +292,7 @@ export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */
   readonly at: number;
-  readonly author: { readonly name: string; readonly email: string };
+  readonly author: { readonly name: string; readonly email: string; readonly local?: boolean; readonly person?: string };
   readonly message: string;
   /** What it changed. Empty for a merge, which only repeats what its parents say. */
   readonly changes: readonly {

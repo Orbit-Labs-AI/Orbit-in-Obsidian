@@ -2,7 +2,7 @@ import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
-import { protectedRules } from "../../contracts/guard-team.ts";
+import { installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
@@ -316,6 +316,8 @@ export default implement(guardModule, (context, caller) => {
       ...signing.operations,
       sortPrivateNow: privateSorting(context, maintainersPart.maintainers, signing.remember),
       ...guardOldTakeHandlers,
+      runInstallPreflight: ({ mode = "install", teamVaultOverride = false }) =>
+        context.use(installPreflightHost).check({ mode, teamVaultOverride }),
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
       restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },
