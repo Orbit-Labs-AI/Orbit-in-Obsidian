@@ -85,11 +85,12 @@ function buildManifest400(): string {
   }, null, 2) + "\n";
 }
 
-const call = (session: OrbitAppSession, op: string, input: unknown) =>
-  session.host.eval(async (id: string, body: unknown) => {
+const call = (session: OrbitAppSession, op: string, input: unknown, pressed = false) =>
+  session.host.eval(async (id: string, body: unknown, withPress: boolean) => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    return (await orbit.me.call(orbit.named(id), body)).out;
-  }, op, input);
+    const opts = withPress ? { press: orbit.press() } : undefined;
+    return (await orbit.me.call(orbit.named(id), body, opts)).out;
+  }, op, input, pressed);
 
 async function until<T>(label: string, probe: () => Promise<T>, holds: (v: T) => boolean, limitMs = 15_000): Promise<T> {
   let latest = await probe();
@@ -137,13 +138,13 @@ try {
   );
   await pastFirstPage(session);
 
-  await call(session, "config.update-settings", {
+  await call(session, "config.update", {
     for: "team",
     set: {
       "guard.private-folder": "Private",
       "lifecycle.attachment-lists": ["Attachments/manifest.json"],
     },
-  });
+  }, true);
 
   const linksReady = await until(
     "vault.links complete with property, reference, HTML, canvas and private links",
