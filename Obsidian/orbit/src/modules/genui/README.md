@@ -13,8 +13,8 @@ Declared in `Obsidian/orbit/src/contracts/genui.ts`:
 
 ## Behaviour
 
-- **Button**: validates `does` as an exact operation ID, requires all missing inputs to be supplied in the block, and displays the full operation sentence beside the button (and as its screen-reader description).
-- **Form**: defaults to `into: table above` and `component.add-row` when `does` is omitted; rejects combining `into` and `does`; derives fields from table columns or operation input schemas, persists drafts via the frame's `keep`/`drop`, locks fields while sending, never clears itself until the frame confirms `done`, and offers explicit recovery choices on `uncertain` outcomes.
+- Button: validates `does` as an exact operation ID, requires all missing inputs to be supplied in the block, and displays the full operation sentence beside the button (and as its screen-reader description).
+- Form: defaults to `into: table above` and `component.add-row` when `does` is omitted; rejects combining `into` and `does`; derives fields from table columns or operation input schemas, persists drafts via the frame's `keep`/`drop`, locks fields while sending, never clears itself until the frame confirms `done`, and offers explicit recovery choices on `uncertain` outcomes.
 
 ## Limits
 
