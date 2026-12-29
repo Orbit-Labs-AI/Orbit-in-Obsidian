@@ -141,6 +141,7 @@ export const deviceState = collection({
   key: { device: text(80) },
   fields: {
     ...layoutFields,
+    legacySource: maybe(text(100)),
     pending: maybe(shape({ snapshot: key("split-snapshot"), token: key("restore") })),
   },
 });
@@ -516,8 +517,9 @@ export const importRules = operation({
   id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks",
   name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
   what: { zh: "只更新旧版文件中的规则。", en: "Replace only the rules read from .split-explorer." },
-  input: shape({ patterns: list(globRuleShape, 10_000) }), output: shape({}),
-  writes: [writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] })],
+  input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
+  writes: [writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] }),
+    writes(deviceState, { create: true, fields: ["legacySource"] })],
   says: () => "Read .split-explorer",
 });
 
@@ -809,47 +811,52 @@ export const splitModule = contract({
   ],
   properties: [workspaceProperty],
   gives: [
+    command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
-    kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
-    kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
-    kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
     kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
-    menuNewFolder, menuNewNote, menuShowAgentNotes, menuShowLogs, menuSwitchAgent, menuSwitchHuman,
+    kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
+    kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
+    menuNewFolder,
+    menuNewNote,
+    kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
+    menuShowAgentNotes,
+    menuShowLogs,
+    menuSwitchAgent,
+    menuSwitchHuman,
     command(switchSection, {
-      id: "split.move-to-agent", name: { zh: "把这个文件换到 Agent 分区", en: "Put this file into the Agent section" },
+      id: "split.move-to-agent", name: { zh: "把这个文件换到 Agent 分区", en: "Put this file into the Agent file section" },
       input: { section: "agent" }, needs: "note", replaces: replaces("move-to-agent"),
     }),
     command(switchSection, {
-      id: "split.move-to-human", name: { zh: "把这个文件换到人工分区", en: "Put this file into the Human section" },
+      id: "split.move-to-human", name: { zh: "把这个文件换到人工分区", en: "Put this file into the Human file section" },
       input: { section: "human" }, needs: "note", replaces: replaces("move-to-human"),
     }),
     command(openAgent, { replaces: replaces("show-agent-section") }),
-    command(toggleUnified, { replaces: replaces("toggle-unified-view") }),
-    command(togglePane, {
-      id: "split.toggle-upper", name: { zh: "收起或展开上栏", en: "Collapse or expand the upper pane" },
-      input: { pane: "upper" }, replaces: replaces("toggle-section-upper"),
-    }),
-    command(togglePane, {
-      id: "split.toggle-middle", name: { zh: "收起或展开中栏", en: "Collapse or expand the middle pane" },
-      input: { pane: "middle" }, replaces: replaces("toggle-section-middle"),
-    }),
+    command(openFolderPicker, { needs: "note", replaces: replaces("move-to-folder") }),
+    command(openHistory, { replaces: replaces("show-history") }),
+    dialogPaneManager,
+    splitStatusPart,
     command(togglePane, {
       id: "split.toggle-agent", name: { zh: "收起或展开 Agent 栏", en: "Collapse or expand the Agent pane" },
       input: { pane: "agent" }, replaces: replaces("toggle-section-agent"),
     }),
     command(toggleKindVisibility, {
-      id: "split.toggle-logs", name: { zh: "显示或收起 Agent 日志", en: "Show or hide Agent logs" },
-      input: { kind: "record" }, replaces: replaces("show-records"),
-    }),
-    command(toggleKindVisibility, {
       id: "split.toggle-agent-notes", name: { zh: "显示或收起 Agent 笔记", en: "Show or hide Agent notes" },
       input: { kind: "audit" }, replaces: replaces("show-audits"),
     }),
-    command(openHistory, { replaces: replaces("show-history") }),
-    command(createSnapshot, { replaces: replaces("save-split") }),
+    command(toggleKindVisibility, {
+      id: "split.toggle-logs", name: { zh: "显示或收起 Agent 日志", en: "Show or hide Agent logs" },
+      input: { kind: "record" }, replaces: replaces("show-records"),
+    }),
+    command(togglePane, {
+      id: "split.toggle-middle", name: { zh: "收起或展开中栏", en: "Collapse or expand the middle pane" },
+      input: { pane: "middle" }, replaces: replaces("toggle-section-middle"),
+    }),
+    command(toggleUnified, { replaces: replaces("toggle-unified-view") }),
+    command(togglePane, {
+      id: "split.toggle-upper", name: { zh: "收起或展开上栏", en: "Collapse or expand the upper pane" },
+      input: { pane: "upper" }, replaces: replaces("toggle-section-upper"),
+    }),
     command(undoLastChange, { replaces: replaces("undo-last-change") }),
-    command(openFolderPicker, { needs: "note", replaces: replaces("move-to-folder") }),
-    dialogPaneManager,
-    splitStatusPart,
   ],
 });

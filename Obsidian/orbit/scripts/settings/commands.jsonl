@@ -29,8 +29,8 @@
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
-{"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
-{"id":"split.move-to-human","name":{"zh":"把这个文件换到人工分区","en":"Put this file into the Human section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-human","personal/orbit-split-explorer/command/move-to-human"]}
+{"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent file section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
+{"id":"split.move-to-human","name":{"zh":"把这个文件换到人工分区","en":"Put this file into the Human file section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-human","personal/orbit-split-explorer/command/move-to-human"]}
 {"id":"split.open-agent","name":{"zh":"打开 Agent 栏","en":"Open the Agent pane"},"when":"split view is on","replaces":["team/orbit-split-explorer/command/show-agent-section","personal/orbit-split-explorer/command/show-agent-section"]}
 {"id":"split.toggle-unified","name":{"zh":"切换分栏和单个列表","en":"Switch between panes and one list"},"replaces":["team/orbit-split-explorer/command/toggle-unified-view","personal/orbit-split-explorer/command/toggle-unified-view"]}
 {"id":"split.toggle-upper","name":{"zh":"收起或展开上栏","en":"Collapse or expand the upper pane"},"replaces":["team/orbit-split-explorer/command/toggle-section-upper","personal/orbit-split-explorer/command/toggle-section-upper"]}

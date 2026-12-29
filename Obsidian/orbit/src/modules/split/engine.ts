@@ -1,7 +1,7 @@
 import {
   deviceRules, deviceState, panes, places, settingDefaultMoveScope, settingDeviceRules, settingHiddenExceptions,
   settingHiddenExtensions, settingHiddenSection, settingKeepHistory, settingLayout, settingSectionProperty,
-  settingShowHidden, snapshots, splitChangedSignal, vaultRules,
+  settingShowHidden, splitChangedSignal, vaultRules,
   type DeviceHistoryEntry, type FileSection, type GlobRule,
   type PaneConfig, type PathInspection, type PlaceEntry,
   type SortOrder, type SplitHostAdapter,
@@ -299,8 +299,5 @@ export class SplitEngine {
       devicePlaces: { ...dRules.places },
       devicePatterns: [...dRules.patterns],
     };
-  }
-  allSnapshots(look: Look) {
-    return [...look.all(snapshots)].sort((a, b) => (a.$.made.at < b.$.made.at ? 1 : -1));
   }
 }

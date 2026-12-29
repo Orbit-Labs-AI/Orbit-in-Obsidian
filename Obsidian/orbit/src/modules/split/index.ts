@@ -4,7 +4,7 @@ import {
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
@@ -46,20 +46,27 @@ export default implement(splitModule, async context => {
     const file = LEGACY_VAULT_RULES_FILE;
     const text = host?.readLegacyRules ? await host.readLegacyRules()
       : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
-    return text === null ? null : takeoverLegacyRules(text).patterns;
+    const seen = context.get(deviceState, context.device)?.legacySource;
+    if (text === null && !seen) return undefined;
+    const { patterns } = takeoverLegacyRules(text ?? "");
+    return digest(JSON.stringify(patterns)) === seen ? undefined : patterns;
+  };
+  const importLegacy = async (caller: Speaker) => {
+    const patterns = engine.pendingLegacy;
+    if (!patterns) return;
+    if (context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(patterns))) {
+      await caller.call(importRules, { scope: "vault", patterns });
+    }
+    await caller.call(importRules, { scope: "device", patterns });
+    engine.pendingLegacy = undefined;
+    engine.markDirty();
   };
   const refreshRules = () => context.work.once("legacy", "soon", async caller => {
-    const patterns = await readLegacy() ?? [];
-    engine.pendingLegacy = undefined;
-    if (context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(patterns))) {
-      await caller.call(importRules, { patterns });
-    }
+    engine.pendingLegacy = await readLegacy();
+    await importLegacy(caller);
   });
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
-  const initial = await readLegacy();
-  if (initial && context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(initial))) {
-    engine.pendingLegacy = initial;
-  }
+  engine.pendingLegacy = await readLegacy();
 
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
@@ -149,10 +156,10 @@ export default implement(splitModule, async context => {
     async alarms(caller) {
       const pending = context.get(deviceState, context.device)?.pending;
       if (pending) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
-      if (engine.pendingLegacy) {
-        await caller.call(importRules, { patterns: [...engine.pendingLegacy] });
-        engine.pendingLegacy = undefined;
-      }
+      await context.work.run({ keys: ["legacy"], from: caller }, async turn => {
+        if (!engine.pendingLegacy && context.get(deviceState, context.device)?.legacySource) engine.pendingLegacy = await readLegacy();
+        await importLegacy(turn);
+      });
     },
     guard: {
       may(asked) {
@@ -248,15 +255,19 @@ export default implement(splitModule, async context => {
             allowVaultRoot: context.workspace.kind === "solo",
             ...(context.workspace.kind === "team" && host?.currentMemberFolder ? { currentMemberFolder: host.currentMemberFolder } : {}),
           });
-          const itemName = (name?.trim() || (kind === "note" ? "Untitled.md" : "Untitled")).replace(/^\/+|\/+$/g, "");
-          const fullName = kind === "note" && !itemName.includes(".") ? `${itemName}.md` : itemName;
-          const outPath = targetFolder ? `${targetFolder}/${fullName}` : fullName;
-          if (host?.createFile) {
-            const created = await host.createFile(outPath, kind);
-            return { path: created, pane: targetPane.id };
+          const itemName = name?.trim() || "Untitled";
+          if (/[/\\]/.test(itemName) || itemName === "." || itemName === "..") {
+            throw new Refusal("invalid", { zh: "请输入文件名而不是路径。", en: "Enter a name, not a path." });
           }
-          if (kind === "note" && vaultFiles) {
-            await vaultFiles.write(outPath, null, "");
+          const prefix = targetFolder ? targetFolder + "/" : "";
+          const suffix = kind === "note" && !itemName.includes(".") ? ".md" : "";
+          let outPath = prefix + itemName + suffix;
+          if (!name?.trim()) {
+            for (let n = 1; vaultFiles?.get(outPath); n++) outPath = prefix + itemName + " " + n + suffix;
+          }
+          if (host?.createFile) return { path: await host.createFile(outPath, kind), pane: targetPane.id };
+          if (kind !== "note" || !vaultFiles || vaultFiles.get(outPath) || !await vaultFiles.write(outPath, null, "")) {
+            throw new Refusal("conflict", { zh: "未能新建，请检查名称。", en: "Cannot create this item. Check its name." });
           }
           return { path: outPath, pane: targetPane.id };
         },
@@ -277,7 +288,12 @@ export default implement(splitModule, async context => {
         return {};
       },
 
-      importRules(tx, { patterns }) {
+      importRules(tx, { patterns, scope }) {
+        if (scope === "device") {
+          engine.ensureDeviceState(tx);
+          tx.change(deviceState, context.device, { legacySource: digest(JSON.stringify(patterns)) });
+          return {};
+        }
         if (patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
@@ -305,7 +321,7 @@ export default implement(splitModule, async context => {
       listHistory({ limit }, eye) {
         const cap = limit ?? 50;
         const dRules = engine.readDeviceRules(eye);
-        const snaps = engine.allSnapshots(eye);
+        const snaps = [...eye.all(snapshots)];
         const combined = [
           ...dRules.history.map(entry => ({
             id: entry.id,
@@ -317,7 +333,7 @@ export default implement(splitModule, async context => {
           ...snaps.map(snap => ({
             id: snap.key,
             source: "snapshot" as const,
-            at: Date.parse(snap.$.made.at) || 0,
+            at: snap.$.made.at ? Date.parse(snap.$.made.at) : 0,
             summary: snap.name,
             undoable: false,
           })),
@@ -388,8 +404,8 @@ export default implement(splitModule, async context => {
       undoLastChange(tx) {
         const latest = context.newest(places);
         const local = engine.readDeviceRules(tx).history.at(-1);
-        if (local && (!latest || local.at >= Date.parse(latest.at))) return undoLocal(tx);
-        if (latest && latest.by.person === tx.by.person && latest.device === context.device) {
+        if (local && (!latest?.at || local.at >= Date.parse(latest.at))) return undoLocal(tx);
+        if (latest?.by?.person === tx.by.person && latest.device === context.device) {
           let undone = false;
           for (const row of [...tx.all(places)]) {
             if (!row.prior || row.$.last.act !== latest.act || row.$.open.length ||
@@ -489,6 +505,7 @@ export default implement(splitModule, async context => {
 
         let next: PaneConfig[] = current.map(p => ({ ...p }));
         if (action === "create") {
+          if (next.length >= 8) throw new Refusal("too-many", { zh: "最多可建八栏。", en: "You can have up to eight panes." });
           const id = tx.fresh(paneKey);
           const paneName = name ?? { zh: "新建分栏", en: "New pane" };
           next.push({

@@ -596,6 +596,41 @@ test("an explicit ordinary note takes precedence over a metadata mark until clea
 });
 
 test("the ground leaves the native file explorer as the only file list", () => {
-  const redundant = splitModule.gives.filter(g => g.kind === "view" || ("at" in g.data && g.data.at === "pane-header"));
+  const redundant = splitModule.gives.filter(g => String(g.kind) === "view" || (g.data as { at?: string }).at === "pane-header");
   assert.deepEqual(redundant.map(item => item.id), []);
+});
+
+test("deleting the old file while closed removes its assignments on reopen without erasing manual ones", { tags: ["split.section-rules"] }, async () => {
+  const world = new World(91), device = new Device(world, [splitMod]);
+  const mem = memoryFiles({ ".split-explorer": "/Drafts\nrecord: /Notes\n" });
+  const open = async () => {
+    const orbit = await world.finish(Orbit.open(device.host(), [splitMod], {
+      ...device.setup(), services: [offer(files, mem.service), offer(splitHost, makeHost())],
+    }));
+    await world.finish(orbit.settled);
+    return orbit;
+  };
+  let orbit = await open();
+  const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  assert.equal((await inspect("Drafts/a.md")).section, "agent");
+  await world.finish(orbit.me.call(switchSection, { paths: ["Other"], section: "agent" }));
+  await world.finish(orbit.close());
+  mem.map.delete(".split-explorer");
+  orbit = await open();
+  assert.equal((await inspect("Drafts/a.md")).section, "human");
+  assert.equal((await inspect("Notes/a.md")).kind, null);
+  assert.equal((await inspect("Other/a.md")).section, "agent");
+  await world.finish(orbit.close());
+});
+
+test("repeated New note or New folder creates a fresh item without overwriting an existing one", { tags: ["split.new-item-routing"] }, async () => {
+  const files = { "Notes/Untitled.md": "mine", "Notes/Untitled/file.md": "mine" };
+  const { world, orbit, mem } = await openSplit({ files });
+  await world.finish(orbit.me.call(createInPane, { kind: "note", folder: "Notes" }));
+  assert.equal(mem.map.get("Notes/Untitled.md"), "mine");
+  assert.equal(mem.map.get("Notes/Untitled 1.md"), "");
+  const created: string[] = [];
+  const second = await openSplit({ files, host: { createFile: async path => { created.push(path); return path; } } });
+  await second.world.finish(second.orbit.me.call(createInPane, { kind: "folder", folder: "Notes" }));
+  assert.deepEqual(created, ["Notes/Untitled 1"]);
 });
