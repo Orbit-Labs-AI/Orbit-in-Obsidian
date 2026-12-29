@@ -71,8 +71,8 @@ export class Table {
       const { by, ...unknown } = stamp;
       return unknown;
     }
-    const { from, place } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+    const { from, place, edition } = origin, { by, at } = (made ? origin.made : origin) ?? {};
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
       ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
   get last(): Stamp | undefined {

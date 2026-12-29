@@ -77,8 +77,40 @@ test("the host does not open a store for a teammate, or Personal files before Sy
   }
 });
 
+test("even a maintainer waits for Team Sync before reading", { tags: ["transfer.import-records"] }, async () => {
+  const { host, run, device, reads } = await setup("team-dev23");
+  host.settled = async () => false;
+  assert.deepEqual((await run()).warnings, ["sync-pending"]);
+  assert.deepEqual(reads, []);
+  await device.close();
+});
+
+test("a missing source names each live record even when the entire file disappeared", { tags: ["transfer.import-records"] }, async () => {
+  const { run, files, device, reports } = await setup("accident-cut-file");
+  const [key] = (await run()).added;
+  files.clear();
+  const result = await run();
+  assert.equal(result.status, "partial");
+  assert.ok(reports.at(-1)!.remarks.some(row => row.is === "missing" && row.id === key && row.path));
+  assert.equal(device.orbit.me.fate(rows, key as `entry:${string}`), "here");
+  await device.close();
+});
+
+test("reading and settling can last several minutes while the person sees progress", { tags: ["transfer.import-records"] }, async () => {
+  const { run, host, device, world, reports } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for (let n = 0; n < 1600; n++) await source.pause();
+      yield* roots.read(source);
+    },
+  });
+  host.pause = () => world.pause(5_000);
+  assert.equal((await run()).added.length, 1);
+  assert.equal(reports.length, 1);
+  await device.close();
+});
+
 test("after a power cut and a week away the log resumes from the last confirmed record", { tags: ["transfer.import-records"] }, async () => {
-  const { run, host, device, world, expected } = await setup("accident-pack-without-index");
+  const { run, host, device, world, expected, reports } = await setup("accident-pack-without-index");
   const progress = host.progress;
   host.progress = row => {
     if (row.added !== 1) return;
@@ -86,6 +118,8 @@ test("after a power cut and a week away the log resumes from the last confirmed 
     throw new Error("power cut");
   };
   await assert.rejects(run(), /power cut/);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0]!.counts.find(row => row.kind === rows.id)!.added, 1);
   await world.run(world.now + 7 * 24 * 60 * 60 * 1000);
   host.progress = progress;
   await device.open();

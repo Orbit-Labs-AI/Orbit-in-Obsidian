@@ -17,6 +17,7 @@ const keyOf = (id: string): TaskKey => `task:${id}`;
 
 async function setup(store: string, world = new World(), person = "keeper") {
   const state = oldStore(store), { host, expected } = state;
+  const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
   let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
   const device = new Device(world, [...taskModules, { of, load: async () => ({ default: implement(of, context => {
     const readers = Promise.withResolvers<readonly OldKind[]>();
@@ -24,7 +25,7 @@ async function setup(store: string, world = new World(), person = "keeper") {
     return { operations: { read: { async run(_, turn) {
       const kinds = await readers.promise;
       assert.ok(kinds.some(kind => kind.writer.of === tasks), "the task owner must contribute its reader");
-      result = await recordMigrator(host, turn, kinds)({ edition: expected.edition, missingFields: [], dryRun: false });
+      result = await recordMigrator(host, turn, kinds)(request);
     } } } };
   }) }) }], person);
   device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
@@ -33,7 +34,7 @@ async function setup(store: string, world = new World(), person = "keeper") {
     await world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
     return result;
   }
-  return { ...state, device, world, orbit, run };
+  return { ...state, device, world, orbit, run, request };
 }
 
 test("task records from every historical store reach the real collection with names, titles, dates and rights intact", { tags: ["task.legacy-records", "transfer.import-task-list", "transfer.legacy-task-fields", "transfer.quarterly-task-archive"] }, async () => {
@@ -183,6 +184,23 @@ test("a task from a private page waits even if its log file is shared", { tags: 
   assert.ok(!orbit.me.get(tasks, keyOf(task.oldId)));
   host.private = () => false;
   assert.ok((await run()).added.includes(keyOf(task.oldId)));
+  await device.close();
+});
+
+test("a mixed vault reads a shared note once by its marks, Team if unclear", { tags: ["transfer.import-task-list"] }, async () => {
+  const { files, reads, request, run, device, orbit } = await setup("team-dev23");
+  files.clear();
+  request.edition = "mixed";
+  const note = (properties: string) => Buffer.from("---\norbit_kind: document-task\n" + properties + "---\nBody");
+  files.set("Docs/Both.md", note(`orbit_document_id: ${uuid(1)}\norbit_id: ${uuid(2)}\nOwner: maya\n`));
+  files.set("Docs/Personal.md", note(`orbit_id: ${uuid(3)}\n`));
+  files.set("Docs/Plain.md", note(""));
+  assert.equal((await run()).added.length, 3);
+  assert.equal(reads.length, files.size);
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(1)))?.askedBy, "maya");
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(2))), undefined);
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(3)))?.status, "todo");
+  assert.equal([...orbit.me.all(tasks)].find(task => task.title === "Plain")?.status, "backlog");
   await device.close();
 });
 

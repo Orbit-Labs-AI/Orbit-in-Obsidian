@@ -7,6 +7,7 @@ import { readJournalTask, readNote, readTaskLogs, rosterOf, settle, toRecords, t
 import { readField } from "./fields.ts";
 import { linesOf } from "./lines.ts";
 import { loginOf } from "./people.ts";
+import { personalNote } from "./note.ts";
 import { taskKey } from "./record.ts";
 
 const pages = /^(?:collaboration|agent\/collaboration)\/(?:(?:records\/)?tasks\/|(?:records\/)?tasks-db\/)/i;
@@ -105,7 +106,7 @@ function documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
 
 export function oldTasks(look: Look): OldKind<typeof tasks> {
   return {
-    feature: oldTaskWriter.team.feature, writer: oldTaskWriter,
+    feature: oldTaskWriter.team.feature, writer: oldTaskWriter, personalNote,
     accepts: (path, event) => event !== undefined ? event === "task" : /^Orbit\/data\/tasks\/.*\.jsonl$/.test(path) ||
       (/^(?:collaboration|agent\/collaboration)\//i.test(path) ? pages.test(path) && (db.test(path) || path.endsWith(".md")) : /\.md$/i.test(path)),
     async *read(source) {

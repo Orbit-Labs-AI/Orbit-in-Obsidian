@@ -34,6 +34,7 @@ const privateRun = () => new Refusal("private", { en: "This run read a private r
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
+  importProgress?(count: unknown): void;
   readonly signal: AbortSignal;
   readonly by: By;
 }
@@ -757,8 +758,15 @@ export class Gate {
             }
           }
           began = true;
-          const speaker = this.#speak(active, this.look(by, turn, caller.observe), key ?? this.#host.random(16));
-          return this.#look(reach.run(input, speaker), call, () => { last = this.#host.clock.now(); });
+          const alive = () => { last = this.#host.clock.now(); };
+          const eye = this.look(by, turn, caller.observe);
+          if (active.importing) Object.assign(eye, { importProgress: (count: unknown) => {
+            turn.throwIfAborted();
+            alive();
+            if (operation.progress) call.step(operation.progress.check(count, "progress"));
+          } });
+          const speaker = this.#speak(active, eye, key ?? this.#host.random(16));
+          return this.#look(reach.run(input, speaker), call, alive);
         }, () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));

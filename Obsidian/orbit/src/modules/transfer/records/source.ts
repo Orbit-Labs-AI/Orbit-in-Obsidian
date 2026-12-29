@@ -26,7 +26,7 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
   }
 }
 
-export async function sources(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: OldSource["pause"]) {
+export async function sources(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
   const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, { entry: OldFile; words: string }>();
   for await (const path of host.paths()) {
     await pause();
@@ -47,6 +47,11 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
     if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && path === "Tools/obsidian/projects.json"))) continue;
+    if (personalNotes && edition === "personal" && !inStore) {
+      const text = personalNotes.get(path);
+      if (text !== undefined) files.push({ path, text });
+      continue;
+    }
     const packed = edition === "team" && inStore && journal.exec(path.replace(team, ""));
     if (!packed) {
       if (!inStore || !path.endsWith("/README.md")) await add({ path }, inStore);
@@ -74,7 +79,7 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   let project: OldSource["project"] = () => null;
   const source = (kind?: OldKind): OldSource => ({
-    edition, roster: host.roster, pause, isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
+    edition, roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
     project: text => project(text), person: login => host.person(login),
     file(path, at) {
       const key = JSON.stringify([path, at]);
@@ -95,8 +100,12 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
       for (const entry of files) {
         await pause();
         if (kind && !kind.accepts(entry.path, entry.event)) continue;
+        if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
-        if (text !== undefined) yield { ...entry, text };
+        if (text === undefined) continue;
+        if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
+          personalNotes.set(entry.path, text);
+        } else yield { ...entry, text };
       }
     },
   });

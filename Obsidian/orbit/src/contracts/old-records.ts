@@ -45,6 +45,7 @@ export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
   accepts(path: string, event?: string): boolean;
+  personalNote?(text: string): boolean;
   projects?(source: OldSource): Promise<OldSource["project"]>;
   read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
 }
@@ -55,7 +56,7 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
 const input = shape({ key: text(200), sum: maybe(text(20)), record: shape({
-  from: text(200), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
+  from: text(200), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
 }) });
 const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "review", "taken-review"]);
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;

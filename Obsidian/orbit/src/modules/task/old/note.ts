@@ -279,6 +279,12 @@ const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.ma
 
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
 const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
+export function personalNote(text: string): boolean {
+  if (!text.includes("orbit_id")) return false;
+  const found = propertiesOf(linesOf(text))?.found;
+  return found?.orbit_kind === "document-task" && typeof found.orbit_id === "string" && UUID.test(found.orbit_id)
+    && !Object.keys(found).some(key => teamOnly.has(key) || ["Owner", "Author", "orbit_document_id"].includes(key));
+}
 function ownerOf(found: Given): People {
   const key = ["Owner", "orbit_owner", "Author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
   if (key === "Author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
