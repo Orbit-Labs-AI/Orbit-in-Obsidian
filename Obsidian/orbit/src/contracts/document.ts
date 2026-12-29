@@ -3,6 +3,7 @@ import {
   collection,
   command,
   contract,
+  deviceSettings,
   each,
   either,
   files,
@@ -17,7 +18,9 @@ import {
   orNull,
   point,
   Refusal,
+  service,
   setting,
+  settings,
   shape,
   dialog,
   signal,
@@ -26,14 +29,36 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import type { FileInfo, Key, Of, Stop } from "../kernel/index.ts";
 
 export type FileKey = Key<"file">;
 
+const PRIVATE_SEGMENT = /^(?:private|私有|私人)$/i;
+const ORBIT_SEGMENT = /^orbit$/i;
+
 export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string): "private" | "shared" | "unknown" {
-  const parts = path.replaceAll("\\", "/").split("/");
-  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
-  if (parts.slice(0, -1).some(part => /^(?:private|私有|私人)$/i.test(part))) return "private";
+  const clean = path.includes("\\") ? path.replaceAll("\\", "/") : path;
+  if (
+    !clean
+    || clean.charCodeAt(0) === 47
+    || clean.charCodeAt(0) === 46
+    || clean.charCodeAt(clean.length - 1) === 47
+    || clean.includes("//")
+    || clean.includes("/.")
+  ) return "unknown";
+  const firstSlash = clean.indexOf("/");
+  const first = firstSlash < 0 ? clean : clean.slice(0, firstSlash);
+  if (ORBIT_SEGMENT.test(first)) return "unknown";
+  if (firstSlash >= 0) {
+    if (PRIVATE_SEGMENT.test(first)) return "private";
+    let start = firstSlash + 1;
+    for (;;) {
+      const nextSlash = clean.indexOf("/", start);
+      if (nextSlash < 0) break;
+      if (PRIVATE_SEGMENT.test(clean.slice(start, nextSlash))) return "private";
+      start = nextSlash + 1;
+    }
+  }
   return workspace?.kind === "solo" ? "shared" : "unknown";
 }
 
@@ -117,7 +142,7 @@ export const registerChanged = signal<RegisterChange>({
 const fileAnswer = either(
   shape({
     is: one(["here"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: filePath,
     keys: list(fileKey, 100),
@@ -127,14 +152,14 @@ const fileAnswer = either(
   }),
   shape({
     is: one(["on-its-way"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
   shape({
     is: one(["deleted"]),
-    key: fileKey,
+    key: orNull(fileKey),
     private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
@@ -275,7 +300,7 @@ export const watchedFolders = setting({
     { zh: "笔记里的任务没出现在看板上", en: "note tasks do not appear on board" },
   ],
   replaces: ["team/orbit-board", "personal/orbit-personal"].map(old => ({
-    key: old + "/setting/scope.watchedFolders",
+    key: old + "/setting/watchedFolders",
     read: (kept: unknown) => Array.isArray(kept) && !kept.includes("") ? kept.filter((one): one is string => typeof one === "string") : [],
   })),
 });
@@ -294,6 +319,15 @@ export interface NoteScope {
   /** The setting or the archive changed; what was read before may count no longer. */
   watch(listener: () => void): () => void;
 }
+export interface VaultIgnores {
+  ignored(path: string): boolean;
+  watch(listener: () => void): Stop;
+}
+export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
+  en: "Obsidian's excluded files cannot be read on this device.",
+  zh: "此设备无法读取 Obsidian 的已排除文件列表。",
+}, ["document"]);
+
 export const noteScope = point<Record<never, never>, NoteScope>({
   id: "document.scope", feature: "document.scan-scope", name: { zh: "扫描哪些笔记", en: "Notes that Orbit reads" }, eager: true,
 });
@@ -349,14 +383,12 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
-/** Joins documentModule with the piece that builds each: a declaration without its handler does not compile. */
 export const notesToBuild = {
-  operations: { checkName, checkNote, createNote }, settings: [watchedFolders], points: [noteScope],
+  operations: { checkName, createNote },
   gives: [
     newNoteDialog,
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
-    give(noteScope, { id: "document.scope", feature: "document.scan-scope", data: {} }),
   ],
 } as const;
 
@@ -368,21 +400,27 @@ export const documentModule = contract({
     en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
     zh: "为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。",
   },
+  reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
-  settings: [excludedFolders],
-  operations: { ensureFile, getFile, saveSnapshot, updateRegister },
+  settings: [excludedFolders, watchedFolders],
+  operations: { checkNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
-  points: [fileRegister],
+  points: [fileRegister, noteScope],
   gives: [
     give(fileRegister, {
       id: "document.register",
       feature: "document.move-tracking",
       data: {},
     }),
+    give(noteScope, {
+      id: "document.scope",
+      feature: "document.scan-scope",
+      data: {},
+    }),
   ],
   skill: {
-    en: "Use document.get-key to look up a file key or resolve a key to its current path. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet.",
-    zh: "查询文件编号或由编号解析当前路径时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）。",
+    en: "Use document.get-key to look up a file key or resolve a key or path to its live, archived, or deleted state. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet. Use document.check to see whether Orbit reads a note for tasks, mentions, and search, and which setting decides it.",
+    zh: "查询文件编号、存活、归档或删除状态时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）；检查某篇笔记是否会被 Orbit 扫描以及由哪项设置决定时使用 document.check。",
   },
 });
 
