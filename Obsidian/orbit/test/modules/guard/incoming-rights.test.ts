@@ -222,6 +222,42 @@ async function openTeamWorld(
     const kept = createMemoryKeptVersions(() => time.now());
     const life = new AbortController();
     const textOf = (bytes: Uint8Array) => Buffer.from(bytes).toString();
+    const host: Host = {
+      local,
+      disk,
+      device: dev,
+      person: { id: person, name },
+      clock: time,
+      carrier: forRecords(carrier),
+      leaving: (prepare, signal) => carrier.leaving(prepare, signal),
+      privacy: { sharedSync: true, tell() {} },
+      lacks: null,
+      form: "computer",
+      hash,
+      random,
+    };
+
+    const workspace = options.solo
+      ? { kind: "solo" as const, name: "Solo" }
+      : { kind: "team" as const, name: "Team" };
+
+    const firstOrbit = await Orbit.open(kernel(host), TEAM_MODULES, {
+      workspace,
+      person,
+      language: () => "en",
+      environment: { device: "computer", carrier: "git" },
+      services: [
+        ...deviceServices(dev, { name, form: "computer", called: name }),
+        offer(files, diskFiles.service),
+        offer(keptVersions, kept),
+      ],
+    });
+    await firstOrbit.settled;
+    await firstOrbit.me.call(updateSettings, { set: { [gitCarries.id]: true }, for: "device" }, { press: firstOrbit.press() });
+    await firstOrbit.still();
+    await firstOrbit.store.log.settle();
+    await firstOrbit.close();
+
     const carrierRun = carrier.start({
       brought(list) {
         void diskFiles.refresh();
@@ -249,26 +285,7 @@ async function openTeamWorld(
       state() {},
     }, life.signal);
 
-    const host: Host = {
-      local,
-      disk,
-      device: dev,
-      person: { id: person, name },
-      clock: time,
-      carrier: forRecords(carrier),
-      leaving: (prepare, signal) => carrier.leaving(prepare, signal),
-      privacy: { sharedSync: true, tell() {} },
-      lacks: null,
-      form: "computer",
-      hash,
-      random,
-    };
-
-    const workspace = options.solo
-      ? { kind: "solo" as const, name: "Solo" }
-      : { kind: "team" as const, name: "Team" };
-
-    const openOrbit = () => Orbit.open(kernel(host), TEAM_MODULES, {
+    const orbit = await Orbit.open(kernel(host), TEAM_MODULES, {
       workspace,
       person,
       language: () => "en",
@@ -281,16 +298,9 @@ async function openTeamWorld(
         ...(!options.solo ? [offer(guardGit, carrier.team)] : []),
       ],
     });
-    const firstOrbit = await openOrbit();
-    await firstOrbit.settled;
-    await firstOrbit.me.call(updateSettings, { set: { [gitCarries.id]: true }, for: "device" }, { press: firstOrbit.press() });
-    await firstOrbit.still();
-    await firstOrbit.store.log.settle();
-    await firstOrbit.close();
-    const orbit = await openOrbit();
     await orbit.settled;
     const stopRole = attachRole(orbit, life.signal);
-    for (const id of ["identity", "guard", "document", "access", "sync"]) {
+    for (const id of ["identity", "sync", "guard", "document", "access"]) {
       await orbit.part(id).start();
     }
     await orbit.still();
@@ -387,7 +397,12 @@ async function openTeamWorld(
     for (const seat of members) await seat.sync();
   }
 
-  return { addSeat, rawPush, there, connectAndTrust, waitRole };
+  async function warmFolders(seat: Seat, ...folders: readonly string[]): Promise<void> {
+    await seat.sync();
+    for (const folder of folders) await seat.carrier.ignored(folder + "/-");
+  }
+
+  return { addSeat, rawPush, there, connectAndTrust, waitRole, warmFolders };
 }
 
 async function setupTeam(
@@ -418,6 +433,7 @@ test("an arriving forbidden edit is held without replacing local text, and the o
   const { world, alice, carol } = await setupTeam(t, {
     "Finance/Budget.md": "Original budget\n",
   });
+  await world.warmFolders(alice, "Finance");
   await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
   await alice.sync();
   await carol.sync();
@@ -453,7 +469,7 @@ test("an arriving forbidden edit is held without replacing local text, and the o
   assert.equal(await world.there("Finance/Budget.md"), "Original budget");
   await carol.sync();
   assert.equal(await carol.read("Finance/Budget.md"), "Original budget\n");
-  assert.equal(carol.carrier.place("Finance/Budget.md")?.at, "here");
+  assert.equal(carol.carrier.place("Finance/Budget.md")?.at, "elsewhere");
 
   await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
     await writeFile(join(dir, "Finance/Budget.md"), "Useful fix from outside\n", "utf8");
@@ -476,9 +492,10 @@ test("an arriving forbidden edit is held without replacing local text, and the o
 test("an arriving edit from a proven allowed editor lands without being held", {
   tags: ["access.enforce"],
 }, async t => {
-  const { alice, carol } = await setupTeam(t, {
+  const { world, alice, carol } = await setupTeam(t, {
     "Finance/Budget.md": "Initial\n",
   });
+  await world.warmFolders(alice, "Finance");
   await alice.press(updateRule, {
     path: "Finance",
     owners: { add: ["alice"] },
@@ -493,7 +510,7 @@ test("an arriving edit from a proven allowed editor lands without being held", {
   await alice.sync();
 
   assert.equal(await alice.read("Finance/Budget.md"), "Carol allowed edit\n");
-  assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "here");
+  assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "elsewhere");
   assert.deepEqual((await alice.press(syncHeld, {})).files, []);
 });
 
@@ -504,6 +521,7 @@ test("when a rule and an edit cross, every device judges by the rule that stood 
     "Notes/Plan.md": "v0\n",
   });
 
+  await world.warmFolders(alice, "Notes");
   await bob.write("Notes/Plan.md", "Bob edit before rule\n");
   await bob.sync();
 
@@ -513,8 +531,8 @@ test("when a rule and an edit cross, every device judges by the rule that stood 
 
   assert.equal(await alice.read("Notes/Plan.md"), "Bob edit before rule\n");
   assert.equal(await carol.read("Notes/Plan.md"), "Bob edit before rule\n");
-  assert.equal(alice.carrier.place("Notes/Plan.md")?.at, "here");
-  assert.equal(carol.carrier.place("Notes/Plan.md")?.at, "here");
+  assert.equal(alice.carrier.place("Notes/Plan.md")?.at, "elsewhere");
+  assert.equal(carol.carrier.place("Notes/Plan.md")?.at, "elsewhere");
 
   await world.rawPush("Bob", "2+bob@users.noreply.github.com", async dir => {
     await writeFile(join(dir, "Notes/Plan.md"), "Bob edit after rule\n", "utf8");
@@ -535,6 +553,7 @@ test("an arriving rename into a locked folder holds both ends without losing a w
     "Locked/Seed.md": "Locked seed\n",
     "Open/Draft.md": "Do not lose a word\n",
   });
+  await world.warmFolders(alice, "Locked", "Open");
   await alice.press(protectPlace, { path: "Locked", locked: true });
   await alice.sync();
 
@@ -566,6 +585,7 @@ test("an arriving unauthorized deletion is held and taking it back restores the 
   const { world, alice } = await setupTeam(t, {
     "Finance/Keep.md": "Sacred words\n",
   });
+  await world.warmFolders(alice, "Finance");
   await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
   await alice.sync();
 
@@ -591,6 +611,7 @@ test("concurrent local allowed edit and incoming unauthorized edit never auto-me
   const { world, alice } = await setupTeam(t, {
     "Finance/Shared.md": "line 1\nline 2\nline 3\n",
   });
+  await world.warmFolders(alice, "Finance");
   await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
   await alice.sync();
 
@@ -617,6 +638,7 @@ test("a spoofed Git email is treated as an unknown author: blocked only where a 
     "Finance/Budget.md": "Original\n",
     "Open/Public.md": "Public\n",
   });
+  await world.warmFolders(alice, "Finance", "Open");
   await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
   await alice.sync();
 
@@ -629,7 +651,7 @@ test("a spoofed Git email is treated as an unknown author: blocked only where a 
   assert.equal(await alice.read("Finance/Budget.md"), "Original\n");
   assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "held-back");
   assert.equal(await alice.read("Open/Public.md"), "External update\n");
-  assert.equal(alice.carrier.place("Open/Public.md")?.at, "here");
+  assert.equal(alice.carrier.place("Open/Public.md")?.at, "elsewhere");
 
   const crossings = (await alice.press(listCrossings, {})).rows;
   for (const row of crossings) {
@@ -645,6 +667,7 @@ test("with rules switched off or in a solo workspace, arriving edits are never h
   const { world: teamWorld, alice } = await setupTeam(t, {
     "Finance/Budget.md": "Before\n",
   }, { enforce: false });
+  await teamWorld.warmFolders(alice, "Finance");
   await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
   await alice.sync();
 
@@ -653,7 +676,7 @@ test("with rules switched off or in a solo workspace, arriving edits are never h
   });
   await alice.sync();
   assert.equal(await alice.read("Finance/Budget.md"), "Arrived while off\n");
-  assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "here");
+  assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "elsewhere");
 
   const soloWorld = await openTeamWorld(t, { "Notes/Diary.md": "Solo before\n" }, { solo: true });
   const me = await soloWorld.addSeat("Me", "me");
@@ -663,5 +686,5 @@ test("with rules switched off or in a solo workspace, arriving edits are never h
   });
   await me.sync();
   assert.equal(await me.read("Notes/Diary.md"), "Solo after\n");
-  assert.equal(me.carrier.place("Notes/Diary.md")?.at, "here");
+  assert.equal(me.carrier.place("Notes/Diary.md")?.at, "elsewhere");
 });
