@@ -1159,7 +1159,7 @@ test("a maintainer who replaces her Mac and removes the old one keeps the folder
     return { annMaintains: api.maintains("ann"), maintained, bobMayEdit: may.yes || may.code };
   };
   const before = look();
-  const seen = { acts: { oldmac: 7 }, sums: [] };
+  const seen = { acts: "oldmac:7-7", sums: [] };
   put(rules.remove(list, me, oldMac.key!, undefined, seen));
 
   await world.finish(orbit.still());

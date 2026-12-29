@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
-import { accessModule } from "../../../src/contracts/access.ts";
+import { accessModule, places } from "../../../src/contracts/access.ts";
 import { comments } from "../../../src/contracts/comment.ts";
 import { watchedFolders } from "../../../src/contracts/document.ts";
 import { eraseNow } from "../../../src/contracts/erase.ts";
@@ -156,6 +156,13 @@ class Seat {
 
   async begin(folder: string): Promise<void> {
     await this.orbit.me.call(beginTeam, { folder }, { press: this.orbit.press() });
+    await this.rest();
+  }
+
+  async rule(path: string): Promise<void> {
+    await this.orbit.store.commit({ by: { person: this.person }, op: "access.set", via: "window", do: [
+      this.orbit.store.table(places).change("place:" + path, { path, edits: "everyone" }, true),
+    ] });
     await this.rest();
   }
 
@@ -894,27 +901,58 @@ test("what a removed device wrote before its removal but sent too late counts on
   }
 });
 
-test("what a maintainer wrote in any record while in charge keeps her authority after she leaves, on every device; what she writes then has none", async t => {
+test("what a maintainer wrote in a folder rule while in charge keeps her authority after she leaves, on every device; what she writes then has none", async t => {
   const net = new Net(4903, ["admin"]);
   const admin1 = await net.open(t, "admin", "Admin-1"), bob1 = await net.open(t, "bob", "Bob-1"), carol1 = await net.open(t, "carol", "Carol-1"), all = [admin1, bob1, carol1];
   await net.syncAll(...all);
   await net.trustAll(all);
   await net.syncAll(...all);
-  await bob1.comment("before he maintains", "comment:early");
+  await bob1.rule("early");
   await net.syncAll(...all);
   await admin1.handOver({ add: ["bob"] });
   await net.syncAll(...all);
-  await bob1.comment("while he maintains", "comment:while");
+  await bob1.rule("while");
   await net.syncAll(...all);
   await admin1.handOver({ remove: ["bob"] });
   await net.syncAll(...all);
-  await bob1.comment("after he left", "comment:after");
+  await bob1.rule("after");
   await net.syncAll(...all);
-  const read = (seat: Seat) => ["early", "while", "after"].map(name => seat.maint!.maintained(seat.orbit.me.get(comments, ("comment:" + name) as never)!.$.last) === true);
+  const read = (seat: Seat) => ["early", "while", "after"].map(name => seat.maint!.maintained(seat.orbit.me.wrote(places, ("place:" + name) as never, "edits")!) === true);
   for (const seat of all) {
     assert.deepEqual(read(seat), [false, true, false], seat.name);
     await seat.restart();
-    await seat.orbit.store.load(comments);
     assert.deepEqual(read(seat), [false, true, false], seat.name + " after a restart");
   }
+});
+
+test("of two removals of one device the owner's word comes first, two of her own must both have seen an act, and she can confirm it late on each", async t => {
+  const net = new Net(5001, ["admin"]);
+  const a1 = await net.open(t, "admin", "A1"), a2 = await net.open(t, "admin", "A2"), a3 = await net.open(t, "admin", "A3"), c1 = await net.open(t, "carol", "C1"), all = [a1, a2, a3, c1];
+  await net.syncAll(...all);
+  await net.trustAll(all);
+  await net.syncAll(...all);
+  const counts = (...seats: Seat[]) => seats.map(seat => observe(seat).paths.length === 1);
+  const confirm = async (seat: Seat) => {
+    await seat.orbit.me.call(removeDevice, { key: a1.key(), late: true }, { press: seat.orbit.press() });
+    await seat.rest();
+    await net.syncAll(a2, a3, c1);
+  };
+  await c1.remove(a1);
+  await a1.protect(["Secrets/"]);
+  await c1.receive(a1.files());
+  assert.deepEqual(counts(c1), [false], "Carol removed it before the act came");
+  await a2.receive(a1.files());
+  await a2.remove(a1);
+  await c1.receive(a2.files());
+  assert.deepEqual(counts(a2, c1), [true, true], "the owner had seen it, and her word comes first");
+  await a3.remove(a1);
+  await net.syncAll(a2, a3, c1);
+  assert.deepEqual(counts(a2, a3, c1), [false, false, false], "her other device had not");
+  await a3.receive(a1.files());
+  await confirm(a2);
+  assert.deepEqual(counts(a2, a3, c1), [false, false, false], "one confirmation speaks for one device");
+  await confirm(a3);
+  assert.deepEqual(counts(a2, a3, c1), [true, true, true]);
+  await c1.restart();
+  assert.deepEqual(counts(c1), [true]);
 });

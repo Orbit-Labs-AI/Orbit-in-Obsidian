@@ -76,7 +76,7 @@ const agentsWords = { may: { zh: "Agent 可以修改", en: "Agents may change it
  * a folder's record gets another `path` when the folder is moved. Who owns a note stands in the note itself (`propertyReads`), never here.
  */
 export const places = collection({
-  id: "access.places", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
+  id: "access.places", teamRight: "member", feature: "access.rules", name: { zh: "文件夹和笔记的权限", en: "Permissions for folders and notes" },
   key: { place: key("place") }, shownAs: "path",
   fields: {
     path: text(1_000, { zh: "文件夹路径；笔记则为上次设置时的路径", en: "The folder; for a note, where it was when this was last set" }),

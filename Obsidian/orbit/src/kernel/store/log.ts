@@ -292,21 +292,31 @@ export class Log {
     return [...found.values()];
   }
 
-  async #read(name: string, verify?: ReadonlyMap<string, unknown> | true, vouches?: KeyVouch, signed?: WeakSet<Act>): Promise<Content | string> {
+  /** The shared acts of a device that this key has signed, as far as they are here. No number stands for one that is missing. */
+  async signedBy(device: string, key: string): Promise<Seen> {
+    const held = new Seen();
+    for (const name of [...this.files.keys()]) if (name.startsWith(`${this.shared.folder}/${device}/`)) {
+      const content = await this.#read(name, undefined, undefined, undefined, true);
+      if (typeof content !== "string") for (const act of content.acts) if (act.device === device && this.signers.get(act) === key) held.add(...splitId(act.act));
+    }
+    return held;
+  }
+
+  async #read(name: string, verify?: ReadonlyMap<string, unknown> | true, vouches?: KeyVouch, signed?: WeakSet<Act>, every?: true): Promise<Content | string> {
     let raw: string | undefined;
     const writer = this.#writer(name);
     try {
       if (writer === this.personal) raw = await this.#host.local.read(name);
       raw ??= await this.#host.disk.read(name);
     } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    return raw === undefined ? "missing file" : this.decode(name, raw, true, verify, vouches, signed);
+    return raw === undefined ? "missing file" : this.decode(name, raw, true, verify, vouches, signed, every);
   }
-  async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed): Promise<Content> {
+  async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed, every?: true): Promise<Content> {
     const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
     const checks = new Map<Seal, Promise<boolean>>(), pending: Promise<void>[] = [];
     const content = await decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
       const keys = this.#host.keys;
-      if (learn && writer === this.shared && keys && seal.sig && this.checkWriter?.(entry)) {
+      if (learn && writer === this.shared && keys && seal.sig && (every || this.checkWriter?.(entry))) {
         const proof = { ...seal, sig: seal.sig };
         const valid = (keys.authentic ? checks.get(seal) ?? keys.authentic(PURPOSE + group, proof) : keys.check(PURPOSE + group, proof, entry)).catch(() => false);
         if (keys.authentic) checks.set(seal, valid);

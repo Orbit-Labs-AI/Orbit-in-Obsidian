@@ -22,7 +22,8 @@ export interface TeamWrite {
   readonly concurrentHere?: readonly TeamWrite[];
 }
 export type JudgeWrite = (write: TeamWrite) => boolean;
-export interface TeamAct { readonly key: string; readonly device: string; readonly person: string; readonly sum: string }
+/** `counts`: accepted. `known`: it stands for its author, whether she might do it or not. */
+export interface TeamAct { readonly key: string | null; readonly device: string; readonly person: string; readonly sum: string; readonly personal: boolean; readonly known: boolean; readonly counts: boolean }
 
 interface Node {
   readonly act: Act;
@@ -52,7 +53,7 @@ export interface Review {
   /** The accepted acts of a record, each after all that it had seen. No clock has a part in it. */
   inOrder(of: string, id: string): readonly ActId[];
   sumsOf(wrote: Stamp): string[];
-  sums(keep: (write: TeamWrite, accepted: boolean) => boolean): string[];
+  acts(): readonly TeamAct[];
 }
 
 export const personalRow = ({ role, change }: Pick<TeamWrite, "role" | "change">) => role === "setting" && change.id.includes("@");
@@ -163,10 +164,9 @@ export class TeamRights {
 
   waiting(name: string, id: string): readonly Act[] { return this.#shelves.get(name)?.waiting.get(id) ?? []; }
 
-  /** Every act with a true signature, whoever's it is and whether it counts or not. */
-  signed(): TeamAct[] {
-    return [...this.#nodes()].flatMap(({ write: { signedBy, wrote, sum } }) => signedBy && wrote.device && wrote.by
-      ? [{ key: signedBy, device: wrote.device, person: wrote.by.person, sum }] : []);
+  acts(): TeamAct[] {
+    return [...this.#nodes()].flatMap(({ known, accepted, write }) => write.wrote.device && write.wrote.by
+      ? [{ key: write.signedBy, device: write.wrote.device, person: write.wrote.by.person, sum: write.sum, personal: personalRow(write), known, counts: accepted }] : []);
   }
 
   refusedSetting(of: string, id: string, name: string): boolean {
@@ -200,7 +200,7 @@ export class TeamRights {
     const { of, table, records, folded, waiting } = shelf, history = records.get(id)!, isRoster = of.teamRight === "roster";
     const all = [...history.values()].flat();
     for (const node of all) {
-      node.known = node.own || (this.#known ? this.#known(node.write) : node.write.local);
+      node.known = node.own || (this.#known ? this.#known(node.write) : node.write.local || of.teamRight === "member");
       node.accepted = node.waits = false;
       node.past = nothing;
     }
@@ -280,7 +280,7 @@ export class TeamRights {
 
   #allowed({ own, write }: Node, previous: unknown, concurrentHere: () => readonly TeamWrite[]): boolean {
     if (own) return true;
-    return this.#judge ? this.#judge((write as Write).at(previous, concurrentHere)) : write.local && (!write.wrote.by?.agent || personalRow(write));
+    return this.#judge ? this.#judge((write as Write).at(previous, concurrentHere)) : write.role === "member" || write.local && (!write.wrote.by?.agent || personalRow(write));
   }
 
   #fold(table: Table, { act, write: { change } }: Node): void {
@@ -311,7 +311,7 @@ export class TeamRights {
         ?.some(node => node.accepted && node.write.signedBy === signedBy && node.write.wrote.by?.person === wrote.by?.person) === true,
       inOrder: (of, id) => this.#shelves.get(of)?.folded.get(id)?.map(node => node.act.act) ?? [],
       sumsOf: ({ act, by }) => [...this.#acts.get(act) ?? []].flatMap(({ accepted, write: { wrote, sum } }) => accepted && wrote.by?.person === by?.person ? [sum] : []),
-      sums: keep => [...new Set([...this.#nodes()].filter(node => node.known && keep(node.write, node.accepted)).map(node => node.write.sum))],
+      acts: () => this.acts(),
       refused: () => [...this.#nodes()].filter(node => !node.accepted).map(node => node.write),
     };
   }

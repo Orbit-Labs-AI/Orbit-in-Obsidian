@@ -46,8 +46,8 @@ const person = text(80), deviceId = text(64), keyText = text(60), agentId = text
 export const heardRoom = { keys: 500, by: 100 } as const;
 const heard = named(list(keyText, heardRoom.by), heardRoom.keys);
 
-/** What had counted of a device when it was removed: the highest act of each of its runs, and digests of its team acts and of those that counted by its word. `late`: its person confirmed here what came afterwards. */
-export const seenActs = shape({ acts: named(whole(1, 1e9), 5_000, text(64)), sums: list(text(32), 5_000), late: maybe(flag()) });
+/** What had counted of a device when it was removed: digests of its team acts and of those that counted by its word, and, for the names beside all else, the runs of acts that it had signed. `late`: its person confirmed here what came afterwards. */
+export const seenActs = shape({ acts: text(500_000), sums: list(text(32), 5_000), late: maybe(flag()) });
 export type SeenActs = Of<typeof seenActs>;
 
 export const localAgent = shape({ id: agentId, name: text(80), answers: flag() });

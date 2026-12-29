@@ -1,0 +1,119 @@
+import { deepStrictEqual, equal, notEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { Judge } from "../../../src/modules/access/judge.ts";
+import { createHarness, orbit, type Seat } from "./exam-harness.ts";
+
+const { access: { localRights, places }, comment: { comments }, guardTeam: { approvedBuilds }, identity: { devices, known, removeDevice, unlinkRecords } } = orbit;
+const built = (seat: Seat, id: string) => seat.orbit.me.get(approvedBuilds, "plugin:" + id) !== undefined;
+const admin = (seat: Seat) => seat.maint().administrator();
+const press = (seat: Seat) => ({ press: seat.orbit.press() });
+const stampOf = ({ act, n, at, by, device }: any) => ({ act, n, at, by, device });
+const say = (seat: Seat, of: any, id: string, fields: object) => seat.store.commit({ by: { person: seat.person }, op: "test.say", via: "window", do: [seat.store.table(of).change(id, fields, true)] });
+const rule = (seat: Seat, path: string) => say(seat, places, "place:" + path, { path, edits: "everyone" });
+const ruleOf = (seat: Seat, path: string) => {
+  const wrote = seat.orbit.me.get(places, "place:" + path) && seat.orbit.me.wrote(places, "place:" + path, "edits");
+  return wrote ? seat.maint().maintained(wrote) : undefined;
+};
+const settle = async (...seats: Seat[]) => { for (const seat of seats) await seat.rest(); };
+
+for (const answered of [false, true]) test(`removing a stranger's device ${answered ? "that was called not mine" : "that nobody had answered for"} vouches for none of its acts`, { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const mine = await openSeat("admin", "Admin-2"), carol = await openSeat("carol", "Carol-1");
+  await trustMesh(mine, carol);
+  const evil = await openSeat("admin", "Stranger");
+  await evil.approveBuild("malware");
+  await evil.handOver({ add: ["mallory"], remove: ["admin"], successor: "mallory" });
+  for (const seat of [mine, carol]) await seat.receive(evil.files());
+  if (answered) await mine.orbit.me.call(unlinkRecords, { source: evil.host.key }, press(mine));
+  await settle(mine);
+  await mine.remove(evil.host.key);
+  await carol.receive(mine.files());
+  for (const seat of [mine, carol]) deepStrictEqual([admin(seat), built(seat, "malware")], ["admin", false], seat.name);
+});
+
+test("who removes her old device on a new one that never confirmed it takes nothing from those who had, and gives it nothing more", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const old = await openSeat("admin", "Old-Mac"), carol = await openSeat("carol", "Carol-1"), dave = await openSeat("dave", "Dave-1"), fresh = await openSeat("admin", "New-Mac");
+  await trustMesh(old, carol);
+  await old.handOver({ add: ["bob"] });
+  await old.approveBuild("before");
+  for (const seat of [carol, dave, fresh]) await seat.receive(old.files());
+  for (const seat of [carol, dave]) { await seat.receive(fresh.files()); await seat.trust(fresh); }
+  await fresh.remove(old.host.key);
+  await old.approveBuild("after");
+  for (const seat of [carol, dave]) { await seat.receive(fresh.files()); await seat.receive(old.files()); }
+  deepStrictEqual([carol.maint().maintains("bob"), built(carol, "before"), built(carol, "after")], [true, true, false], "Carol had confirmed the old one");
+  deepStrictEqual([dave.maint().maintains("bob"), built(dave, "before"), built(dave, "after")], [false, false, false], "Dave never had, and the removal is no confirmation");
+});
+
+test("a removal by an older Orbit names nothing, and no update fills it in; its person can confirm what had been written before", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const old = await openSeat("admin", "Admin-1"), mine = await openSeat("admin", "Admin-2"), carol = await openSeat("carol", "Carol-1");
+  await trustMesh(old, mine, carol);
+  await old.approveBuild("before");
+  const wrote = stampOf(await say(old, comments, "comment:before", { said: { text: "before", names: [] } }));
+  for (const seat of [mine, carol]) await seat.receive(old.files());
+  await mine.remove(old.host.key);
+  const forget = async (of: any, id: string, fields: object) => { await mine.store.commit({ by: { person: "admin" }, op: "identity.remove-device", via: "window", do: [mine.store.table(of).change(id, fields)] }); };
+  await forget(known, old.host.key, { until: null });
+  const { until: _, knew: __, ...card } = JSON.parse(mine.orbit.me.get(devices, mine.host.key).line), signed = await mine.host.sign("identity", JSON.stringify({ ...card, n: card.n + 1 }));
+  await forget(devices, mine.host.key, { line: signed.line, signature: signed.signature });
+  await old.handOver({ add: ["mallory"], remove: ["admin"], successor: "mallory" });
+  for (const seat of [mine, carol]) await seat.receive([...mine.files(), ...old.files()]);
+  await mine.orbit.me.call(orbit.identity.updateKnown, {});
+  await settle(mine);
+  await carol.receive(mine.files());
+  for (const seat of [mine, carol]) deepStrictEqual([admin(seat), built(seat, "before"), seat.identity().author(wrote)], ["admin", false, null], seat.name);
+  const again = await openSeat("admin", "Admin-3");
+  await again.approveBuild("other");
+  await mine.orbit.me.call(removeDevice, { key: old.host.key, late: true }, press(mine));
+  await settle(mine);
+  await carol.receive(mine.files());
+  for (const seat of [mine, carol]) deepStrictEqual([built(seat, "before"), built(seat, "other"), seat.identity().author(wrote)], [true, false, "admin"], seat.name + " after she confirmed it");
+});
+
+test("neither an unsigned file nor a leap in the numbers makes an act count that a dismissed person or a removed device wrote afterwards", { tags: ["guard.maintainer-chain", "identity.devices"] }, async t => {
+  const { openSeat, syncAll, trustMesh } = createHarness(t, "dev23-team");
+  const boss = await openSeat("admin", "Admin-1"), bob = await openSeat("bob", "Bob-1"), other = await openSeat("bob", "Bob-2"), carol = await openSeat("carol", "Carol-1"), here = [boss, other, carol];
+  await trustMesh(boss, bob, other, carol);
+  await rule(bob, "Early");
+  await syncAll(boss, bob, other, carol);
+  await boss.handOver({ add: ["bob"] });
+  await syncAll(boss, bob, other, carol);
+  const during = await rule(bob, "While"), run = during.act.split(".")[0]!, number = Number(during.act.split(".")[1]);
+  await syncAll(boss, bob, other, carol);
+  const leap = (n: number, unsigned: boolean) => bob.rawAct({ v: 1, act: run + "." + n, n, at: during.at, device: bob.host.id, by: { person: unsigned ? "nobody" : "bob" }, via: "window", op: "comment.create", do: [] }, { unsigned });
+  const files = [await leap(999_999, true), await leap(50_000, false)];
+  for (const seat of here) await seat.receive(files);
+  await boss.handOver({ remove: ["bob"] });
+  await other.remove(bob.host.key);
+  await syncAll(boss, other, carol);
+  const after = await rule(bob, "After"), remark = stampOf(await say(bob, comments, "comment:after", { said: { text: "after", names: [] } }));
+  const forged = (id: string, act: string, unsigned: boolean) => bob.rawAct({ v: 1, act, n: number, at: during.at, device: bob.host.id, by: { person: "bob" }, via: "window", op: "access.set", do: [{ in: places.id, id: "place:" + id, made: true, seen: [], set: { path: id, edits: "everyone" } }] }, { unsigned });
+  const late = [...bob.files(), await forged("Unsigned", during.act, true), await forged("Again", during.act, false), await forged("Nobody", run + ".7777", true)];
+  for (const seat of here) await seat.receive(late);
+  const cold = await openSeat("dave", "Dave-1");
+  await cold.receive([...late].reverse());
+  for (const seat of here) await cold.receive(seat.files());
+  for (const seat of [boss, other, carol]) await cold.trust(seat);
+  await cold.trust(bob).catch(() => undefined);
+  await cold.receive(boss.files());
+  for (const seat of here) {
+    deepStrictEqual(["Early", "While", "After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(seat, path)), [false, true, undefined, undefined, undefined, undefined], seat.name);
+    equal(seat.identity().author(remark), null, seat.name + " knows no author for what the removed device says");
+    notEqual(seat.maint().maintained(remark), true, seat.name);
+    notEqual(seat.maint().maintained(stampOf(after)), true, seat.name);
+  }
+  deepStrictEqual(["After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(cold, path)), [undefined, undefined, undefined, undefined], "a device that hears all of it at the end and in reverse");
+});
+
+test("an agent has none of its maintainer's rights over folders, notes and what the team does with them", { tags: ["access.check"] }, () => {
+  const here = { workspace: { kind: "team", name: "Studio" }, me: "admin", role: () => "maintainer" }, by = { person: "admin", agent: { id: "alphaino" } }, rights = localRights(here, by);
+  const judge = new Judge([{
+    path: "Notes/bob.md", folder: false, locked: false, agents: null, duty: "", priority: null, waits: false,
+    owners: [{ person: "bob", by: { person: "bob", maintained: false } }], editors: [], edits: { is: "owners", by: { person: "bob", maintained: false }, old: false },
+  }] as never, { enforced: true, people: () => ({ owner: "bob", unclear: false, authors: ["bob"] }), maintainers: () => ["admin"], nameOf: (person: string) => ({ zh: person, en: person }) } as never);
+  const asked = { ...by, ...rights } as never;
+  deepStrictEqual([rights.maintains, judge.may({ does: "edit", path: "Notes/bob.md" }, asked).yes, judge.sets("Projects", true, asked).yes, judge.may({ does: "look-after", path: "Projects" }, asked).yes], [false, false, false, false]);
+  equal(localRights({ ...here, workspace: { kind: "solo", name: "Mine" } }, by).maintains, true, "alone there is no maintainer to ask");
+});

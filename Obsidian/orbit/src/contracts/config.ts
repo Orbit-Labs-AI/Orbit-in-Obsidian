@@ -586,6 +586,7 @@ export const finishStart = operation({
 
 export const sharedObsidian = collection({
   id: "config.obsidian-shared",
+  teamRight: "maintainer",
   feature: "config.obsidian-shared",
   name: { zh: "团队共享的 Obsidian 设置", en: "Shared Obsidian settings" },
   key: { path: line(240) },
