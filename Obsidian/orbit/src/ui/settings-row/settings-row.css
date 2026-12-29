@@ -120,6 +120,16 @@
     line-height: 1.52;
   }
 
+  .is-phone .orbit-settings-heading-says {
+    padding-inline-end: 0;
+  }
+
+  @media (max-width: 700px) {
+    .orbit-settings-heading-says {
+      padding-inline-end: 0;
+    }
+  }
+
   .setting-item.orbit-settings-row {
     display: block;
     padding: 0 !important;
@@ -554,6 +564,7 @@
 
     .orbit-setting-row:not([data-small]) .orbit-plain-field-row[data-steps] {
       justify-content: flex-start;
+      margin-inline-start: calc((16px - var(--orbit-target)) / 2);
     }
 
     .orbit-setting-row:not([data-small]) .orbit-setting-select {
@@ -567,8 +578,9 @@
       column-gap: 16px;
     }
 
-    .orbit-setting-row-control > .orbit-button {
-      justify-self: stretch;
+    .orbit-setting-row:not([data-small]) > .orbit-setting-row-control > .orbit-button {
+      justify-self: start;
+      margin-inline: -10px 0;
     }
 
     .orbit-setting-state {

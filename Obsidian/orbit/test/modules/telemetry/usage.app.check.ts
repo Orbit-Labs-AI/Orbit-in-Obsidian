@@ -29,7 +29,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.part("telemetry").state), "running");
     await resize(360);
     await hand.picture("first");
-    const zh = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.stay ? document.body.innerText.includes("向开发者发送") : false);
+    const zh = await hand.run(() => document.body.innerText.includes("向开发者发送"));
     const turn = async (on: boolean) => {
       await hand.clickOn(".orbit-setting-sheet [role=switch]");
       await hand.until(on ? "it is on" : "it is off", on => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === String(on), on);
@@ -69,15 +69,15 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
     });
-    const see = zh ? "查看" : "Show";
-    await hand.until("the Maintenance action is fully on the page", text => {
-      const action = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(button => button.innerText.trim() === text);
+    const see = zh ? "看看发送过什么" : "See what was sent";
+    await hand.until("the Maintenance action is fully on the page", name => {
+      const action = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(row => row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name)?.querySelector("button");
       if (!action) return false;
       const { left, right, top, height } = action.getBoundingClientRect();
       return left > 0 && right < innerWidth && action.contains(document.elementFromPoint(right - 5, top + height / 2));
     }, see);
     await hand.picture("maintenance");
-    await hand.press("open the receipts", see);
+    await hand.pressRow(see);
     await resize(360);
     await hand.until("the day in the list", () => !!document.querySelector('.orbit-dialog .orbit-list [data-id="1"]'));
     await hand.picture("days");

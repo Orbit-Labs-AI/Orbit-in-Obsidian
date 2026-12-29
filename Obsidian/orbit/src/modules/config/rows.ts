@@ -480,7 +480,8 @@ export const PartRowView = component({
         const { control } = line, row = { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } };
         if (!control) return h(SettingRow, { ...row, wide: true });
         if (offers && isPictured(control)) return h(SettingRow, { ...row, wide: true }, h(PicturedChoice, { id: line.id, word: control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) }));
-        return h(SettingRow, row, h(PartControl, { word: control, name: toWords(line.name), stay: currentStay }));
+        const small = !("choose" in control) && control.words.en.length <= 12;
+        return h(SettingRow, { ...row, small }, h(PartControl, { word: control, name: toWords(line.name), stay: currentStay }));
       }
       const phone = currentStay.form === "phone", acts = (line.acts ?? []).map((act: Press, index) => ({
         id: String(index), icon: act.icon ?? "chevron-right", label: act.name ? toWords(act.name) : ["打开", "Open"] as Words,

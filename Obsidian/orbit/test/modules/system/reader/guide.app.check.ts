@@ -191,13 +191,13 @@ step("How this works appears beside Export in Settings and opens export#page", a
 
   await hand.until("How this works button appears beside Export group heading", () =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")]
-      .some(btn => btn.textContent?.trim() === "How this works"));
+      .some(btn => btn.getAttribute("aria-label") === "How this works"));
 
   const helpButtons = await hand.run(() =>
     [...document.querySelectorAll<HTMLButtonElement>(".modal.mod-settings button.orbit-guide-help")].map(btn => {
       const group = btn.closest(".setting-group");
       const title = group?.querySelector(".orbit-settings-heading-title") ?? group?.querySelector(".setting-item-heading .setting-item-name");
-      return { text: btn.textContent?.trim() ?? "", group: title?.textContent?.trim() ?? "" };
+      return { text: btn.getAttribute("aria-label") ?? "", group: title?.textContent?.trim() ?? "" };
     }));
   assert.ok(helpButtons.some(b => b.group === "Export"), `Export heading shows How this works: ${JSON.stringify(helpButtons)}`);
   assert.ok(helpButtons.some(b => b.group === "Comments"), `Comments heading shows How this works: ${JSON.stringify(helpButtons)}`);

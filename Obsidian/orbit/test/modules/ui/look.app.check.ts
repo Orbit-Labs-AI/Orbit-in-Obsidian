@@ -29,16 +29,12 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const words = zh
   ? {
       notice: "Orbit 有一套自己的外观。", try: "试试看", applied: "已换上 Orbit 的外观。", undo: "撤销",
-      wearOrbit: "窗口使用 Orbit 的外观。", wearOwn: "窗口使用 Obsidian 自带的外观。", wearPaper: "窗口使用主题“Paper”。",
-      wordOrbit: "Orbit 的外观", wordOwn: "Obsidian 自带的外观", wordPaper: "主题“Paper”",
-      orbitOption: "Orbit 的外观，有浅色和深色", ownOption: "Obsidian 自带的外观", paperOption: "我的主题“Paper”",
+      row: "窗口的外观", orbit: "Orbit", own: "Obsidian 默认", paper: "Paper",
       kept: "是你改过的，更新不会替换它",
     }
   : {
       notice: "Orbit has a look of its own.", try: "Try it", applied: "Orbit's own look is on.", undo: "Undo",
-      wearOrbit: "The window wears Orbit's own look.", wearOwn: "The window wears Obsidian's own look.", wearPaper: "The window wears the theme “Paper”.",
-      wordOrbit: "Orbit's own look", wordOwn: "Obsidian's own look", wordPaper: "the theme “Paper”",
-      orbitOption: "Orbit's own look, light and dark", ownOption: "Obsidian's own look", paperOption: "My theme “Paper”",
+      row: "Look of the window", orbit: "Orbit", own: "Obsidian default", paper: "Paper",
       kept: "so updates leave it alone",
     };
 
@@ -80,26 +76,33 @@ const general = async () => {
   await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await openGeneral();
 };
-const pressLookWord = (word: string) => hand.reach("the look word", word => [...document.querySelectorAll<HTMLElement>(".setting-item .orbit-editable-word")].find(one => one.getClientRects().length && one.innerText.trim() === word), word);
-const pickLook = (caption: string) => hand.reach("the look " + caption, caption => {
-  const slip = document.querySelector<HTMLElement>(".orbit-layer[role=dialog]") ?? document;
-  return [...slip.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.getClientRects().length && one.querySelector<HTMLElement>(".orbit-segmented-words")?.innerText.trim() === caption);
-}, caption);
+/** The row of the look, marked so that a finger finds it too. */
+const lookRow = (now: string, at = hand) => at.until("the look is " + now, (name, now) => {
+  const row = [...document.querySelectorAll<HTMLElement>(".setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+  const control = row?.querySelector<HTMLElement>(".orbit-setting-select");
+  if (!row || control?.querySelector<HTMLElement>(".orbit-setting-select-now")?.innerText.trim() !== now) return false;
+  row.dataset.look = "";
+  row.scrollIntoView({ block: "center" });
+  const { left, top, width, height } = control.getBoundingClientRect(), seen = document.elementFromPoint(left + width / 2, top + height / 2);
+  return Boolean(seen && control.contains(seen));
+}, words.row, now);
+const openLooks = () => hand.reach("the look", () => document.querySelector("[data-look] .orbit-setting-select"));
+const pickLook = (name: string) => hand.press("the look " + name, name);
 /** Nothing of the look row leaves the settings page, and what is pressed is large enough. */
 const rowHolds = async (target: number) => assert.deepEqual(await hand.run(target => {
-  const root = document.querySelector<HTMLElement>(".setting-item:has(.orbit-editable-word)")!, { left, right } = root.getBoundingClientRect(), wrong: string[] = [];
+  const root = document.querySelector<HTMLElement>("[data-look]")!, { left, right } = root.getBoundingClientRect(), wrong: string[] = [];
   if (left < -1 || right > innerWidth + 1) wrong.push(`the row leaves the window (${Math.round(left)}..${Math.round(right)} of ${innerWidth})`);
   for (const one of root.querySelectorAll<HTMLElement>(".orbit-root *")) {
     const box = one.getBoundingClientRect();
     if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) wrong.push(one.className + " sticks out");
-    if (one.matches("[role=radio]") && (box.height < target || box.width < target)) wrong.push(one.innerText + " is too small");
+    if (one.matches(".orbit-setting-select") && (box.height < target || box.width < target)) wrong.push(one.innerText + " is too small");
   }
   return wrong;
 }, target), []);
-/** The slip of the look word lies in the window and its options are large enough. */
+/** The menu of the looks lies in the window and its lines are large enough. */
 const slipHolds = async (target: number) => assert.deepEqual(await hand.run(target => {
-  const slip = document.querySelector<HTMLElement>(".orbit-layer[role=dialog]")!, wrong: string[] = [];
-  for (const one of slip.querySelectorAll<HTMLElement>("[role=radio]")) {
+  const wrong: string[] = [];
+  for (const one of document.querySelectorAll<HTMLElement>("[role=menuitemcheckbox]")) {
     const box = one.getBoundingClientRect();
     if (box.left < -1 || box.right > innerWidth + 1) wrong.push(one.innerText + " leaves the window");
     if (box.height < target || box.width < target) wrong.push(one.innerText + " is too small");
@@ -205,19 +208,19 @@ if (scenario === "first") {
   });
   step("the settings follow what he picks, and that holds", async () => {
     await general();
-    await says(words.wearPaper);
-    await pressLookWord(words.wordPaper);
-    await pickLook(words.orbitOption);
+    await lookRow(words.paper);
+    await openLooks();
+    await pickLook(words.orbit);
     await wears(samples.light["--background-primary"]);
-    await says(words.wearOrbit);
-    await pressLookWord(words.wordOrbit);
-    await pickLook(words.paperOption);
+    await lookRow(words.orbit);
+    await openLooks();
+    await pickLook(words.paper);
     await wears("#fbf3e4");
-    await says(words.wearPaper);
+    await lookRow(words.paper);
     await hand.run(() => { (window as any).app.customCss.setTheme(""); });
-    await says(words.wearOwn);
+    await lookRow(words.own);
     await hand.run(() => { (window as any).app.customCss.setTheme("Orbit"); });
-    await says(words.wearOrbit);
+    await lookRow(words.orbit);
     await rest();
     await hand.picture("general");
     await closeSettings();
@@ -258,7 +261,7 @@ if (scenario === "first") {
   step("the look in General holds in both looks, light and dark, wide and narrow", async () => {
     if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); await ready(); }
     await general();
-    await says(words.wearOwn);
+    await lookRow(words.own);
     for (const night of [false, true]) {
       await dark(night);
       for (const [width, height] of [[1100, 760], [700, 720]] as const) {
@@ -268,16 +271,16 @@ if (scenario === "first") {
         await hand.picture(`general-${night ? "dark" : "light"}-${width}`);
       }
       await shape(1100, 760);
-      await pressLookWord(words.wordOwn);
+      await openLooks();
       await slipHolds(24);
       await hand.picture(`slip-${night ? "dark" : "light"}`);
-      await pickLook(words.orbitOption);
+      await pickLook(words.orbit);
       await wears(samples[night ? "dark" : "light"]["--background-primary"]);
-      await says(words.wearOrbit);
-      await pressLookWord(words.wordOrbit);
-      await pickLook(words.ownOption);
+      await lookRow(words.orbit);
+      await openLooks();
+      await pickLook(words.own);
       await hand.until("it is off again", () => !(window as any).app.vault.getConfig("cssTheme"));
-      await says(words.wearOwn);
+      await lookRow(words.own);
     }
   });
   step("on a phone and on a tablet a finger puts it on, and the settings say so", async () => {
@@ -290,22 +293,22 @@ if (scenario === "first") {
       await hand.until("Obsidian's light theme", () => !document.body.classList.contains("theme-dark"));
       await general();
       if (name === "phone") {
-        await says(words.wearOwn);
+        await lookRow(words.own);
         await rest();
         await rowHolds(44);
-        await finger.tap(".setting-item .orbit-editable-word");
-        await hand.until("the slip with the looks", () => Boolean(document.querySelector(".orbit-layer[role=dialog] [role=radio]")));
+        await finger.tap("[data-look] .orbit-setting-select");
+        await hand.until("the slip with the looks", () => Boolean(document.querySelector("[role=menuitemcheckbox]")));
         await rest();
         await slipHolds(44);
         await hand.picture("phone-offered");
-        await finger.tap(".orbit-segmented-option:not(:first-of-type)");
+        await finger.tap("[role=menuitemcheckbox][aria-checked=false]");
         await wears(samples.light["--background-primary"]);
-        await says(words.wearOrbit);
+        await lookRow(words.orbit);
         await rest();
         await hand.picture("phone-orbit");
         await saved("Orbit");
       }
-      await says(words.wearOrbit);
+      await lookRow(words.orbit);
       await rest();
       await hand.picture(name + "-general");
       await closeSettings();
