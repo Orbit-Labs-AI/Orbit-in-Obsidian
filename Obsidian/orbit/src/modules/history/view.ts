@@ -1,4 +1,5 @@
 import { openItem } from "../../contracts/detail.ts";
+import { checkName, createNote } from "../../contracts/document.ts";
 import {
   getVersion, keepLook, listVersions, restoreVersion, sources, versionMarks,
   type SourceId, type VersionInfo, type VersionMark,
@@ -15,8 +16,9 @@ import {
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, type RestorePassage } from "./place.ts";
 import {
-  analyzeProperties, authorLabelOf, availablePeople, buildDisplayRows, DEFAULT_FILTERS, filterVersions,
-  previousVersionOf, type CompareMode, type DiffLayout, type DisplayRow, type HistoryFilters, type TimeRange,
+  analyzeProperties, authorLabelOf, availablePeople, buildDayGroups, buildDisplayRows, copyNoteTitle,
+  dayKeyOf, DEFAULT_FILTERS, filterVersions, findUndoKeptId, folderOf, previousVersionOf,
+  type CompareMode, type DiffLayout, type DisplayRow, type HistoryFilters, type TimeRange,
 } from "./rows.ts";
 
 type ListOut = Of<typeof listVersions.output>;
@@ -55,8 +57,12 @@ const WORDS = {
   month: ["30 天内", "Last 30d"],
   allPeople: ["全部成员", "Everyone"],
   allSources: ["全部来源", "All sources"],
-  restoreWhole: ["恢复此版本", "Restore this version"],
-  restored: ["已恢复旧版本，先前的内容已在本机保留 30 天。", "Restored the earlier version. What was there is kept on this device for 30 days."],
+  restoreWhole: ["恢复这一版", "Restore this version"],
+  openAsNew: ["打开为新笔记", "Open as new note"],
+  openedAsNew: ["已保存为新笔记“{path}”。", "Opened as a new note: {path}."],
+  restored: ["已恢复这一版，先前的内容已在本机保留 30 天。", "Restored this version. What was there is kept on this device for 30 days."],
+  undo: ["撤销", "Undo"],
+  undone: ["已撤销恢复。", "Restored note reverted."],
   highlight: ["在笔记中高亮", "Highlight in the note"],
   highlighted: ["已在笔记中定位到这处改动。", "Highlighted this change in the note."],
   bringBack: ["恢复这段文字", "Bring back this passage"],
@@ -159,6 +165,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
       const goneNotice = state<{ readonly words: Words; readonly restore: RestorePassage } | null>(null);
       const marks = state<readonly VersionMark[]>([]);
       const restoring = state(false);
+      const copying = state(false);
       const taskKey = state<Key | null>(null);
 
       let latestMarks: { readonly source: SourceId; readonly mark: string }[] = [];
@@ -327,6 +334,8 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         expandedIds: expandedIds.value,
       }));
 
+      const dayGroups = derived(() => buildDayGroups(displayRows.value, host.clock.now()));
+
       const newCount = derived(() => versions.value.filter(v => v.isNew).length);
       const people = derived(() => isTeam ? availablePeople(versions.value) : []);
       const visibleSources = derived(() => sourceStates.value.filter(s => s.state !== "not-here"));
@@ -364,6 +373,40 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         }
       };
 
+      const runOpenAsNew = async () => {
+        const target = selectedVersion.peek();
+        const path = notePath.peek();
+        if (!target || !path || copying.peek()) return;
+        const text = loadedTexts.peek().get(target.id);
+        if (text === undefined) return;
+        copying.value = true;
+        notice.value = null;
+        try {
+          const dir = folderOf(path);
+          let title = copyNoteTitle(path, target.at, 0);
+          for (let attempt = 0; attempt < 20; attempt += 1) {
+            const candidate = copyNoteTitle(path, target.at, attempt);
+            const { out } = await stay.call(checkName, { title: candidate, ...(dir ? { path: dir } : {}) });
+            if (out.problem !== "taken") {
+              title = candidate;
+              break;
+            }
+          }
+          const { out } = await stay.call(createNote, {
+            title,
+            ...(dir ? { path: dir } : {}),
+            text,
+          });
+          if (surface.life.ended) return;
+          await deps.notes?.()?.show(out.path);
+          toast(surface.ground, { text: fill(WORDS.openedAsNew, { path: out.path }) });
+        } catch (err) {
+          if (!surface.life.ended) notice.value = whyOf(err);
+        } finally {
+          if (!surface.life.ended) copying.value = false;
+        }
+      };
+
       const runRestore = async (passage?: RestorePassage) => {
         const target = selectedVersion.peek();
         const path = notePath.peek();
@@ -372,18 +415,36 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         restoring.value = true;
         notice.value = null;
         try {
+          const beforeVersions = versions.peek();
           const since = textVersionOf(nowText);
-          await stay.call(restoreVersion, {
+          const { out } = await stay.call(restoreVersion, {
             path,
             version: target.id,
             since,
             ...(passage ? { passage } : {}),
           });
           if (surface.life.ended) return;
-          toast(surface.ground, { text: WORDS.restored });
           goneNotice.value = null;
           seenSentForPath = "";
           await loadList(false);
+          if (surface.life.ended) return;
+          const undoVersionId = findUndoKeptId(beforeVersions, versions.peek());
+          toast(surface.ground, {
+            key: "history.restore:" + path,
+            text: WORDS.restored,
+            ...(undoVersionId ? {
+              action: {
+                label: WORDS.undo,
+                onPress: async () => {
+                  await stay.call(restoreVersion, { path, version: undoVersionId, since: out.version });
+                  if (surface.life.ended) return;
+                  toast(surface.ground, { key: "history.restore:" + path, text: WORDS.undone });
+                  seenSentForPath = "";
+                  await loadList(false);
+                },
+              },
+            } : {}),
+          });
         } catch (err) {
           if (!surface.life.ended) notice.value = whyOf(err);
         } finally {
@@ -552,21 +613,32 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           const activeMarks = selectedRowMarks.value;
           const propKeys = analysis.changedKeys.join(", ");
 
+          const primaryActions = h(ActionRow, {
+            key: "acts",
+            label: WORDS.title,
+            end: nowText !== null ? h(Button, {
+              label: WORDS.restoreWhole,
+              icon: "rotate-ccw",
+              tone: "main",
+              blocked: restoring.value ? WORDS.restoreWhole : undefined,
+              onPress: () => void runRestore(),
+            }) : undefined,
+          },
+            isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
+            nowText !== null && !isCompareNow && h(Button, {
+              label: WORDS.highlight,
+              icon: "search",
+              onPress: () => void highlightFirstChange(rawBefore, rawAfter),
+            }),
+            h(Button, {
+              label: WORDS.openAsNew,
+              icon: "file-plus-2",
+              blocked: copying.value ? WORDS.openAsNew : undefined,
+              onPress: () => void runOpenAsNew(),
+            }));
+
           return [
-            h(ActionRow, { key: "acts", label: WORDS.title },
-              isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
-              nowText !== null && !isCompareNow && h(Button, {
-                label: WORDS.highlight,
-                icon: "search",
-                onPress: () => void highlightFirstChange(rawBefore, rawAfter),
-              }),
-              nowText !== null && h(Button, {
-                label: WORDS.restoreWhole,
-                icon: "rotate-ccw",
-                tone: "main",
-                blocked: restoring.value ? WORDS.restoreWhole : undefined,
-                onPress: () => void runRestore(),
-              })),
+            !isNarrow && primaryActions,
             goneNotice.value && h(AlertBar, {
               key: "gone",
               tone: "warn",
@@ -619,20 +691,28 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           label: WORDS.versionsList,
           place: "history.versions",
           rows: displayRows.value,
+          group: row => dayKeyOf(row.primary.at),
+          groups: dayGroups.value,
           id: row => row.id,
-          name: row => row.primary.message ?? (authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source]))),
+          name: row => {
+            const parts: string[] = [];
+            const who = authorLabelOf(row.primary.by);
+            if (who) parts.push(who);
+            parts.push(say(pair(sources[row.primary.source])));
+            if (row.primary.message) parts.push(row.primary.message);
+            return parts.join(" · ");
+          },
           sign: row => row.primary.by ? h(PersonMark, { name: authorLabelOf(row.primary.by) || "?", seal: true }) : null,
           unread: row => row.hasNew,
           onOpen: row => selectRow(row),
-          more: row => {
+          after: row => {
             const parts: string[] = [];
             if (row.hasNew) parts.push(say(WORDS.newBadge));
-            parts.push(say(pair(sources[row.primary.source])));
             if (row.folded.length) parts.push("+" + row.folded.length);
             if (row.marks.length) parts.push(String(row.marks.length));
-            return parts.join(" · ");
+            return parts.length ? parts.join(" · ") : null;
           },
-          facts: [{ id: "at", name: WORDS.timeCol, width: 96, end: true, draw: row => h(Time, { at: row.primary.at }) }],
+          facts: [{ id: "at", name: WORDS.timeCol, width: 84, end: true, draw: row => h(Time, { at: row.primary.at }) }],
           actions: row => row.folded.length
             ? [{
               id: "fold",
@@ -679,12 +759,32 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
 
         const showListOnly = isNarrow && mobileView.value === "list";
         const showDetailOnly = isNarrow && mobileView.value === "detail";
+        const mobileFoot = showDetailOnly && active && activeText !== undefined && !diffLoading.value && !diffError.value
+          ? h(ActionRow, {
+            label: WORDS.title,
+            end: nowText !== null ? h(Button, {
+              label: WORDS.restoreWhole,
+              icon: "rotate-ccw",
+              tone: "main",
+              blocked: restoring.value ? WORDS.restoreWhole : undefined,
+              onPress: () => void runRestore(),
+            }) : undefined,
+          },
+            h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
+            h(Button, {
+              label: WORDS.openAsNew,
+              icon: "file-plus-2",
+              blocked: copying.value ? WORDS.openAsNew : undefined,
+              onPress: () => void runOpenAsNew(),
+            }))
+          : undefined;
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
           tools: headerTools,
           ...(path && !error.value ? { controls } : {}),
           ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
+          ...(mobileFoot ? { foot: mobileFoot } : {}),
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
