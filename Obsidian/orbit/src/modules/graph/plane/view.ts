@@ -215,8 +215,9 @@ const GraphPlaneView = component({
     }
     const computed = layoutGraph(layoutTasks, { width: 1200, height: 800, direction: "right" });
     const out = new Map<string, PlanePoint>();
-    for (const card of computed.cards) out.set(card.id, { x: snapToGrid(card.x + 24), y: snapToGrid(card.y + 24) });
-    for (const frame of computed.frames) out.set(frame.id, { x: snapToGrid(frame.x + 24), y: snapToGrid(frame.y + 24) });
+    for (const group of [computed.cards, computed.frames]) {
+      for (const { id, x, y } of group) out.set(id, { x: snapToGrid(x + 24), y: snapToGrid(y + 24) });
+    }
     return out;
   };
 

@@ -3,7 +3,7 @@ import type { TaskKey } from "../../contracts/task.ts";
 import type { Name, Stay } from "../../kernel/index.ts";
 import type { Tie } from "../../shared/graph/map.ts";
 import {
-  asWritten, h, PickerList, popover, state,
+  asWritten, h, pair, PickerList, popover, state,
   type PickerOption, type Ties, type Words,
 } from "../../ui/index.ts";
 import type { Seat } from "./seat.ts";
@@ -15,8 +15,6 @@ const WORDS = {
   missing: ["这条关联已不存在", "This relation is no longer there"],
   empty: ["没有可选的任务", "No tasks available"],
 } as const satisfies Record<string, Words>;
-
-const pair = (name: Name): Words => [name.zh, name.en];
 
 const KINDS: Ties["kinds"] = (Object.keys(tieKinds) as TieKind[]).map(kind => ({
   kind,
@@ -39,45 +37,33 @@ function removeSays(tie: Tie, fromTitle: string, toTitle: string): Name {
 export function makeTies(seat: Seat, stay: Stay): Ties {
   const mayAct = (action: ReturnType<typeof tied>) => stay.may(action.by, action.input).yes;
 
-  const may = (tie: Tie): true | Words => {
+  const check = (tie: Tie, removing: boolean): true | Words => {
     const read = seat.read.peek();
-    if (holds(tie, read)) return WORDS.already;
-    const reason = whyNot(tie, read);
-    if (reason) return pair(reason);
-    const toRow = read.rows.get(tie.to as TaskKey);
-    if (!toRow) return WORDS.missing;
-    const action = tied(tie, read, mayAct);
+    if (holds(tie, read) !== removing) return removing ? WORDS.missing : WORDS.already;
+    if (!removing) {
+      const reason = whyNot(tie, read);
+      if (reason) return pair(reason);
+    }
+    if (!read.rows.get(tie.to as TaskKey)) return WORDS.missing;
+    const action = (removing ? untied : tied)(tie, read, mayAct);
     const verdict = stay.may(action.by, action.input);
     return verdict.yes ? true : pair(verdict.says);
   };
 
-  const mayRemove = (tie: Tie): true | Words => {
-    const read = seat.read.peek();
-    if (!holds(tie, read)) return WORDS.missing;
-    const toRow = read.rows.get(tie.to as TaskKey);
-    if (!toRow) return WORDS.missing;
-    const action = untied(tie, read, mayAct);
-    const verdict = stay.may(action.by, action.input);
-    return verdict.yes ? true : pair(verdict.says);
-  };
+  const may = (tie: Tie) => check(tie, false);
+  const mayRemove = (tie: Tie) => check(tie, true);
 
-  const draw = async (tie: Tie, event: Event): Promise<boolean> => {
+  const apply = (removing: boolean) => async (tie: Tie, event: Event): Promise<boolean> => {
     const read = seat.read.peek();
-    if (may(tie) !== true) return false;
-    const action = tied(tie, read, mayAct);
+    if (check(tie, removing) !== true) return false;
+    const action = (removing ? untied : tied)(tie, read, mayAct);
     const fromTitle = read.title(tie.from) ?? tie.from;
     const toTitle = read.title(tie.to) ?? tie.to;
-    return seat.does({ key: tie.to, title: toTitle }, action, drawSays(tie, fromTitle, toTitle), event);
+    const says = (removing ? removeSays : drawSays)(tie, fromTitle, toTitle);
+    return seat.does({ key: tie.to, title: toTitle }, action, says, event);
   };
-
-  const remove = async (tie: Tie, event: Event): Promise<boolean> => {
-    const read = seat.read.peek();
-    if (mayRemove(tie) !== true) return false;
-    const action = untied(tie, read, mayAct);
-    const fromTitle = read.title(tie.from) ?? tie.from;
-    const toTitle = read.title(tie.to) ?? tie.to;
-    return seat.does({ key: tie.to, title: toTitle }, action, removeSays(tie, fromTitle, toTitle), event);
-  };
+  const draw = apply(false);
+  const remove = apply(true);
 
   const choose = (to: string) => popover({
     title: WORDS.waitFor,

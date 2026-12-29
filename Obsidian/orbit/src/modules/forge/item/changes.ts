@@ -8,7 +8,7 @@ import {
   ActionRow, AlertBar, Button, Diff, Disclosure, EmptyState, LoadingState, Segmented, StateMark, Thread, Time, UnfoldingAction,
   asWritten, fill, h, screens, sentence, state, type Child, type Fold, type From, type Life, type State, type Words,
 } from "../../../ui/index.ts";
-import { parseUnifiedPatch, urlOf } from "../display.ts";
+import { openWeb as openUrl, parseUnifiedPatch, urlOf } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
 
@@ -193,9 +193,7 @@ export function createChangesPart(
     }
   };
 
-  const openWeb = (href: string) => () => {
-    ctx.use(screens).here.win.peek().open(href, "_blank", "noopener,noreferrer");
-  };
+  const openWeb = (href: string) => () => openUrl(ctx, href);
 
   const renderThread = (thread: PullThread): Child => {
     const label = thread.line === null ? asWritten(thread.path) : fill(words.line, { n: thread.line });
