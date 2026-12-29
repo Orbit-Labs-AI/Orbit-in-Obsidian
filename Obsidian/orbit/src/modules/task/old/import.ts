@@ -202,7 +202,8 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         for (const { id, at, place, rev } of pending) {
           yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, ...(rev && { rev }), values: null }, private: mine };
         }
-        const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
+        const task = (id: string) => oldTaskWriter.destination(look, taskKey(id), sourceOf[source.edition], mine);
+        const convert = await inTurns(prepareRecords(all.tasks, { ...source, task }, remarks), source.pause);
         yield* report(remarks);
         all.tasks.reverse();
         while (all.tasks.length) {

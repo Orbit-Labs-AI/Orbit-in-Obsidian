@@ -11,7 +11,7 @@ interface Edit {
   shown: Rec<any> | undefined; force: Set<string>; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
 }
 export type Within = (tx: Tx, operation: Operation, input: unknown) => unknown;
-type ImportField = (field: string, value: unknown, mark: string | undefined, current: Head | undefined, order: boolean) => boolean;
+type ImportField = (field: string, value: unknown, mark: string | undefined, current: Head | undefined, order: boolean, unresolved: boolean) => boolean;
 type Viewed = [string, string, Record<string, string>, string];
 const viewed = (revision: Revision): Viewed => {
   let parts: unknown;
@@ -247,7 +247,9 @@ export class Tx {
     }
     if (importing && values && all.rows.has(key)) for (const [path, value] of Object.entries(edit.set)) {
       const field = fieldOf(path);
-      if (!importing(field, value, prior?.origin.marks?.[field], of.oldRights?.[field] && all.heads(key, path)[0], path.startsWith(ORDER))) delete edit.set[path];
+      const unresolved = !!prior?.origin.unresolved?.includes(field) && !all.locallySet(key, field);
+      const here = unresolved || of.oldRights?.[field] ? all.heads(key, path)[0] : undefined;
+      if (!importing(field, value, prior?.origin.marks?.[field], here, path.startsWith(ORDER), unresolved)) delete edit.set[path];
     }
     const paths = Object.keys(edit.set);
     if (importing && prior && !deleted && !paths.length && (bases.length > 1 ||

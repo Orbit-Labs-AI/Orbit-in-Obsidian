@@ -1,6 +1,6 @@
 import {
-  digest, either, flag, json, maybe, named, one, operation, point, same, shape, text, whole, writes,
-  type AnyCollection, type Feature, type Key, type KeyOf, type Of, type OldRecord, type Tx, type Words,
+  digest, either, flag, json, list, maybe, named, one, operation, point, same, shape, text, whole, writes,
+  type AnyCollection, type Feature, type Key, type KeyOf, type Look, type Of, type OldRecord, type Tx, type Words,
 } from "../kernel/index.ts";
 
 export interface OldFile { readonly path: string; readonly text: string; readonly event?: string }
@@ -58,7 +58,7 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
 const input = shape({ key: text(200), private: maybe(flag()), sum: maybe(text(20)), record: shape({
-  from: text(200), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
+  from: text(200), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), unresolved: maybe(list(text(100), 200)), previous: maybe(text(20)), values: json(),
 }) });
 const outcome = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review", "private-collision"]);
 const output = either(outcome, shape({ key: text(200), outcome }));
@@ -66,27 +66,27 @@ export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
   const name = of.name ?? { en: of.id, zh: of.id };
-  const id = of.id.replace(".", ".import-");
+  const id = of.id.replace(".", ".import-"), type = Object.values(of.key)[0]!;
+  const find = (view: Look, key: KeyOf<C>) => view.get(of, key) ?? view.deleted(of, key);
+  function destination(view: Look, key: KeyOf<C>, from: string, mine: boolean): KeyOf<C> {
+    const here = find(view, key);
+    if (!here || !mine && here.$.private || here.$.private === mine && here.$.made.old) return key;
+    const prefix = key.slice(0, key.indexOf(":") + 1);
+    return type.check(prefix + digest(JSON.stringify([of.id, from, key, mine])), "key");
+  }
   const spec = {
     feature, name, does: "write", imports: true, agent: "never", input, output, writes: [writes(of, {})],
     what: { en: "Keep the old source, author and date without editing the original.", zh: "保留旧记录的来源、作者和日期，不修改原文。" },
     says: ({ key }: Of<typeof input>, language: keyof Words) => name[language] + " " + key,
   } as const;
   return {
-    of,
+    of, destination,
     team: operation({ ...spec, id, name: { en: "Import from an older store: " + name.en, zh: "从旧版存储接管：" + name.zh }, when: { workspace: "team", role: "maintainer" } }),
     solo: operation({ ...spec, id: id + "-solo", name: { en: "Import into this personal vault: " + name.en, zh: "接管到此个人仓库：" + name.zh }, when: { workspace: "solo" } }),
     take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
-      const type = Object.values(of.key)[0]!, record = item.record as OldRecord<C>, mine = !!item.private;
-      const view = tx.visible, find = (key: KeyOf<C>) => view.get(of, key) ?? view.deleted(of, key);
-      let key: KeyOf<C> = type.check(item.key, "key"), row = find(key);
-      if (!mine && row?.$.private) return "private-collision";
-      if (row && (row.$.private !== mine || !row.$.made.old)) {
-        const prefix = item.key.slice(0, item.key.indexOf(":") + 1);
-        key = type.check(prefix + digest(JSON.stringify([of.id, record.from, item.key, mine])), "key");
-        row = find(key);
-        if (row && (row.$.private !== mine || !row.$.made.old)) return "private-collision";
-      }
+      const record = item.record as OldRecord<C>, mine = !!item.private, view = tx.visible;
+      const key = destination(view, type.check(item.key, "key"), record.from, mine), row = find(view, key);
+      if (row && (row.$.private !== mine || !row.$.made.old)) return "private-collision";
       const resultOf = (state: Of<typeof outcome>): Of<typeof output> => key === item.key ? state : { key, outcome: state };
       const deleted = !!row && view.fate(of, key) === "deleted";
       if (record.values === null) {
@@ -95,13 +95,14 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
       }
       let review = false;
       const marks = record.marks && { ...record.marks };
-      const result = tx.takeOver(of, key, marks ? { ...record, marks } : record, (field, next, previous, here, order) => {
-        if (previous && record.marks?.[field] === previous) return false;
+      const result = tx.takeOver(of, key, marks ? { ...record, marks } : record, (field, next, previous, here, order, unresolved) => {
+        if (previous && record.marks?.[field] === previous) return unresolved && next !== null && (order || !here || here.value === null);
         const rule = of.oldRights?.[field];
         if (!rule) return true;
         if (order) return false;
         const before = here?.value ?? null;
-        if (!same(before, next)) review = true;
+        const members: unknown = row?.[field];
+        if (!same(before, next) && !(rule === "remove" && Array.isArray(members) && members.some(one => same(one, next)))) review = true;
         if (here?.stamp.old && (rule === "remove" ? next === null : rule.indexOf(next) > rule.indexOf(before))) return true;
         if (marks?.[field]) marks[field] = previous ?? "";
         return false;

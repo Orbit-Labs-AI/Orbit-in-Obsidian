@@ -13,6 +13,7 @@ export interface Origin {
   readonly edition?: "team" | "personal";
   readonly rev?: number;
   readonly marks?: Readonly<Record<string, string>>;
+  readonly unresolved?: readonly string[];
   readonly made?: { readonly by?: By; readonly at?: string };
 }
 
@@ -77,6 +78,7 @@ const isChange = (x: unknown): x is Change =>
     && (x.old.rev === undefined || Number.isSafeInteger(x.old.rev) && Number(x.old.rev) > 0)
     && (x.old.edition === undefined || x.old.edition === "team" || x.old.edition === "personal")
     && (x.old.marks === undefined || plain(x.old.marks) && Object.values(x.old.marks).every(mark => typeof mark === "string"))
+    && (x.old.unresolved === undefined || Array.isArray(x.old.unresolved) && x.old.unresolved.every(key => typeof key === "string"))
     && (x.old.made === undefined || oldAuthor(x.old.made))));
 
 export function readLine(line: string): Act | Seal | "newer" | "broken" {

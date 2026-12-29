@@ -8,6 +8,7 @@ import type { Edition, OldTask } from "./fields.ts";
 import { circlesOf } from "./settle.ts";
 
 export interface Known {
+  task?(id: string): TaskKey;
   person(login: string): string | null;
   file(path: string, at: string): FileKey | null;
   project(text: string): ProjectKey | null;
@@ -83,16 +84,20 @@ export function *prepareRecords(all: readonly OldTask[], known: Known, remarks: 
 
 function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remarks: Remark[]): TakenTask {
   const about = { ...old.place, id: old.id }, tell = (is: Remark["is"], sentence: Remark["says"], words: string, field: string) => { remarks.push({ is, says: sentence, words, field, ...about }); };
-  const strangers = new Set<string>();
+  const strangers = new Set<string>(), unresolved = new Set<string>();
   const find = (login: string, field: string) => {
     const person = login ? known.person(login) : null;
-    if (login && person === null) { strangers.add(login); tell("link", says.person, login, field); }
+    if (login && person === null) {
+      strangers.add(login);
+      if (field !== "createdBy" && field !== "updatedBy") unresolved.add(field === "owner" ? "askedBy" : field);
+      tell("link", says.person, login, field);
+    }
     return person;
   };
   const people = (logins: readonly string[], field: string) => [...new Set(logins.flatMap(login => find(login, field) ?? []))];
   const files = (paths: readonly string[], field: string) => paths.flatMap(path => {
     const file = path && known.file(path, old.updatedAt || old.createdAt);
-    if (path && !file) tell("link", says.file, path, field);
+    if (path && !file) { unresolved.add("files"); tell("link", says.file, path, field); }
     return file || [];
   });
   const signed = (login: string, at: string, field: string): { by?: By; at?: string } => {
@@ -110,14 +115,17 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
   if (home && !homeFile) tell("link", says.home, `${home.path}${home.as === "line" ? `:${old.place.line + 1} ${home.at}` : ""}`, "home");
   if (isLong) tell("value", says.place, home.at, "home");
   const askedBy = people([old.owner], "owner")[0] ?? null, assignees = people(old.assignees, "assignees");
+  const link = known.task ?? taskKey;
   const values = fit<Values<typeof collection>>(collection.fields, {
     title: old.title, description: old.description, names: {}, status: old.status, accepted: null, priority: old.priority, tags: [...new Set(labels)],
-    parent: old.parentId ? taskKey(old.parentId) : null, project, beforeMove: null, rank: orderOf(old), prerequisites: old.blockedBy.map(taskKey), related: [...(old.decisionId ? [`decision:${old.decisionId}` as const] : []), ...old.related.map(taskKey)],
+    parent: old.parentId ? link(old.parentId) : null, project, beforeMove: null, rank: orderOf(old), prerequisites: old.blockedBy.map(link), related: [...(old.decisionId ? [`decision:${old.decisionId}` as const] : []), ...old.related.map(link)],
     files: [...new Set([...files(old.links, "links"), ...files([old.note], "note")])], home: home && homeFile ? { file: homeFile, as: home.as, at: isLong ? "" : home.at, words: home.words } : null,
     start: null, due: old.due ? old.due as Day : null, estimate: null, assignees: assignees.map(person => ({ to: "person" as const, person })), askedBy, acceptor: null,
     editing: editing[old.permission], editors: people(old.editors, "editors"), archived: old.archived,
   }, (field, how, words) => tell("value", says[how], words, field));
   const made = signed(old.createdBy, old.createdAt, "createdBy"), last = signed(old.updatedBy, old.updatedAt, "updatedBy"), isUnlisted = old.project.trim() !== "" && known.project(old.project) === null;
+  if (home && !homeFile) unresolved.add("home");
+  if (isUnlisted) unresolved.add("project");
   const marks = {
     rank: digest(JSON.stringify(old.lineOrder ? null : old.rank)), project: digest(old.project),
     files: digest(JSON.stringify([old.links, old.note])), home: digest(JSON.stringify(home ? [home.as, home.at, home.words] : null)),
@@ -125,6 +133,6 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
   };
   return {
     key: taskKey(old.id), later: { passages, repeat, ...(isUnlisted && { project: old.project }) }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
-    record: { from: sourceOf[old.edition], place: old.place.path, marks, ...last, ...((made.by || made.at) && { made }), values },
+    record: { from: sourceOf[old.edition], place: old.place.path, marks, ...(unresolved.size && { unresolved: [...unresolved] }), ...last, ...((made.by || made.at) && { made }), values },
   };
 }

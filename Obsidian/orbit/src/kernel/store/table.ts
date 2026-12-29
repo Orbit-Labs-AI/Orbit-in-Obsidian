@@ -56,6 +56,12 @@ export class Table {
     return this.rows.get(id)?.snapshots?.filter(s => s.origin.from === from)
       .sort((a, b) => this.#order.compare(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
   }
+  locallySet(id: string, field: string): boolean {
+    for (const path of this.rows.get(id)?.heads.keys() ?? []) {
+      if (under(path, field) && this.heads(id, path).some(head => !head.stamp.old)) return true;
+    }
+    return false;
+  }
   source(id: string, bases: readonly Snapshot[]): Table {
     const table = new Table(this.of, this.#order), last = bases.at(-1)?.stamp;
     if (!last) return table;
@@ -273,7 +279,7 @@ export class Table {
         if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
-      if (top.stamp.old && this.of.oldRights?.[field] === "remove" && row.snapshots?.some(s => !s.values[path]?.value)) {
+      if (top.stamp.old && this.of.oldRights?.[field] === "remove" && row.snapshots?.some(s => !s.replaced && !s.values[path]?.value)) {
         open.push({ is: "other-value", field: path, value: top.value as Json, wrote: top.stamp });
         continue;
       }

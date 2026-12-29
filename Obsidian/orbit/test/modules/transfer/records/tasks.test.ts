@@ -396,6 +396,9 @@ test("an old task sharing a local key gets its own stable key, never injects lis
   assert.deepEqual([local.title, local.tags, local.prerequisites, local.$.open], ["Here", [], [], []]);
   assert.deepEqual((await run()).added, []);
   assert.deepEqual((await run()).keys, [imported]);
+  files.set(taskPath, Buffer.from(pageOf([{ data: old(1, { title: "There" }) }, { data: old(2, { parentId: uuid(1) }) }])));
+  await run();
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(2)))?.parent, imported);
   await device.close();
 });
 
@@ -435,7 +438,7 @@ test("a mixed vault reads a shared note once by its marks, Team if unclear", { t
   await device.close();
 });
 
-test("new line numbers and late file and person lookups do not rewrite an old task", { tags: ["task.legacy-records"] }, async () => {
+test("late file and person lookups fill open fields once, line order and later remaps are not old edits", { tags: ["task.legacy-records"] }, async () => {
   const { files, host, run, orbit, device } = await setup("accident-cut-file");
   files.clear();
   const key = keyOf(uuid(1)), data = old(1, { links: ["Docs/source.md"], project: "Guide" });
@@ -449,16 +452,36 @@ test("new line numbers and late file and person lookups do not rewrite an old ta
   files.set("Docs/source.md", Buffer.from("Source"));
   host.person = login => login;
   emit(true);
-  assert.deepEqual((await run()).added, [keyOf(uuid(2))]);
-  assert.equal(orbit.me.get(tasks, key)!.$.revision, original.$.revision);
+  assert.deepEqual((await run()).added.sort(), [key, keyOf(uuid(2))]);
+  host.person = login => "another-" + login;
+  host.file = () => "file:other";
   emit(true, "high");
   assert.deepEqual((await run()).added, [key]);
   const after = orbit.me.get(tasks, key)!;
   assert.equal(after.priority, "high");
   assert.equal(after.rank, original.rank);
-  assert.equal(after.askedBy, null);
-  assert.deepEqual(after.assignees, []);
-  assert.deepEqual(after.files, []);
+  assert.equal(after.askedBy, "linwei");
+  assert.deepEqual(after.assignees.map(one => one.person), ["linwei"]);
+  assert.deepEqual(after.files, ["file:Docs/source.md"]);
+  await device.close();
+});
+
+test("a local file choice and a structurally matching assignee survive a newly resolved old login", { tags: ["task.legacy-records"] }, async () => {
+  const { files, host, run, orbit, world, device } = await setup("accident-cut-file");
+  files.clear();
+  const key = keyOf(uuid(1));
+  const set = (people: string[]) => files.set(taskPath, Buffer.from(pageOf([{ data: old(1, { links: ["Docs/old.md"], assignees: people }) }])));
+  set([]);
+  await run();
+  const change = orbit.store.table(tasks).change(key, { "files/file:chosen": true, "assignees/linwei": { to: "person", person: "linwei" } });
+  await world.finish(orbit.store.commit({ by: { person: "keeper" }, via: "window", op: "task.update", do: [change] }));
+  host.file = () => "file:found";
+  set(["linwei"]);
+  const result = await run();
+  assert.ok(!result.warnings.includes("review"));
+  const after = orbit.me.get(tasks, key)!;
+  assert.deepEqual(after.files, ["file:chosen"]);
+  assert.deepEqual(after.assignees.map(one => one.person), ["linwei"]);
   await device.close();
 });
 
