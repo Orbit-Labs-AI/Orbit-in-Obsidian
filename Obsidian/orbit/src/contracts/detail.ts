@@ -118,7 +118,9 @@ export interface Step {
 }
 
 export interface Text { readonly text: string; readonly revision: Revision }
+export interface ItemTool { readonly id: string; readonly icon: string; readonly name: Name; run(event: unknown): unknown }
 interface Shown {
+  readonly tools?: readonly ItemTool[];
   readonly item: Seen;
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;

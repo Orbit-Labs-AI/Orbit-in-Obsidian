@@ -4,7 +4,7 @@ import { offer, Orbit, type Gesture } from "../../../src/kernel/index.ts";
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
-import { items, type ItemCode, type Row } from "../../../src/contracts/detail.ts";
+import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createProject, projects } from "../../../src/contracts/project.ts";
 import { createTask, getTask, tasks } from "../../../src/contracts/task.ts";
 import { forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
@@ -121,6 +121,22 @@ test("the opening read runs through the gate even when the project arrives while
   assert.deepEqual(seen, ["live"]);
   assert.equal(fake.requests.filter(req => req.path.includes("/issues")).length, 1);
   stop(); end.abort();
+  await device.close();
+});
+
+test("the item header offers refresh and the two actions of the verified item", async () => {
+  const { me, world, device, change } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  let code: ItemCode | undefined;
+  const off = me().items(items, all => { code = all.find(item => item.data.kind === "github")?.code; });
+  await world.run();
+  const end = new AbortController(), stay = device.orbit.stay(me(), end.signal);
+  let now: ItemNow | undefined;
+  const stop = code!.watch("github:orbit/tools#1", stay, item => { now = item; });
+  await world.run(world.now + 100);
+  assert.equal(now?.fate, "here");
+  if (now?.fate === "here") assert.deepEqual(now.tools?.map(tool => tool.id), ["refresh", "browser", "copy"]);
+  stop(); off(); end.abort();
   await device.close();
 });
 

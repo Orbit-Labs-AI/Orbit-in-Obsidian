@@ -189,7 +189,11 @@ export class PageView extends View {
   }
   tools(): readonly ToolbarAction[] {
     const trail = this.screen.desk.trail.value, at = trail ? trail.among.indexOf(trail.anchor) : -1, go = (step: 1 | -1) => () => this.screen.desk.go(step);
-    return at < 0 || trail!.among.length < 2 ? [] : [
+    const tools = shownOf(this.page.now.value)?.tools?.map(({ id, icon, name, run }): ToolbarAction => ({
+      id, icon, label: pair(name), onPress: ({ event }) => run(event),
+    })) ?? [];
+    return at < 0 || trail!.among.length < 2 ? tools : [
+      ...tools,
       { id: "previous", icon: "chevron-up", label: words.previous, onPress: go(-1), ...(at === 0 && { blocked: words.nothing }) },
       { id: "next", icon: "chevron-down", label: words.next, onPress: go(1), ...(at === trail!.among.length - 1 && { blocked: words.nothing }) },
     ];

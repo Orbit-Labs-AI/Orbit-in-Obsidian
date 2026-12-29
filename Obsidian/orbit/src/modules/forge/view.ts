@@ -1,4 +1,4 @@
-import { amongOf, openItem, type ItemCode, type Mark } from "../../contracts/detail.ts";
+import { amongOf, openItem, type ItemCode, type ItemTool, type Mark } from "../../contracts/detail.ts";
 import { changed, copyLink, linkItem, openGitHub, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../contracts/forge.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
@@ -6,7 +6,7 @@ import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
 import {
   AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, Segmented, StateMark, Thread, Time, Toolbar,
-  asWritten, derived, fill, h, list, mount, state, toast, type Child, type From, type Life, type Surface, type ToolbarAction, type Words,
+  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { empty, lifetime } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
@@ -89,10 +89,15 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
 }
 type Observer = ReturnType<typeof observe>;
 
+function ageOf(reading: Reading, now: number): Words {
+  if (reading.source === "live") return words.fresh;
+  return now - reading.checked < lifetime ? words.recent : fill(words.copy, { n: Math.floor((now - reading.checked) / lifetime) });
+}
+
 function status(reading: Reading, now: number, refresh: () => Promise<void>): Child {
-  const { problem, source, partial, checked, until } = reading, parts: Words[] = [];
-  if (source === "copy") parts.push(now - checked < lifetime ? words.recent : fill(words.copy, { n: Math.floor((now - checked) / lifetime) }));
-  else if (source === "live" && !problem) parts.push(words.fresh);
+  const { problem, source, partial, until } = reading, parts: Words[] = [];
+  if (!problem && !partial && !(until && until > now)) return sentence(ageOf(reading, now), {}, "side");
+  if (source === "copy") parts.push(ageOf(reading, now));
   if (partial) parts.push(words.partial, fill(words.count, { n: reading.items[0]?.body !== undefined ? reading.conversation.length : reading.items.length }));
   if (problem) parts.push(reasons[problem]);
   if (until && until > now) parts.push(fill(words.waitUntil, { at: new Date(until).toLocaleString() }));
@@ -102,12 +107,15 @@ function status(reading: Reading, now: number, refresh: () => Promise<void>): Ch
     ...(problem && problem !== "signed-out" && problem !== "rejected" && { exits: [{ label: words.retry, onPress: refresh }] }) });
 }
 
-function actions({ ground, stay, screen }: SurfaceHere, repo: string, item: Item): ToolbarAction[] {
+function actions(ctx: Context, stay: Stay, repo: string, item: Item): ItemTool[] {
   return [
-    { id: "browser", label: words.openWeb, icon: "external-link", onPress: () => { ground.win.peek().open(urlOf(repo, item), "_blank", "noopener,noreferrer"); } },
-    { id: "copy", label: words.copyLink, icon: "copy", onPress: async ({ event }) => {
-      await stay.call(copyLink, { repository: repo, number: item.number }, { press: screen.pressed(event) });
-      toast(ground, { key: "forge.copy", text: words.copied });
+    { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => {
+      ctx.use(screens).here.win.peek().open(urlOf(repo, item), "_blank", "noopener,noreferrer");
+    } },
+    { id: "copy", name: pair(words.copyLink), icon: "copy", run: async event => {
+      const ui = ctx.use(screens);
+      await stay.call(copyLink, { repository: repo, number: item.number }, { press: ui.pressed(event) });
+      toast(ui.here, { key: "forge.copy", text: words.copied });
     } },
   ];
 }
@@ -214,7 +222,9 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
             { id: "when", name: words.updates, width: 110, draw: item => h(Time, { at: item.updated }) },
             { id: "checks", name: words.checks, width: 130, draw: item => item.kind === "pull" ? words[item.checks] : null },
           ],
-          actions: item => actions(surface, name, item),
+          actions: item => actions(ctx, stay, name, item).map(({ id, icon, name, run }) => ({
+            id, icon, label: [name.zh, name.en], onPress: ({ event }) => run(event),
+          })),
           onOpen: item => {
             const key = itemKey(name, item.number);
             return stay.call(openItem, { item: key, among: amongOf(rows.map(row => itemKey(name, row.number)), key) });
@@ -248,17 +258,17 @@ function showBody(element: HTMLElement, body: string) {
   text(body.slice(cursor));
 }
 
-function conversation(surface: SurfaceHere, repo: string, reader: Observer, reading: Reading, now: number): Child {
-  const item = reading.items[0];
-  const toolbar = [refresh(reader), ...item ? actions(surface, repo, item) : []];
+function conversation(reader: Observer, reading: Reading, now: number): Child {
+  const item = reading.items[0], trouble = reading.partial || reading.problem || (reading.until ?? 0) > now;
+  const check = item?.kind === "pull" ? words[item.checks] : undefined;
+  const age = trouble ? undefined : ageOf(reading, now);
   return [
-    h(Toolbar, { label: words.github, actions: toolbar }),
-    status(reading, now, reader.refresh),
-    item && h(AlertBar, { text: fill(["{author} 更新于 {when}", "Updated by {author} on {when}"], {
-      author: item.author || words.unknown, when: [new Date(item.updated).toLocaleString("zh-CN"), new Date(item.updated).toLocaleString("en-US")],
-    }) }),
-    item?.kind === "pull" && h(AlertBar, { text: words[item.checks] }),
-    item && (item.body ? h(Native, { key: String(reading.checked), mount: (el: HTMLElement) => showBody(el, item.body!) }) : h(AlertBar, { text: words.noBody })),
+    trouble && status(reading, now, reader.refresh),
+    item && sentence(["{who} 更新于 {when}。{note}", "Last update by {who}: {when}. {note}"], {
+      who: item.author ? asWritten("@" + item.author) : words.unknown, when: h(Time, { at: item.updated }),
+      note: check && age ? fill(["{check}，{age}。", "{check}. {age}."], { check, age }) : check ?? age ?? null,
+    }, "side"),
+    item && (item.body ? h(Native, { key: String(reading.checked), mount: (el: HTMLElement) => showBody(el, item.body!) }) : sentence(words.noBody, {}, "side")),
     !!reading.conversation.length && h(Thread, { label: words.description,
       entries: reading.conversation.map((message, i) => ({
         id: String(i), at: message.at, author: { name: message.author || "—", kind: "person" as const },
@@ -300,12 +310,13 @@ export function detail(ctx: Context, session: Session): ItemCode {
       const point = address(key);
       if (!point) { show({ fate: "unknown" }); return () => {}; }
       const answer = state<Reading | undefined>(undefined);
-      const reader = observe(ctx, stay, stay.signal, reading => {
+      const reader: Observer = observe(ctx, stay, stay.signal, reading => {
         answer.value = reading;
         const item = reading?.items[0], title = item?.title ?? key.slice(7);
         const stateName = item ? words[item.state] : reading?.problem ? reasons[reading.problem] : words.loading;
         show({
           fate: "here", item: { key, title, revision: String(reading?.checked ?? 0) as Revision },
+          tools: [{ id: "refresh", icon: "refresh-cw", name: pair(words.refresh), run: reader.refresh }, ...item ? actions(ctx, stay, point.repository, item) : []],
           state: { words: pair(stateName), mark: item ? mark[item.state] : "waiting" },
           values: { title }, texts: {}, path: [{ title: point.repository + "#" + point.number }], lines: [], steps: [], mayNot: ["title"], open: [],
         });
@@ -320,7 +331,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         if (!point || !here) return;
         mount(screen, stay, surface => {
           visible(surface.life, screen.el, here.reader);
-          return () => here.answer.value ? conversation(surface, point.repository, here.reader, here.answer.value, ctx.now()) : h(LoadingState, {});
+          return () => here.answer.value ? conversation(here.reader, here.answer.value, ctx.now()) : h(LoadingState, {});
         });
       } },
       tasks: { draw(screen, stay) {

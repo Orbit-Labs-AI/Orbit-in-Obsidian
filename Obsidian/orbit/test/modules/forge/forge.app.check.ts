@@ -92,6 +92,10 @@ try {
   await hand.key("Enter", "Enter", 13);
   await hand.until("conversation", () => document.body.innerText.includes("Could we cover the keyboard shortcut"));
   assert.ok(await hand.run(() => !!document.querySelector('a[href="https://example.org/sample.png"]')));
+  assert.ok(await hand.run(() => {
+    const detail = document.querySelector(".orbit-dialog");
+    return detail?.querySelector(".orbit-dialog-tools") && !detail.querySelector(".orbit-alert-bar") && !!detail.querySelector("time");
+  }));
   await capture("item");
   await hand.press("turn a GitHub item into a task", "新建任务");
   await hand.until("the task points back to the numbered item", async () => {
