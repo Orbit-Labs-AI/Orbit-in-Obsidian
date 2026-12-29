@@ -152,7 +152,7 @@ export const patchNote = operation({
     broken: { en: "The text would break the note.", zh: "这段文字会破坏笔记的结构。" },
     managed: { en: "Orbit keeps this part of the note by itself.", zh: "这一部分由 Orbit 自行维护。" },
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
-    reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
+    reused: { en: "The key belongs to another call.", zh: "这个请求编号已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
     "no-note": { en: "There is no such note.", zh: "没有这篇笔记。" },
   },
