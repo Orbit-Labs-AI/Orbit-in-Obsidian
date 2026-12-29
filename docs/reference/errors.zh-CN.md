@@ -19,7 +19,7 @@
 | `incomplete` | 这条记录尚不完整，请等缺失的内容到达后再决定。 | 0 |
 | `invalid` | 只有团队设置可以锁定或解除锁定。 | 4 |
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
-| `missing` | 找不到这条记录。 | 41 |
+| `missing` | 找不到这条记录。 | 42 |
 | `mixed-scope` | 批量清除时只能选择私密记录。 | 4 |
 | `not-allowed` | 这项设置已由团队锁定。 | 23 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
@@ -295,6 +295,7 @@
 | `everyone` | [`identity.join`](identity.zh-CN.md) | 这个名字用来提及所有人，请换一个。 |
 | `everyone` | [`identity.update-group`](identity.zh-CN.md) | 这个名字用来提及所有人，请换一个。 |
 | `everyone` | [`identity.update-member`](identity.zh-CN.md) | 这个名字用来提及所有人，请换一个。 |
+| `existing` | [`guard.begin-team`](guard.zh-CN.md) | 已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。 |
 | `exists` | [`cite.export-references`](cite.zh-CN.md) | 已有同名文件。 |
 | `exists` | [`template.create`](template.zh-CN.md) | 已有同名模板。 |
 | `exists` | [`template.create-note`](template.zh-CN.md) | 已有同名笔记。 |
@@ -480,6 +481,7 @@
 | `missing` | [`message.end-waiting`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.get`](message.zh-CN.md) | 找不到这条消息 |
 | `missing` | [`message.got-it`](message.zh-CN.md) | 找不到这条消息 |
+| `missing` | [`sync.compare-held`](sync.zh-CN.md) | 找不到这项等待核对的到达修改。 |
 | `missing` | [`sync.status`](sync.zh-CN.md) | 找不到这个文件 |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.zh-CN.md) | 找不到该设备的标签页记录。 |
 | `missing-target` | [`guard.pin-signers`](guard.zh-CN.md) | 请指定要信任的候选密钥版本或团队记录中的密钥指纹。 |
@@ -488,6 +490,7 @@
 | `mixed-scope` | [`store.erase-preview`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
 | `mixed-scope` | [`store.open-erase`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
 | `mixed-scope` | [`store.schedule-erase`](store.zh-CN.md) | 私密内容和共享内容需要分两次彻底抹除。 |
+| `model` | [`agent.start-part`](agent.zh-CN.md) | 这个程序现在没有这个模型或思考档位，请换一个。 |
 | `month-limit` | [`model.reserve-request`](model.zh-CN.md) | 这次请求可能超出每月费用上限，所以没有发送。 |
 | `more` | [`memory.forget`](memory.zh-CN.md) | 又有记忆是由它总结出来的，请重新看过再忘掉 |
 | `moved` | [`agent.confirm-answer`](agent.zh-CN.md) | 你查看后原文或回答已有修改，请查看当前内容后重新决定 |
@@ -771,6 +774,7 @@
 | `not-before` | [`memory.replace`](memory.zh-CN.md) | 原来的一条在这一天或之后才开始，没有更早的情况可留。请用更正 |
 | `not-by-member` | [`metrics.list`](metrics.zh-CN.md) | 这个团队只统计合计。维护者可以在设置里允许按成员查看。 |
 | `not-connected` | [`agent.connect-program`](agent.zh-CN.md) | 请先检查这个程序，再连接它。 |
+| `not-connected` | [`agent.start-part`](agent.zh-CN.md) | 请先检查这个程序，再连接它。 |
 | `not-deleted` | [`alphaino.restore-chat`](alphaino.zh-CN.md) | 这段对话没有被删除 |
 | `not-found` | [`agent.apply-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
 | `not-found` | [`agent.undo-proposal`](agent.zh-CN.md) | 找不到这条修改建议 |
@@ -880,7 +884,7 @@
 | `nothing-to-move` | [`split.undo-move`](split.zh-CN.md) | 没有可以移动的文件。 |
 | `nothing-to-undo` | [`agent.undo-proposal`](agent.zh-CN.md) | 这条修改建议没有可撤销的修改 |
 | `nothing-to-undo` | [`split.undo-last`](split.zh-CN.md) | 这台设备上没有可以撤销的步骤。 |
-| `notice-changed` | [`agent.connect-program`](agent.zh-CN.md) | 说明刚刚变了，请再看一遍。 |
+| `notice-changed` | [`agent.connect-program`](agent.zh-CN.md) | 说明刚刚已更改，请重新阅读。 |
 | `off` | [`cite.check-references`](cite.zh-CN.md) | 设置里关闭了联网查询。 |
 | `off` | [`cite.list-candidates`](cite.zh-CN.md) | 设置里关闭了联网查询。 |
 | `off` | [`mention.open`](mention.zh-CN.md) | 当前没有可用的界面 |
@@ -1098,6 +1102,7 @@
 | `save-failed` | [`layout.apply-team-layout`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.open-device-tabs`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.zh-CN.md) | 未能保存当前打开的笔记，已保持现有窗口不变，避免丢失内容。 |
+| `secret` | [`agent.start-part`](agent.zh-CN.md) | 这段文字里可能有密钥或登录凭据，不能交给 Swarm 子任务。 |
 | `secret` | [`alphaino.add-answer`](alphaino.zh-CN.md) | 回答中可能包含密钥或登录凭据，未写入团队对话。 |
 | `secret` | [`memory.confirm`](memory.zh-CN.md) | 这像是密码或密钥。记忆会随提问发给模型，所以没有记下 |
 | `secret` | [`memory.create`](memory.zh-CN.md) | 这像是密码或密钥。记忆会随提问发给模型，所以没有记下 |
@@ -1109,6 +1114,11 @@
 | `self` | [`identity.remove-device`](identity.zh-CN.md) | 这就是你正在使用的设备 |
 | `self` | [`identity.trust-device`](identity.zh-CN.md) | 这就是你正在使用的设备 |
 | `self` | [`identity.unlink-records`](identity.zh-CN.md) | 这就是你正在使用的设备 |
+| `self-review` | [`review.approve`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
+| `self-review` | [`review.reopen`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
+| `self-review` | [`review.send-back`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
+| `self-review` | [`review.submit`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
+| `self-review` | [`review.update`](review.zh-CN.md) | 团队审阅不能由发起人自己审阅或通过；请选择其他审阅人。 |
 | `sent` | [`mention.ask`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `sent` | [`mention.store-sending`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `several` | [`template.create-note`](template.zh-CN.md) | 有几个同名模板，请写路径。 |

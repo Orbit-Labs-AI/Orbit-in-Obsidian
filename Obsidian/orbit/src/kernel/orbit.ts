@@ -13,7 +13,7 @@ import { denied, Voices } from "./voices.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created, type Seen } from "./store/seen.ts";
 import type { LiveIndex, Query } from "./store/live.ts";
-import { memory, Store, Unopened, type Head } from "./store/store.ts";
+import { ERASE_ATTACHMENTS, memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
 import type { EraseRights } from "./store/erase-auth.ts";
@@ -82,15 +82,15 @@ export interface KernelErase {
   revisionOf(of: string, key: string): Promise<Revision | undefined>;
   wasUndone(actIds: readonly ActId[]): Promise<boolean>;
   status(): Promise<EraseStatusInfo>;
-  environment(): {
+  environment(scope?: "private" | "shared"): Promise<{
     readonly workspace: "solo" | "team";
     readonly carrier: "git" | "obsidian-sync" | "folder" | "none";
     readonly gitBackup: boolean;
     readonly privateInBackup: boolean;
-    readonly privateWasTracked: boolean;
+    readonly privateWasTracked: boolean | "unknown";
     readonly otherDevices: boolean;
     readonly localOnly: boolean;
-  };
+  }>;
   onErased(hear: (notice: { readonly act: ActId; readonly scope: "private" | "shared"; readonly targets: readonly EraseTarget[]; readonly at: Moment }) => void, signal: AbortSignal): void;
   onRewriteStatus(hear: () => void, signal: AbortSignal): void;
   onUndo(hear: (undoneAct: ActId) => void, signal: AbortSignal): void;
@@ -442,6 +442,10 @@ export class Orbit {
       ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
     }));
     for (const file of await this.host.local.list("kernel")) {
+      if (file === ERASE_ATTACHMENTS) {
+        await this.store.loadPendingAttachments();
+        continue;
+      }
       if (/^kernel\/\.device\.[^/]+\.[1-9]\d*\.part$/.test(file)) {
         await this.host.local.remove(file);
         continue;
@@ -1085,15 +1089,41 @@ export class Orbit {
           revisionOf: (of, key) => this.store.revisionOf(of, key),
           wasUndone: ids => this.store.wasUndone(ids),
           status: () => this.store.eraseStatus(),
-          environment: () => ({
-            workspace: this.#workspace.kind,
-            carrier: this.host.carrier?.kind ?? "none",
-            gitBackup: this.host.carrier?.kind === "git",
-            privateInBackup: this.host.privacy?.includeInBackup === true,
-            privateWasTracked: false,
-            otherDevices: this.store.log.otherDevices(),
-            localOnly: !this.store.log.privacy.carried || !this.host.carrier || this.host.carrier.kind === "none",
-          }),
+          environment: async (scope?: "private" | "shared") => {
+            const carrier = this.host.carrier?.kind ?? "none";
+            const hostGitBackup = typeof this.host.privacy?.gitBackup === "function"
+              ? this.host.privacy.gitBackup()
+              : this.host.privacy?.gitBackup === true;
+            const gitBackup = carrier === "git" || hostGitBackup || (this.#workspace.kind === "solo" && this.#value("git", "git.backup") === true);
+            const privateInBackup = this.host.privacy?.includeInBackup === true;
+            let privateWasTracked: boolean | "unknown" = false;
+            if (scope !== "shared" && !privateInBackup) {
+              const check = this.host.privacy?.privateHistory ?? this.host.privacy?.git;
+              if (check) {
+                try {
+                  const proof = await check();
+                  privateWasTracked = proof === "tracked" || proof === "history"
+                    ? true
+                    : proof === "excluded" || proof === "none"
+                      ? false
+                      : "unknown";
+                } catch {
+                  privateWasTracked = "unknown";
+                }
+              } else if (gitBackup) {
+                privateWasTracked = "unknown";
+              }
+            }
+            return {
+              workspace: this.#workspace.kind,
+              carrier,
+              gitBackup,
+              privateInBackup,
+              privateWasTracked,
+              otherDevices: this.store.log.otherDevices(),
+              localOnly: carrier === "none" || (scope !== "shared" && !this.store.log.privacy.carried),
+            };
+          },
           onErased: (hear, life) => {
             const stop = AbortSignal.any([signal, life]);
             if (stop.aborted) return;

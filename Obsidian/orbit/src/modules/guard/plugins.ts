@@ -105,20 +105,3 @@ export function verifyTeamPluginBuild(input: {
   }
   return { ok: true, kind: "approved-team-build" };
 }
-
-export async function quarantineUnapprovedPluginBuild(options: {
-  readonly pluginId: string;
-  readonly files: readonly { readonly path: string; readonly bytes: Uint8Array }[];
-  readonly verdict: PluginBuildCheckResult;
-  readonly beforeWrite: (path: string, previous: Uint8Array, reason: string) => Promise<void>;
-  readonly removeFile: (path: string) => Promise<void>;
-}): Promise<{ readonly quarantined: readonly string[] }> {
-  if (options.verdict.ok) return { quarantined: [] };
-  const quarantined: string[] = [];
-  for (const file of options.files) {
-    await options.beforeWrite(file.path, file.bytes, options.verdict.reason);
-    await options.removeFile(file.path);
-    quarantined.push(file.path);
-  }
-  return { quarantined };
-}

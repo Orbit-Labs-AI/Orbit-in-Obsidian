@@ -422,6 +422,12 @@ export class GitCarrier implements Carrier, Transport {
 
   choices(path: string) { return this.#opened?.exchange.choices(path) ?? null; }
 
+  incomingDetails(path: string) { return this.#opened?.exchange.incomingDetails(path) ?? null; }
+
+  compare(path: string, signal: AbortSignal) {
+    return this.#opened ? this.#opened.exchange.compare(path, signal) : Promise.resolve(null);
+  }
+
   async choose(path: string, version: string, action: HeldAction, signal: AbortSignal) {
     await this.#round;
     signal.throwIfAborted();

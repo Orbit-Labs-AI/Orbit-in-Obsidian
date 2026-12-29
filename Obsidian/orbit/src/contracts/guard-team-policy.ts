@@ -34,6 +34,7 @@ export const guardTeamPlatforms = {
 
 export const guardReasons = {
   rights: { zh: "当前无权修改，内容已留在本机。获权后会自动同步，也可采用另一版本。", en: "You cannot edit this yet. Your work stays here and syncs when you have access. You can also take the other version." },
+  "incoming-rights": { zh: "收到的修改不符合编辑规则，本地内容未被替换。请负责人对比后退回或采用。", en: "An arriving change goes against the edit rules. Your local text was not replaced. Whoever looks after this place can compare and take it back or keep it." },
   private: { zh: "这个文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
   excluded: { zh: "Git 已忽略这个文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },

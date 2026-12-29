@@ -1,5 +1,6 @@
 import type { Clock } from "../../kernel/index.ts";
-import type { GitSignerStatus, GitTeamFileVerdict, GuardGit, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
+import { gitLogin, type GitSignerStatus, type GitTeamFileVerdict, type GuardGit, type TeamChecks, type TrustedTeam } from "../../contracts/guard-team.ts";
+import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
 import { GitError, openGit, type GitRepository, type Settings } from "./git/index.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
@@ -123,6 +124,33 @@ export class DesktopGuard implements GuardGit {
     return this.withGit(signal, async repo => {
       const [{ team }, config] = await Promise.all([this.#trust(repo, signal), repo.settings(signal)]);
       return { ...team.status, signing: this.#delay.state(config.sshKey ?? "") };
+    });
+  }
+
+  verifyCommitAuthor(commitId: string, signal: AbortSignal, tip?: string): Promise<string | null> {
+    if (!this.#source) return Promise.resolve(null);
+    return this.withGit(signal, async repo => {
+      let team: TrustedTeam;
+      try {
+        team = (await this.#trust(repo, signal, tip)).team;
+      } catch (error) {
+        if (error instanceof GitError && error.kind !== "cancelled" && error.kind !== "disposed") return null;
+        throw error;
+      }
+      const keys = team.keysAt(commitId);
+      if (!keys) return null;
+      const verified = await repo.signing.verify([commitId], keys, signal);
+      const hit = verified.get(commitId);
+      if (!hit) return null;
+      for (const raw of hit.principal.split(",")) {
+        const part = raw.trim();
+        if (!part) continue;
+        const fromMail = gitLogin(part);
+        if (fromMail) return personOfLogin(fromMail);
+        const lower = part.toLowerCase();
+        if (GITHUB_LOGIN.test(lower)) return personOfLogin(lower);
+      }
+      return null;
     });
   }
 
