@@ -283,7 +283,7 @@ test("splitPlainTextParagraphs separates plain paragraphs and rejects any Markdo
   assert.equal(splitPlainTextParagraphs("   "), null);
 });
 
-test("flattenLineBlocks unwraps headings, lists, blockquotes, tables, and rules into a single inline paragraph while keeping inline formatting (V10)", () => {
+test("flattenLineBlocks unwraps headings, lists, blockquotes, tables, and rules into a single inline paragraph while keeping inline formatting (V10)", { tags: ["editor.line-field"] }, () => {
   const doc = makeDoc();
   const strong = makeEl(doc, "strong", {}, [doc.createTextNode("bold")]);
   const h1 = makeEl(doc, "h1", {}, [doc.createTextNode("Heading "), strong]);
