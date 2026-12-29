@@ -47,7 +47,14 @@ export const openGuide = operation({
   example: { input: {} },
 });
 
-export const guideCommand = command(openGuide, { icon: "book-open" });
+export const guideCommand = command(openGuide, {
+  icon: "book-open",
+  replaces: [
+    "team/orbit-identity/command/open-guide",
+    "team/orbit-identity/command/start-tour",
+    "personal/orbit-personal/command/open-guide",
+  ],
+});
 
 export const readerPart = settingsPart({
   id: "system.guide",

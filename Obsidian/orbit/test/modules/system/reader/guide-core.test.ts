@@ -39,7 +39,19 @@ function syntheticWithTeamPage(): { meta: GuideMeta; body: GuideBody } {
   return {
     meta: {
       ...meta,
-      written: [...new Set([...meta.written, "share-tasks", "lead-start"])],
+      pages: [
+        ...meta.pages,
+        {
+          id: "lead-orphan",
+          group: "lead",
+          en: "Orphan maintainer page",
+          zh: "无对应通用页的维护者页面",
+          question: { en: "Orphan?", zh: "无对应？" },
+          adds: ["no-such-common-page"],
+          sections: [],
+        },
+      ],
+      written: [...new Set([...meta.written, "share-tasks", "lead-start", "lead-orphan"])],
     },
     body: {
       pages: {
@@ -124,9 +136,9 @@ test("system.guide-reader: a team page and a team word cannot be reached by some
   assert.equal(direct.kind, "redirect");
   if (direct.kind === "redirect") assert.equal(direct.page.id, "tasks");
   const leadDirect = soloAccess.resolveTarget({ page: "lead-start" }, "en");
-  assert.equal(leadDirect.kind, "redirect", "maintainer page follows adds chain (lead-start -> join -> start) to written common page");
-  if (leadDirect.kind === "redirect") assert.equal(leadDirect.page.id, "start");
-  const unwrittenAddsDirect = soloAccess.resolveTarget({ page: "lead-rules" }, "en");
+  assert.equal(leadDirect.kind, "redirect", "maintainer page follows adds chain (lead-start -> devices) to first written common page");
+  if (leadDirect.kind === "redirect") assert.equal(leadDirect.page.id, "devices");
+  const unwrittenAddsDirect = soloAccess.resolveTarget({ page: "lead-orphan" }, "en");
   assert.equal(unwrittenAddsDirect.kind, "home", "maintainer page with no written common target falls back to home");
 
   // Way 5: How this works (team-only feature returns null for solo, resolves for team)

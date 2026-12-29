@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { gunzipSync } from "node:zlib";
 import { compileBundle, writeUsage } from "../../scripts/build.ts";
 import { mapProblem, Places } from "../../server/telemetry/source.ts";
 import { isBuild } from "../../server/telemetry/store.ts";
@@ -12,13 +13,18 @@ import { pagesPart } from "../../src/platform/pages/clash.ts";
 import { createSignalBridge } from "../../src/platform/services/bridge.ts";
 import { telemetryModule } from "../../src/contracts/telemetry.ts";
 import { framesOf, type Build } from "../../src/shared/usage.ts";
-import { fixture } from "./fixture.ts";
+import { fixture, linkDependencies } from "./fixture.ts";
 
+function unpackStrings(code: string) {
+  return code + "\n" + [...code.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)]
+    .map(([, data]) => gunzipSync(Buffer.from(data!, "base64")).toString("utf8"))
+    .join("\n");
+}
 
 test("the default bundle contains no sender, consent sentence, receiver or source map", { tags: ["telemetry.community-build"] }, async () => {
   const { files, metafiles } = await compileBundle();
-  const code = files.get("main.js")!.toString();
-  ok(!code.includes("127.0.0.1:8411") && !code.includes("sends its makers") && !code.includes("/v1/days") && !code.includes("telemetry.send"));
+  const text = unpackStrings(files.get("main.js")!.toString());
+  ok(!text.includes("127.0.0.1:8411") && !text.includes("sends its makers") && !text.includes("/v1/days") && !text.includes("telemetry.send"));
   deepStrictEqual(metafiles.flatMap(meta => Object.keys(meta.inputs).filter(file => /^src\/(?:modules\/telemetry\/|contracts\/telemetry\.ts$|(?:modules|shared)\/usage\.ts$)/.test(file))), []);
   ok(!files.has("main.js.map"));
 });
@@ -31,8 +37,9 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   ok(sender > 0 && sender <= 12 * 1024, "Usage module: " + sender + " bytes");
   ok(usage);
   const code = files.get("main.js")!.toString();
+  const text = unpackStrings(code);
   strictEqual(code[0], "\n");
-  ok(code.includes("127.0.0.1:8411") && code.includes("sends its makers") && code.includes("/v1/days"));
+  ok(text.includes("127.0.0.1:8411") && text.includes("sends its makers") && text.includes("/v1/days"));
   ok(!files.has("main.js.map"));
   const folder = fixture(t, {});
   writeUsage(folder, usage);
@@ -47,11 +54,18 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   strictEqual(mapProblem(JSON.parse(readFileSync(join(folder, version + ".map"), "utf8"))), undefined);
 });
 
-test("a planted error points back to its source even with Obsidian text before line one", { tags: ["telemetry.community-build"] }, async t => {
+test("a planted error points back to its source even with Obsidian text before line one and packed text tables", { tags: ["telemetry.community-build"] }, async t => {
   const root = fixture(t, {
     "manifest.json": JSON.stringify({ version: "0.1.0-dev.71" }),
-    "src/main.ts": 'const title = "private";\nthrow new Error(title);',
+    "src/main.ts": [
+      'export const banner = { zh: "这是会被打包进压缩字符串表的长文本，用来验证列号重映射。", en: "A long packed string literal before the throw so column offsets shift." };',
+      'const title = "private";',
+      'throw new Error(title + banner.en.slice(0, 0));',
+    ].join("\n"),
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
+  linkDependencies(root);
   const { files, usage } = await compileBundle(root, true);
   ok(usage);
   const folder = fixture(t, {});
@@ -59,9 +73,18 @@ test("a planted error points back to its source even with Obsidian text before l
   const places = new Places(folder);
   await places.open("0.1.0-dev.71");
   let stack = "";
-  try { runInNewContext("(function(require) {" + files.get("main.js") + "})()", {}, { filename: "plugin:orbit" }); }
-  catch (error) { stack = String((error as Error).stack); }
+  const mainJs = files.get("main.js")!.toString();
+  ok(!mainJs.includes("A long packed string literal before the throw"), "banner string should be packed into text table");
+  const mod = { exports: {} };
+  try {
+    runInNewContext(
+      "(function(require, module, exports) {" + mainJs + "})(undefined, mod, mod.exports)",
+      { atob, TextDecoder, Uint8Array, mod },
+      { filename: "plugin:orbit" },
+    );
+  } catch (error) { stack = String((error as Error).stack); }
+  ok(stack.includes("Error: private"), stack);
   const [where] = framesOf(stack);
   ok(where);
-  strictEqual(places.of("0.1.0-dev.71", where), "src/main.ts throw new Error(title);");
+  strictEqual(places.of("0.1.0-dev.71", where), "src/main.ts throw new Error(title + banner.en.slice(0, 0));");
 });

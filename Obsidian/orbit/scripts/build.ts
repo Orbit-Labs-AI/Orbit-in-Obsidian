@@ -8,7 +8,7 @@ import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { packGuide } from "./guide-pack.ts";
-import { packText } from "./pack-text.ts";
+import { packTextWithMap } from "./pack-text.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { validateOrbitManifest } from "./release.ts";
@@ -374,20 +374,28 @@ export async function compileBundle(dir = root, usage = false) {
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
+  const rawMap = usage ? result.outputFiles.find(file => basename(file.path) === "main.js.map") : undefined;
+  let usageMap: Uint8Array | undefined = rawMap?.contents;
   const files = new Map([[manifest, description]]);
   for (const output of result.outputFiles) {
     if (output.path.endsWith(".map")) continue;
     const name = basename(output.path);
-    const file = pack && name === "main.js" ? Buffer.from(packText(output.text)) : Buffer.from(output.contents);
+    let file: Buffer;
+    if (pack && name === "main.js") {
+      const packedMain = packTextWithMap(output.text, rawMap?.text);
+      file = Buffer.from(packedMain.code);
+      if (packedMain.map !== undefined) usageMap = Buffer.from(packedMain.map);
+    } else {
+      file = Buffer.from(output.contents);
+    }
     result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
     files.set(name, file);
   }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
   if (!usage) return { files, metafiles };
   const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
-  const map = result.outputFiles.find(file => basename(file.path) === "main.js.map");
-  if (!map) throw new Error("A usage build needs a source map");
-  return { files, metafiles, usage: { build: usageBuild(modules, version), map: map.contents } };
+  if (!usageMap) throw new Error("A usage build needs a source map");
+  return { files, metafiles, usage: { build: usageBuild(modules, version), map: usageMap } };
 }
 
 function checkOutputs(files: Map<string, Buffer>) {

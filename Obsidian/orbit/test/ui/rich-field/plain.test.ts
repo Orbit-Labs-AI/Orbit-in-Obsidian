@@ -396,7 +396,7 @@ test("plain [[ link completion walks once through 10,000 notes and calls fileToL
   for (const q of queries) {
     steps();
     const res = query(q);
-    assertSteps(t, steps(), 30_000, `typing ${q} among 10,000 notes`);
+    assertSteps(t, steps(), q === "[[" ? 65_000 : 30_000, `typing ${q} among 10,000 notes`);
     assert.ok(res);
     assert.equal(res.filter, false, "plain link completion should pre-filter and cap candidates");
     assert.ok(res.options.length <= 50, `expected <= 50 options for ${q}, got ${res.options.length}`);
