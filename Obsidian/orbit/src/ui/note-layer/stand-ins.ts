@@ -101,8 +101,8 @@ const refreshStandIns = StateEffect.define<number>();
 const setProtected = StateEffect.define<Uint8Array>();
 const setLineHeight = StateEffect.define<number>();
 
-const mounted = Symbol("orbit.stand-in");
-type SlotElement = HTMLElement & { [mounted]?: MountedSlot };
+const slotKey = Symbol("orbit.stand-in");
+type SlotElement = HTMLElement & { [slotKey]?: MountedSlot };
 const EMPTY_MARKS: readonly StandInMark[] = [];
 
 const toTextLink = (parsed: ParsedLineLink): TextLink => ({
@@ -366,7 +366,7 @@ class StandInWidget extends WidgetType {
         widgetLife.end();
       },
     };
-    box[mounted] = slot;
+    box[slotKey] = slot;
     mounted = mount(host, bodyEl, this.#entry.standIn.draw(place, ground, widgetLife));
     applyMarks(this.#entry.marks, this.#entry.isEdited);
 
@@ -401,7 +401,7 @@ class StandInWidget extends WidgetType {
   }
 
   override updateDOM(dom: SlotElement): boolean {
-    const slot = dom[mounted];
+    const slot = dom[slotKey];
     if (!slot || slot.entry.standIn.key !== this.#entry.standIn.key || slot.version !== this.#version || slot.path !== this.#path) {
       return false;
     }
@@ -412,9 +412,9 @@ class StandInWidget extends WidgetType {
   }
 
   override destroy(dom: SlotElement): void {
-    const slot = dom[mounted];
+    const slot = dom[slotKey];
     if (!slot) return;
-    delete dom[mounted];
+    delete dom[slotKey];
     slot.end();
   }
 
