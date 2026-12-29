@@ -116,7 +116,7 @@ export class Folder {
     return true;
   }
 
-  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>): Promise<string[]> {
+  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>, force?: ReadonlySet<string>): Promise<string[]> {
     const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
     const pending = new Map<string, Seen | null>(), queue = found.values();
     const dirCache = all ? undefined : new Map<string, Promise<Set<string> | null>>();
@@ -130,10 +130,11 @@ export class Folder {
         if (!all) this.blocked.delete(path);
         let read;
         try {
+          const again = force?.has(path) ?? false;
           read = all
-            ? await this.#read(join(this.#root, path), path, old)
+            ? await this.#read(join(this.#root, path), path, old, again)
             : await this.#exactPath(path, dirCache) && await this.eligible(path)
-              ? await this.#read(join(this.#root, path), path, old)
+              ? await this.#read(join(this.#root, path), path, old, again)
               : null;
         }
         catch (error) { this.blocked.set(path, fileIssue(error)); failed?.(path); continue; }
@@ -191,12 +192,12 @@ export class Folder {
 
   release() { this.#frozen.clear(); }
 
-  async #read(file: string, path: string, old?: Seen): Promise<Read | null> {
+  async #read(file: string, path: string, old?: Seen, force = false): Promise<Read | null> {
     const before = await stat(file);
     if (!before) return null;
     if (!before.isFile()) throw busy();
     const id = stamp(before);
-    if (old?.stamp === id) return { seen: old };
+    if (!force && old?.stamp === id) return { seen: old };
     if (before.size > most) return { seen: { oid: "too-large", bytes: Number(before.size), sum: "", stamp: id } };
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let bytes;
