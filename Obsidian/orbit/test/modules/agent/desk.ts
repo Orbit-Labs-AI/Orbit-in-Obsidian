@@ -1,6 +1,7 @@
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { answering, answers, placeAnswer, viewAnswer, type Answering, type Draft } from "../../../src/contracts/answer.ts";
-import { commentModule, commentOf, comments, createComment, itemRules, threads, type CommentKey } from "../../../src/contracts/comment.ts";
+import { itemRules } from "../../../src/contracts/comment-items.ts";
+import { commentModule, commentOf, comments, createComment, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, files, give, implement, offer, operation, pages, Refusal, text as words, type FileInfo, type Files, type Guard, type Key, type Look, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";

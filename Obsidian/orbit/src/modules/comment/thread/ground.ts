@@ -1,6 +1,7 @@
 import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
-import { comments, threads, type Comment, type CommentPassages, type ItemTalk, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import type { ItemTalk } from "../../../contracts/comment-items.ts";
+import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
