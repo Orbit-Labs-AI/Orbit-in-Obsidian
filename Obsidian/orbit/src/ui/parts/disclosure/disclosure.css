@@ -40,6 +40,7 @@
   .orbit-disclosure-tab {
     flex: none;
     gap: 5px;
+    min-inline-size: 24px;
     min-block-size: 28px;
     padding: 0;
     line-height: 1.5;

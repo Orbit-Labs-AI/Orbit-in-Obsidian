@@ -16,6 +16,7 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { arrangementOf, inOrder, isShown, moved, untouched, wideOf, widened, type Arrangement, type Wide } from "./arrangement.ts";
 
 type Rows = readonly (readonly (string | number | null)[])[];
+const FOUR_COLUMNS_PX = 680;
 export type ChartTile = {
   readonly id: string;
   readonly title: Words;
@@ -77,7 +78,7 @@ type Doing = { acts(tile: ChartTile): readonly ToolbarAction[]; copy(tile: Chart
 const Tile = component({
   id: "chart-grid-tile", name: ["一块", "A tile"], purpose: ["一个数字、一张图或一张表，带标题、说明和菜单。", "A number, a chart or a table, with its heading, what it shows and its menu."],
   props: {
-    tile: s.own<ChartTile>(), wide: s.own<Wide>(), arranging: s.flag(), drop: s.optional(s.choice("before", "after")), uncopied: s.optional(s.own<State<string>>()), doing: s.own<Doing>(),
+    tile: s.own<ChartTile>(), wide: s.own<Wide>(), arranging: s.flag(), narrow: s.flag(), drop: s.optional(s.choice("before", "after")), uncopied: s.optional(s.own<State<string>>()), doing: s.own<Doing>(),
   },
   words: {}, role: "region", keys: [], states: {},
 }, ui => {
@@ -89,26 +90,27 @@ const Tile = component({
     held = grip.current;
     letGo = held && drag(ui.ground, ui.life, held, () => { const { tile, doing } = ui.props.peek(); return doing.carry(tile.id); });
   });
-  const about = popover({ title: WORDS.about, head: "heard", draw: () => ui.say(now().tile.about).split("\n").map(words => createElement("p", { ...ui.at("about"), key: words }, words)) });
+  const about = (head: "heard" | "shown") => popover({ title: WORDS.about, head, draw: () => ui.say(now().tile.about).split("\n").map(words => createElement("p", { ...ui.at("about"), key: words }, words)) });
   const more = menu(() => {
-    const { tile, doing } = now();
+    const { tile, narrow, doing } = now();
     return [
+      ...narrow ? [{ id: "about", icon: "info", label: WORDS.about, section: "open" as const, onPress: about("shown") }] : [],
       ...tile.rows ? [{ id: "copy", icon: "copy", label: WORDS.copy, section: "share" as const, onPress: () => doing.copy(tile) }] : [],
       ...doing.acts(tile).map(act => ({ ...act, section: "change" as const })),
     ];
   }, { label: WORDS.more });
-  return ({ tile, wide, arranging, drop, uncopied, doing }) => {
+  return ({ tile, wide, arranging, narrow, drop, uncopied, doing }) => {
     const { heading, title } = tile, bare = heading === false;
+    const trigger = createElement("span", ui.at("more"), createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: more }));
     return createElement("article", { ...ui.at(undefined, { wide, arranging, drop, bare }), "data-tile": tile.id, role: "region", tabIndex: -1, "aria-labelledby": ui.id("title") },
-      bare
-        ? createElement("span", { class: "orbit", id: ui.id("title"), hidden: true }, ui.say(title))
-        : createElement("header", ui.at("head"),
-            createElement("h3", { ...ui.at("title"), id: ui.id("title") }, heading ?? ui.say(title)),
-            createElement(UnfoldingAction, { icon: "info", label: WORDS.about, words: "icon", onPress: about }),
-            !arranging && createElement("span", ui.at("more"), createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: more }))),
+      bare && createElement("span", { class: "orbit", id: ui.id("title"), hidden: true }, ui.say(title)),
+      !bare && createElement("header", ui.at("head"),
+        createElement("h3", { ...ui.at("title"), id: ui.id("title") }, heading ?? ui.say(title)),
+        !narrow && createElement(UnfoldingAction, { icon: "info", label: WORDS.about, words: "icon", onPress: about("heard") }),
+        (!arranging || narrow) && trigger),
       arranging && createElement("div", ui.at("tools"),
         createElement("span", { ...ui.at("grip"), ref: grip, title: ui.say(WORDS.drag), "aria-hidden": "true" }, createElement(Icon, { name: "grip-vertical" })),
-        createElement("div", ui.at("acts"), createElement(Toolbar, { label: fill(WORDS.arrange, { title }), actions: doing.acts(tile), edge: "start" }))),
+        narrow ? bare && trigger : createElement("div", ui.at("acts"), createElement(Toolbar, { label: fill(WORDS.arrange, { title }), actions: doing.acts(tile), edge: "start" }))),
       uncopied && createElement("div", { ...ui.at("uncopied"), role: "alert" }, uncopiedRows(uncopied)),
       createElement("div", ui.at("body"), createElement(Body, { draw: tile.draw })));
   };
@@ -142,14 +144,14 @@ export const ChartGrid = component({
   },
 }, ui => {
   const key = `chart-grid:${ui.props.peek().place}`, root = createRef<HTMLElement>();
-  const own = state<Arrangement>(arrangementOf(ui.host.keep.read(key))), over = state<{ readonly id: string; readonly after: boolean } | null>(null);
+  const own = state<Arrangement>(arrangementOf(ui.host.keep.read(key))), over = state<{ readonly id: string; readonly after: boolean } | null>(null), room = state(0);
   const told = state<Words | null>(null), uncopied = state<{ readonly id: string; readonly csv: State<string> } | null>(null);
   const standing = derived(() => {
     const all = inOrder(ui.props.value.tiles, own.value);
     return { shown: all.filter(tile => isShown(tile, own.value)), away: ui.props.value.tiles.filter(tile => !isShown(tile, own.value)) };
   });
   /** An element that is moved loses the focus. It gets it back when it stands in its new place, and whoever hides a tile goes on at the next one. */
-  let focus: HTMLElement | { readonly tile: string } | null = null, before = "";
+  let focus: HTMLElement | { readonly tile: string } | null = null, before = "", watched = false;
   const set = (next: Arrangement, to?: { readonly tile: string }) => {
     const at = root.current?.ownerDocument.activeElement as HTMLElement | null | undefined;
     focus = to ?? (at && root.current!.contains(at) ? at : null);
@@ -219,6 +221,7 @@ export const ChartGrid = component({
     step(tile, by as -1 | 1);
   };
   ui.drawn(() => {
+    if (root.current && !watched) { watched = true; ui.life.size(root.current.closest<HTMLElement>(".orbit-root") ?? root.current, ({ width }) => { room.value = width; }); }
     const to = focus instanceof ui.ground.win.peek().HTMLElement ? focus : focus && root.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape((focus as { readonly tile: string }).tile)}"]`), goes = to !== focus;
     focus = null;
     if (to?.isConnected && to.ownerDocument.activeElement !== to) to.focus({ preventScroll: true });
@@ -229,7 +232,7 @@ export const ChartGrid = component({
     ui.props.peek().onShown?.(ids);
   });
   return ({ label, arranging }) => {
-    const { shown, away } = standing.value, changed = own.value !== untouched, groups = [...new Set(away.map(({ group }) => group))].sort((a, b) => Number(!!a) - Number(!!b));
+    const { shown, away } = standing.value, changed = own.value !== untouched, narrow = room.value > 0 && room.value < FOUR_COLUMNS_PX, groups = [...new Set(away.map(({ group }) => group))].sort((a, b) => Number(!!a) - Number(!!b));
     return createElement("section", { ...ui.at(undefined, { arranging: arranging.value }), ref: root, role: "group", "aria-labelledby": ui.id("label"), onKeyDown: byKey },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, told.value && ui.say(told.value)),
@@ -246,7 +249,7 @@ export const ChartGrid = component({
       shown.length === 0
         ? !arranging.value && createElement(EmptyState, { reason: WORDS.none, primary: { label: WORDS.reset, onPress: reset } })
         : createElement("div", ui.at("tiles"), shown.map(tile => createElement(Tile, {
-            key: tile.id, tile, wide: wideOf(tile, own.value), arranging: arranging.value, doing,
+            key: tile.id, tile, wide: wideOf(tile, own.value), arranging: arranging.value, narrow, doing,
             drop: over.value?.id === tile.id ? over.value.after ? "after" : "before" : undefined, uncopied: uncopied.value?.id === tile.id ? uncopied.value.csv : undefined,
           }))));
   };

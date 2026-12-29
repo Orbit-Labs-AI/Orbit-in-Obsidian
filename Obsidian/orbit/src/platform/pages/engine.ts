@@ -220,6 +220,8 @@ export class PagesEngine {
     const alone = !this.#adapter.panesOf(clean).some(item => item.pane !== managed.pane);
     if (page.base === undefined || (alone && !page.closing.length)) page.base = recover(page, bare(diskRaw));
     const text = managed.text();
+    this.#typed.delete(managed.pane);
+    this.#paneChange.delete(managed.pane);
     this.#seen(managed.pane, text, 0);
     if (!alone) return;
     const told = this.#rest.latest(clean);
@@ -242,8 +244,10 @@ export class PagesEngine {
   onPaneChanged(path: string, pane: Pane, edited: Edited): void {
     const page = this.#known(path);
     page?.written?.get(pane)?.add(edited, page.turning);
+    const last = this.#paneChange.get(pane);
     this.#paneChange.set(pane, edited);
-    const mapped = (this.#typed.get(pane) ?? []).flatMap(span => {
+    const spans = last?.state.doc === edited.startState.doc ? this.#typed.get(pane) : undefined;
+    const mapped = (spans ?? []).flatMap(span => {
       const from = edited.changes.mapPos(span.from, -1), to = edited.changes.mapPos(span.to, -1);
       return to > from ? [{ from, to }] : [];
     });

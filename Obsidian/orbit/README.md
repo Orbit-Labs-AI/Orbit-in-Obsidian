@@ -268,3 +268,5 @@ Bundled linguistic tables in `src/shared/match/` require no npm dependencies. Th
 
 - `src/shared/match/pinyin-data.ts`: characters in the General Standard Chinese Characters Table (kTGH) and their Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
 - `src/shared/match/t2s-data.ts`: Traditional-to-Simplified mappings from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.
+
+Bundled Obsidian format skills in `skills/obsidian-skills/` (Obsidian Markdown, Bases and JSON Canvas) come from `obsidianmd/obsidian-skills` under the `MIT` license, copyright Steph Ango (@kepano); the verbatim license is in `skills/obsidian-skills/LICENSE` and its notice is in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
