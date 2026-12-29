@@ -15,7 +15,7 @@ async function decide(d: Device, of: ReturnType<typeof collection>, fn: (tx: Tx)
   return act;
 }
 
-test("an unknown field from a newer build is kept and marked unreadable so deletions stay consistent across builds", async () => {
+test("an unknown field from a newer build is kept and marked unreadable so deletions stay consistent across builds", { tags: ["store.held-records"] }, async () => {
   const oldCol = collection({ id: "t.evo", feature: "t.edit", key: { id: key("evo") }, fields: { title: text(80) } });
   const newCol = collection({ id: "t.evo", feature: "t.edit", key: { id: key("evo") }, fields: { title: text(80), priority: maybe(one(["low", "high"])) } });
   const newer = await open(1), older = await open(2);

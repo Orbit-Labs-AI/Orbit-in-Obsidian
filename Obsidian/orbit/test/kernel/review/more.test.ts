@@ -42,7 +42,7 @@ test("R24 a job may leave more work behind without waiting for it", async () => 
   assert.equal(ran, 1, JSON.stringify(orbit.problems.map(p => String(p.error))));
 });
 
-test("R8 control: the past is told once when the program was killed", async () => {
+test("R8 control: the past is told once when the program was killed", { tags: ["store.delivery-receipts"] }, async () => {
   const told: string[] = [], world = new World();
   const device = new Device(world, [deskModule, drive(follows({ past: true, runs: "everywhere" }), () => ({ follows: { add: (happened: any) => { told.push(happened.record); } } }))], "ada");
   await device.open();
