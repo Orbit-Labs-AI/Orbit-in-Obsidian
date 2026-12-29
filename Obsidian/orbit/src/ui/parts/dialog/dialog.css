@@ -181,14 +181,14 @@
       grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(260px, 34%);
       column-gap: 40px;
       overflow: hidden;
-      padding-block-end: 0;
+      padding-block: 0;
     }
 
     .orbit-dialog-body[data-beside] > :is(.orbit-dialog-text, .orbit-dialog-aside) {
       overflow: auto;
       overscroll-behavior: contain;
       margin: 0 -12px;
-      padding: 0 12px 20px;
+      padding: 6px 12px 20px;
     }
   }
 

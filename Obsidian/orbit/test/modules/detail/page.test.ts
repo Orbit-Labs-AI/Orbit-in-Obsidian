@@ -148,9 +148,9 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: "Report", assignees: [{ to: "person", person: "bob" }] }), chosen = (key: TaskKey, who: string) => detail.get(key)?.acceptor === who;
     await open(key!);
     await press("Me");
-    await press("bob");
+    await press("Bob Chen");
     await until(chosen, key!, "bob");
-    await press("bob");
+    await press("Bob Chen");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Me");
     await screen.key("Enter");

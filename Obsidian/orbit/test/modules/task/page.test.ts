@@ -9,10 +9,11 @@ import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as Member, taskModules } from "./fixture.ts";
+import { named } from "../identity/named.ts";
 
 type Here = Extract<ItemNow, { readonly fate: "here" }>;
-async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11)) {
-  const device = new Kind(world, [...taskModules], person), orbit: Orbit = await device.open(), { me } = orbit;
+async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11), more: readonly Module[] = []) {
+  const device = new Kind(world, [...taskModules, ...more], person), orbit: Orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
   me.items(items, all => { code = all[0]?.code; });
@@ -329,6 +330,24 @@ test("open work below a finished task stays when that is deleted, because Restor
   deepStrictEqual([step.along, step.says![0]!.with!["name"]], [undefined, "Late"]);
   await on(answer(step));
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
+});
+
+test("a page that is open names people as soon as it is known who is who, and one that was closed before hears nothing of it", async () => {
+  let starts = 0;
+  const names = named(new Map([["gh-bob", "Bob Chen"]]), "ada", () => ++starts > 1 ? Promise.resolve() : new Promise(() => {}));
+  const { open, orbit, world, me } = await desk("ada", Member, undefined, [names]), end = new AbortController();
+  const [key] = (await world.finish(orbit.as({ person: "gh-bob" }, "window").call(createTask, { title: "Report" }))).out.tasks, { act } = me.get(tasks, key!)!.$.last;
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-bob", agent: { id: "alphaino" } }, via: "agent", op: "task.delete",
+    do: [{ in: tasks.id, id: key!, seen: [act], set: { $gone: true }, for: { $gone: { "*": [act] } } }],
+  }));
+  const who = (now: ItemNow) => (now as unknown as { lines: readonly { with?: Record<string, unknown> }[] }).lines[0]!.with!["person"];
+  const closed = (await open(key!, orbit.stay(me, end.signal))).seen, heard = closed.all.length;
+  end.abort();
+  orbit.retry("identity");
+  const { seen } = await open(key!);
+  deepStrictEqual(seen.all.map(who), ["尚未识别的人的 AlphainO", "Bob Chen的 AlphainO"]);
+  deepStrictEqual([closed.all.length, who(closed.now)], [heard, "尚未识别的人的 AlphainO"]);
 });
 
 test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
