@@ -2,7 +2,7 @@ import { looks, refusals, taskKind, updateLook, type BoardView, type Chip, type 
 import { items as itemPages, type Act, type ItemCode, type ItemNow, type Step } from "../../../contracts/detail.ts"
 import { act, amongOf, openItem, openNew, sends, showing, type Send } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
-import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, type Assignee, type DeletedPlace, type InTrash, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
@@ -109,11 +109,14 @@ export class Board {
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
 
+    const ties = new TieSources(stay), changed = state(0)
+    life.own(ties.watch(stay, () => show(changed, changed.peek() + 1)))
     let before: Tasks | undefined
     this.tasks = derived(() => {
       this.#rights.value
+      changed.value
       const rows = this.rows.value
-      return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, deleted: this.deleted.value.places }, before))
+      return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }, before))
     })
     this.projects = derived(() => {
       const used = new Set(this.tasks.value?.items.map(item => item.project))
