@@ -1,6 +1,6 @@
 @layer orbit.parts {
   .orbit-editable-word {
-    --orbit-below: max(1px, calc((24.5px - 1.2em) / 2));
+    --orbit-below: max(1px, calc((26px - 1.2em) / 2));
     --orbit-air: 3px;
     margin-inline: 0;
     padding: var(--orbit-below) var(--orbit-air);
@@ -124,7 +124,7 @@
 
   @media (hover: none) {
     .orbit-editable-word {
-      --orbit-below: calc((45px - 1.2em) / 2);
+      --orbit-below: calc((46px - 1.2em) / 2);
       --orbit-air: 5px;
     }
 

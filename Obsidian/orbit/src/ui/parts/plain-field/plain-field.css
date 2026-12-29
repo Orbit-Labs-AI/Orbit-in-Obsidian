@@ -52,7 +52,7 @@
   .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
     flex: 0 1 auto;
     inline-size: 5ch;
-    min-inline-size: 2ch;
+    min-inline-size: max(2ch, 24px);
     max-inline-size: 9ch;
     border-block-end: 1px solid transparent;
     text-align: end;
