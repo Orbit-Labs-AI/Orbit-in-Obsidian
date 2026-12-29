@@ -34,10 +34,11 @@ export const PersonMark = component({
   },
 }, ui => ({ name, kind, behalf, model, seal, hue, left, words }) => {
   const agent = kind === "agent", bare = words === "none", said = agent && behalf ? ui.say(agentLabel([behalf, behalf], [name, name])) : name;
+  const initial = !agent && (seal || bare) ? [...name][0] : undefined;
   const edge = bare ? { style: { marginInlineEnd: "0" } } : {};
   return createElement("span", ui.at(undefined, { kind, left }),
     agent ? createElement("svg", { class: "orbit orbit-person-mark-orbit", viewBox: "0 0 20 20", "aria-hidden": "true", ...edge }, createElement("circle", { cx: 10, cy: 10, r: 3.2 }), createElement("ellipse", { cx: 10, cy: 10, rx: 8.6, ry: 4.6, transform: "rotate(-32 10 10)" }))
-      : (seal || bare) && createElement("i", { ...ui.at("seal", { hue: hue !== undefined }), "aria-hidden": "true", style: { ...edge.style, ...hue !== undefined && { "--orbit-person-hue": String(hue) } } }, [...name][0]),
-    !bare && createElement("span", { class: "orbit" }, said),
+      : initial && createElement("i", { ...ui.at("seal", { hue: hue !== undefined }), "aria-hidden": "true", style: { ...edge.style, ...hue !== undefined && { "--orbit-person-hue": String(hue) } } }, initial),
+    !bare && createElement("span", ui.at("name", { unseen: initial === said }), said),
     !bare && (model || left) && createElement("span", ui.at("more"), " ", left ? ui.say("left") : model));
 });

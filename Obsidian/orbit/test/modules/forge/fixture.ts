@@ -10,14 +10,16 @@ import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/c
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { FakeGitHub, repo } from "./fake-github.ts";
 
+export const forgeModules = [
+  ...taskModules,
+  { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+  { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
+];
+
 export async function start(options: { team?: boolean; processes?: Provider<Processes>; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
-  const world = new World(), modules = [
-    ...taskModules,
-    { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
-    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
-  ];
+  const world = new World(), modules = forgeModules;
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub(), raw = new Map<string, string>();
   const vault: Secrets = {

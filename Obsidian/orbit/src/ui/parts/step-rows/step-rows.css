@@ -13,7 +13,7 @@
 
   .orbit-step-rows-step {
     display: grid;
-    grid-template-columns: 2.75em minmax(0, 1fr);
+    grid-template-columns: 4em minmax(0, 1fr);
     column-gap: 0.5em;
     row-gap: 0.25em;
     align-items: start;
@@ -120,6 +120,11 @@
     color: var(--orbit-soft);
     font-size: max(13px, var(--orbit-side));
     font-weight: 400;
+  }
+
+  .orbit-step-rows-item .orbit-state-mark,
+  .orbit-step-rows-item .orbit-state-mark[data-short] {
+    white-space: normal;
   }
 
   .orbit-step-rows-belongs,

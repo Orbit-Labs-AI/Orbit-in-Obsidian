@@ -295,7 +295,7 @@ function windowOf(
     return () => { for (const stop of stops) stop(); };
   });
   const actsOn = (on: CommentKey): ThreadEntryAction[] => [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
-    id, icon, label: both(name), onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
+    id, icon, label: both(name), stays: true, onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
   }));
   const beneath = (on: CommentKey): Child => [
     unasked.under(on),
@@ -344,7 +344,7 @@ function windowOf(
     id, at: "",
     body: { key: kind + ":" + host.language.value, draw: element => { element.textContent = say(kind === "deleted" ? words.gone : words.onItsWay); } },
     ...goneRow && canRestore(goneRow)
-      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => doRestore("comment", goneRow) }] } : {},
+      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, stays: true, onPress: () => doRestore("comment", goneRow) }] } : {},
   });
 
   const entriesOf = (threadRow: ThreadRow, visible: readonly CommentRow[], gone: readonly CommentRow[]): readonly ThreadEntry[] => {

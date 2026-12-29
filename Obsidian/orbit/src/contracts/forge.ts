@@ -1,12 +1,14 @@
 import { authModule } from "./auth.ts";
 import { itemKind, items } from "./detail.ts";
 import { documentModule } from "./document.ts";
+import { happened } from "./activity.ts";
 import {
   accountMatch, attempts, autoConnect, checkRequests, clearCopies, copiesCleared, createComment, createIssue, connection, disconnectGitHub,
   identityGate, item, memberScope, message, openConnect, problem, reading, retryConnection, getAccount, getHead, getPull, getRepository,
-  hostAddress, keepAttempt, mergePull, news, pulls, react, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews,
+  hostAddress, keepAttempt, mergePull, news, pulls, react, rememberCheck, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews,
   updateItem, watchByItself, type ConnectedAccount,
 } from "./forge-act.ts";
+import { waiting } from "./inbox.ts";
 import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
 export {
   accountMatch, autoConnect, connection, copyLimit, disconnectGitHub, identityGate, item, memberScope, message, openConnect, problem, reading,
@@ -94,7 +96,7 @@ export const openGitHub = operation({
   id: "forge.open", feature: "forge.view", does: "read", agent: "may",
   name: { zh: "打开 GitHub", en: "Open GitHub" },
   what: { zh: "查看项目的拉取请求和议题。", en: "Show a project's pull requests and issues." },
-  input: shape({ project: maybe(key("project")), id: maybe(key("project")) }),
+  input: shape({ project: maybe(key("project")), id: maybe(key("project")), path: maybe(text(1_000)) }),
   output: shape({ shown: one(["here", "offered"]) }),
 });
 export const copyLink = operation({
@@ -114,32 +116,33 @@ const details = on.item({
   sentences: [{ words: { zh: "{state}", en: "{state}" } }],
   parts: {
     conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "centre", order: 1, as: "own" }),
+    changes: on.part({ name: { zh: "文件与检查", en: "Files and checks" }, place: "centre", order: 2, as: "own" }),
     tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
   },
 });
-/**
- * What is declared and not there yet, by piece (library/work/design/forge.md). Whoever builds one takes its line out of here and
- * spreads it into the contract below, together with its code: nothing is offered before it works.
- */
-export const toBuild = {
-  others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
-} as const;
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
-  needs: [authModule, identityModule, projectModule, taskModule, documentModule], reads: [projects, tasks], collections: [attempts, connection, publications], signals: [changed, copiesCleared],
-  settings: [hostAddress, signInWith], uses: [processes, secrets, surroundings],
+  alarms: true, uses: [processes, secrets, surroundings],
+  needs: [authModule, identityModule, projectModule, taskModule, documentModule], reads: [projects, tasks],
+  collections: [attempts, connection, news, publications, pulls, requests],
+  signals: [changed, copiesCleared],
+  settings: [hostAddress, signInWith, tellNews, watchByItself],
   operations: {
-    accountMatch, autoConnect, rotate, checkNote, clearCopies, copyLink, createComment, createIssue, disconnectGitHub, getAccount,
-    getPull, getRepository, identityGate, keepAttempt, keepCopies, linkItem, listPublished, memberScope, mergePull, openGitHub, openConnect,
-    openPublish, publishNote, react, readGitHub, recordPublication, resolveThread, retryConnection, reviewPull, settleAttempt, updateItem,
+    accountMatch, autoConnect, disconnectGitHub, identityGate, memberScope, openConnect, retryConnection,
+    rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, getAccount, getHead, getPull, getRepository,
+    keepAttempt, keepCopies, linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react,
+    readGitHub, recordPublication, rememberCheck, resolveThread, reviewPull, settleAttempt, updateItem,
   },
   points: [gitHubConsumers, gitHubEntry],
   gives: [
-    accountPart, connectGitHub,
+    accountPart,
+    connectGitHub,
     give(gitHubConsumers, { id: "forge.consumer-hub", feature: "auth.github-consumers", data: {} }),
     give(gitHubEntry, { id: "forge.entry", feature: "auth.github-secret", data: {} }),
+    way("menu", openGitHub, { id: "forge.folder", at: "file", only: ["folder"], group: "open", icon: "github" }),
     github,
+    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { tells: tellNews } }),
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     clearPart,
@@ -148,6 +151,8 @@ export const forgeModule = contract({
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
+    way("ribbon", openGitHub, { id: "forge.ribbon", icon: "github" }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
+    give(waiting, { id: "forge.waiting", feature: "forge.alerts", data: {} }),
   ],
 });

@@ -51,7 +51,7 @@ export async function keepVersion(local: Local, path: string, previous: Uint8Arr
       const { usage, put, remove } = await inventory(local, now, false);
       if (!snapshot || usage.used + bytes > limit || usage.count >= 20_000) throw new Refusal("full", {
         en: "There is no room for another 30-day copy. This file has not been replaced.",
-        zh: "没有足够空间再保留一份 30 天的副本。此文件尚未替换。",
+        zh: "没有足够空间再保留一份 30 天的副本，这个文件尚未替换。",
       }, { path, needed: bytes, available: limit - usage.used });
       const id = now + "-" + crypto.randomUUID();
       const info: Version = { id, path, at: new Date(now).toISOString(), reason, bytes };
@@ -89,4 +89,42 @@ export async function readVersion(local: Local, id: string, now: number, offset?
   if (info?.id !== id || Date.parse(info.at) + lifetime <= now || !(bytes instanceof Blob) || bytes.size !== info.bytes) throw missing();
   const piece = offset === undefined ? bytes : bytes.slice(offset, offset + 49152);
   return { info, bytes: new Uint8Array(await piece.arrayBuffer()) };
+}
+
+export function purgeVersions(local: Local, paths: readonly string[]): Promise<number> {
+  const targets = new Set(paths.filter(path => path.length > 0));
+  if (!targets.size) return Promise.resolve(0);
+  return lock(async () => {
+    const stored = (await local.read([total])).get(total) as Usage | undefined;
+    const keys = await local.keys(index);
+    if (!keys.length) return 0;
+    const entries = await local.read(keys);
+    const remove: string[] = [];
+    let purged = 0;
+    let used = 0;
+    let count = 0;
+    let oldest = Infinity;
+    for (const [key, value] of entries) {
+      const info = value as Version | undefined;
+      if (!info) continue;
+      if (targets.has(info.path)) {
+        remove.push(key, body + info.id);
+        purged++;
+      } else {
+        used += info.bytes;
+        count++;
+        const at = Date.parse(info.at);
+        if (Number.isFinite(at) && at < oldest) oldest = at;
+      }
+    }
+    if (!purged) return 0;
+    const nextUsage: Usage = {
+      used,
+      count,
+      oldest: count > 0 && Number.isFinite(oldest) ? oldest : (stored?.last ?? stored?.oldest ?? 0),
+      ...(stored?.last !== undefined ? { last: stored.last } : {}),
+    };
+    await local.write(new Map<string, unknown>([[total, nextUsage]]), remove);
+    return purged;
+  });
 }

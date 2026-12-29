@@ -1,27 +1,18 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { authModule } from "../../../src/contracts/auth.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
-import { connectGitHub, forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
-import { identityModule } from "../../../src/contracts/identity.ts";
+import { connectGitHub, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
 import { clearCopies, getAccount, hostAddress, signInWith } from "../../../src/contracts/forge-act.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, processes, secrets, type Net, type Processes, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { taskModules } from "../task/fixture.ts";
+import { forgeModules } from "./fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
 
 const keys = { alice: "synthetic-first-entry", bob: "synthetic-second-entry" };
 const other = "https://enterprise.test/api/v3";
-const modules = [
-  ...taskModules,
-  { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
-  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
-  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-  { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
-];
+const modules = forgeModules;
 
 async function setup(t: TestContext, { team = false, from }: { team?: boolean; from?: Device } = {}) {
   const world = from?.world ?? new World(), device = new Device(world, modules, "alice"), fake = new FakeGitHub();

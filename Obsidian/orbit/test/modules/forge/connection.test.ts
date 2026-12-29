@@ -19,7 +19,7 @@ const setup = async (options: Parameters<typeof start>[0] = {}) => {
   return { ...it, set, account, change };
 };
 
-test("an enterprise address requires a press naming the exact host before the first byte and never inherits an old token", async t => {
+test("an enterprise address requires a press naming the exact host before the first byte and never inherits an old token", { tags: ["forge.settings"] }, async t => {
   const { device, set, fake, change, account, read, raw } = await setup();
   t.after(() => device.close());
   await change(token);
@@ -38,7 +38,7 @@ test("an enterprise address requires a press naming the exact host before the fi
   assert.equal(fake.requests.at(-1)?.origin, "https://source.example");
 });
 
-test("account identity has a permanent number and a confirmation time; maintenance clears copies without disconnecting", async t => {
+test("account identity has a permanent number and a confirmation time; maintenance clears copies without disconnecting", { tags: ["forge.clear-cache"] }, async t => {
   const { device, change, account, read, me, world, raw } = await setup();
   t.after(() => device.close());
   await change(token);
