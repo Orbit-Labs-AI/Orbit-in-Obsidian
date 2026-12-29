@@ -637,7 +637,7 @@ test("solo export aborts at write time when a shared root, an included note or a
 test("Markdown keeps explicit private and missing link labels without leaking private names into missing or omissions, and all formats reject title/path labels", async t => {
   const root = "Notes/LabelTest.md";
   const body = [
-    "Private links: [[Private/SecretSalary|Q4 numbers]] and [Q4 plan](Private/SecretSalary.md) and missing [[MissingNote|Keep me]].",
+    "Private links: [[Private/SecretSalary|Q4 numbers]] and [Q4 plan](Private/SecretSalary.md) and missing [[MissingNote|Keep me]] and heading [[Private/SecretSalary#Q4]] and aliased heading [[Private/SecretSalary#Q4|Q4 summary]].",
     "",
     "Leaky labels: [[Private/SecretSalary|Private/SecretSalary]] | [[Private/SecretSalary|SecretSalary.md]] | [[Private/SecretSalary|SecretSalary.md]] | [[Private/SecretSalary|secretsalary]] | [Private/SecretSalary.md](Private/SecretSalary.md)",
     "",
@@ -655,20 +655,20 @@ test("Markdown keeps explicit private and missing link labels without leaking pr
   const md = h.module.markdown!;
   const bundle = await h.world.finish(md.bundle!([h.module.notesIn([root])[0]!], "LabelTest", choices, { signal: new AbortController().signal, onProgress() {} }));
   const text = bundle.texts[0]!.text;
-  assert.ok(text.includes("Q4 numbers") && text.includes("Q4 plan") && text.includes("Keep me"), "Markdown keeps safe explicit labels and missing labels: " + text);
+  assert.ok(text.includes("Q4 numbers") && text.includes("Q4 plan") && text.includes("Keep me") && text.includes("Q4 summary"), "Markdown keeps safe explicit labels and missing labels: " + text);
   assert.ok(!leakRe.test(text), "Markdown text has no private path/title/asset name: " + text);
   assert.ok(!bundle.missing.some(m => /secretsalary|secret\.png|private\//i.test(m)), "bundle.missing holds no private names: " + JSON.stringify(bundle.missing));
   assert.ok(!leakRe.test(JSON.stringify(bundle.stays)), "stays holds no private names: " + JSON.stringify(bundle.stays));
 
   const docxOut = await pdfRun(h, { files: [root], format: "docx", destination: "/out/labels.docx" });
   const word = docxParts(h.pdf.writtenFiles.get("/out/labels.docx")!);
-  assert.ok(word.text.includes("Q4 numbers") && word.text.includes("Q4 plan") && word.text.includes("Keep me"));
+  assert.ok(word.text.includes("Q4 numbers") && word.text.includes("Q4 plan") && word.text.includes("Keep me") && word.text.includes("Q4 summary"));
   assert.ok(!leakRe.test(word.text) && !/secretsalary|private\//i.test(word.xmlText), "Word has no private title or path: " + word.text);
   assert.ok(!/secretsalary|private\//i.test(JSON.stringify(docxOut.omissions)), "Word omissions have no private samples");
 
   const pdfOut = await pdfRun(h, { files: [root], format: "pdf", destination: "/out/labels.pdf" });
   const html = new TextDecoder().decode(h.pdf.writtenFiles.get("/out/labels.pdf")!);
-  assert.ok(html.includes("Q4 numbers") && html.includes("Q4 plan") && html.includes("Keep me"));
+  assert.ok(html.includes("Q4 numbers") && html.includes("Q4 plan") && html.includes("Keep me") && html.includes("Q4 summary"));
   assert.ok(!leakRe.test(html), "PDF has no private title or path: " + html);
   assert.ok(!/secretsalary|private\//i.test(JSON.stringify(pdfOut.omissions)));
 });
@@ -676,11 +676,14 @@ test("Markdown keeps explicit private and missing link labels without leaking pr
 test("PDF removes unshared local img elements from rendered DOM while keeping unresolved link words", () => {
   const dom = createDom();
   const div = dom.document.createElement("div");
-  div.innerHTML = '<div class="markdown-embed is-loaded" src="Other.md"><img src="Private/secret.png"><a class="internal-link" data-href="FuturePlan">FuturePlan</a><a class="internal-link" data-href="Private/SecretSalary.md">Q4 title</a></div>';
+  div.innerHTML = '<div class="markdown-embed is-loaded" src="Other.md"><img src="Private/secret.png"><a class="internal-link" data-href="FuturePlan">FuturePlan</a><a class="internal-link" data-href="Private/SecretSalary.md">Q4 title</a><a class="internal-link" data-href="Private/SecretSalary.md#Q4">SecretSalary &gt; Q4</a></div>';
   const host = {
     shared: (path: string) => !path.startsWith("Private/"),
     resolveLink: (target: string) => target === "FuturePlan" ? null : target === "Other.md" || target === "Private/secret.png" || target === "Private/SecretSalary.md" ? target : null,
-    parseLinktext: (linktext: string) => ({ path: linktext, subpath: "" }),
+    parseLinktext: (linktext: string) => {
+      const hash = linktext.indexOf("#");
+      return hash < 0 ? { path: linktext, subpath: "" } : { path: linktext.slice(0, hash), subpath: linktext.slice(hash) };
+    },
   };
   const log = new OmissionLog();
   assert.equal(typeof (pdfLinks as { cleanRenderedDom?: unknown }).cleanRenderedDom, "function");
@@ -690,6 +693,7 @@ test("PDF removes unshared local img elements from rendered DOM while keeping un
   assert.ok(!div.innerHTML.includes("Private/"), "no private path left in rendered DOM: " + div.innerHTML);
   assert.ok(div.textContent?.includes("FuturePlan"), "unresolved link keeps its label words");
   assert.ok(div.textContent?.includes("Q4 title"), "explicit safe label on private link stays");
+  assert.ok(!div.textContent?.includes("SecretSalary"), "unaliased heading label on private link drops private title: " + div.textContent);
 });
 
 test("markdownFor computes source and target privacy from the caller turn look rather than host predicates", async () => {
