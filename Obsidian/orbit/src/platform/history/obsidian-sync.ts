@@ -338,13 +338,17 @@ export function obsidianSyncSource(app: unknown): ObsidianSyncSource {
         do {
           const page: SourceList = await source.list(path, { most: 200, after, since: null }, signal);
           for (const entry of page.versions) ids.delete(entry.id);
+          if (page.state !== "ready" && page.state !== "empty") {
+            for (const id of ids) out.set(id, { is: "unreadable" });
+            break;
+          }
           after = page.next;
         } while (after && ids.size);
       }
       const unique = new Set<string>();
       for (const { id, path } of versions) {
         if (historyPath(path) && uids.get(id)?.path === path) unique.add(id);
-        else out.set(id, { is: "gone" });
+        else if (!out.has(id)) out.set(id, { is: "gone" });
       }
       const results = await Promise.all([...unique].map(async id => [id, await fetchOne(id, signal)] as const));
       for (const [id, text] of results) out.set(id, text);
