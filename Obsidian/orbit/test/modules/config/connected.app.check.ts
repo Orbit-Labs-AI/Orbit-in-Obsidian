@@ -101,8 +101,8 @@ if (scenario === "first") {
     await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
   });
 } else if (scenario.startsWith("ways-")) {
-  const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet button, .orbit-setting-sheet [role=button]")].map(one => one.innerText.trim());
-  step("the page has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
+  const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet-act button")].map(one => one.innerText.trim());
+  step("the last line has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
     await hand.until("the page stands", stands, "Start");
     assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);

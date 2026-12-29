@@ -117,6 +117,8 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
   await hand.until("the note follows the hand", () => document.body.style.getPropertyValue("--file-line-width") === "900px");
   assert.equal(await hand.run(stored), before, "nothing is stored while one drags");
   await hand.run(() => { document.querySelector('.orbit-popover input[type="range"]')!.dispatchEvent(new Event("change", { bubbles: true })); });
+  await hand.until("it is stored when the hand lets go", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700 }) === 900);
+  assert.ok(await hand.run(() => !!document.querySelector(".orbit-popover")), "and the slip stays for another try");
   await hand.key("Escape", "Escape", 27);
   await hand.until("the slip has closed", () => !document.querySelector(".orbit-popover"));
   assert.equal(await hand.run(width), "900px", "letting go of the slider sets the width");

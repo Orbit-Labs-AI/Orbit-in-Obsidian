@@ -40,14 +40,14 @@ const wears = (color: string, at = hand) => at.until("the window wears " + color
 const names = Object.keys((JSON.parse(readFileSync(new URL("../../../scripts/look/obsidian.json", import.meta.url), "utf8")) as { places: object }).places);
 /** Every variable that the look sets, as the window has it now. */
 const everything = () => hand.run(names => { const seen = getComputedStyle(document.body); return Object.fromEntries(names.map(name => [name, seen.getPropertyValue(name)])); }, names);
-const marked = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-segmented [aria-checked=true]")?.innerText.trim());
+const marked = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-segmented [aria-checked=true] .orbit-segmented-words")?.innerText.trim());
 const pageStands = () => hand.until("the first page stands with both pictures", () => document.querySelectorAll(".orbit-setting-sheet .orbit-window-sample").length === 2);
 const pageGone = () => hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
-const tile = (label: string) => hand.reach(label, label => [...document.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.innerText.trim() === label)?.querySelector(".orbit-window-sample"), label);
+const tile = (label: string) => hand.reach(label, label => [...document.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.querySelector<HTMLElement>(".orbit-segmented-words")?.innerText.trim() === label)?.querySelector(".orbit-window-sample"), label);
 /** The window in which the walk is, for the picture of what went wrong. */
 let front = hand;
 /** What has the focus, and where a key of the keyboard goes. */
-const focused = () => hand.run(() => { const one = document.activeElement as HTMLElement; return one.innerText.trim(); });
+const focused = () => hand.run(() => { const one = document.activeElement as HTMLElement; return (one.querySelector<HTMLElement>(".orbit-segmented-words") ?? one).innerText.trim(); });
 const enter = () => hand.key("Enter", "Enter", 13);
 const openGeneral = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "general" }); });
 const general = async () => {
