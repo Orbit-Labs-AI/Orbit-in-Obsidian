@@ -357,8 +357,8 @@ export const auto = setting({
   id: "property.auto-author", feature: "property.edit-credit", type: flag(), normal: true, for: "team", agent: "may", level: "advanced", at: "files/into-notes", order: 30, when: { workspace: "team" },
   name: { zh: "自动记录笔记作者", en: "Auto-record note authors" }, what: { zh: "撤销编辑时，这些信息也一起撤销。", en: "Undoing the edit takes this back too." },
   says: {
-    on: { zh: "正文有改动时，Orbit 在停笔后{记下作者和日期}。", en: "When the body changes, Orbit {records the author and date} after you stop typing." },
-    off: { zh: "正文有改动时，Orbit {不记作者和日期}。", en: "When the body changes, Orbit {doesn't record the author or date}." },
+    on: { zh: "修改正文后，Orbit 在停笔后{记下作者和日期}。", en: "When the body changes, Orbit {records the author and date} after you stop typing." },
+    off: { zh: "修改正文后，Orbit {不记作者和日期}。", en: "When the body changes, Orbit {doesn't record the author or date}." },
   },
   words: [{ zh: "作者 署名 属性 自动写入 更新时间", en: "author attribution property metadata updated timestamp" }, { zh: "笔记顶部自动多出作者属性", en: "notes automatically get author properties" }],
   replaces: [{ key: "team/orbit-identity/setting/autoAttributeNewNotes", read: old => (typeof old === "boolean" ? old : undefined) }],
