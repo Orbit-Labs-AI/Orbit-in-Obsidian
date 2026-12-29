@@ -745,16 +745,13 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      h(Native, { key: "dialog-tune", mount: (el: HTMLElement) => {
-        el.hidden = true;
-        const body = el.closest<HTMLElement>(".orbit-dialog-body") ?? el.closest<HTMLElement>(".orbit-dialog");
-        body?.style.setProperty("--orbit-soft", "var(--orbit-ink)");
-      } }),
       h(Native, { key: "rest-tune", mount: (el: HTMLElement) => {
         el.hidden = true;
         const at = el.nextElementSibling?.classList.contains("orbit-disclosure") ? el.nextElementSibling as HTMLElement : el.parentElement?.querySelector<HTMLElement>(".orbit-disclosure");
         at?.style.setProperty("--orbit-here", "var(--orbit-ink)");
         at?.style.setProperty("--orbit-side", "var(--orbit-text)");
+        at?.querySelector<HTMLElement>(".orbit-disclosure-line")?.style.setProperty("--orbit-soft", "var(--orbit-ink)");
+        for (const row of el.parentElement?.querySelectorAll<HTMLElement>(":scope > .orbit-action-row") ?? []) row.style.setProperty("--orbit-soft", "var(--orbit-ink)");
       } }),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
       page.report.value && this.line(page.report.value, -1),
