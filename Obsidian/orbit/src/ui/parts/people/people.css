@@ -1,0 +1,5 @@
+@layer orbit.parts {
+  .orbit-people {
+    inline-size: min(320px, calc(100vw - 56px));
+  }
+}
