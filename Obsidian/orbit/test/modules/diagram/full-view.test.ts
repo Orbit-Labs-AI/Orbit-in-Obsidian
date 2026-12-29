@@ -5,6 +5,8 @@ import type { SaveAs } from "../../../src/contracts/services.ts";
 import type { Gesture } from "../../../src/kernel/index.ts";
 import type { Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { openChrome } from "../../ui/kit/chrome.ts";
+import { serve } from "../../ui/kit/serve.ts";
 
 describe("diagram full-view shared dialog", () => {
   test("full view uses Orbit Dialog instead of Obsidian Modal and hides zoombar at desktop rest while keeping it on phones", { tags: ["diagram.full-view", "diagram.buttons"] }, () => {
@@ -203,6 +205,61 @@ describe("diagram full-view shared dialog", () => {
       assert.equal(doc.querySelector(".orbit-dialog"), null);
     } finally {
       env.dispose();
+    }
+  });
+
+  test("on a phone the page of the full view takes the room under its title, with its controls in one row of 44 px", { tags: ["diagram.full-view", "diagram.buttons"] }, async () => {
+    const [files, chrome] = await Promise.all([serve(), openChrome()]);
+    try {
+      const screen = await chrome.page(`${files.url}/test/ui/gallery/index.html?bare`);
+      for (let turn = 0; turn < 100; turn += 1) {
+        if (await screen.run(() => "orbit" in window).catch(() => false)) break;
+        await new Promise(done => setTimeout(done, 40));
+      }
+      const sheet = readFileSync(new URL("../../../src/modules/diagram/styles.css", import.meta.url), "utf8");
+      const measure = async (form: "phone" | "computer", width: number, height: number) => {
+        await screen.size(width, height, form === "phone");
+        await screen.rest(80);
+        return screen.run(async (baseUrl: string, css: string, form: string) => {
+          const orbit = (window as unknown as { orbit: Record<string, any> }).orbit;
+          document.querySelector("#orbit-diagram-styles")?.remove();
+          document.head.append(Object.assign(document.createElement("style"), { id: "orbit-diagram-styles", textContent: css }));
+          Object.assign(orbit.host.hands, { value: { form, keyboard: form === "phone" ? "screen" : "keys" } });
+          const { createDiagramFullView } = await import(`${baseUrl}/src/modules/diagram/full-view.ts`) as { createDiagramFullView: (deps: unknown) => { open(svg: SVGSVGElement): unknown; close(): void } };
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          svg.setAttribute("viewBox", "0 0 300 200");
+          svg.setAttribute("width", "300");
+          svg.setAttribute("height", "200");
+          document.body.append(svg);
+          if (!orbit.grounds.has("diagram-full")) orbit.stand("diagram-full", () => null);
+          const viewer = createDiagramFullView({ ui: { host: orbit.host, here: orbit.grounds.get("diagram-full"), pressed: () => undefined }, copySvg: async () => true, exportSvgPng: async () => null });
+          viewer.open(svg as unknown as SVGSVGElement);
+          await new Promise(done => setTimeout(done, 300));
+          const dialog = document.querySelector(".orbit-dialog")!;
+          const rect = (selector: string) => {
+            const at = dialog.querySelector(selector)!.getBoundingClientRect();
+            return { left: at.left, right: at.right, top: at.top, bottom: at.bottom, width: at.width, height: at.height };
+          };
+          const box = { page: dialog.hasAttribute("data-page"), stage: rect(".orbit-diagrams-stage"), bar: rect(".orbit-diagrams-zoombar"), button: rect(".orbit-diagrams-zoombar button"), picture: rect(".orbit-diagrams-stage > svg") };
+          viewer.close();
+          svg.remove();
+          await new Promise(done => setTimeout(done, 150));
+          return box;
+        }, files.url, sheet, form);
+      };
+
+      const phone = await measure("phone", 390, 844);
+      assert.equal(phone.page, true, "the full view is a page on a phone");
+      assert.ok(phone.stage.height >= 600 && phone.stage.width === 390, JSON.stringify(phone.stage));
+      assert.ok(phone.bar.left >= 8 && phone.bar.right <= 382 && phone.bar.width >= 200 && phone.bar.height <= 64, JSON.stringify(phone.bar));
+      assert.equal(phone.button.width, 44);
+      assert.ok(phone.picture.width > 100 && phone.picture.height > 20, JSON.stringify(phone.picture));
+
+      const desk = await measure("computer", 1100, 800);
+      assert.ok(desk.stage.height >= 600, JSON.stringify(desk.stage));
+    } finally {
+      await chrome.close();
+      files.close();
     }
   });
 });
