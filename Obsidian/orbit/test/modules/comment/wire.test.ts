@@ -784,7 +784,7 @@ test("undo removes a task reply and a newly created thread when deletion is avai
   }
 });
 
-test("a person starts separate task threads, an agent replies, and only an existing solo task accepts writes", { tags: ["comment.in-item"] }, async () => {
+test("a person and an agent discuss shared tasks alone and in a team, but not after deletion", { tags: ["comment.in-item"] }, async () => {
   const h = await createHarness({ withTasks: true });
   const { world, device } = h;
   try {
@@ -805,15 +805,20 @@ test("a person starts separate task threads, an agent replies, and only an exist
     const together = device.orbit.me;
     const parts = [...draftOf(together.me, { on: item })], draft = JSON.stringify(parts);
     await world.finish(together.call(setDraft, { draft, module: "comment", parts, preview: send.text, text: send.text, sending: "pending" }));
-    await assert.rejects(world.finish(together.call(createComment, send)), { code: "private", message: /team workspaces/ });
-    await assert.rejects(world.finish(together.call(replyTo, reply)), { code: "private" });
+    assert.equal(device.orbit.part("task").state, "idle");
+    const shared = await world.finish(together.call(createComment, send));
+    assert.equal(together.get(threads, shared.out.thread)?.$.private, false);
+    const helper = device.orbit.as({ person: together.me, agent: { id: "alphaino" } }, "agent");
+    const written = await world.finish(helper.call(replyTo, { ...reply, thread: shared.out.thread, after: shared.out.comment }));
+    assert.equal(together.get(comments, written.out.comment)?.after, shared.out.comment);
+    assert.equal(together.get(comments, written.out.comment)?.$.made.by?.agent?.id, "alphaino");
     await h.reopenIn(team);
     assert.equal((await world.finish(device.orbit.me.text(drafts, draft, "text"))).text, send.text);
     await h.reopenIn({ kind: "solo", name: "" });
     const back = device.orbit.me;
     await world.finish(back.call(deleteTask, { tasks: [item] }, { expect: back.get(tasks, item)!.$.revision }));
-    await assert.rejects(world.finish(back.call(createComment, send)), { code: "private", message: /deleted or is unavailable/ });
-    await assert.rejects(world.finish(back.call(replyTo, reply)), { code: "private" });
+    await assert.rejects(world.finish(back.call(createComment, send)), { code: "deleted" });
+    await assert.rejects(world.finish(back.call(replyTo, reply)), { code: "deleted" });
     assert.equal(back.get(comments, first.out.comment)?.said.text, send.text);
   } finally {
     await h.dispose();
@@ -832,7 +837,7 @@ test("on a task imported from dev.23 the discussion is read-only, not a private 
       by: { person: "me" }, via: "window", op: "task.import",
       do: [{ in: tasks.id, id: item, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum } }],
     }));
-    await assert.rejects(h.world.finish(orbit.me.call(createComment, { on: { item }, text: "New" })), { code: "private", message: /earlier versions/ });
+    await assert.rejects(h.world.finish(orbit.me.call(createComment, { on: { item }, text: "New" })), { code: "closed", message: /earlier versions/ });
     assert.equal([...orbit.me.all(threads)].length, 0);
   } finally {
     await h.dispose();
