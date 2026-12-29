@@ -74,7 +74,7 @@ export function createPlaces(context: Context) {
           const { places, left } = result;
           const count = new Set(places.map(one => one.path)).size;
           return [
-            left ? sentence(["还有 {n} 处未列出。", "{n} more mentions not shown."], { n: asWritten(String(left)) }, "side")
+            left ? sentence(["还有 {n} 处未列出。", left === 1 ? "{n} more mention not shown." : "{n} more mentions not shown."], { n: asWritten(String(left)) }, "side")
               : count ? sentence(["{n} 篇笔记提到它", count === 1 ? "{n} note names it" : "{n} notes name it"], { n: asWritten(String(count)) }, "side") : null,
             list({
               label: ["提到它的笔记", "Notes that name it"], place: "embed.where",
