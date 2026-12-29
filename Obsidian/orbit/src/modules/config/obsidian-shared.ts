@@ -221,7 +221,7 @@ export class ObsidianConfigSync {
       if (plan.newlyHeld) {
         this.#report("config.loop-stop", new Refusal("loop", {
           en: `Stopped syncing "${rel}" after repeated local reverts.`,
-          zh: `由于本机反复改回，“${rel}”已暂停同步。`,
+          zh: `由于这台设备反复改回，“${rel}”已暂停同步。`,
         }));
       }
       return false;
@@ -266,7 +266,7 @@ export class ObsidianConfigSync {
     const team = parseJsonObject(content), mine = local === undefined ? undefined : parseJsonObject(local);
     if (!team || mine === null) throw new Refusal("invalid", {
       en: `Could not read ${path}. Its local copy and merge base were left unchanged.`,
-      zh: `无法读取 ${path}。已保留本机文件和上次合并的版本。`,
+      zh: `无法读取 ${path}。已保留这台设备上的文件和上次合并的版本。`,
     });
     const clean = scrubSharedObject(team).value;
     if (path !== "hotkeys.json" && path !== "appearance.json") {

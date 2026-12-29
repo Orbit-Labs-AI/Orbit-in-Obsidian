@@ -16,7 +16,7 @@ async function publish(disk: Host["disk"], name: string, text: string): Promise<
     catch {
       throw new Refusal("uncertain", {
         en: "Orbit could not check whether the change was saved. Check the record before trying again.",
-        zh: "Orbit 无法确认更改是否已保存。请先核对记录，再决定是否重试。",
+        zh: "Orbit 无法确认修改是否已保存。请先核对记录，再决定是否重试。",
       });
     }
     if (saved === text) return;

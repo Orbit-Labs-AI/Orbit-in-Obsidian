@@ -16,7 +16,7 @@ try {
   await open();
   await hand.clickOn(".orbit-dialog input[type=text]");
   await hand.type("Harbour");
-  await hand.until("preview path", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Harbour.md"));
+  await hand.until("it can be made", () => !document.querySelector(".orbit-dialog .orbit-button[data-tone=main]")?.hasAttribute("aria-disabled"));
   assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText), /合著|co-author/i);
   await hand.key("Escape", "Escape", 27);
   await hand.until("dismissed", () => !document.querySelector(".orbit-dialog"));

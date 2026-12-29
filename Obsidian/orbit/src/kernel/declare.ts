@@ -161,6 +161,8 @@ export interface Screen {
   readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
+  /** A dialog in which a new thing gets its name draws its title itself; null gives the title back. */
+  heading?(draw: (() => unknown) | null): void;
 }
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;

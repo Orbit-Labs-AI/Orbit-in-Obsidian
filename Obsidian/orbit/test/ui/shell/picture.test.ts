@@ -49,10 +49,15 @@ describe("ui-first-picture contract & stall recovery", { tags: ["ui.initial-view
     };
     const controller = new AbortController();
     t.after(() => controller.abort());
+    let hasHeadingAndPlaces = false;
     const seat: Seat = {
       input: undefined, signal: controller.signal, density: "page", title() {}, close: () => controller.abort(),
+      heading() {}, places: signal([]),
       picture: { of: "sample.board:1", under, storage },
-      draw: (code, screen, stay) => code(screen, stay),
+      draw: (code, screen, stay) => {
+        hasHeadingAndPlaces = screen.heading === seat.heading && "places" in screen && screen.places === seat.places;
+        return code(screen, stay);
+      },
     };
 
     stage(env.host, kernel, () => undefined, place, { module: "sample", what }, seat);
@@ -78,6 +83,7 @@ describe("ui-first-picture contract & stall recovery", { tags: ["ui.initial-view
     orbit.value = live;
     await world.finish(live.still());
     env.flushFrames();
+    assert.ok(hasHeadingAndPlaces, "the live view receives both the heading and the places menu");
     assert.match(place.textContent ?? "", /Fresh board/);
     assert.doesNotMatch(place.textContent ?? "", /Cached board/);
   });
