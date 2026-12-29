@@ -91,7 +91,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
-    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    ? "首次下载已有一分钟没有进度，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
     : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
   const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
   const close = () => modal.close();
@@ -424,10 +424,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
     const announceRenewal = (why: HostRenewal) => {
       tell(why === "copied"
-        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用这台设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
         : why === "person" || typeof why === "object"
           ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
-          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在这台设备。" });
     };
 
     const identity: ThisDevice = await device(local, async (id, why) => {
@@ -531,7 +531,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       services: [...supplied, ...services,
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
     });
-    opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    const stopIdentityReads = opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
+    if (lifetime.signal.aborted) stopIdentityReads();
+    else lifetime.signal.addEventListener("abort", stopIdentityReads, { once: true });
     attachRole(opened, AbortSignal.any([signal, lifetime.signal]));
     await opened.settled;
     carrying = git?.start({

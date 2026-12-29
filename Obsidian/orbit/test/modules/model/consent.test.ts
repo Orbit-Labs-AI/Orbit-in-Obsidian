@@ -142,7 +142,7 @@ test("the words name recipient, address, payer and the highest price in both lan
 test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
   const changed = withheld(terms(), yes(), "old-seal");
   strictEqual(changed?.why, "changed");
-  match(changed!.says.en, /review the new terms/i);
+  match(changed!.says.en, /check the new terms/i);
   strictEqual(/look at what holds now/i.test(changed!.says.en), false);
   match(changed!.says.zh, /查看新的条件/);
 
