@@ -4,7 +4,7 @@ import { act } from "../../contracts/detail.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { projects } from "../../contracts/project.ts";
 import {
-  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
@@ -278,7 +278,24 @@ class Source {
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
     const closedAt = closed(row) ? writtenAt(stay.wrote(tasks, key, "status")) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
+    const copyProject = row.project && stay.get(projects, row.project);
     const shown = {
+      ...(row.$.private && { private: true as const }),
+      ...(!solo && !row.$.private && index.rows.has(key) && stay.may(createTask).yes && {
+        privateCopy: {
+          act: () => act(createTask, {
+            title: row.title, private: true,
+            ...(text?.text && { description: text.text }),
+            status: row.status === "backlog" || row.status === "in-progress" ? row.status : "todo",
+            priority: row.priority, ...(row.tags.length && { tags: [...row.tags] }),
+            ...(copyProject && !copyProject.archived && { project: copyProject.key }),
+            ...(row.start !== null && { start: row.start }), due: row.due,
+            ...(row.estimate !== null && { estimate: row.estimate }),
+            ...(row.repeat && { repeat: { rule: row.repeat.rule, from: row.repeat.from } }),
+          }, []),
+          made: (out: unknown) => (out as { readonly tasks: readonly TaskKey[] }).tasks[0]!,
+        },
+      }),
       item: seen(row), texts: text ? { description: text } : {},
       values: {
         title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
@@ -424,15 +441,18 @@ export function page(work: Work): ItemCode {
       dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
       related: rows((row, source, readOnly) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}, readOnly))),
     },
-    choices(name, item, stay) {
+    hasPrivate: stay => [...stay.all(tasks)].some(row => row.$.private),
+    isPrivate: (item, stay) => stay.get(tasks, item as TaskKey)?.$.private === true,
+    choices(name, item, stay, values) {
       const source = of(stay);
       return source.once(() => {
         const row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
-        if (name === "project") return [...stay.all(projects)].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
-        if (name === "parent") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key)).map(one => ({ ...one, value: (one.value as Seen).key })); }
-        if (name === "subtasks") { const above = new Set<string>([...item ? [item, ...source.index.parents(item as TaskKey)] : []]); return taskChoices(source, one => !above.has(one.key) && one.parent !== item); }
-        if (name === "prerequisites") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && !row?.prerequisites.includes(one.key)); }
-        if (name === "related") return taskChoices(source, one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key));
+        const isPrivate = row ? Boolean(row.$.private) : values?.["private"] === true;
+        if (name === "project") return [...stay.all(projects, isPrivate ? undefined : "shared")].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
+        if (name === "parent") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && (isPrivate || !one.$.private)).map(one => ({ ...one, value: (one.value as Seen).key })); }
+        if (name === "subtasks") { const above = new Set<string>([...item ? [item, ...source.index.parents(item as TaskKey)] : []]); return taskChoices(source, one => !above.has(one.key) && one.parent !== item && (!isPrivate || Boolean(one.$.private))); }
+        if (name === "prerequisites") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && !row?.prerequisites.includes(one.key) && (isPrivate || !one.$.private)); }
+        if (name === "related") return taskChoices(source, one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key) && (isPrivate || !one.$.private));
         if (name === "tags") return [...new Set([...source.index.rows.values()].flatMap(one => one.tags))].sort().map(value => ({ value, title: value }));
         if (name === "assignees") return known(source, solo).map(value => ({ value, title: nameOf("assignees", value, stay) }));
         return known(source, false).filter(one => one.to === "person").map(one => ({ value: one.person, title: nameOf("person", one.person, stay) }));

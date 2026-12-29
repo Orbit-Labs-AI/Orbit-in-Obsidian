@@ -56,16 +56,39 @@ export class Blank {
   get touched(): boolean { const values = this.values.peek(); return !!this.fields?.entries.peek().size || hasContent(values) && written(this.data, values) !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
+  get privateLocked(): boolean {
+    const parent = this.values.value["parent"];
+    return this.stay.workspace.kind === "team" && typeof parent === "string" && this.code.isPrivate?.(parent as Key, this.stay) === true;
+  }
   may(name: string): boolean { return this.#takes.has(name); }
+
+  #isPrivateKey(value: unknown): boolean {
+    return typeof value === "string" && value.includes(":") && this.code.isPrivate?.(value as Key, this.stay) === true;
+  }
 
   change(name: string, value: unknown): boolean {
     if (this.busy.peek()) return false;
+    if (name === "private" && value === false && this.privateLocked) return false;
     this.#set(name, value);
     return true;
   }
   #set(name: string, value: unknown): void {
     const list = this.data.fields[name]?.type.merges === "each";
-    this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
+    const next: Record<string, unknown> = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
+    if (this.stay.workspace.kind === "team" && this.data.creates?.private) {
+      if (name === "parent" && this.#isPrivateKey(value)) next["private"] = true;
+      if (name === "private" && value === false) {
+        for (const [field, current] of Object.entries(next)) {
+          if (field === "private") continue;
+          if (this.#isPrivateKey(current)) delete next[field];
+          else if (Array.isArray(current)) {
+            const kept = current.filter(one => !this.#isPrivateKey(one));
+            if (kept.length !== current.length) next[field] = kept;
+          }
+        }
+      }
+    }
+    this.values.value = next;
     this.trouble.value = null;
     this.#dirty = true;
     this.#pending += 1;
@@ -118,7 +141,8 @@ export class Blank {
       const failed = await this.#making;
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
-      const values = given(this.data, this.values.peek());
+      const raw = given(this.data, this.values.peek());
+      const values = this.privateLocked ? { ...raw, private: true } : raw;
       const { out, act: id } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       this.madeBy = id;

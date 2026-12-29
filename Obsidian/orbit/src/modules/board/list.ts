@@ -19,7 +19,13 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
   ofTasks(of)
   const begun = startOf(eye, context, { start, view }), today = localDay(context.now), me = eye.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: new Map(context.places.map(one => [one.key, one])) })
+  const visiblePlaces = new Map(context.places.filter(one => eye.fate(taskRecords, one.key) === "deleted").map(one => [one.key, {
+    ...one,
+    parent: one.parent && eye.fate(taskRecords, one.parent) !== "unknown" ? one.parent : null,
+    project: one.project && eye.fate(projectRecords, one.project) !== "unknown" ? one.project : null,
+    beforeMove: one.beforeMove && eye.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
+  }]))
+  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => eye.nameOf(key as never) }).name)
   const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({

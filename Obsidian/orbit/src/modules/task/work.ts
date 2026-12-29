@@ -114,8 +114,8 @@ export class Work {
     }
   }
 
-  index(look: Look, restoring: readonly Task[] = []) {
-    const live = this.rows(look);
+  index(look: Look, restoring: readonly Task[] = [], scope?: "shared") {
+    const live = this.rows(look, scope);
     function* rows() { yield* live; yield* restoring; }
     return new TaskIndex<Task, Task>(rows(), {
       today: this.today, deleted: key => this.deleted(look, key), other: this.sources.reader(look),

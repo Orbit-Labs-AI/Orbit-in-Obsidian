@@ -24,6 +24,7 @@ function choose(board: Board, row: Row, moves: Moves<Row>, parent: boolean): Ope
       }
       for (const one of shown?.rows ?? []) {
         if (one.kind !== "item" || one.context || one.id === row.id || one.item.status === "archived") continue
+        if (parent && !row.item.row.$.private && one.item.row.$.private) continue
         if (parent) add(one.key, asWritten(one.item.title), { at: "onto", id: one.key })
         else {
           const { title } = one.item

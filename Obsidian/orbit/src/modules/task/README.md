@@ -6,15 +6,15 @@ A checkbox stays in the note until it has work of its own. The [task contract](.
 
 ## Private tasks in a team
 
-Pass `private: true` to `task.create` to keep a task in the private log. Privacy is set at creation. Children of a private task, including steps created by `task.split`, are private too. In a team using Obsidian Sync, private tasks stay on the device that created them.
+Pass `private: true` to `task.create`, or turn on **Only for me** in the new-task dialog, to keep a task in the private log. Privacy is set at creation and hidden in a personal workspace. Before the first private task is created in a team, the dialog notes that private tasks stay on the device that wrote them even with Obsidian Sync. Children of a private task, including steps created by `task.split`, are private too.
 
-A private task can point to shared work. A shared task cannot name a private task as its parent, prerequisite or related task. A request that would write to both logs at once saves neither.
+Private tasks carry a quiet lock badge in lists, tables, cards and dialogs, and cannot be shared by link. A shared task cannot be toggled private; its detail dialog explains why and offers **Make a private copy** without changing the shared source. A private task can point to shared work, while a shared task cannot name a private task as its parent, prerequisite or related task, and pickers omit private targets for shared tasks. A request that would write to both logs at once saves neither.
 
 ## A line or a whole note
 
 While a note contains merge conflicts, Orbit does not create or update its tasks from either version. Resolve the conflict in the note to resume.
 
-Before marking a note or promoting one of its checkboxes, Orbit checks that the note can be shared. A private note or an unconfirmed team folder stays untouched.
+Before marking a note or promoting one of its checkboxes, Orbit confirms the note’s privacy scope through the file register. A confirmed private note creates private tasks and keeps them in the private log; an unconfirmed team folder is refused, and a private task ID is never mirrored into a shared note.
 
 - `task.checkboxes` reads one registered note, including unsaved words. `task.list-checkboxes` reads at most 20 notes or 100 boxes at a time. Pass `more` back as `after` until it is null, even if a page was empty. `marked` keeps boxes with a name, day or priority.
 - Give `file` and `at` back to `task.update-checkbox` to tick or reword the exact line. A changed or repeated line needs another reading. Only the Tasks plugin handles a box marked 🔁.

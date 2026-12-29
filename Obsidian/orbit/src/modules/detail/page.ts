@@ -438,6 +438,19 @@ export class Page {
     this.question.value = { step: fresh ?? step, gone: !fresh };
   }
 
+  async copyPrivate(event?: unknown): Promise<Key | null> {
+    const copy = shownOf(this.now.peek())?.privateCopy;
+    if (!copy) return null;
+    this.#clear("privateCopy");
+    try {
+      const { out } = await this.#send(copy.act(), event);
+      return copy.made(out);
+    } catch (error) {
+      this.#fail("privateCopy", error);
+      return null;
+    }
+  }
+
   forget(spot: string): void { this.#clear(spot); }
   #clear(spot: string): void {
     if (!this.troubles.peek().has(spot)) return;

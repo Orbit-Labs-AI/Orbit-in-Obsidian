@@ -1,6 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
+import { privateBadge } from "../../../shared/private.ts"
 import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
@@ -60,11 +61,17 @@ export class Rows {
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
-    const { repeat, due } = item.row
+    const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
     const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
-    if (!repeat) return progress
-    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
-    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+    if (!repeat && !priv) return progress
+    const parts: Child[] = []
+    if (priv) parts.push(h(Tooltip, { says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
+    if (progress) parts.push(sentence(progress, {}))
+    if (repeat) {
+      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+      parts.push(h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
+    }
+    return parts.length === 1 ? parts[0] : parts
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)

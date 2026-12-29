@@ -96,6 +96,7 @@ export interface ItemData {
     readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
+    readonly private?: true;
     readonly act: (values: never) => Act;
     readonly made: (out: never) => Key;
   };
@@ -161,8 +162,11 @@ export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along"
 
 export interface Text { readonly text: string; readonly revision: Revision }
 export interface ItemTool { readonly id: string; readonly icon: string; readonly name: Name; run(event: unknown): unknown }
+export interface PrivateCopy { readonly act: () => Act; readonly made: (out: unknown) => Key }
 interface Shown {
   readonly tools?: readonly ItemTool[];
+  readonly private?: true;
+  readonly privateCopy?: PrivateCopy;
   readonly item: Seen;
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
@@ -203,7 +207,9 @@ export interface ItemCode {
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly now?: (item: Key, stay: Stay) => ItemNow;
   readonly parts: Readonly<Record<string, PartCode>>;
-  readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
+  readonly choices: (of: string, item: Key | null, stay: Stay, values?: Values) => readonly Choice[];
+  readonly hasPrivate?: (stay: Stay) => boolean;
+  readonly isPrivate?: (item: Key, stay: Stay) => boolean;
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
   /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
   readonly begins?: (stay: Stay, known?: Values) => Values;

@@ -2,7 +2,10 @@ import {
   createView, deleteView, layouts, openBoard, ownViews, updateView, viewFields, views,
   type BoardView, type Filter, type Name, type OwnSavedView, type SavedView, type ViewField, type ViewKey,
 } from "../../contracts/board.ts"
+import { projects } from "../../contracts/project.ts"
+import { tasks } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
+import { privateWords } from "../../shared/private.ts"
 import { identities } from "../../shared/held.ts"
 import { forWorkspace, stripSearch } from "./looks.ts"
 
@@ -94,6 +97,31 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
 }
 export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
 
+function stripPrivateFilters(look: Look, view: BoardView | null): BoardView | null {
+  if (!view?.filters) return view
+  const isPrivateKey = (value: unknown) => typeof value === "string" && (
+    value.startsWith("task:") && look.get(tasks, value as never)?.$.private === true ||
+    value.startsWith("project:") && look.get(projects, value as never)?.$.private === true
+  )
+  const clean = (entry: Filter): Filter | null => {
+    if (Array.isArray(entry)) {
+      const kept = entry.filter(one => !isPrivateKey(one))
+      return kept.length ? kept : null
+    }
+    if ("not" in entry) {
+      const kept = entry.not.filter(one => !isPrivateKey(one))
+      return kept.length ? { not: kept } : null
+    }
+    return entry
+  }
+  const next: Record<string, Filter> = {}
+  for (const [key, entry] of Object.entries(view.filters)) {
+    const kept = clean(entry)
+    if (kept !== null) next[key] = kept
+  }
+  return Object.keys(next).length ? { ...view, filters: next } : (({ filters: _drop, ...rest }) => rest)(view)
+}
+
 export function viewLinkInput(
   look: Look,
   context: ViewContext,
@@ -101,7 +129,11 @@ export function viewLinkInput(
 ): { readonly of?: string; readonly start?: string; readonly view?: BoardView } {
   ofTasks(input.of)
   const of = input.of !== undefined ? { of: input.of } : {}
-  const clean = input.view ? stripSearch(forWorkspace(input.view, context.workspace)) : null
+  if (input.start !== undefined) {
+    const chosen = savedView(look, context, input.start)
+    if (chosen?.$.private) throw new Refusal("private", privateWords.noLink)
+  }
+  const clean = stripPrivateFilters(look, input.view ? stripSearch(forWorkspace(input.view, context.workspace)) : null)
   if (clean?.layout === "today") return { ...of, start: "today" }
   if (input.start !== undefined) {
     if (!clean) return { ...of, start: input.start }

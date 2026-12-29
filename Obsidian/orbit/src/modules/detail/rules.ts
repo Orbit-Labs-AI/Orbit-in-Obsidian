@@ -14,9 +14,9 @@ export const nameOfField = (field: FieldData, workspace: Workspace): Name => wor
 export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: Stamped } }, person: string, workspace: string): boolean => samePerson(row.$.made, person) && row.workspace === workspace;
 
 export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
-  const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
+  const { by, states, private: allowsPrivate } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
   const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
-  return new Set([...fields, ...states ? [states.field] : []]);
+  return new Set([...fields, ...states ? [states.field] : [], ...allowsPrivate && workspace === "team" ? ["private"] : []]);
 }
 export function takesNull(data: ItemData, name: string): boolean {
   const input = data.creates?.by.input as { readonly fields?: Readonly<Record<string, Type<unknown>>> } | undefined;
@@ -28,6 +28,7 @@ export function fitting(data: ItemData, workspace: Workspace, values: Values, re
     if (!takes.has(name)) return false;
     if (value === null) return takesNull(data, name);
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
+    if (name === "private") return typeof value === "boolean";
     const field = data.fields[name]!;
     return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };

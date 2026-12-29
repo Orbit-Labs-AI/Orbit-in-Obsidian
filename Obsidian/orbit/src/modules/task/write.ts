@@ -66,9 +66,9 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function visibleIndex(tx: Tx, extra: readonly Task[] = []) {
+  function visibleIndex(tx: Tx, extra: readonly Task[] = [], scope?: "shared") {
     const rows = new Map<TaskKey, Task>();
-    for (const row of tx.visible.all(tasks)) {
+    for (const row of tx.visible.all(tasks, scope)) {
       const current = tx.get(tasks, row.key);
       if (current) rows.set(row.key, current);
     }
@@ -101,10 +101,10 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function holding(tx: Tx, key: TaskKey, set: TaskPatch) {
+  function holding(tx: Tx, row: Task, set: TaskPatch) {
     return (set.related?.remove ?? []).flatMap(other => {
       const end = other.startsWith("task:") ? visible(tx, other as TaskKey) : undefined;
-      return end?.related.includes(key) ? [end] : [];
+      return end && Boolean(end.$.private) === Boolean(row.$.private) && end.related.includes(row.key) ? [end] : [];
     });
   }
 
@@ -151,15 +151,16 @@ export function writes(work: Work): Writes {
     const rows = keys.map(key => need(tx, key));
     const running = tx.by.agent ? rows.filter(row => row.status === "in-progress") : [];
     if (!running.length && !rows.some(row => row.parent || row.prerequisites.length)) return;
+    const scope = tx.private ? undefined : "shared";
     for (const { key } of running) tx.change(tasks, key, { status: "todo" });
     if (running.length) {
-      const seen = visibleIndex(tx, keys.map(key => need(tx, key)));
+      const seen = visibleIndex(tx, keys.map(key => need(tx, key)), scope);
       for (const { key } of running) {
         if (seen.waiting(key).length) refuse("waiting");
         tx.change(tasks, key, { status: "in-progress" });
       }
     }
-    const index = work.index(tx);
+    const index = work.index(tx, [], scope);
     checkBranch(index, keys);
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
@@ -287,14 +288,15 @@ export function writes(work: Work): Writes {
         if (set.related?.add?.includes(key)) refuse("circle");
         named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
         changeLine(tx, row, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
-        if (!tx.by.agent) for (const end of holding(tx, key, set)) {
+        if (!tx.by.agent) for (const end of holding(tx, row, set)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
       }
-      const still = new Set(keys.flatMap(key => holding(tx, key, set).map(end => end.key)));
-      if (added.size) checkEdges(work.index(tx), "blocks", added);
+      const scope = tx.private ? undefined : "shared";
+      const still = new Set(keys.flatMap(key => holding(tx, needVisible(tx, key), set).map(end => end.key)));
+      if (added.size) checkEdges(work.index(tx, [], scope), "blocks", added);
       if (start.size) {
-        const seen = visibleIndex(tx);
+        const seen = visibleIndex(tx, [], scope);
         for (const key of start) {
           if (seen.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
           tx.change(tasks, key, { status: "in-progress" });
@@ -307,7 +309,8 @@ export function writes(work: Work): Writes {
       unique(keys);
       checkRank(rank);
       if (parent) destination(tx, parent);
-      const before = parent === undefined ? undefined : visibleIndex(tx);
+      const beforeScope = keys.every(key => !visible(tx, key)?.$.private) ? "shared" : undefined;
+      const before = parent === undefined ? undefined : visibleIndex(tx, [], beforeScope);
       const moved = new Map<TaskKey, readonly string[]>(), ranks = rank === undefined ? [] : ranksFrom(rank, keys.length);
       for (const [at, key] of keys.entries()) {
         const row = needVisible(tx, key);
@@ -323,7 +326,7 @@ export function writes(work: Work): Writes {
         });
       }
       if (moved.size) {
-        const index = work.index(tx);
+        const index = work.index(tx, [], tx.private ? undefined : "shared");
         checkBranch(index, [...moved.keys()]);
         checkEdges(index, "parent", moved);
       }
@@ -353,11 +356,13 @@ export function writes(work: Work): Writes {
       async look({ tasks: keys }, eye) {
         unique(keys);
         const repeats = await repeating(eye, keys);
-        const visible = work.index(eye);
+        const scope = keys.every(key => !eye.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const visible = work.index(eye, [], scope);
         return { repeats, visible: new Map(visible.omitted(keys).map(key => [key, visible.rows.get(key)!])) };
       },
       do(tx, { tasks: keys, reason }, { visible, repeats }: { visible: ReadonlyMap<TaskKey, Task>; repeats: Repeating }) {
-        const index = work.index(tx), omitted = index.omitted(keys);
+        const scope = keys.every(key => !visible.get(key)?.$.private && !tx.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const index = work.index(tx, [], scope), omitted = index.omitted(keys);
         if (omitted.length) {
           const known = omitted.every(key => visible.get(key)?.$.revision === index.rows.get(key)!.$.revision);
           const detail = known ? { tasks: omitted.map(key => ({ key, title: visible.get(key)!.title })) } : null;
@@ -425,7 +430,8 @@ export function writes(work: Work): Writes {
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
       const restoring = keys.flatMap(key => tx.visible.deleted(tasks, key) ? (tx.deleted(tasks, key) ?? []) : []);
-      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring) : null;
+      const restoreScope = restoring.every(row => !row.$.private) ? "shared" : undefined;
+      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring, restoreScope) : null;
       for (const key of keys) {
         const row = visible(tx, key) ?? (tx.visible.deleted(tasks, key) ? tx.deleted(tasks, key) : undefined);
         if (!row) throw missing();
