@@ -677,6 +677,101 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
+    name: "thread leaves a partly visible link under the pointer between press and release",
+    async run({ screen }) {
+      await screen.run(() => {
+        const body = { key: "survey", draw(el: HTMLElement) {
+          const link = document.createElement("a");
+          link.textContent = "Birds";
+          link.href = "#birds";
+          link.onclick = event => { event.preventDefault(); link.textContent = "Opened"; };
+          el.style.height = "1200px";
+          link.style.display = "block";
+          link.style.marginTop = "400px";
+          el.append(link);
+        } };
+        orbit.stand("pointer", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries: [{ id: "1", at: "2026-12-28T16:20:00+08:00", author: { kind: "me", name: "Me" }, body }],
+        }), "width:420px;height:300px;overflow:auto");
+      });
+      await screen.rest(90);
+      await screen.run(() => { document.querySelector("#pointer")!.scrollTop = 350; });
+      await screen.rest(90);
+      const link = await screen.at("#pointer a");
+      await screen.move(link);
+      await screen.mouse("mousePressed", link);
+      await screen.rest(90);
+      await screen.mouse("mouseReleased", link);
+      assert.deepEqual(await screen.run(() => [document.querySelector("#pointer")!.scrollTop, document.querySelector("#pointer a")!.textContent]), [350, "Opened"]);
+    },
+  },
+  {
+    name: "thread pauses a linked or following answer when the description is used and resumes after returning to the end",
+    async run({ screen }) {
+      for (const linked of [false, true]) {
+        const result = await screen.run(async linked => {
+          orbit.clear();
+          const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const make = (id: string) => ({ id, at: "2026-12-28T16:20:00+08:00", author: { kind: "agent" as const, name: "Agent" },
+            body: { key: id, draw(el: HTMLElement) { el.textContent = id; } } });
+          const entries = orbit.state([make("first"), make("second")]);
+          orbit.stand("editing", () => [
+            orbit.createElement("textarea", { id: "description" }),
+            orbit.h(orbit.Thread, { label: ["讨论", "Discussion"], entries: entries.value, ...linked ? { at: "second" } : {} }),
+          ], "width:420px;height:360px;overflow:auto");
+          await frame();
+          const page = document.querySelector<HTMLElement>("#editing")!;
+          const input = page.querySelector("textarea")!;
+          if (linked) input.focus(); else input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          const before = input.getBoundingClientRect().top;
+          page.querySelector<HTMLElement>('[data-entry="second"] .orbit-native')!.style.height = "600px";
+          await frame();
+          const during = input.getBoundingClientRect().top;
+          entries.value = [...entries.peek(), make("third")];
+          await frame();
+          const after = input.getBoundingClientRect().top;
+          page.scrollTop = page.scrollHeight;
+          await frame();
+          entries.value = [...entries.peek(), make("fourth")];
+          await frame();
+          return { stayed: before === during && during === after, followed: page.scrollHeight - page.clientHeight - page.scrollTop < 2 };
+        }, linked);
+        assert.deepEqual(result, { stayed: true, followed: true }, linked ? "linked" : "following");
+      }
+    },
+  },
+  {
+    name: "thread keeps keyboard reading inside the feed and pages by what is clear of Reply",
+    async run({ screen }) {
+      await screen.run(() => {
+        const entries = Array.from({ length: 200 }, (_, i) => ({
+          id: String(i), at: "2026-12-28T16:20:00+08:00", author: { kind: "me" as const, name: "Me" },
+          body: { key: String(i), draw(el: HTMLElement) { el.textContent = "Entry " + i; } },
+        }));
+        orbit.stand("paging", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries, at: "61",
+          composer: { mount(el: HTMLElement) { el.textContent = "Reply"; el.style.height = "140px"; } },
+        }), "width:420px;height:480px;overflow:auto;padding-bottom:20px;box-sizing:border-box");
+      });
+      await screen.rest(100);
+      const position = () => screen.run(() => {
+        const view = document.querySelector<HTMLElement>("#paging")!, foot = view.querySelector(".orbit-thread-foot")!.getBoundingClientRect();
+        return { y: view.scrollTop, inside: view.contains(document.activeElement), free: foot.top - view.getBoundingClientRect().top };
+      });
+      let before = await position();
+      for (const key of ["PageDown", "PageDown", " ", " ", "PageUp"]) {
+        await screen.key(key);
+        await screen.rest(450);
+        const now = await position(), distance = (now.y - before.y) * (key === "PageUp" ? -1 : 1);
+        assert.ok(now.inside && distance > 0 && distance <= before.free + 2, JSON.stringify({ key, before, now }));
+        before = now;
+      }
+      await screen.key("Home");
+      await screen.rest(600);
+      assert.equal((await position()).y, 0);
+    },
+  },
+  {
     name: "thread follows a growing answer after scrolling back to the exact end but not while reading higher up",
     async run({ screen }) {
       const result = await screen.run(async () => {
@@ -715,9 +810,18 @@ export const patterns: readonly Proof[] = [
         replies.value = [...entries, { ...entries[0]!, id: "reply", streaming: false }];
         await frame();
         const reply = page.querySelector('[data-entry="reply"]')!.getBoundingClientRect();
-        return { followed, stayed, sent: reply.bottom <= page.querySelector(".orbit-thread-foot")!.getBoundingClientRect().top + 1 };
+        const sent = reply.bottom <= page.querySelector(".orbit-thread-foot")!.getBoundingClientRect().top + 1;
+        page.scrollTop = 0;
+        await frame();
+        replies.value = [...replies.peek(), { ...entries[0]!, id: "other-device", streaming: false }];
+        await frame();
+        const remote = page.scrollTop === 0 && !!page.querySelector(".orbit-thread-latest-wrap");
+        page.querySelector("textarea")!.dispatchEvent(new Event("orbit-sent", { bubbles: true }));
+        await frame();
+        const local = page.scrollHeight - page.scrollTop - page.clientHeight < 2 && !page.querySelector(".orbit-thread-latest-wrap");
+        return { followed, stayed, sent, remote, local };
       });
-      assert.deepEqual(result, { followed: true, stayed: true, sent: true });
+      assert.deepEqual(result, { followed: true, stayed: true, sent: true, remote: true, local: true });
     },
   },
   {

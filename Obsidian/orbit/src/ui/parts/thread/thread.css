@@ -61,6 +61,15 @@
     gap: 4px 8px;
   }
 
+  .orbit-thread-stream {
+    position: relative;
+  }
+
+  .orbit-thread-item[data-away] {
+    position: absolute;
+    inset-inline: 0;
+  }
+
   .orbit-thread-item {
     display: grid;
     gap: 8px;
@@ -290,7 +299,10 @@
 
   .orbit-thread-foot {
     position: sticky;
-    inset-block-end: 0;
+    --orbit-thread-inset: 0px;
+    inset-block-end: calc(-1 * var(--orbit-thread-inset));
+    margin-block-end: calc(-1 * var(--orbit-thread-inset));
+    padding-block-end: var(--orbit-thread-inset);
     z-index: 1;
     background: var(--orbit-ground);
     display: grid;

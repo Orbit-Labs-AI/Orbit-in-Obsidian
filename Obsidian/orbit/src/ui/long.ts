@@ -14,6 +14,8 @@ export type Long = {
   readonly above: RefObject<HTMLElement | null>;
   readonly below: RefObject<HTMLElement | null>;
   readonly span: Live<Span>;
+  readonly scroller: Live<HTMLElement | null>;
+  drawn(focused: number): { readonly index: number; readonly away: number | null }[];
   /** The first row that nothing covers. */
   readonly first: Live<number>;
   /** How many rows can be seen or lie above, with the part of the last one: 3.4 when six tenths of the fourth are cut off. */
@@ -56,6 +58,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
   readonly steers?: () => boolean;
 }): Long {
   const body = createRef<HTMLElement>(), above = createRef<HTMLElement>(), below = createRef<HTMLElement>();
+  const scroller = state<HTMLElement | null>(null);
   const top = state(0), high = state(0), laid = state(0), first = state(0), rest = state(0), names = new WeakMap<Element, string>();
   let heights = new Heights<string>(guess.peek()), guessed = guess.peek(), places = new Map<string, number>(), elements = new Map<string, HTMLElement>();
   let kept: { key: string; part?: string | undefined; align?: "start" | "end" | undefined } | null = null;
@@ -98,7 +101,8 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
     if (!element?.isConnected || !watchAround) return;
     const win = ground.win.peek(), { documentElement, body: page } = win.document, cuts: HTMLElement[] = [];
     for (let up = element.parentElement; up && up !== documentElement && up !== page; up = up.parentElement) if (win.getComputedStyle(up).overflowY !== "visible") cuts.push(up);
-    if (cuts.length === around.length && cuts.every((one, at) => one === around[at])) return;
+    if (scroller.peek() && cuts.length === around.length && cuts.every((one, at) => one === around[at])) return;
+    scroller.value = cuts.find(one => ["auto", "scroll"].includes(win.getComputedStyle(one).overflowY)) ?? documentElement;
     if (around.length) for (const one of cuts) left.set(one, one.scrollTop);
     around = cuts;
     sizesAround?.end();
@@ -219,7 +223,14 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
     for (const end of [above.current, below.current]) if (end) life.seen(end, seen => { if (seen) look(); });
   };
   return {
-    body, above, below, span, first, rest, scroll,
+    body, above, below, span, first, rest, scroll, scroller,
+    drawn(focused) {
+      const { from, to } = span.value, count = laidOut.peek().list.length;
+      const here = Array.from({ length: to - from }, (_, at) => ({ index: from + at, away: null as number | null }));
+      if (focused >= 0 && focused < from) here.unshift({ index: focused, away: heights.top(focused) });
+      if (focused >= to && focused < count) here.push({ index: focused, away: heights.top(focused) });
+      return here;
+    },
     reveal(element) { syncAround(); hold(element); look(); },
     under: computed(() => top.value > 0),
     index: key => { laidOut.peek(); return places.get(key) ?? -1; },

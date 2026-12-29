@@ -157,6 +157,8 @@ export const Thread = component({
   keys: [
     { press: "ArrowDown", does: ["移到下一条", "Moves to next entry"] },
     { press: "ArrowUp", does: ["移到上一条", "Moves to previous entry"] },
+    { press: "Home", does: ["移到第一条", "Moves to the first entry"] },
+    { press: "End", does: ["移到最后一条", "Moves to the last entry"] },
     { press: "r", does: ["移到撰写框回复", "Focuses the reply composer"] },
   ],
   states: {
@@ -169,19 +171,19 @@ export const Thread = component({
   },
 }, ui => {
   const rootRef = createRef<HTMLElement>();
-  const footRef = createRef<HTMLElement>();
+  const foot = state<HTMLElement | null>(null);
+  const setFoot = (element: HTMLElement | null) => { foot.value = element; };
   const showLatest = state(false), announcement = state(""), resolvedOpen = state(false);
   let opening = true, following = true, wasStreaming = false;
   let previous: readonly ThreadEntry[] = [];
   let prevStatus = ui.props.peek().status;
-  let stream: HTMLElement | null = null, foot: HTMLElement | null = null;
-  let unwatch: (() => void) | undefined;
+  let stream: HTMLElement | null = null;
   let composerFocusHandle: (() => void) | null = null;
   let pendingFocus: "reopen" | "composer" | null = null, focusEntry: string | undefined;
 
   const rows = long(ui, derived(() => ui.props.value.entries.map(entry => entry.id)), {
     guess: state(96),
-    floor: () => footRef.current?.getBoundingClientRect().height ?? 0,
+    floor: () => foot.peek()?.getBoundingClientRect().height ?? 0,
     followEnd(top, height, total) {
       opening = false;
       following = isNearBottom(top, height, total);
@@ -189,6 +191,33 @@ export const Thread = component({
       return following;
     },
   });
+  ui.life.effect(() => {
+    const page = rows.scroller.value, bar = foot.value;
+    if (!page) return;
+    const watching = ui.life.child();
+    const outside = (event: Event) => {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      opening = following = false;
+      focusEntry = undefined;
+      rows.release();
+    };
+    watching.on(page, "focusin", outside, { capture: true });
+    watching.on(page, "pointerdown", outside, { capture: true });
+    if (bar) {
+      const before = page.style.scrollPaddingBottom;
+      const measure = () => {
+        const inset = ui.ground.win.peek().getComputedStyle(page).paddingBottom;
+        bar.style.setProperty("--orbit-thread-inset", inset);
+        page.style.scrollPaddingBottom = `${bar.getBoundingClientRect().height}px`;
+        rows.settle();
+      };
+      watching.size(page, measure);
+      watching.size(bar, measure);
+      watching.own(() => { page.style.scrollPaddingBottom = before; });
+    }
+    return () => watching.end();
+  });
+
   const releaseHold = () => {
     opening = false;
     const { at, firstUnread, entries } = ui.props.peek();
@@ -218,7 +247,7 @@ export const Thread = component({
       composerFocusHandle();
       return true;
     }
-    const input = footRef.current?.querySelector<HTMLElement>("[contenteditable='true'], textarea, input:not([type='hidden'])");
+    const input = foot.peek()?.querySelector<HTMLElement>("[contenteditable='true'], textarea, input:not([type='hidden'])");
     if (input) {
       input.focus();
       return true;
@@ -226,13 +255,15 @@ export const Thread = component({
     return false;
   };
 
-  const scrollToBottom = () => {
+  const followLatest = () => {
     opening = false;
     following = true;
     showLatest.value = false;
-    const entries = ui.props.peek().entries;
-    focusEntry = entries.at(-1)?.id;
-    rows.go(entries.length - 1, undefined, "end");
+    rows.go(ui.props.peek().entries.length - 1, undefined, "end");
+  };
+  const scrollToBottom = () => {
+    focusEntry = ui.props.peek().entries.at(-1)?.id;
+    followLatest();
   };
 
   const applyPendingFocus = (status: string) => {
@@ -272,11 +303,6 @@ export const Thread = component({
     if (stream !== rows.body.current || (at && at !== currentAt)) opening = true;
     currentAt = at;
     stream = rows.body.current;
-    if (foot !== footRef.current) {
-      unwatch?.();
-      foot = footRef.current;
-      unwatch = foot ? ui.life.size(foot, rows.settle) : undefined;
-    }
     if (stream) {
       rows.settle();
       if (opening && entries.length) {
@@ -308,7 +334,7 @@ export const Thread = component({
   const onFocusIn = (event: FocusEvent) => {
     const element = event.target as HTMLElement;
     const entry = element.closest<HTMLElement>("[data-entry]")?.dataset.entry;
-    if (!entry || entry === focusEntry) return;
+    if (!entry || entry === focusEntry || !element.matches(":focus-visible")) return;
     opening = false;
     following = entry === ui.props.peek().entries.at(-1)?.id;
     rows.go(rows.index(entry));
@@ -324,18 +350,23 @@ export const Thread = component({
       if (focusComposer()) event.preventDefault();
       return;
     }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      const id = target?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
-      if (!id) return;
-      event.preventDefault();
-      const index = rows.index(id) + (event.key === "ArrowDown" ? 1 : -1);
-      const entries = ui.props.peek().entries;
-      focusEntry = entries[index]?.id;
-      if (!focusEntry) return;
-      following = index === entries.length - 1;
-      rows.go(index);
-      applyPendingFocus(ui.props.peek().status);
+    const id = target?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+    if (!id || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const { entries, status } = ui.props.peek();
+    let index: number;
+    switch (event.key) {
+      case "ArrowDown": index = rows.index(id) + 1; break;
+      case "ArrowUp": index = rows.index(id) - 1; break;
+      case "Home": index = 0; break;
+      case "End": index = entries.length - 1; break;
+      default: return;
     }
+    event.preventDefault();
+    focusEntry = entries[index]?.id;
+    if (!focusEntry) return;
+    following = index === entries.length - 1;
+    rows.go(index, undefined, event.key === "Home" ? "start" : event.key === "End" ? "end" : undefined);
+    applyPendingFocus(status);
   };
 
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
@@ -374,12 +405,13 @@ export const Thread = component({
         })));
   };
 
-  const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean) => {
+  const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean, away: number | null) => {
     const { author } = entry;
     const stepsOpen = Boolean(openSteps.value[entry.id]);
     const summaryOpen = Boolean(openSummaries.value[entry.id]);
     return createElement("div", {
-      ...ui.at("item"),
+      ...ui.at("item", { away: away !== null }),
+      style: { insetBlockStart: away === null ? null : `${away}px` },
       key: entry.id,
       "data-id": entry.id,
     },
@@ -474,7 +506,9 @@ export const Thread = component({
   return ({ label, entries, firstUnread, passage, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
-      const { from, to, above, below } = rows.span.value;
+      const { above, below } = rows.span.value;
+      const active = rows.body.current?.ownerDocument.activeElement?.closest<HTMLElement>("[data-entry]");
+      const focused = active && rows.body.current?.contains(active) ? rows.index(active.dataset.entry!) : -1;
       return createElement("div", {
         ...ui.at("stream"), id: ui.id("stream"), ref: rows.body, role: "feed", "aria-labelledby": ui.id("label"), onFocusIn,
       },
@@ -485,7 +519,7 @@ export const Thread = component({
           reason: empty?.reason ?? ["还没有评论，可以从下面写下第一条。", "No entries yet. Start the thread below."],
           exits: empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })),
         })
-        : entries.slice(from, to).map(entry => drawEntry(entry, lang, entry.id === firstUnread)),
+        : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, lang, entries[index]!.id === firstUnread, away)),
       createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: `${below}px` }, "aria-hidden": "true" }));
     };
 
@@ -529,13 +563,14 @@ export const Thread = component({
         status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: () => { pendingFocus = "composer"; onStop(); } }),
         onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }))),
     drawStream(),
-    hasFoot && createElement("div", { ...ui.at("foot"), ref: footRef },
+    hasFoot && createElement("div", { ...ui.at("foot"), ref: setFoot },
       showLatest.value && createElement("div", ui.at("latest-wrap"),
         createElement(Button, { label: ui.words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
       footer && createElement("div", ui.at("foot-extra"), footer),
       composer && createElement("div", ui.at("composer"), createElement(Native, {
         key: composerKey,
         mount(element, life) {
+          life.on(element as EventTarget, "orbit-sent", followLatest);
           composerFocusHandle = composer.mount(element, life) ?? null;
           life.own(() => { composerFocusHandle = null; });
         },
