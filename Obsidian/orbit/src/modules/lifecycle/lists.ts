@@ -302,10 +302,18 @@ export function planAttachmentList(options: {
 
     let currentPath = beforePath;
     const existing = vault.get(beforePath);
+    if (isPrivate(beforePath) || existing && isPrivate(existing.path)) {
+      nextRows.push(entry);
+      continue;
+    }
 
     if (!existing || existing.folder) {
       const forwarded = normalizeVaultPath(forward(beforePath)) || exactByFolded.get(beforeKey) || "";
       const targetInfo = forwarded ? vault.get(forwarded) : undefined;
+      if (forwarded && (isPrivate(forwarded) || targetInfo && isPrivate(targetInfo.path))) {
+        nextRows.push(entry);
+        continue;
+      }
       const targetKey = forwarded ? pathKey(forwarded) : "";
       const heldByOther = forwarded
         ? (targetKey === beforeKey ? ownExact.has(forwarded) : registeredKeys.has(targetKey))
@@ -648,10 +656,8 @@ export function createAttachmentListsController(
 
   context.hear(filesChanged, change => {
     for (const item of change.moved) {
-      if (!item.folder) {
-        recentMoves.push({ from: item.from, to: item.to });
-        if (recentMoves.length > 500) recentMoves.shift();
-      }
+      recentMoves.push({ from: item.from, to: item.to });
+      if (recentMoves.length > 500) recentMoves.shift();
     }
     scheduleSync();
   });
