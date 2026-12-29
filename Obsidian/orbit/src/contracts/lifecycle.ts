@@ -56,7 +56,7 @@ export const moves = collection({
   key: { ticket }, shownAs: "path",
   fields: {
     file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100),
-    along: list(shape({ path, to: path }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
+    along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
     taken: list(id, limits.records),
   },
 });
@@ -319,7 +319,7 @@ export const attachmentLists = setting({
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
-  needs: [documentModule], alarms: true, collections: [kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried], settings: [archiveDays, archiveFolder],
+  needs: [documentModule], alarms: true, collections: [kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried], settings: [archiveDays, archiveFolder, attachmentLists],
   operations: { archiveNote, deleteNote, impact, listFinds, listMoves, receipt, result, retryMove, settle },
   gives: [
     archiveDialog,
@@ -341,7 +341,7 @@ export const lifecycleModule = contract({
 });
 
 export const toBuild = {
-  collections: [copied], settings: [attachmentLists], events: [takenBack],
+  collections: [copied], events: [takenBack],
   operations: { noteCopies, openPreview, restoreNote },
   follows: {
     bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
