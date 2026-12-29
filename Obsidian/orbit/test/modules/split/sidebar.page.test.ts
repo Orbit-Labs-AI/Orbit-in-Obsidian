@@ -98,3 +98,93 @@ test("split pane separator leaves the last upper file row clickable 12 px above 
     await page.close();
   }
 });
+
+test("split panes hide away and folded native bodies and give each open pane its share in Obsidian's unlayered styles", {
+  tags: ["split.collapse-panes"],
+}, async t => {
+  const chrome = await openChrome();
+  t.after(() => chrome.close());
+  const page = await chrome.page("about:blank");
+  try {
+    await page.size(280, 460, false);
+
+    const css = styles();
+    const res = await page.run((sheetText: string) => {
+      const style = document.createElement("style");
+      style.textContent = sheetText + [
+        "html, body { margin: 0; height: 100%; }",
+        ".host { display: flex; flex-direction: column; width: 260px; height: 420px; }",
+        ".workspace-leaf-content { display: flex; flex-direction: column; }",
+        ".nav-files-container { flex: 1 1 0; }",
+        ".tree-item-self { height: 24px; line-height: 24px; }",
+      ].join("\n");
+      document.head.append(style);
+
+      const host = document.createElement("div");
+      host.className = "host";
+      const split = document.createElement("div");
+      split.className = "orbit-split";
+      host.append(split);
+      document.body.append(host);
+
+      const row = (text: string) => {
+        const el = document.createElement("div");
+        el.className = "tree-item-self";
+        el.textContent = text;
+        return el;
+      };
+      const make = (id: string, cls: string, texts: string[]) => {
+        const head = document.createElement("div");
+        head.className = "orbit-split-head";
+        head.style.height = "36px";
+        head.textContent = id;
+        const body = document.createElement("div");
+        body.className = cls;
+        body.dataset.orbitPane = id;
+        body.style.setProperty("--orbit-share", "33.3333");
+        if (cls === "workspace-leaf-content") {
+          const inner = document.createElement("div");
+          inner.className = "nav-files-container";
+          inner.append(...texts.map(row));
+          body.append(inner);
+        } else body.append(...texts.map(row));
+        const bar = document.createElement("div");
+        bar.setAttribute("role", "separator");
+        return { head, body, bar };
+      };
+
+      const upper = make("upper", "workspace-leaf-content", []);
+      upper.head.hidden = true;
+      upper.body.hidden = true;
+      upper.bar.hidden = true;
+      const middle = make("middle", "nav-files-container", ["Draft", "Launch", "map"]);
+      middle.bar.hidden = true;
+      const agent = make("agent", "workspace-leaf-content", ["Orbit-Ob"]);
+      split.append(upper.bar, upper.head, upper.body, middle.bar, middle.head, middle.body, agent.bar, agent.head, agent.body);
+
+      const hiddenUpperH = upper.body.getBoundingClientRect().height;
+      upper.body.hidden = false;
+      upper.body.setAttribute("data-folded", "");
+      const foldedUpperDisplay = getComputedStyle(upper.body).display;
+      upper.body.removeAttribute("data-folded");
+      upper.body.hidden = true;
+
+      const middleH = middle.body.getBoundingClientRect().height, agentH = agent.body.getBoundingClientRect().height;
+      const launch = [...middle.body.querySelectorAll<HTMLElement>(".tree-item-self")].find(el => el.textContent === "Launch")!;
+      const r = launch.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        hiddenUpperH, foldedUpperDisplay, middleH, agentH,
+        hitText: at?.closest<HTMLElement>(".tree-item-self")?.textContent ?? null,
+        hitRole: at?.getAttribute("role") ?? null,
+      };
+    }, css);
+
+    assert.equal(res.hiddenUpperH, 0, "an away native body with hidden still takes flex height");
+    assert.equal(res.foldedUpperDisplay, "none", "a folded native body with data-folded is not display:none");
+    assert.ok(Math.abs(res.middleH - res.agentH) <= 2 && res.middleH > 80, `middle share ${res.middleH} vs agent share ${res.agentH}`);
+    assert.equal(res.hitText, "Launch", `clicking Launch hit role=${res.hitRole} instead`);
+  } finally {
+    await page.close();
+  }
+});

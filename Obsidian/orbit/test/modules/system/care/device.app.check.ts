@@ -43,7 +43,8 @@ try {
     return out.tasks[0] as string;
   }, title);
   const before = await taskImage(task);
-  await hand.reach("Advanced", () => [...document.querySelectorAll<HTMLElement>(".setting-item-name")].find(node => node.innerText.trim() === "Advanced"));
+  await hand.reach("Advanced settings", () => [...document.querySelectorAll<HTMLButtonElement>(".modal button.orbit-setting-fold")]
+    .find(node => node.getClientRects().length && node.getAttribute("aria-expanded") === "false" && /^(Advanced settings|高级设置)\b/.test(node.innerText.trim())) ?? null);
   await hand.press("rebuild this device", "Rebuild caches");
   await hand.until("one quiet result", () => /Read \d+ log entr(y|ies) in \d+ ms/.test(document.body.innerText));
   assert.equal(await hand.run(() => !!document.querySelector(".orbit-dialog")), false);

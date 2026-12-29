@@ -12,6 +12,13 @@ import { limits } from "../../../src/shared/block/limits.ts";
 import { examples } from "../../../src/modules/genui/insert.ts";
 import { read, type Knows } from "../../../src/shared/block/read.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
+import { componentModule } from "../../../src/contracts/component.ts";
+import { genuiModule } from "../../../src/contracts/genui.ts";
+import { dialogs, offer } from "../../../src/kernel/index.ts";
+import { screens } from "../../../src/ui/host.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { desk, Desk } from "../docmodel/desk.ts";
+import { World } from "../../kit/world/world.ts";
 
 test("identical orbit blocks in Word use their own table and the path of the embedded note", { tags: ["component.frozen"] }, async () => {
   const section = (n: number) => `| Count |\n| --- |\n| ${n} |\n\n\`\`\`orbit\nnumbers: Birds\nshow: sum of Count\n\`\`\`\n`;
@@ -123,4 +130,67 @@ test("edit a chart as bars, keeping unrelated lines and freezing the actual rows
   assert.ok(shown.parts.some(part => part.part === "chart" && part.as === "bars"));
   assert.match(still(shown, here), /\| Knot \| 17 \|/);
   assert.ok(revise(source, knows, "Birds", { as: "bogus" }).error);
+});
+
+test("the change-a-block dialog saves Bars, closes, and its Undo restores the lines", { tags: ["genui.edit"] }, async () => {
+  const table = "| Month | Count |\n| --- | ---: |\n| Jan | 2 |\n| Feb | 17 |\n\n";
+  const note = table + "```orbit\nchart: Birds seen each month\n```\n";
+  const env = domHost();
+  class Shown extends Desk {
+    override setup() {
+      const base = super.setup();
+      return { ...base, services: [...base.services!, offer(screens, {
+        host: env.host, note: { value: null, peek: () => null },
+        notes: { text: async (path: string) => this.pages.files.get(path) ?? null },
+        stay: (until: AbortSignal) => this.orbit.stay(this.orbit.me, until),
+        pressed: () => undefined,
+        open: async () => {},
+      } as never)] };
+    }
+  }
+  const one = new Shown(new World(), undefined, true, [
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    { of: genuiModule, load: () => import("../../../src/modules/genui/index.ts") },
+  ]);
+  one.pages.files.set("Birds.md", note);
+  try {
+    await one.open();
+    for (const id of ["component", "genui"]) await one.world.finish(one.orbit.part(id).start());
+    await one.world.run();
+    let draw!: (screen: unknown, stay: unknown) => Promise<void> | void;
+    const stopItems = one.orbit.me.items(dialogs, items => { draw = items.find(item => item.id === "genui.edit")?.code as typeof draw; });
+    const out = await one.read({ file: "Birds.md" });
+    const block = out.blocks.find(item => item.kind === "code")!;
+    const doc = env.win.document;
+    doc.body.innerHTML = '<section class="orbit orbit-dialog"><div class="orbit-dialog-text"></div></section>';
+    const holder = doc.createElement("div");
+    doc.querySelector(".orbit-dialog-text")!.append(holder);
+    const stop = new AbortController();
+    let closed = 0;
+    const screen = { el: holder, signal: stop.signal, input: { file: "Birds.md", since: out.version.split("~")[0], at: block.at, text: "chart: Birds seen each month" }, host: env.host, title() {}, close() { closed += 1; }, pressed: () => undefined };
+    await draw(screen, one.orbit.stay(one.orbit.me, stop.signal));
+    env.flushFrames();
+    const settle = async () => { for (let turn = 0; turn < 6; turn += 1) { await one.world.run(one.world.now + 50); await new Promise(done => setTimeout(done, 0)); env.flushFrames(); } };
+    const bars = [...doc.querySelectorAll<HTMLElement>(".orbit-segmented [role=radio]")].find(option => option.textContent?.trim() === "Bars")!;
+    assert.ok(bars, "the chart style choices stand in the dialog");
+    bars.click();
+    env.flushFrames();
+    const save = doc.querySelector<HTMLButtonElement>('.orbit-dialog .orbit-button[data-tone="main"]')!;
+    assert.equal(save?.textContent?.trim(), "Save");
+    save.click();
+    await settle();
+    assert.equal(closed, 1, "Save closes the dialog after the note was written");
+    assert.match(one.pages.files.get("Birds.md")!, /```orbit\nchart: Birds seen each month\nas: bars\n```/);
+    const undo = [...doc.querySelectorAll<HTMLButtonElement>(".orbit-toast-card .orbit-button")].find(button => button.textContent?.trim() === "Undo")!;
+    assert.ok(undo, "the saved change offers Undo");
+    undo.click();
+    await settle();
+    assert.match(one.pages.files.get("Birds.md")!, /```orbit\nchart: Birds seen each month\n```/);
+    assert.doesNotMatch(one.pages.files.get("Birds.md")!, /as: bars/);
+    stopItems();
+    stop.abort();
+  } finally {
+    env.dispose();
+    await one.close();
+  }
 });
