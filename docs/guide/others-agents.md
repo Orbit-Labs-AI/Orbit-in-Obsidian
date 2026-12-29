@@ -2,7 +2,7 @@
 
 English | [简体中文](others-agents.zh-CN.md)
 
-To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note. The agent runs on the device you choose and replies in the same discussion. Anyone who can read that discussion can read the question and answer.
+To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note. The agent runs on the device you choose and replies in the same thread. Anyone who can read that thread can read the question and answer.
 
 ## Say who may ask your agents
 
@@ -14,13 +14,13 @@ Choose **Always allow this device** only if you want that device to be able to a
 
 In the comment or reply box, type `@` and choose the agent. Pasting a name won't send a request. If two agents have the same name, check whose agent it is and which device it runs on.
 
-Read the line above the button before posting. It says whose model account the agent will use to read the shared discussion and related material. A colleague’s request leaves out private quotes even in a shared note. Each time you ask a colleague's agent, check the words in the question and who pays, then press **Send request**.
+Read the line above the button before posting. It says whose model account the agent will use to read the shared thread and related material. A colleague’s request leaves out private quotes even in a shared note. Each time you ask a colleague's agent, check the words in the question and who pays, then press **Send request**.
 
 ## See how far it has come
 
 Read the line below your comment. **Sent. Nothing heard yet** means you have no receipt yet. The other device may be asleep or offline. **Received on the other device** means the request arrived, not that work has started.
 
-You can press **Withdraw** until a start is reported. Wait for a reply to the withdrawal. **Working** means the agent has started. When you see **Answered**, read the reply in the discussion.
+You can press **Withdraw** until a start is reported. Wait for a reply to the withdrawal. **Working** means the agent has started. When you see **Answered**, read the reply in the thread.
 
 ## When it is refused
 
