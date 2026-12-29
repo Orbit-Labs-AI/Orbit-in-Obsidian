@@ -408,6 +408,34 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   assert.match(otherPerson[1], /^Ada just changed this to: /);
 });
 
+test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
+  let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
+  const part: SettingsPartItem = {
+    id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+    code: (_, show) => { notify = show; show([]); return () => { stopped++; }; },
+    async load() { throw Error("already running"); },
+  };
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+  let page: TabPage | undefined;
+  const stop = connectSettingsTab({ host: fakeHost("en"), stay, tab: {
+    device: { form: "phone", carrier: null },
+    fill(groups) { page = groups.flatMap(group => group.rows).filter(isPage).find(row => row.id === "maintenance"); },
+    refresh() { refreshes++; }, settle() {}, close() {}, async open() {},
+  } });
+  assert.ok(page);
+  assert.equal(page.warns(), false);
+  const before = refreshes;
+  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  assert.equal(page.warns(), true);
+  assert.equal(page.value(), "Unreadable records");
+  notify([]);
+  assert.equal(page.warns(), false);
+  assert.equal(page.value(), "");
+  assert.equal(refreshes, before + 2);
+  stop();
+  assert.equal(stopped, 1);
+});
+
 test("connectSettingsTab refreshes open page list when a tells setting changes elsewhere and General falls back to ui.language (ui-44, #9020)", () => {
   const lang = loadRegisterSettings().find(s => s.id === "ui.language")!;
   const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
