@@ -106,6 +106,17 @@ async function desk(t: TestContext, notes: Record<string, string>, previous?: Im
 }
 
 describe("one file-list action through a week of interruptions", { tags: ["split.drag-drop", "split.section-history", "split.paste-and-import"] }, () => {
+  it("the current and legacy store trees cannot be moved or copied out", async t => {
+    for (const root of ["Orbit-Ob", "orbit-ob", "Orbit", "Collaboration"]) {
+      const path = root + "/Tasks.md";
+      const d = await desk(t, { [path]: "internal" });
+      for (const run of [d.move, d.copy]) {
+        await assert.rejects(run([path]), { code: "not-allowed-here" });
+        assert.deepEqual(d.names(), [path]);
+      }
+    }
+  });
+
   it("a denied selection neither moves nor copies its allowed neighbours", async t => {
     const d = await desk(t, pair);
     d.policy.deny = path => path === next;

@@ -798,12 +798,18 @@ test("undo-last-change restores both device-only marks and sections without publ
   assert.equal([...orbit.me.all(places)].length, 0);
 });
 
-test("a member's observed rename carries a maintainer's pins, rules and marks", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+test("a member's observed rename leaves shared pins, rules and marks for a maintainer to follow", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
   const { ann, ben, meet, rename, inspect, world } = await pairedSplit(902, { restricted: true });
   await world.finish(ann.orbit.me.call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] }));
   await world.finish(ann.orbit.me.call(markKind, { paths: ["Notes/x.md"], kind: "record" }));
   await meet();
   await rename();
+  assert.equal((await inspect("Notes/x.md")).kind, "record");
+  assert.equal((await inspect("Notes/new.md")).pane, "upper");
+  assert.equal((await inspect("Notes/x.md")).section, "agent");
+  ann.emitFilesChanged({ files: [], moved: [{ from: "Notes", to: "Papers", folder: true, origin: { is: "other" } }] });
+  await world.finish(ann.orbit.still());
+  await meet();
   assert.equal((await inspect("Papers/x.md")).section, "agent");
   assert.equal((await inspect("Papers/x.md")).kind, "record");
   assert.equal((await inspect("Papers/new.md")).pane, "upper");
