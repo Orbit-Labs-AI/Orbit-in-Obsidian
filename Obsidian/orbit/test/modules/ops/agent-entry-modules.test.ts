@@ -25,8 +25,30 @@ async function start(modules: readonly kernel.Module[], idle: readonly string[] 
   await open();
   const run = (bounds: Bounds = yes, stop = new AbortController(), at?: "own-chat") =>
     context.use(agentEntry).open({ from: device.orbit.me, agent, bounds, signal: stop.signal, ...(at && { answer: { at } }) });
-  return { world, device, open, run };
+  return { world, device, open, run, entry: context.use(agentEntry) };
 }
+
+test("a run rechecks comment visibility after the rule commits, before the next frame", { tags: ["ops.check-access"] }, async t => {
+  let rule = "";
+  const of = contract({ id: "access", name: words("access"), reads: [notes], guards: true });
+  const access = drive(of, context => ({ guard: {
+    may: yes,
+    sees: (by: kernel.By, table: kernel.AnyCollection) =>
+      table !== comments || !by.agent || context.get(notes, rule)?.title === "visible",
+  } }));
+  const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
+  const { world, device, run, entry } = await start([deskModule, access, comment]);
+  t.after(() => device.close());
+  const { me } = device.orbit, speaker = run();
+  rule = (await world.finish(me.call(add, { title: "visible" }))).out.id;
+  const { out: { comment: key } } = await world.finish(me.call(createComment, { on: { item: "file:k7m2q9xd4p" }, text: "Please check" }));
+  const revision = me.get(comments, key)!.$.revision;
+  assert.equal(entry.get(speaker, comments, key)?.$.revision, revision);
+  await world.finish(me.call(rename, { id: rule, title: "hidden" }).then(() => {
+    assert.equal(entry.get(speaker, comments, key), undefined);
+    assert.equal(me.get(comments, key)?.$.revision, revision);
+  }));
+});
 
 test("a run whose limits name one operation can carry out that operation", { tags: ["ops.check-access"] }, async () => {
   const comment = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
