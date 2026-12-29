@@ -28,7 +28,7 @@ export function cardTarget(raw: string, host = "github.com"): CardTarget | null 
   let u: URL;
   try { u = new URL(String(raw || "").trim()); } catch { return null; }
   const target = host.toLowerCase();
-  const actual = u.hostname.toLowerCase();
+  const actual = u.host.toLowerCase();
   const hostMatch = target === "github.com" ? actual === "github.com" || actual === "www.github.com" : actual === target;
   if (u.protocol !== "https:" || !target || !hostMatch || u.username || u.password) return null;
   const [owner = "", rawName = "", kind, ref = "", ...rest] = u.pathname.split("/").filter(Boolean);

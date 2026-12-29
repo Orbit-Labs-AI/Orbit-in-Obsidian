@@ -84,11 +84,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
   const forceNew = state<boolean>(false);
   const useResume = state<boolean>(true);
 
+  let hasTicked = !!input.ticked;
   let serial = 0;
-  const refreshPlan = async () => {
+  const refreshPlan = async (keepError = false) => {
     const ticket = ++serial;
     loading.value = true;
-    errorText.value = null;
+    if (!keepError) errorText.value = null;
     try {
       const intoNum = !forceNew.peek() && intoState.peek() ? Number(intoState.peek()) : undefined;
       const targetAs = asState.peek() === "issue" ? "issue" as const : "pull" as const;
@@ -100,11 +101,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         ...(intoNum && Number.isSafeInteger(intoNum) && intoNum > 0 ? { into: intoNum } : {}),
         ...(titleState.peek() ? { title: titleState.peek() } : {}),
         ...(messageState.peek() ? { message: messageState.peek() } : {}),
-        ticked: tickedState.peek(),
+        ...(hasTicked ? { ticked: tickedState.peek() } : {}),
       }, { signal: end.signal });
       if (ticket !== serial || end.signal.aborted) return;
       const next = result.out;
       planState.value = next;
+      if (!hasTicked) tickedState.value = next.ticked;
       if (!repoState.peek() && next.repository) repoState.value = next.repository;
       if (!toState.peek() && next.files[0]?.to && next.as === "pull") toState.value = next.files[0].to;
       if (!titleState.peek() && next.title) titleState.value = next.title;
@@ -164,10 +166,11 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
       const code = (error as { code?: string })?.code;
       if (code === "changed") {
         errorText.value = words.changedNotice;
-        void refreshPlan();
+        void refreshPlan(true);
       } else {
         const says = (error as { says?: { zh: string; en: string } })?.says;
         errorText.value = says ? [says.zh, says.en] : ["发布失败。", "Could not publish."];
+        if (code === "unsure") void refreshPlan(true);
       }
     }
   };
@@ -212,6 +215,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
               label: labelWord,
               checked,
               onChange: next => {
+                hasTicked = true;
                 tickedState.value = { ...tickedState.peek(), [field]: toggle(tickedState.peek()[field], item, next) };
                 void refreshPlan();
               },

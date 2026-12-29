@@ -154,6 +154,8 @@ test("card source works on a phone with the person's token", { tags: ["forge.car
   assert.ok(hit && hit.title === "Private pull card title");
   assert.equal(cardTarget(`https://github.com/${repo}/pull/1`, "ghe.example.com"), null);
   assert.equal(cardTarget(`https://ghe.example.com/${repo}/pull/1`, "ghe.example.com")?.number, 1);
+  assert.equal(cardTarget(`https://ghe.example.com:8443/${repo}/pull/1`, "ghe.example.com:8443")?.number, 1);
+  assert.equal(cardTarget(`https://github.com:8443/${repo}/pull/1`, "github.com"), null);
   await h.settle(h.orbit.me.call(clearCopies, {}));
   assert.equal(h.source.lookup(`https://github.com/${repo}/pull/1`), null);
 });

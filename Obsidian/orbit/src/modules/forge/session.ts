@@ -251,11 +251,12 @@ export class Session implements Entry {
   }
 
   async #again() {
+    const revision = this.#sync();
     const candidate = this.#retry;
     if (!candidate || !this.#ctx.has(net) || !this.#ctx.use(net).online) return;
     this.#retry = undefined;
     this.#ctx.work.forget(retry);
-    await this.#verify(candidate, this.#revision);
+    await this.#verify(candidate, revision);
   }
 
   async #verify(candidate: Candidate, revision: number): Promise<Account> {

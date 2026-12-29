@@ -222,3 +222,59 @@ test("publish as issue creates and updates the same issue, flags changedThere, a
   const afterDone = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
   assert.equal(afterDone.left, null);
 });
+
+test("publish rejects traversal/non-md target paths, Orbit-Ob notes, 404 repos, missing base ref cleanly, and scopes left attempts per account", { tags: ["forge.publish-guard", "forge.publish-resume"] }, async t => {
+  const { fake, world, vault, device, me, press, account } = await desk(t, "team");
+  vault.put("Orbit-Ob/internal.md", "# Internal");
+  vault.put("clean.md", "# Clean\nBody text");
+
+  const orbitPlan = (await world.finish(me().call(checkNote, { path: "Orbit-Ob/internal.md" }))).out;
+  assert.ok(orbitPlan.stops.includes("stays-here"));
+
+  const travPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", to: "../.github/workflows/evil.yml" }))).out;
+  assert.ok(travPlan.stops.includes("no-destination"));
+
+  const nonMdPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", to: "docs/no-ext" }))).out;
+  assert.ok(nonMdPlan.stops.includes("no-destination"));
+
+  const okPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.deepEqual(okPlan.stops, []);
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.includes("/git/ref/heads/")) return response(200, { object: {} });
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: okPlan.file, path: "clean.md", as: "pull", repository: repo,
+    to: okPlan.files[0]!.to, title: okPlan.title, sum: okPlan.sum,
+  }, { key: "missing-base-sha", press: press() })), { code: "missing" });
+
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname === `/repos/${repo}`) return response(404, { message: "Not Found" });
+    return ans;
+  };
+  const missingRepoPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.ok(missingRepoPlan.stops.includes("read-only"));
+
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: okPlan.file, path: "clean.md", as: "pull", repository: repo,
+    to: okPlan.files[0]!.to, title: okPlan.title, sum: okPlan.sum,
+  }, { key: "alice-left", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+  const aliceLeft = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.ok(aliceLeft.left?.attempt);
+
+  let entry: { change: (t: string | null, c: typeof device.orbit.me, p: ReturnType<typeof device.orbit.press>) => Promise<unknown> } | undefined;
+  const stop = me().items(gitHubEntry, all => { entry = all[0]?.code; });
+  await world.run();
+  stop();
+  const firstSwitch = await world.finish(entry!.change("synthetic-second-entry", me(), press())) as { ticket?: number };
+  assert.ok(firstSwitch.ticket);
+  await world.finish(entry!.change({ accept: firstSwitch.ticket } as never, me(), press()));
+  const bobPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.equal(bobPlan.left, null);
+});

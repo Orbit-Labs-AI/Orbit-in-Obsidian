@@ -107,7 +107,11 @@ export async function listPublishedNotes(ctx: Context, input: Of<typeof listPubl
   for (const row of rows) {
     const currentPath = resolvePath(row, fileReg, eye, ctx);
     let changed: "no" | "yes" | "unknown" = "unknown";
-    const hidden = (p: string) => (fileReg ? fileReg.privacy(p, eye) : pagePrivacy(ctx.workspace, p)) === "private";
+    const hidden = (p: string) => {
+      if (/^Orbit-Ob\//i.test(p.replace(/\\/g, "/").replace(/^\/+/, ""))) return true;
+      const priv = fileReg ? fileReg.privacy(p, eye) : pagePrivacy(ctx.workspace, p);
+      return priv === "private" || priv === "unknown";
+    };
     if (row.sum && currentPath && store && !hidden(currentPath)) {
       try {
         const raw = await store.read(currentPath);

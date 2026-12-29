@@ -56,6 +56,8 @@ export function openMergeDialog(
     return false;
   };
 
+  const end = new AbortController();
+  const dialogStay = ui.stay(end.signal);
   let watching = false;
   let closed = false;
 
@@ -66,11 +68,12 @@ export function openMergeDialog(
     start: {},
     onClose: () => {
       closed = true;
+      end.abort();
     },
     draw: form => {
       if (!watching) {
         watching = true;
-        stay.on(changed, ({ repository, number }) => {
+        dialogStay.on(changed, ({ repository, number }) => {
           if (closed) return;
           if (repository && repository.toLowerCase() !== repo.toLowerCase()) return;
           if (number && number !== item.number) return;

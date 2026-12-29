@@ -56,6 +56,13 @@ function safeSegment(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, "-").trim() || "note.md";
 }
 
+function safeRepoPath(raw: string): string | null {
+  const clean = cleanPath(raw);
+  if (!clean || clean.length > 1_000 || /[\x00-\x1f\x7f]/.test(clean) || !/\.md$/i.test(clean)) return null;
+  if (clean.split("/").some(part => !part || part === "." || part === "..")) return null;
+  return clean;
+}
+
 function inReviewByFrontmatter(raw: string): boolean {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
   if (!match) return false;
@@ -71,7 +78,7 @@ function hasLegacyPublished(raw: string): boolean {
 function isStaysHere(path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): boolean {
   const clean = cleanPath(path);
   if (!clean || !canRegisterPath(clean)) return true;
-  if (/^(?:Archive|Private)\//i.test(clean)) return true;
+  if (/^(?:Archive|Private|Orbit-Ob)\//i.test(clean)) return true;
   const priv = fileReg ? fileReg.privacy(clean, eye) : pagePrivacy(ctx.workspace, clean);
   if (priv === "private") return true;
   if (priv === "unknown" && !ctx.has(files)) return true;
@@ -218,6 +225,7 @@ export async function makePlan(
   if (validNote && store) {
     try {
       const checked = await readCheckedText(store, path, ctx, eye, fileReg);
+      if (checked === null) pushStop("stays-here");
       raw = checked ?? "";
     } catch { pushStop("no-note"); }
   }
@@ -265,7 +273,10 @@ export async function makePlan(
   const targetDir = (project?.targets[repoKey] ? cleanPath(project.targets[repoKey]!) + "/" : "");
   const initialClean = outgo(raw, keepSet.size ? { keep: keepSet } : undefined);
   const dirPrefix = targetDir || defaultTarget(initialClean.text);
-  const defaultTo = (input.to ? cleanPath(input.to) : prior?.to ? cleanPath(prior.to) : dirPrefix + safeSegment(path.split("/").pop() ?? "note.md")).slice(0, 1_000);
+  const requestedTo = input.to !== undefined ? safeRepoPath(input.to) : undefined;
+  if (as === "pull" && input.to !== undefined && !requestedTo) pushStop("no-destination");
+  const priorTo = prior?.to ? safeRepoPath(prior.to) : null;
+  const defaultTo = (requestedTo ?? priorTo ?? (dirPrefix + safeSegment(path.split("/").pop() ?? "note.md"))).slice(0, 1_000);
   const destDir = defaultTo.includes("/") ? defaultTo.slice(0, defaultTo.lastIndexOf("/") + 1) : "";
 
   const mediaCap = ctx.has(surroundings) && ctx.use(surroundings).form !== "computer" ? MAX_MOBILE_MEDIA_BYTES : MAX_MEDIA_BYTES;
@@ -280,8 +291,8 @@ export async function makePlan(
       try {
         const bytes = await readCheckedBytes(store, resolved, ctx, eye, fileReg);
         if (bytes === null) { pushStop("stays-here"); continue; }
+        if (totalAssetBytes + bytes.byteLength > mediaCap) continue;
         totalAssetBytes += bytes.byteLength;
-        if (totalAssetBytes > mediaCap) continue;
         const assetDest = destDir + "assets/" + safeSegment(resolved.split("/").pop() ?? "file");
         assetBuffers.set(resolved, { path: resolved, bytes, dest: assetDest });
       } catch {}
@@ -359,7 +370,7 @@ export async function makePlan(
         const writes = perms.push === true || perms.maintain === true || perms.admin === true;
         if (!writes) pushStop("read-only");
         if (!base && typeof infoObj.default_branch === "string" && infoObj.default_branch) base = infoObj.default_branch.slice(0, 255);
-      } else if (repoReply.is === "refused" && repoReply.why === "denied") {
+      } else if (repoReply.is === "refused" && (repoReply.why === "denied" || repoReply.why === "missing" || repoReply.why === "gone")) {
         pushStop("read-only");
       } else if (repoReply.is === "refused" && repoReply.why === "account") {
         pushStop("signed-out");
@@ -418,7 +429,10 @@ export async function makePlan(
   let left: PublishPlan["left"] = null;
   for (const row of eye.all(attempts)) {
     const m = row.mark && typeof row.mark === "object" && !Array.isArray(row.mark) ? row.mark as RecordOf : null;
-    if (m?.kind === "publish" && m.file === file && (!chosenRepo || String(m.repository ?? "").toLowerCase() === chosenRepo.toLowerCase())) {
+    if (m?.kind === "publish" && m.file === file
+      && (!chosenRepo || String(m.repository ?? "").toLowerCase() === chosenRepo.toLowerCase())
+      && (!m.host || !account || String(m.host).toLowerCase() === account.host.toLowerCase())
+      && (!m.login || !account || String(m.login).toLowerCase() === account.login.toLowerCase())) {
       left = {
         attempt: row.attempt,
         branch: typeof m.branch === "string" ? m.branch : null,

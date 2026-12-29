@@ -16,6 +16,8 @@ type RecordOf = Record<string, unknown>;
 interface PublishMark {
   readonly kind: "publish";
   readonly file: string;
+  readonly host?: string;
+  readonly login?: string;
   readonly repository: string;
   readonly contentSum: string;
   readonly step: "begun" | "commit" | "branch" | "item";
@@ -33,6 +35,8 @@ function parsePublishMark(raw: unknown): PublishMark | null {
   return {
     kind: "publish",
     file: m.file,
+    ...(typeof m.host === "string" && { host: m.host }),
+    ...(typeof m.login === "string" && { login: m.login }),
     repository: m.repository,
     contentSum: m.contentSum,
     step: m.step,
@@ -47,6 +51,8 @@ function encodePublishMark(mark: PublishMark): Record<string, Json> {
   return {
     kind: mark.kind,
     file: mark.file,
+    ...(mark.host !== undefined && { host: mark.host }),
+    ...(mark.login !== undefined && { login: mark.login }),
     repository: mark.repository,
     contentSum: mark.contentSum,
     step: mark.step,
@@ -98,6 +104,8 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
       const leftMark = leftKey ? parsePublishMark(turn.get(attempts, leftKey)?.mark) : null;
       const attemptKey: AttemptKey = leftKey && leftMark && leftMark.file === input.file
         && leftMark.repository.toLowerCase() === repo.toLowerCase()
+        && (!leftMark.host || leftMark.host.toLowerCase() === input.account.host.toLowerCase())
+        && (!leftMark.login || leftMark.login.toLowerCase() === input.account.login.toLowerCase())
         && leftMark.contentSum === built.contentSum
         ? leftKey
         : ownKey;
@@ -112,7 +120,10 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
 
       let saved = readMark();
       if (!saved) {
-        saved = { kind: "publish", file: input.file, repository: repo, contentSum: built.contentSum, step: "begun" };
+        saved = {
+          kind: "publish", file: input.file, host: input.account.host, login: input.account.login,
+          repository: repo, contentSum: built.contentSum, step: "begun",
+        };
         await keep(saved);
       }
 
@@ -142,7 +153,7 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
             const obj = refData.object && typeof refData.object === "object" ? refData.object as RecordOf : {};
             baseSha = String(obj.sha ?? "");
           }
-          if (!baseSha) throw refuse("failed" as never);
+          if (!baseSha) { await settle(); throw refuse("missing"); }
 
           let baseTree = baseSha;
           const commitInfo = await line.get(`/repos/${repo}/git/commits/${baseSha}`, turn.signal);
@@ -179,6 +190,10 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
             const first = guardCheck.plan.stops[0]!;
             await settle();
             throw new Refusal(first, stopWords[first]);
+          }
+          if (guardCheck.plan.repository?.toLowerCase() !== repo.toLowerCase() || (guardCheck.plan.base ?? "main") !== base || guardCheck.contentSum !== built.contentSum) {
+            await settle();
+            throw refuse("changed", { now: { sum: guardCheck.plan.sum, into: guardCheck.plan.into, stops: guardCheck.plan.stops } });
           }
 
           const updatingOpen = built.plan.into?.state === "open";
@@ -245,6 +260,10 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
             const first = itemGuard.plan.stops[0]!;
             await settle();
             throw new Refusal(first, stopWords[first]);
+          }
+          if (itemGuard.plan.repository?.toLowerCase() !== repo.toLowerCase() || (itemGuard.plan.base ?? "main") !== base || itemGuard.contentSum !== built.contentSum) {
+            await settle();
+            throw refuse("changed", { now: { sum: itemGuard.plan.sum, into: itemGuard.plan.into, stops: itemGuard.plan.stops } });
           }
           if (built.plan.into?.state === "open") {
             number = built.plan.into.number;
