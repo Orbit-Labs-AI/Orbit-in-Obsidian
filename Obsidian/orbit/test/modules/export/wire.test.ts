@@ -82,6 +82,16 @@ describe("the export as a module", () => {
     } finally { await one.end(); }
   });
 
+  it("the production adapter refuses an unshared preview before opening its editor or vault contents", { tags: ["export.redact"] }, async () => {
+    const one = await running({ files: { "Private/Diary.md": "not for export" } });
+    try {
+      let opened = false;
+      one.pdf.adapter.readNoteMarkdown = async () => { opened = true; return "not for export"; };
+      await assert.rejects(one.module!.adapter.readNoteMarkdown(one.pdf.note("Private/Diary.md")), { code: "no-note" });
+      assert.equal(opened, false);
+    } finally { await one.end(); }
+  });
+
   it("leaves the command of a phone to Word", async () => {
     const one = await running({ available: { available: false, reason: { zh: "手机", en: "phone" } } });
     try {

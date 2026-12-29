@@ -291,6 +291,7 @@
 
   .orbit-thread-entry-body {
     display: grid;
+    user-select: text;
     gap: 8px;
     font-size: var(--orbit-text);
   }

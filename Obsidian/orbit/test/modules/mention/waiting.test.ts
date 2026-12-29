@@ -12,6 +12,7 @@ import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/in
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Desk, no, TEXT } from "../agent/desk.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -30,7 +31,7 @@ class Open extends Desk {
   pressed = 0;
   list!: TriggerCode<Row>;
   seat!: Screens;
-  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }, register = documentEntry) {
+  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { ...fakeFrame(), language: state("en" as const) }, register = documentEntry) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
     super({ notes, more: [

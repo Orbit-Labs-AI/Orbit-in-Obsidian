@@ -1,3 +1,4 @@
+import { destination } from "../display.ts";
 import { listPublished, openPublish } from "../../../contracts/forge-publish.ts";
 import type { ProjectKey } from "../../../contracts/project.ts";
 import type { Context, Of, Stay } from "../../../kernel/index.ts";
@@ -65,11 +66,11 @@ export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal
           label: row.changed === "no" ? words.inStep : row.changed === "yes" ? words.changed : words.unknown,
           words: "hidden",
         }),
-        after: row => `${row.host.toLowerCase() !== "github.com" ? row.host + "/" : ""}${row.repository}#${row.number}`,
+        after: row => `${destination(row.host, row.repository)}#${row.number}`,
         facts: [
-          { id: "status", name: words.status, width: 120, draw: row => row.changed === "no" ? words.inStep : row.changed === "yes" ? words.changed : words.unknown },
           { id: "target", name: words.target, width: 180, draw: row => row.to ?? "" },
-          { id: "when", name: words.when, width: 110, draw: row => h(Time, { at: row.at }) },
+          { id: "status", name: words.status, width: 112, draw: row => row.changed === "no" ? words.inStep : row.changed === "yes" ? words.changed : words.unknown },
+          { id: "when", name: words.when, width: 96, end: true, draw: row => h(Time, { at: row.at }) },
         ],
         actions: row => {
           const sameHost = !session || (!!session.host && row.host.toLowerCase() === session.host.toLowerCase());
