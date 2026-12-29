@@ -794,13 +794,11 @@ export class Orbit {
     if (!part || !found || !foundPoint) throw new Refusal("unknown", `there is no view "${id}"`);
     const alive = await part.start(), view = alive.handlers.views?.[id] ?? alive.handlers.gives?.[id];
     if (typeof view !== "function") throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
+    if (!this.#gifts.get(foundPoint)?.has(found)) throw new Refusal("unknown", `there is no view "${id}"`);
     const shown = new AbortController(), live = AbortSignal.any([signal, alive.signal, shown.signal]);
-    if (!this.#gifts.get(foundPoint)?.has(found)) shown.abort();
-    else {
-      const open = slot(this.#shown, found, () => new Set());
-      open.add(shown);
-      live.addEventListener("abort", () => { open.delete(shown); if (!open.size) this.#shown.delete(found); }, { once: true });
-    }
+    const open = slot(this.#shown, found, () => new Set());
+    open.add(shown);
+    live.addEventListener("abort", () => { open.delete(shown); if (!open.size) this.#shown.delete(found); }, { once: true });
     try { await view(screen, this.stay(caller, live)); }
     catch (error) { this.report(id, error); throw error; }
   }

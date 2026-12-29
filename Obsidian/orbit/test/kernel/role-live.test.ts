@@ -319,3 +319,50 @@ test("kill between list change and role update reopens fail-closed until host se
   second.setRole(undefined);
   second.setRole("maintainer");
 });
+
+test("role revoked while a maintainer view's module is starting refuses before mounting the view", async () => {
+  const world = new World(104);
+  let releaseLoad!: () => void;
+  const loadPaused = new Promise<void>(resolve => { releaseLoad = resolve; });
+  let viewMounted = false;
+
+  const slowView = view({
+    id: "slow.maint-view", feature: "team.roster", icon: "key", place: "main",
+    when: { workspace: "team", role: "maintainer" },
+    name: { en: "Slow maintainer view", zh: "延迟加载的维护者视图" },
+  });
+  const slowContract = contract({
+    id: "slow", fixed: true,
+    name: { en: "Slow", zh: "延迟" },
+    what: { en: "Starts slowly on demand.", zh: "按需延迟启动。" },
+    gives: [slowView],
+  });
+  const slowMod: Module = {
+    of: slowContract,
+    load: async () => {
+      await loadPaused;
+      return {
+        default: implement(slowContract, () => ({
+          gives: {
+            "slow.maint-view": () => { viewMounted = true; },
+          },
+        })),
+      };
+    },
+  };
+
+  const mac = new TeamDevice(world, [slowMod], "alice", "maintainer");
+  const orbit = await mac.open();
+  await world.finish(orbit.still());
+
+  const pageAbort = new AbortController();
+  const showing = orbit.show(slowView, dummyScreen(pageAbort.signal));
+  // Revoke maintainer role while slowMod is still loading.
+  orbit.setRole(undefined);
+  releaseLoad();
+  await rejects(world.finish(showing), reason("unknown"));
+  strictEqual(viewMounted, false, "view must never mount after role revocation mid-start");
+
+  pageAbort.abort();
+  await mac.close();
+});
