@@ -154,7 +154,7 @@ export const putAside = operation({
 });
 
 export const markInNotes = setting({
-  id: "lint.mark-in-notes", feature: "lint.in-text", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 60,
+  id: "lint.mark-in-notes", feature: "lint.in-text", agent: "may", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 60,
   name: { zh: "在笔记里标出问题", en: "Mark problems in notes" },
   what: { zh: "打不开的链接、没有结束的代码等问题在原处加下划线；可有可无的建议只在列表里。", en: "Links that lead nowhere, code that never ends and the like are underlined where they stand; mere suggestions stay in the list." },
   says: {
@@ -168,7 +168,7 @@ export const markInNotes = setting({
 });
 /** Chosen in the list itself, where every rule stands with its name, so it has no place on a settings page. */
 export const quietRules = setting({
-  id: "lint.quiet-rules", feature: "lint.rules", type: list(text(80), 200), normal: [], for: "person", level: "advanced",
+  id: "lint.quiet-rules", feature: "lint.rules", agent: "may", type: list(text(80), 200), normal: [], for: "person", level: "advanced",
   name: { zh: "不检查的规则", en: "Rules that are switched off" },
   what: { zh: "笔记检查跳过这些规则。合并冲突总会检查。", en: "The note checks pass over these rules. Merge conflicts are always looked for." },
 });
