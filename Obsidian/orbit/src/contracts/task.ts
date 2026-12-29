@@ -1,6 +1,6 @@
 import { fileRegister, type FileRegister } from "./document.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
-import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, replacePage, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
+import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
@@ -751,7 +751,7 @@ export const taskModule = contract({
   operations: {
     archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
-    listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, replacePage, restoreTask,
+    listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, restoreTask,
     setAcceptor, setPermission, repeatTask, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],

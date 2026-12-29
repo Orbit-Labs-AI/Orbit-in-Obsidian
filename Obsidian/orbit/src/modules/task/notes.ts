@@ -2,7 +2,7 @@ import type { ManagedNotes, ManagedWork } from "../../contracts/docmodel.ts";
 import { registerChanged } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
 import { beside, tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
-import { replacePage, writePage, type noteOperations } from "../../contracts/task-notes.ts";
+import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
 import { files, Refusal, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
 import { lines } from "./lines.ts";
 import { notebook } from "./notebook.ts";
@@ -56,7 +56,7 @@ export function notes(work: Work) {
     if (hasTasks) changed();
   };
   work.onBeside();
-  async function publish(turn: Turn, request: ManagedWork, review?: string) {
+  async function publish(turn: Turn, request: ManagedWork) {
     const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
     if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
     const compose = () => readable({
@@ -78,15 +78,16 @@ export function notes(work: Work) {
     check();
     try {
       await notes.write({
-        file: path, key: turn.key, undo: review ? "own step" : "none",
+        file: path, key: turn.key, undo: "none",
         make({ text }) {
           check();
-          const edit = pageChange(text, body, review);
+          const saved = context.say({ en: "Manual edits saved at ", zh: "保留的手动修改，时间：" }) + new Date(context.now()).toISOString();
+          const edit = pageChange(text, body, saved);
           return text.slice(edit.from, edit.to) === edit.insert ? [] : [edit];
         },
       }, request);
     } catch (error) {
-      if (review || !(error instanceof Refusal && error.code === "no-note")) throw error;
+      if (!(error instanceof Refusal && error.code === "no-note")) throw error;
       check();
       await notes.create({ path, text: firstPage(body), key: turn.key }, request);
     }
@@ -96,7 +97,6 @@ export function notes(work: Work) {
     ...lines(work, open, forget),
     ...checkboxes,
     writePage: { run: (input, turn) => publish(turn, { operation: writePage, input, turn }) },
-    replacePage: { run: (input, turn) => publish(turn, { operation: replacePage, input, turn }, input.review) },
   };
   return { receive, operations };
 }

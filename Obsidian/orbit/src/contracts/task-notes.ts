@@ -8,14 +8,6 @@ export const writePage = operation({
   says: (_, language) => language === "zh" ? "更新 Orbit/Tasks.md" : "Update Orbit/Tasks.md",
 });
 
-export const replacePage = operation({
-  id: "task.replace-page", feature: "task.comments-copy", does: "reach", agent: "never",
-  name: { zh: "替换已核对的任务页内容", en: "Replace the reviewed part of the task page" },
-  what: { zh: "确认舍弃标记内的手写内容。如果内容又有变化，就不替换。", en: "Discard hand edits between the marks only if they still match the reviewed text." },
-  input: shape({ review: text(40, { zh: "核对时标记内文字的指纹", en: "Fingerprint of the marked words when reviewed" }) }),
-  says: (_, language) => language === "zh" ? "舍弃 Orbit/Tasks.md 标记内的手写内容" : "Discard manual edits between the marks in Orbit/Tasks.md",
-});
-
 export const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
 export const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
 const checkbox = {
@@ -85,4 +77,4 @@ export const makeNoteTask = operation({
   input: shape({ file }), output: shape({ task }),
   says: ({ file }, language, name) => (language === "zh" ? "把这篇笔记作为任务：" : "Make a task of ") + name(file),
 });
-export const noteOperations = { makeNoteTask, listCheckboxes, takeLine, writePage, replacePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };
+export const noteOperations = { makeNoteTask, listCheckboxes, takeLine, writePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };

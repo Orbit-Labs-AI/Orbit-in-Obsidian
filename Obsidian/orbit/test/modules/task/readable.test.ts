@@ -4,14 +4,12 @@ import { createTask, tasks, type Task, type TaskKey } from "../../../src/contrac
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { firstPage, marked, pageChange, readable } from "../../../src/modules/task/readable.ts";
-import { members, parseYaml, scanMarkdown } from "./old/old-build.ts";
 import { taskParts, two } from "./fixture.ts";
 import { desk } from "../docmodel/desk.ts";
-import { writePage, replacePage } from "../../../src/contracts/task-notes.ts";
+import { writePage } from "../../../src/contracts/task-notes.ts";
 import { path } from "../../../src/modules/task/readable.ts";
-import { Refusal } from "../../../src/kernel/index.ts";
 
-test("the readable page waits for a quiet minute, follows the editor, and refuses stale confirmation", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async () => {
+test("the readable page waits for a quiet minute, follows the editor, and saves manual changes below the refreshed section", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async () => {
   const one = await desk({}, true, taskParts);
   const { orbit, world, pages } = one;
   const start = world.now;
@@ -30,33 +28,51 @@ test("the readable page waits for a quiet minute, follows the editor, and refuse
   assert.ok(pane.text.startsWith("Mine\n\n"));
   const at = pane.text.indexOf("First");
   pane.type({ from: at, to: at + 5, insert: "New title" });
-  const review = async () => {
-    const error = await one.finish(orbit.me.call(writePage, {})).then(() => null, (e: unknown) => e);
-    assert.ok(error instanceof Refusal && error.code === "edited", String(error));
-    return (error.detail as { review: string }).review;
-  };
-  const was = await review();
-  pane.type({ from: at, to: at, insert: "another " });
-  await assert.rejects(one.finish(orbit.me.call(replacePage, { review: was }, { press: orbit.press() })), { code: "edited" });
-  assert.ok(pane.text.includes("another New title"));
-  await one.finish(orbit.me.call(replacePage, { review: await review() }, { press: orbit.press() }));
-  assert.match(pane.text, /^Mine[^]*First/);
+  await one.finish(orbit.me.call(writePage, {}));
+  assert.match(pane.text, /^Mine[^]*First[^]*orbit-readable:end -->\n+[^\n]*\d{4}-\d\d-\d\dT[^]*New title/);
+  const restored = pane.text;
+  await one.finish(orbit.me.call(writePage, {}));
+  assert.equal(pane.text, restored);
   await one.close();
 });
 
-test("only the marked part can change, not a BOM, a line break or words beside it", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, () => {
-  const raw = "\ufeffa\r\n" + firstPage("Old").replaceAll("\n", "\r\n") + "Me\r\n";
+test("only standalone marks count, never a code sample, comment, quote or sentence", { tags: ["task.readable-copy", "task.minimal-rewrite"] }, async t => {
+  const sample = firstPage("Sample");
+  const before = "\ufeffa\r\n```md\r\n" + sample + "```\r\n\r\n%%\n" + sample + "%%\n\nExample <!-- orbit-readable:begin --> in prose\n> <!-- orbit-readable:end -->\n\n";
+  const after = "Me\r\n";
+  const raw = before + firstPage("Old").replaceAll("\n", "\r\n") + after;
   const change = pageChange(raw, "New\ntext");
-  assert.equal(raw.slice(0, change.from) + change.insert + raw.slice(change.to), raw.replace(firstPage("Old").replaceAll("\n", "\r\n"), firstPage("New\ntext").replaceAll("\n", "\r\n")));
-  const edited = raw.replace("Old", "Mine");
-  for (const text of ["", "My words", edited, raw + raw, raw.slice(0, -30)]) {
+  assert.equal(raw.slice(0, change.from) + change.insert + raw.slice(change.to), before + firstPage("New\ntext").replaceAll("\n", "\r\n") + after);
+  for (const text of ["", "My words", before, raw + raw, raw.slice(0, -30)]) {
     assert.throws(() => pageChange(text, "New"), { code: "edited" });
   }
   assert.equal(marked(raw).length, 1);
-  assert.throws(() => pageChange(raw, raw), { code: "reserved" });
+  assert.equal(marked(before).length, 0);
+  const one = await desk({ [path]: before }, true, taskParts);
+  t.after(() => one.close());
+  await assert.rejects(one.finish(one.orbit.me.call(writePage, {})), { code: "edited" });
+  assert.equal(one.pages.files.get(path), before);
 });
 
-test("dev.23 never takes a title, name, table, quoted list, description or comment in the readable copy for new work", { tags: ["task.readable-copy", "task.comments-copy"] }, async () => {
+test("runnable fences, block IDs and marks in task texts are inert and cannot stop the next write", { tags: ["task.close-fence", "task.comments-copy"] }, async t => {
+  const one = await desk({}, true, taskParts);
+  t.after(() => one.close());
+  const description = ["```dataview", "TABLE status", "```", "~~~tasks", "not done", "~~~", "> ```unknown", "> run", "> ```", "<!-- orbit-readable:end -->", "Text ^same", "Text ^same"].join("\n");
+  const me = one.orbit.me;
+  await one.finish(me.call(createTask, { title: "Head <!-- orbit-readable:begin -->", description }));
+  await one.finish(me.call(writePage, {}));
+  await one.finish(me.call(createTask, { title: "Later" }));
+  await one.finish(me.call(writePage, {}));
+  const copy = one.pages.files.get(path)!;
+  const tree = parse(copy);
+  assert.match(copy, /TABLE status[^]*not done/);
+  assert.match(copy, /Later/);
+  assert.equal(tree.named("same").length, 0);
+  assert.deepEqual([...tree.blocks()].filter(b => b.kind === "code" && !["", "text", "plain"].includes(b.info)), []);
+  assert.equal(marked(copy).length, 1);
+});
+
+test("checkboxes in task descriptions and comments do not become work in the readable copy", { tags: ["task.readable-copy", "task.comments-copy"] }, async () => {
   const description = "Ask @linwei\n\n- [ ] Inspect\n\t1. [x] Nested\n> + [/] Partial\n\n| Who | Status |\n| --- | --- |\n| @maya | #decision-needed |";
   const reply = "From @{林微}\n\n* [X] Review\n\n#待决策\n\n~~~\n- [ ] @bea";
   const { alice, world } = await two({ project: "@lin Project", title: "Ship @linwei #decision", description, assignees: [{ to: "person", person: "maya" }] });
@@ -64,8 +80,6 @@ test("dev.23 never takes a title, name, table, quoted list, description or comme
     rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, today: "2026-12-29", say: name => name.en,
     comments: async keys => new Map(keys.map(key => [key, reply])),
   })));
-  assert.ok(scanMarkdown(path, description, parseYaml, members).length > 0);
-  assert.equal(scanMarkdown(path, text, parseYaml, members).length, 0);
   assert.match(text, /☐ Inspect/);
   assert.match(text, /☑ Nested/);
   assert.match(text, /林微/);
@@ -83,7 +97,7 @@ test("a cut formula or comment cannot swallow the next task on the readable page
   const tree = parse(text);
   assert.equal(tree.issues.some(issue => issue.kind.startsWith("unclosed")), false);
   assert.ok([...tree.blocks()].some(block => block.kind === "item" && tree.source(block).startsWith("- **Still visible**")));
-  assert.match(text, /<!-- Hidden\n +-->/);
+  assert.match(text, /&#60;!-- Hidden\n +-->/);
 });
 
 test("a solo page never lists a former colleague or another person's agent", { tags: ["task.readable-copy"] }, async () => {

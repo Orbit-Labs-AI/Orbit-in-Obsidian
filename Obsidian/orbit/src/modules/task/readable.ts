@@ -5,23 +5,36 @@ import { writtenAt } from "../../shared/author.ts";
 import { daysBetween, localDay } from "../../shared/day.ts";
 import { closing } from "../../shared/markdown/close.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
-import { DECISION } from "../../shared/task-signs.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 
 export const path = "Orbit/Tasks.md";
 const begin = "<!-- orbit-readable:begin -->", end = "<!-- orbit-readable:end -->";
-const edited = { en: "Someone edited Orbit/Tasks.md. Review the marked section before replacing it.", zh: "有人修改过 Orbit/Tasks.md，请先核对标记内的文字再替换。" };
-const reserved = { en: "The task text contains a mark reserved for the task page.", zh: "任务文字中含有任务页专用的标记。" };
+const edited = { en: "Orbit/Tasks.md needs one pair of task markers on separate lines.", zh: "Orbit/Tasks.md 需要一对分别独占一行的任务标记。" };
+
+function region(raw: string) {
+  const tree = parse(raw);
+  const marks = tree.roots.flatMap(block => {
+    if (block.kind !== "html") return [];
+    const { from, to } = tree.locate(block);
+    const text = raw.slice(from, to).trim();
+    if (text !== begin && text !== end) return [];
+    const start = raw.indexOf(text, from);
+    return [{ from: start, to: start + text.length, text }];
+  });
+  if (!marks.length) return null;
+  const [first, last] = marks;
+  return marks.length === 2 && first?.text === begin && last?.text === end ? { first, last } : "ambiguous";
+}
 
 export function marked(raw: string) {
-  const from = raw.indexOf(begin), last = raw.indexOf(end);
-  if (from < 0 && last < 0) return [];
-  if (from < 0 || last < from || from !== raw.lastIndexOf(begin) || last !== raw.lastIndexOf(end)) return [{ from: 0, to: raw.length }];
-  return [{ from, to: last + end.length }];
+  const pair = region(raw);
+  if (!pair) return [];
+  if (pair === "ambiguous") return [{ from: 0, to: raw.length }];
+  return [{ from: pair.first.from, to: pair.last.to }];
 }
 
 function inside(body: string, eol: string) {
-  if (marked(body).length) throw new Refusal("reserved", reserved);
   const text = body.replace(/\r\n?/g, "\n").replaceAll("\n", eol) + eol;
   return eol + "<!-- " + digest(text.replaceAll("\r\n", "\n")) + " -->" + eol + text + eol;
 }
@@ -30,19 +43,21 @@ export function firstPage(body: string) {
   return begin + inside(body, "\n") + end + "\n";
 }
 
-export function pageChange(raw: string, body: string, reviewed?: string): Change {
-  const from = raw.indexOf(begin) + begin.length, to = raw.indexOf(end);
-  if (from < begin.length || to <= from || raw.lastIndexOf(begin) + begin.length !== from || raw.lastIndexOf(end) !== to) throw new Refusal("edited", edited);
+export function pageChange(raw: string, body: string, saved?: string): Change {
+  const pair = region(raw);
+  if (!pair || pair === "ambiguous") throw new Refusal("edited", edited);
+  const from = pair.first.to, to = pair.last.from;
   const was = raw.slice(from, to), line = was.startsWith("\r\n") ? "\r\n" : "\n";
   const found = /^(\r?\n)<!-- ([a-z0-9]+) -->\1([\s\S]*)\1$/.exec(was);
-  if (reviewed !== undefined ? reviewed !== digest(was) : !found || digest(found[3]!.replaceAll("\r\n", "\n")) !== found[2]) throw new Refusal("edited", edited, { review: digest(was) });
-  return { from, to, insert: inside(body, line) };
+  const insert = inside(body, line);
+  if (found && digest(found[3]!.replaceAll("\r\n", "\n")) === found[2]) return { from, to, insert };
+  if (!saved) throw new Refusal("edited", edited);
+  return { from, to: pair.last.to, insert: insert + end + line + line + saved + line + was };
 }
 
 function readOnlyMarkdown(text: string) {
   return text.replaceAll("@", "＠")
-    .replaceAll("<!-- orbit-tasks:", "&lt;!-- orbit-tasks:")
-    .replace(new RegExp(DECISION, "gm"), tag => tag.replace("#", "＃"))
+    .replace(/[<^`]|~(?=~~)|!(?=\[)|\$(?=\$)|%(?=%)/g, char => "&#" + char.charCodeAt(0) + ";")
     .replace(/((?:[-*+]|\d+[.)])[^\S\r\n]+)\[([^\]\r\n])\](?=\s|$)/gu, (_, lead: string, mark: string) =>
       lead + (mark === " " ? "☐" : /x/i.test(mark) ? "☑" : "［" + mark + "］"));
 }

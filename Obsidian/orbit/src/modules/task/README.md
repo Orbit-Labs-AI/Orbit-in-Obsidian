@@ -19,9 +19,9 @@ Before marking a note or promoting one of its checkboxes, Orbit checks that the 
 
 After a quiet minute, `task.write-page` updates the marked part of `Orbit/Tasks.md`. It includes shared open tasks, up to 2,000 characters of each description, readable comments and the titles completed in the last 30 days. The page omits private and archived tasks. Unknown comment visibility or an unavailable discussion provider stops the update.
 
-Names and checklist symbols in this copy remain readable without creating a second task on a device that still uses an older version. The originals keep their Markdown.
+Names and checklists remain readable without sending notifications or creating new work. Executable blocks, block IDs and page markers in task text are shown as plain text. A task whose note becomes private drops out on the next update.
 
-Keep your own words outside the two marks. If someone edited the generated part, the operation refuses with `edited`. Review the words first. Only a person can use `task.replace-page` with the returned `review` value and a fresh press. Another change invalidates that confirmation.
+Only the two standalone markers count. Examples in code or prose do not. If you edit the generated part, Orbit keeps your version below it with the time of the update, then refreshes the list. Missing or ambiguous markers stop the write without changing the page.
 
 ## Verification
 
