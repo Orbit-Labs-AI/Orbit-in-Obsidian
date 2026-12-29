@@ -27,5 +27,6 @@ export function sheet(ground: Ground, life: Life, rows: number, cards: readonly 
 export const examples: readonly Example[] = [
   { name: ["旁边有地方", "Room beside the text"], shows: ["cards"], draw: (ground, life) => sheet(ground, life, 40, [card(0, 1), card(1, 8), card(2, 20)], { width: "1000px" }) },
   { name: ["一张打开着，别的让开", "One is open and the others make room"], shows: ["cards", "open"], draw: (ground, life) => sheet(ground, life, 40, [card(0, 2), card(1, 4), card(2, 5)], { width: "1000px", open: "c1" }) },
+  { name: ["相邻的行上有十张", "Ten at neighbouring lines"], shows: ["cards"], draw: (ground, life) => sheet(ground, life, 60, Array.from({ length: 10 }, (_, index) => card(index, 2 + index)), { width: "1000px", height: "600px" }) },
   { name: ["窄处只有标记", "Only marks in a narrow place"], shows: ["marks", "warn"], draw: (ground, life) => sheet(ground, life, 40, [card(0, 1), card(1, 2, { mark: { text: "!", name: ["原文不见了", "Its words are gone"], tone: "warn" } }), card(2, 9)], { width: "min(480px, 100%)" }) },
 ];
