@@ -12,13 +12,17 @@
     min-block-size: var(--orbit-target);
   }
 
-  .orbit-places-ruler {
+  .orbit-places-hidden {
     position: absolute;
-    display: flex;
     inline-size: 0;
     block-size: 0;
     overflow: hidden;
     visibility: hidden;
+  }
+
+  .orbit-places-ruler {
+    display: flex;
+    inline-size: max-content;
   }
 
   .orbit-places-ruler > * {

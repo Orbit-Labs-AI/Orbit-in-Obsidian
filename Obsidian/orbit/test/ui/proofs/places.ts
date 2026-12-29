@@ -61,6 +61,17 @@ export const places: readonly Proof[] = [
   roomy("at every width each name is whole, none lies on another, and one of them is the stop", 16, "zh", false),
   roomy("the same in English with large text", 20, "en", false),
   roomy("the same by finger, each target 44 pixels", 20, "en", true),
+  { name: "text that grows or shrinks while the line stands is measured again", async run({ screen }) {
+    await screen.size(360, 700, true);
+    await screen.run(stand, 16, "en");
+    await screen.run(() => { window.bed.count.value = 120; });
+    await wide(screen, 332);
+    for (const font of [20, 28, 16, 22]) {
+      await screen.run((font: number) => { document.body.style.setProperty("--font-text-size", `${font}px`); }, font);
+      await screen.rest(60);
+      assert.deepEqual((await screen.run(look)).wrong, [], `${font} px`);
+    }
+  } },
   { name: "a number that comes, grows and goes moves nothing but the left edge of its own place", async run({ screen }) {
     await screen.size(1500, 700);
     await screen.run(stand, 16, "en");
