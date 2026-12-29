@@ -49,13 +49,13 @@ export function backupSection(stay: Stay, problem: (error: unknown) => void): ()
           try { await stay.call(backUpNow, {}); await show(); }
           catch (error) { problem(error); }
         } })),
-      local?.says && local.branch && h(AlertBar, { tone: "warn", text: pair(local.says) }),
+      local?.says && !!local.branch && h(AlertBar, { tone: "warn", text: pair(local.says) }),
       files && local && h(Disclosure, { label: ["未备份的文件", "Files not backed up"], place: "sync.backup", folds: [{
         id: "held", says: fill(["未备份的文件（{n}）", "Files not backed up ({n})"], { n: local.held }),
         draw: () => [
           list({ label: ["未备份的文件", "Files not backed up"], place: "sync.backup.held", rows: files.entries,
             id: row => row.path, name: row => row.path, facts: [], more: row => pair(heldReasons[row.why]), empty: null }),
-          files.next && h(Button, { label: ["下一页", "Next page"], onPress: () => show(files.next!) }),
+          !!files.next && h(Button, { label: ["下一页", "Next page"], onPress: () => show(files.next!) }),
         ],
       }] }),
     ];
