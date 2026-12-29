@@ -1,5 +1,4 @@
 import { logFolder as log } from "../../shared/orbit-root.ts";
-import { sha256 } from "../../kernel/sha256.ts";
 import type { CarrierState, Piece } from "../../contracts/sync.ts";
 
 interface Native {
@@ -72,21 +71,6 @@ function matches(sync: Native, { path, bytes, sum }: Piece) {
   const hash = entry.hash;
   return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && hash.startsWith(sum) &&
     (!local || local.size === bytes && local.hash === hash);
-}
-
-export function downloaded(app: unknown, path: string, text: string): boolean {
-  return read(() => {
-    const plugin = pluginOf(app);
-    if (plugin.enabled !== true || plugin.instance.initialized !== true) return false;
-    const sync = plugin.instance;
-    if (!dictionary(sync.serverFiles) || !dictionary(sync.localFiles) || !Object.hasOwn(sync.serverFiles, path)) return false;
-    const remote = sync.serverFiles[path], local = sync.localFiles[path];
-    if (!remote || remote.deleted !== false || remote.folder !== false || typeof remote.hash !== "string" || !/^[a-f0-9]{64}$/.test(remote.hash)) return false;
-    const bytes = new TextEncoder().encode(text).byteLength;
-    if (!validNumber(remote.size) || (remote.size !== bytes && remote.size !== bytes + encryptedOverhead)) return false;
-    if (local && (local.size !== bytes || local.hash !== remote.hash)) return false;
-    return remote.hash === sha256(text);
-  }) === true;
 }
 
 function observe(plugin: Plugin, online: boolean, original: string | null | undefined, path = sample, bytes = 1, piece?: Piece): Reason | ReturnType<typeof tooLarge> {

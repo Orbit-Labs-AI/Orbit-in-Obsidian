@@ -80,7 +80,6 @@ import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
-import { downloaded as syncDownloaded } from "../obsidian-sync/borrowed.ts";
 
 declare const ORBIT_USAGE: false | { readonly to: string };
 
@@ -239,7 +238,6 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
   const copiesSvc = createObsidianCopies({ app, storage: options.versions, now: () => time.now(), protection: protectedFiles, desktop });
   const filesCtrl = createObsidianFiles({
-    downloaded: (path, content) => syncDownloaded(app, path, content),
     trashOption: () => borrowed.read("vaultConfig", vault => vault.getConfig("trashOption")),
     readDeletion: copiesSvc.readDeletion,
     protection: protectedFiles,

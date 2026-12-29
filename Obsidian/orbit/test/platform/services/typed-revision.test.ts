@@ -4,8 +4,6 @@ import type { App, TFile } from "obsidian";
 import { coalesceFileEvents, createObsidianFiles } from "../../../src/platform/services/files.ts";
 import type { FileChange } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { downloaded } from "../../../src/platform/obsidian-sync/borrowed.ts";
-import { createFakeObsidianSyncApp } from "../obsidian-sync/fake-app.ts";
 
 test("a batch that holds an arrived revision and a typed one isn't typed", () => {
   const change = coalesceFileEvents([
@@ -13,49 +11,6 @@ test("a batch that holds an arrived revision and a typed one isn't typed", () =>
     { kind: "changed", path: "a.md", bytes: 41, changed: 2, origin: { is: "typed" } },
   ]);
   assert.notEqual(change?.files[0]?.origin.is, "typed");
-});
-
-test("notes written by Obsidian Sync are told as carrier, while local foreign edits stay other", async () => {
-  const world = new World(5), life = new AbortController(), fake = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
-  const saved = new Map<string, string>([["notes/synced.md", "from phone\n"]]);
-  const files = new Map<string, TFile>([["notes/synced.md", { path: "notes/synced.md", stat: { size: 11, mtime: 1 } } as TFile]]);
-  fake.pushServerFile("notes/synced.md", "from phone\n");
-  fake.putLocalFile("notes/synced.md", "from phone\n");
-  const events = new Map<string, (file: TFile) => void>(), changes: FileChange[] = [];
-  const app = {
-    ...fake.app,
-    workspace: { onLayoutReady(callback: () => void) { callback(); } },
-    vault: {
-      configDir: ".obsidian",
-      getAllLoadedFiles: () => [...files.values()],
-      on(name: string, handler: (file: TFile) => void) { events.set(name, handler); return name; },
-      offref(name: string) { events.delete(name); },
-      read: async (file: TFile) => saved.get(file.path) ?? "",
-    },
-  } as unknown as App;
-  const controller = createObsidianFiles({
-    protection: { check() {}, async keep() {} },
-    app, signal: life.signal, clock: new Device(world, []).clock,
-    emit: (_, change) => changes.push(change),
-    downloaded: (path, content) => downloaded(app, path, content),
-  });
-  try {
-    events.get("create")!(files.get("notes/synced.md")!);
-    await new Promise(resolve => setTimeout(resolve, 5));
-    controller.flush();
-    assert.deepEqual(changes.map(change => change.files.map(item => [item.path, item.origin.is])), [[["notes/synced.md", "carrier"]]]);
-
-    const modified: TFile = { path: "notes/modified.md", stat: { size: 9, mtime: 2 } } as TFile;
-    files.set(modified.path, modified);
-    saved.set(modified.path, "edited here\n");
-    fake.pushServerFile(modified.path, "edited here\n");
-    fake.putLocalFile(modified.path, "edited here\n");
-    fake.instance.localFiles[modified.path].hash = "0".repeat(64);
-    events.get("modify")!(modified);
-    await new Promise(resolve => setTimeout(resolve, 5));
-    controller.flush();
-    assert.equal(changes.at(-1)!.files[0]?.origin.is, "other", "a file Sync does not report locally never counts as carrier");
-  } finally { life.abort(); }
 });
 
 test("the file index counts Markdown notes through duplicate events, renames and removal without another vault scan", () => {
