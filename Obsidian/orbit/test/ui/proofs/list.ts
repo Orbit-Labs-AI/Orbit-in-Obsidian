@@ -61,15 +61,14 @@ export const list: readonly Proof[] = [
   { name: "wrapped editable facts in a list neither cover one another nor steal the first tap", async run({ screen }) {
     await screen.size(360, 740, true);
     await screen.run(() => {
-      document.body.style.setProperty("--font-text-size", "20px");
       const names = [["状态", "Status"], ["负责人", "Agent"]] as const;
       const facts = names.map((name, index) => ({
         id: name[1], name, width: 220, draw: () => orbit.createElement(orbit.EditableWord, {
-          name, value: index ? ["项目助理智能体小林", "Assistant agent Lin"] : ["等待项目审核通过", "Awaiting project review"],
+          name, value: index ? ["负责候鸟手册的智能体小林", "Handbook assistant Lin"] : ["等待手册修订项目审核通过", "Awaiting handbook review"],
           change: { slip: () => orbit.createElement("span", { id: "chosen" }, name[1]) },
         }),
       }));
-      orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "wrapped", rows: ["修订手册"], id: row => row, name: row => row, facts }), "width:328px");
+      orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "wrapped", rows: ["修订手册"], id: row => row, name: row => row, facts }), "width:328px;--font-text-size:20px");
     });
     await screen.rest();
     const words = "#list .orbit-list-under .orbit-editable-word";

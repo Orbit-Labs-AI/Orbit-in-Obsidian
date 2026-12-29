@@ -680,11 +680,10 @@ export const patterns: readonly Proof[] = [
     name: "dragging over part of a comment selects just those words in a non-selectable host",
     async run({ screen }) {
       await screen.run(() => {
-        document.body.style.userSelect = "none";
         const body = { key: "survey", draw(el: HTMLElement) { el.textContent = "Select these words here"; el.id = "comment"; } };
         orbit.stand("thread", () => orbit.h(orbit.Thread, {
           label: ["讨论", "Discussion"], entries: [{ id: "1", at: "2026-12-28T16:20:00+08:00", author: { kind: "me", name: "Me" }, body }],
-        }), "width:420px;height:300px;overflow:auto");
+        }), "width:420px;height:300px;overflow:auto;user-select:none");
       });
       await screen.rest();
       const { from, to } = await screen.run(() => {
