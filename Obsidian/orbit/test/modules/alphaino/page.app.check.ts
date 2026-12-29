@@ -18,7 +18,7 @@ const asked = () => hand.run(() => (window as any).desk.asked as { request: stri
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
 const enter = (modifiers = 0) => hand.key("Enter", "Enter", 13, modifiers);
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById(`orbit:${id}`); }, id);
-const field = () => hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-composer")].filter(one => one.getClientRects().length); return all.map(one => ({ text: one.querySelector<HTMLElement>(".cm-content")!.innerText.trim(), button: one.querySelector<HTMLElement>(".orbit-composer-foot button.mod-cta")!.innerText.trim(), focused: one.contains(document.activeElement) })); });
+const field = () => hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-composer")].filter(one => one.querySelector(".cm-content")?.getClientRects().length); return all.map(one => ({ text: one.querySelector<HTMLElement>(".cm-content")!.innerText.trim(), button: one.querySelector<HTMLElement>(".orbit-composer-foot button.mod-cta")!.innerText.trim(), focused: one.contains(document.activeElement) })); });
 const entries = () => hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry]")].map(one => `${one.dataset["author"]}: ${one.querySelector<HTMLElement>(".orbit-thread-entry-body")!.innerText.trim()}`));
 const openNote = (path = NOTE, line?: number) => hand.run(async (path: string, line: number | null) => {
   const { workspace } = (window as any).app;

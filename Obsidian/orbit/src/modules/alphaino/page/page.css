@@ -5,6 +5,10 @@
     margin-inline: auto;
   }
 
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) > .orbit-page-top {
+    grid-template: "head tools" auto / minmax(0, 1fr) auto;
+  }
+
   .orbit-page:has(.orbit-thread[data-look="exchange"]) .orbit-page-title {
     color: var(--orbit-soft);
     font-size: var(--orbit-text);
