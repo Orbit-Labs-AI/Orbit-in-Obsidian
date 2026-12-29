@@ -166,6 +166,6 @@ test("the threads of a private note stay with it, and what was said before a not
   assert.deepEqual([view.title(), view.rows()], ["Harbour", [said]]);
   view.row(said).click();
   await h.settle();
-  assert.match(view.text(), /still shared\. You can’t reply to it or resolve it/);
+  assert.match(view.text(), /still in shared records\. You can’t reply to it or resolve it/);
   assert.equal(h.write.here.length, 0);
 });

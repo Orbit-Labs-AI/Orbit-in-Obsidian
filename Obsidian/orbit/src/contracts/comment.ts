@@ -96,6 +96,7 @@ export const comments = collection({
     reactions: byPerson(one(["like", "dislike"])),
   },
   countsFor: { said: [], reactions: ["said"] },
+  oldStates: ["reactions"],
 });
 
 export type Thread = Rec<typeof threads>;
