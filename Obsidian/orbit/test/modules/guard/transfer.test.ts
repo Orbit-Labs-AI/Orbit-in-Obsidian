@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { teamGuardStatus } from "../../../src/contracts/guard-team.ts";
 import { unconfirmedList } from "./unconfirmed.ts";
 import { keptVersions, listKept, portable, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
 import { commentModule, comments, createComment } from "../../../src/contracts/comment.ts";
@@ -37,6 +38,37 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
     world.finish(orbit.me.call(decideDeletions, { batch, action }, { press: orbit.press() }));
   return { guard, device, orbit, set, world, status, decide };
 }
+
+test("a new team device holds protected edits and new top levels while ordinary notes still travel", { tags: ["guard.protected-paths", "guard.top-level-folders", "guard.unverified-device", "guard.git-attributes"] }, async t => {
+  const { guard } = await open(t, "team");
+  const held = await guard.going([
+    file("README.md"), file("Notes/open.md"), file("New/first.md", { created: true, topLevelChange: true }),
+    file(".gitattributes"), file("Private/README.md"),
+  ], signal);
+  deepStrictEqual([...held], [
+    ["README.md", "unverified-device"], ["New/first.md", "unverified-device"],
+    [".gitattributes", "attributes"], ["Private/README.md", "private"],
+  ]);
+});
+
+test("unverified tracked settings and builds wait locally, without exposing held paths to agents or claiming personal plugins", { tags: ["guard.hold-unverified-config", "guard.unapproved-plugins"] }, async t => {
+  const { guard, world, orbit } = await open(t, "team");
+  const held = await world.finish(guard.coming([
+    file(".obsidian/app.json", { tracked: true, version: "a".repeat(40) }),
+    file(".obsidian/plugins/team/main.js", { tracked: true, version: "b".repeat(40) }),
+    file(".obsidian/plugins/personal/main.js"), file("Notes/ready.md", { tracked: true }),
+  ], signal));
+  strictEqual(held.get(".obsidian/app.json"), "unverified-device");
+  strictEqual(held.get(".obsidian/plugins/team/main.js"), "unverified-device");
+  strictEqual(held.has("Notes/ready.md"), false);
+  const own = (await world.finish(orbit.me.call(teamGuardStatus, {}))).out;
+  strictEqual(own.heldConfigCount, 2);
+  deepStrictEqual(own.heldConfig.map(item => item.path).sort(), [".obsidian/app.json", ".obsidian/plugins/team/main.js"]);
+  const agent = orbit.as({ person: orbit.me.me, agent: { id: "helper" } }, "agent");
+  const safe = (await world.finish(agent.call(teamGuardStatus, {}))).out;
+  strictEqual(safe.heldConfigCount, 2);
+  deepStrictEqual(safe.heldConfig, []);
+});
 
 test("agents see counts by reason, not held paths or the files awaiting a decision", { tags: ["guard.private-folder"] }, async t => {
   const { orbit, world, guard, status } = await open(t);

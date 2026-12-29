@@ -1,13 +1,4 @@
 @layer orbit.parts {
-  .orbit-text-field {
-    display: grid;
-    gap: 2px;
-  }
-
-  .orbit-text-field-label {
-    color: var(--orbit-soft);
-  }
-
   .orbit-text-field-input {
     inline-size: 100%;
     min-block-size: var(--orbit-target);
@@ -27,10 +18,5 @@
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {
     border-color: var(--orbit-crit);
-  }
-
-  .orbit-text-field-problem {
-    min-block-size: 1.5em;
-    color: var(--orbit-crit);
   }
 }

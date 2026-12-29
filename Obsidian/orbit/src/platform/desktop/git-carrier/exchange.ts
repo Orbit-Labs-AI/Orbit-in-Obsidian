@@ -60,6 +60,7 @@ export class Exchange {
   readonly held = new Map<string, HeldWhy>();
   readonly #is: Parts;
   readonly #there = new Map<string, string>();
+  readonly #roots = new Map<string, number>();
   readonly #links = new Set<string>();
   readonly #executable = new Set<string>();
   readonly #reported: { from: string; to: string; folder: boolean }[] = [];
@@ -197,6 +198,7 @@ export class Exchange {
   async #begin(signal: AbortSignal) {
     const { repo, copy } = this.#is, { shared, common } = copy.points;
     this.#there.clear();
+    this.#roots.clear();
     this.#renames.clear();
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
@@ -241,6 +243,11 @@ export class Exchange {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
     }
     if (why === "hidden") return false;
+    if (path.includes("/") && !!oid !== this.#there.has(path)) {
+      const root = path.slice(0, path.indexOf("/"));
+      const count = (this.#roots.get(root) ?? 0) + (oid ? 1 : -1);
+      if (count) this.#roots.set(root, count); else this.#roots.delete(root);
+    }
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
     if (oid && mode === "100755") this.#executable.add(path); else this.#executable.delete(path);
@@ -512,11 +519,20 @@ export class Exchange {
     }
     const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
     const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
+    const roots = new Map<string, number>();
+    if (way === "going") for (const path of list) {
+      if (this.held.has(path) || !path.includes("/")) continue;
+      const root = path.slice(0, path.indexOf("/"));
+      roots.set(root, (roots.get(root) ?? this.#roots.get(root) ?? 0) + Number(folder.files.has(path)) - Number(this.#there.has(path)));
+    }
     const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
+      const root = path.slice(0, path.indexOf("/"));
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
+        ...(way === "coming" && this.#tip && { tip: this.#tip }),
+        ...(roots.has(root) && (!this.#roots.has(root) || !roots.get(root)) && { topLevelChange: true }),
         ...(version && { version }), ...(arriving && !current && { created: true }),
         ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
