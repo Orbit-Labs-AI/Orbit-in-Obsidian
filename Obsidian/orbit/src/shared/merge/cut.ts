@@ -45,10 +45,9 @@ function changes(a: string, b: string, work: Work): Change[] {
         if (end > to || end - i < 8) continue
         const line = a.slice(i, end)
         work.steps++
-        const j = to - from === high - low && b.startsWith(line, low + i - from)
-          ? low + i - from : b.indexOf(line, low)
-        if (j < low || j + line.length > high || (j > low && b[j - 1] !== "\n")) continue
-        todo.push({ from: end, to, low: j + line.length, high }, { from, to: i, low, high: j })
+        const segment = b.slice(low, high), j = segment.indexOf(line)
+        if (j < 0 || j !== segment.lastIndexOf(line) || (j && segment[j - 1] !== "\n")) continue
+        todo.push({ from: end, to, low: low + j + line.length, high }, { from, to: i, low, high: low + j })
         split = true
         break
       }
@@ -59,7 +58,7 @@ function changes(a: string, b: string, work: Work): Change[] {
 }
 
 const marked = /^(?:[ \t>|<+*=~`$%-]|\d+[.)])|\|/
-const literal = /^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\1)[^\n]*)*(?:\n[^\n]*)?|\$\$[^$]*(?:\$(?!\$)[^$]*)*(?:\$\$|$(?![\s\S]))|%%[\s\S]*?(?:%%|$(?![\s\S]))|<!--[\s\S]*?(?:-->|$(?![\s\S]))|<(pre|script|style|textarea)\b[\s\S]*?(?:<\/\2>|$(?![\s\S]))/gm
+const literal = /^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+)*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\1)[^\n]*)*(?:\n[^\n]*)?|\$\$[^$]*(?:\$(?!\$)[^$]*)*(?:\$\$|(?![\s\S]))|%%[\s\S]*?(?:%%|(?![\s\S]))|<!--[\s\S]*?(?:-->|(?![\s\S]))|<(pre|script|style|textarea)\b[\s\S]*?(?:<\/\2>|(?![\s\S]))|<\?[\s\S]*?(?:\?>|(?![\s\S]))|<!\[CDATA\[[\s\S]*?(?:\]\]>|(?![\s\S]))|^[ \t>]*<[a-z!/][^\n]*(?:\n[^\n]+)*/gim
 
 export function cut(v: Three<string>, note: boolean, work: Work): Piece[] {
   const base = v[0], lists = [changes(base, v[1], work), changes(base, v[2], work)] as const
@@ -76,8 +75,8 @@ export function cut(v: Three<string>, note: boolean, work: Work): Piece[] {
     work.steps++
     const above = p > 1 ? base.slice(base.lastIndexOf("\n", p - 2) + 1, p) : base.slice(0, p), end = base.indexOf("\n", p)
     const below = p < base.length ? base.slice(p, end < 0 ? base.length : end) : "end"
-    if (!note) return word(below) && (word(above) || !above.trim())
-    return !inside(p) && (/^#{1,6}[ \t]/.test(below) || (word(below) && !marked.test(below) && (!above.trim() || (word(above) && !marked.test(above)))))
+    const plain = (s: string) => word(s) && (!note || !marked.test(s))
+    return !inside(p) && (note && /^#{1,6}[ \t]/.test(below) || plain(below) && (!above.trim() || plain(above)))
   }
   const back = (p: number) => {
     while (!border(p)) p = inside(p)?.[0] ?? (p > 1 ? base.lastIndexOf("\n", p - 2) + 1 : 0)

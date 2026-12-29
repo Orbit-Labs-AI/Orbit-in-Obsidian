@@ -25,7 +25,7 @@ test("a closed example and a Markdown header do not make a prose edit scan every
 })
 
 test("a fence, formula or comment spanning the edit still protects its contents", () => {
-  for (const open of ["```", "~~~", "$$", "%%", "<!--"]) {
+  for (const open of ["```", "~~~", "$$", "%%", "<!--", "<div>", "<PRE>", "<?xml", "<![CDATA["]) {
     const half = row.repeat(100)
     const base = head + open + "\n" + half + sentence + half
     const result = join(base)

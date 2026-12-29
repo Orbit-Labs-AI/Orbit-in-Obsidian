@@ -38,6 +38,26 @@ test("a late choice leaves later edits in the next paragraph intact", () => {
   }
 })
 
+test("repeated table headers cannot misalign distant edits in mixed notes", () => {
+  const part = (i: number) => "## Part " + i + "\n\nThe owner of part " + i + " writes about module " + i % 40 + " and milestone " + i % 12 + ". The review ends in week " + i % 52 + ".\n\n- [ ] Report " + i + "\n- [x] Budget " + i + "\n  - child " + i + "\n\n1. First " + i + "\n2. Second " + i + "\n\n| Name | State |\n| --- | --- |\n| Item " + i + " | draft |\n\n```ts\nconst part = " + i + "\n```\n\n"
+  let base = "---\ntitle: Spec\ntags: [core]\n---\n\n", n = 0
+  while (base.length < 200_000) base += part(n++)
+  const edit = (s: string, i: number, a: string, b: string) => {
+    const at = s.indexOf(a, s.indexOf("The owner of part " + i + " "))
+    return s.slice(0, at) + b + s.slice(at + a.length)
+  }
+  let ours = base, theirs = base, expected = base
+  for (let k = 0; k < 10; k++) {
+    const a = 1 + Math.floor(k * n / 10), b = Math.floor((k + .5) * n / 10)
+    ours = edit(ours, a, "module", "component")
+    theirs = edit(theirs, b, "milestone", "release")
+    expected = edit(edit(expected, a, "module", "component"), b, "milestone", "release")
+  }
+  const result = merge("note", { base, ours, theirs })
+  assert.equal(result.clashes.length, 0)
+  assert.ok(result.text === expected)
+})
+
 test("a complete rewrite does not compare every word with every other word", () => {
   const lines = Array.from({ length: 290 }, (_, i) => "unique" + i + " " + "the next planned release ".repeat(15))
   const base = lines.join("\n")
