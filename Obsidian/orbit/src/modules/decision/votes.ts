@@ -6,7 +6,7 @@ import {
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { poll, showPoll, type Poll } from "./poll.ts";
+import { managesDecision, poll, showPoll, type Poll } from "./poll.ts";
 import { rulesOf } from "./rules.ts";
 
 type Shown = Of<typeof pollShown>;
@@ -75,7 +75,7 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
       const row = nearby.value.find(one => one.key === item);
       void tick.value;
       if (!row) return null;
-      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now()), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && info.owner === stay.me;
+      const frozen = row.archived || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now()), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(row, stay);
       const name = (person: string): Words => pair(people.name(person, stay)), said = ({ labels = [], words }: { readonly labels?: readonly string[]; readonly words: string }): Words => { const all = [...labels, ...words ? [words] : []]; return [all.join("、"), all.join(", ")]; };
       const label = (id: string) => row.options.find(one => one.id === id)?.words ?? "";
       if (now.state === "draft") return [error.value && h(AlertBar, { tone: "crit", text: error.value }), rules(row, writes)];

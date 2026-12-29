@@ -1,10 +1,11 @@
-import { accessModule, localRights, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, localRights, oldPlaceWriter, places, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
 import { confirmHere } from "./confirm.ts";
 import { watchLocks } from "./lock.ts";
 import { effects } from "./effects.ts";
+import { oldPlaces } from "./old.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
 import { sightOf } from "./sight.ts";
@@ -57,6 +58,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       if (entry === null) return ambiguous;
       if (!entry || entry.rule.of.place === "device") continue;
       const { owner, rule } = entry;
+      if (change.old && rule.of === places && actor.maintains && !by.agent && !restores) continue;
       if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
       ask ??= effects(context, changes, actor, visible);
       const answer = ask(rule, change);
@@ -99,6 +101,7 @@ export default implement(accessModule, context => {
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
     gives: {
+      "access.old": oldPlaces,
       "access.places": may,
       "access.reads": here.reads,
       "access.path-rule": (by, action, path) => here.reads.may({ does: action === "restore" ? "create" : "delete", path }, by),
@@ -107,6 +110,7 @@ export default implement(accessModule, context => {
     },
     operations: {
       ...operations, ...readsOf(context, here, vault),
+      importTeamPlaces: oldPlaceWriter.take, importSoloPlaces: oldPlaceWriter.take,
       askToEdit: askToEditHere(context, here, vault),
       confirmPeople: confirmHere(here),
       openAccess: openHere(context, here),

@@ -1,10 +1,11 @@
 import {
-  collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settingsPart, shape, text, way, whole, writes,
+  collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { known } from "./identity.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
 
@@ -104,10 +105,12 @@ export const places = collection({
     editors: each(person, MOST, { zh: "选定的人", en: "The chosen people" }),
     duty: text(200, { zh: "负责人在这里负责什么", en: "What whoever is in charge takes care of here" }),
     agents: maybe(one(agentsWords, { zh: "Agent 能否修改；不写则沿用上级文件夹", en: "Whether agents may change it; without it as the folder above says" })),
+    oldEnforced: maybe(flag({ zh: "曾在旧版强制执行编辑规则", en: "The older version enforced edit rules" })),
     locked: flag({ zh: "已锁定，解锁前谁都不能修改或删除", en: "Locked: nobody changes or deletes it until it is unlocked" }),
     priority: maybe(one(priorities, { zh: "笔记的优先级", en: "Priority of the note" })),
   },
-  quiet: ["path"], signed: ["owners", "edits", "editors"],
+  oldRights: { owners: "remove", editors: "remove", edits: [null, "everyone", "chosen", "owners"], locked: [false, true], agents: ["may", null, "never"], oldEnforced: [null, false, true], note: [], path: [] },
+  quiet: ["path", "oldEnforced"], signed: ["owners", "edits", "editors"],
 });
 export type Place = Rec<typeof places>;
 
@@ -337,13 +340,16 @@ export const confirmPeople = operation({
   says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
 });
 
+export const oldPlaceWriter = oldWriter(places, "access.policy-lines");
+
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
-  collections: [places, editRequests], reads: [tasks, known], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
+  collections: [places, editRequests], reads: [tasks, known, settings], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
   gives: [
+    give(oldKinds, { id: "access.old", feature: "access.read-recovery", data: { feature: oldPlaceWriter.team.feature } }),
     accessWindow, foldersPart,
     command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
     way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),

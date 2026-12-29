@@ -1532,6 +1532,23 @@ const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { th
 const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
 async function restart(who: Peer) { await who.device.close(); await who.open(); }
 
+test("a maintainer moderates a thread under their own name without taking the writer’s words or reactions", { tags: ["access.admin-threads"] }, async t => {
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
+  t.after(async () => { await one.device.close(); await two.device.close(); });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
+  await one.call(reactTo, { comment, reaction: "like" });
+  await meet();
+  two.device.orbit.setRole("maintainer");
+  await assert.rejects(wording(two, comment), refused("not-yours"));
+  await two.call(resolveThread, { thread }, { expect: two.thread(thread)!.$.revision });
+  assert.equal(two.thread(thread)!.$.last.by?.person, "gh-bo");
+  await hide(two, thread, comment);
+  await bringBack(two, comment);
+  assert.equal(two.comment(comment)!.$.made.by?.person, "gh-ann");
+  assert.equal(two.comment(comment)!.said.text, "Signed");
+  assert.equal(two.comment(comment)!.reactions["gh-ann"], "like");
+});
+
 test("undo observes the rights of the reverse comment action in a team", { tags: ["comment.delete", "comment.authorship"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
   const root = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });

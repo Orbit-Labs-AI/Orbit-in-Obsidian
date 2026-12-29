@@ -12,7 +12,7 @@ import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { poll, showPoll } from "./poll.ts";
+import { managesDecision, poll, showPoll } from "./poll.ts";
 import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
@@ -108,7 +108,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
       const frozen = row.archived || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
       const now = team ? poll(row, stay, context.now()) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
-      const owner = !info || info.owner === stay.me, draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
+      const owner = !info || managesDecision(row, stay), draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
       const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
       const source = deciding && prepared.value, preparedBy = source ? { agent: source.answer.by.agent } : undefined;
       const carries = owner && !frozen && now?.state === "decided" && now.count.decidedBy === "votes";

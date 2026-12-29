@@ -46,7 +46,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (path === "Tools/obsidian/projects.json" || path === "Tools/obsidian/sync.json")))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && /^Tools\/obsidian\/(?:projects|sync|access)\.json$/.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });

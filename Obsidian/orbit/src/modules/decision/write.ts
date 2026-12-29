@@ -6,7 +6,7 @@ import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from 
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
-import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
+import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
@@ -64,7 +64,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
       if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
       const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
       if (by.restores && mine && (noted || field === "outcome" && !apart && (row.outcome?.tie ? breaks : owns))) return yes;
-      if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
+      if (!owns && !(by.maintains && !by.agent && field !== "tieBreaker" && field !== "outcome") &&
         !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
       if (by.restores && counted.includes(field)) {
         const { state, outcome } = poll(row, count, by.now);
@@ -230,7 +230,7 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
 export function writes(context: Context, receipts: ProposalReads): Writes {
   const { device } = context, team = context.workspace.kind === "team";
   const owned = (tx: Tx, row: Decision) => {
-    if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
+    if (team && !managesDecision(row, context, tx.by)) refuse("not-owner");
     return row;
   };
   const undecided = (tx: Tx, row: Decision) => {
@@ -365,6 +365,7 @@ export function writes(context: Context, receipts: ProposalReads): Writes {
             return said(decision);
           }
           if (current.state !== "unanswered") refuse("not-voting");
+          if (current.owner !== tx.by.person) refuse("not-owner");
         }
       } else {
         if (standing(row)) refuse("decided");
