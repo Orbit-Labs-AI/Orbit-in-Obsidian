@@ -1,6 +1,8 @@
+import { itemSources } from "./search.ts";
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 
 export type ProjectKey = Key<"project">;
 
@@ -14,6 +16,7 @@ const perRepository = text(200);
 export const projects = collection({
   id: "project.projects", feature: "project.record", name: { zh: "项目", en: "Projects" },
   key: { key: key("project") }, shownAs: "name",
+  oldRights: { lead: [], members: "remove" },
   fields: {
     name: text(projectLimits.name, { zh: "怎么称呼它", en: "What it is called" }),
     formerNames: each(text(projectLimits.name), 100, { zh: "以前的名称，仍能找到它", en: "Names that it had; they still find it" }),
@@ -139,6 +142,7 @@ export const updated = event({ id: "project.updated", feature: "project.record",
 export const deleted = event({ id: "project.deleted", feature: "project.end", name: { zh: "项目已删除", en: "Project deleted" }, ...about, is: "deleted" });
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
+export const oldProjectWriter = oldWriter(projects, "project.legacy-records");
 // A declaration without its handler does not compile, so what is still to build stands here. Each piece moves its own into projectModule; the last one removes `toBuild`.
 
 const at = text(1_000, { zh: "笔记或文件夹的路径", en: "The path of a note or a folder" });
@@ -266,10 +270,15 @@ export const toBuild = {
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   collections: [projects],
-  operations: { archiveProject, createProject, deleteProject, getProject, listProjects, restoreProject, setPeople, updateProject },
+  operations: {
+    archiveProject, createProject, deleteProject, getProject, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
+    listProjects, restoreProject, setPeople, updateProject,
+  },
   events: [created, deleted, restored, updated],
   gives: [
     command(createProject, { icon: "folder-plus" }),
+    give(itemSources, { id: "project.found", feature: "search.items", data: { kind: "project", name: projectItem.name, icon: projectItem.icon } }),
+    give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

@@ -1,11 +1,13 @@
+import { itemSources } from "./search.ts";
 import { dated } from "./calendar.ts";
 import { createProject, noPerson, projects } from "./project.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
-import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
@@ -91,12 +93,14 @@ export const tasks = collection({
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
   countsFor: { accepted: ["title", "description", "due"] },
+  oldRights: { askedBy: [], acceptor: [], accepted: [], editing: [null, "participants", "asker"], editors: "remove", assignees: "remove" },
   quiet: ["rank"],
   replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
 });
 export type Task = Rec<typeof tasks>;
 export type TaskField = FieldOf<typeof tasks>;
-export const estimateWords = (days: number): Name => ({ zh: `${days} 个工作日`, en: `${days} ${days === 1 ? "working day" : "working days"}` });
+const workingDays = { one: { zh: "个工作日", en: "working day" }, many: { zh: "个工作日", en: "working days" } };
+export const estimateWords = (days: number): Name => { const { zh, en } = unitOf(days, workingDays); return { zh: `${days} ${zh}`, en: `${days} ${en}` }; };
 
 export const taskFields = {
   title: { zh: "标题", en: "Title", shown: "always" }, description: { zh: "说明", en: "Description", shown: "always" }, names: { zh: "提及", en: "Mentions", shown: "apart" },
@@ -179,11 +183,30 @@ const written = shape({ stillRelated: maybe(list(task, limits.atOnce, { zh: "这
 export type Written = Of<typeof written>;
 
 type Said = { readonly tasks: readonly string[]; readonly reason?: string | undefined };
-const words = (value: unknown, language: Language, nameOf: (key: string) => string): string =>
-  value === null ? "–" : typeof value === "string" ? ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value) : Array.isArray(value) ? value.map(one => words(one, language, nameOf)).join(", ")
-  : typeof value === "object" ? Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf)}`).join("; ") : String(value);
+const personText = (id: string, language: Language, nameOf: (key: string) => string): string => {
+  const who = nameOf(id);
+  return who !== id ? who : (language === "zh" ? "一位成员" : "a person");
+};
+const words = (value: unknown, language: Language, nameOf: (key: string) => string, field?: string): string => {
+  if (value === null) return "–";
+  if (typeof value === "string") {
+    if (field === "acceptor" || field === "editors" || field === "person") return personText(value, language, nameOf);
+    return ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value);
+  }
+  if (Array.isArray(value)) return value.map(one => words(one, language, nameOf, field)).join(", ");
+  if (typeof value === "object") {
+    if ("to" in value && (value as { to?: unknown }).to === "agent" && "agent" in value && typeof (value as { agent?: unknown }).agent === "string") {
+      return (value as { agent: string }).agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent";
+    }
+    if ("to" in value && (value as { to?: unknown }).to === "person" && "person" in value && typeof (value as { person?: unknown }).person === "string") {
+      return personText((value as { person: string }).person, language, nameOf);
+    }
+    return Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf, name === "add" || name === "remove" ? field : name)}`).join("; ");
+  }
+  return String(value);
+};
 const says = (verb: Name) => <I extends Said>({ tasks: which, ...more }: I, language: Language, nameOf: (key: string) => string): string => {
-  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf)}`);
+  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf, name)}`);
   return [`${verb[language]}${language === "zh" ? "：" : ": "}${which.map(nameOf).join(language === "zh" ? "、" : ", ")}`, ...rest].join(language === "zh" ? "；" : "; ");
 };
 const other: Record<string, Name> = {
@@ -544,6 +567,7 @@ export class TieSources {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
+      if (stay.signal.aborted) { this.#changes.delete(bind); return; }
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
       refresh();
     };
@@ -619,7 +643,7 @@ export const taskItem = on.item({
     priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
     tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
-    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: { one: { zh: "个工作日", en: "working day" }, many: { zh: "个工作日", en: "working days" } }, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
+    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
@@ -686,13 +710,15 @@ const metrics: readonly Metric[] = [
 
 export const toBuild = { "detail-parts": { settings: [defaultDue] } } as const;
 
+export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask,
-    updateTask,
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
+    importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
+    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask, updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [
@@ -702,8 +728,10 @@ export const taskModule = contract({
   gives: [
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {
