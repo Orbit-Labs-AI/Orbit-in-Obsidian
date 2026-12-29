@@ -1,4 +1,4 @@
-import type { Piece } from "../../contracts/sync.ts";
+import type { CarrierState, Piece } from "../../contracts/sync.ts";
 
 interface Native {
   initialized: boolean;
@@ -35,6 +35,8 @@ const dictionary = (o: object) => !!o && typeof o === "object" && [null, Object.
 const log = "Orbit/log/";
 const sample = log + "record.jsonl";
 const encryptedOverhead = 12 + 16;
+type Reason = CarrierState["phase"] | "unknown" | "other-types-off" | "excluded";
+export type Reading = { reason: Reason } | ReturnType<typeof tooLarge>;
 const tooLarge = (path: string) => ({ reason: "too-large" as const, file: path.slice(path.lastIndexOf("/") + 1) });
 
 function immediate(value: unknown) {
@@ -68,7 +70,7 @@ function matches(sync: Native, { path, bytes, sum }: Piece) {
     (!local || local.size === bytes && local.hash === hash);
 }
 
-function observe(plugin: Plugin, online: boolean, original: string | null | undefined, path = sample, bytes = 1, piece?: Piece) {
+function observe(plugin: Plugin, online: boolean, original: string | null | undefined, path = sample, bytes = 1, piece?: Piece): Reason | ReturnType<typeof tooLarge> {
   if (plugin.enabled === false) return "not-set-up";
   if (plugin.enabled !== true) return "unknown";
   const sync = plugin.instance;
@@ -120,8 +122,8 @@ export function borrow(app: unknown, online: () => boolean) {
   const plugin = () => pluginOf(app);
   const native = () => plugin().instance;
   let original = read(() => vault(native()));
-  function check(path?: string, bytes?: number, piece?: Piece) {
-    const result = read(() => {
+  function check(path?: string, bytes?: number, piece?: Piece): Reading {
+    const result = read<ReturnType<typeof observe>>(() => {
       if (path !== undefined && (!path || typeof path !== "string" || bytes === undefined)) return "unknown";
       const current = plugin();
       if (!original && current.enabled && current.instance.initialized) original = vault(current.instance);

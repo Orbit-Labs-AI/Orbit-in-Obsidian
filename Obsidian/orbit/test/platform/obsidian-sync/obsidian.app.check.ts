@@ -247,8 +247,12 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
       const later = window.setTimeout;
       slots.sync = { enabled: true, instance };
       (window as any).restoreFirstStart = () => { slots.sync = original; window.setTimeout = later; };
-      if (waiting) window.setTimeout = ((fn: TimerHandler, ms: number, ...args: unknown[]) =>
-        later.call(window, fn, ms === 60_000 ? 750 : ms, ...args)) as typeof window.setTimeout;
+      if (waiting) window.setTimeout = new Proxy(later, {
+        apply(target, receiver, args) {
+          if (args[1] === 60_000) args[1] = 750;
+          return Reflect.apply(target, receiver, args);
+        },
+      });
       const begin = performance.now();
       await plugins.enablePlugin("orbit");
       return begin;
@@ -286,14 +290,23 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           await plugins.plugins.orbit.ready;
         });
         const answer = mode === "default" ? alone : shared;
-        await hand.until("sharing question", word => document.body.innerText.includes(word), answer);
-        await hand.picture("sharing-" + lang);
+        const question = async () => {
+          await pastFirstPage(hand);
+          await hand.run(() => {
+            for (const notice of document.querySelectorAll<HTMLElement>(".notice")) {
+              if (!notice.querySelector("button") && notice.textContent?.includes("Obsidian Sync")) notice.click();
+            }
+          });
+          await hand.until("sharing question", word => document.body.innerText.includes(word), answer);
+        };
+        await question();
+        await hand.picture("sharing-" + mode + "-" + lang);
         if (mode === "default") {
           assert.ok(result.warning);
           await hand.run(word => [...document.querySelectorAll<HTMLElement>(".notice")].find(n => n.innerText.includes(word))!.click(), alone);
           await hand.until("deferred", word => !document.body.innerText.includes(word), alone);
           await restart();
-          await hand.until("asked again", word => document.body.innerText.includes(word), alone);
+          await question();
         }
         await hand.press("sharing choice", answer);
         await hand.until("choice applied", (word, expected) => !document.body.innerText.includes(word) &&

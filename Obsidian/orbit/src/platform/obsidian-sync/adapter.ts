@@ -1,6 +1,6 @@
 import type { Clock, Host, Name } from "../../kernel/index.ts";
 import type { ObsidianSyncAdapter, ObsidianSyncReport } from "../../contracts/obsidian-sync.ts";
-import { borrow, usesSync } from "./borrowed.ts";
+import { borrow, usesSync, type Reading } from "./borrowed.ts";
 
 const messages = {
   "not-set-up": { en: "Obsidian Sync is not set up for this vault on this device.", zh: "本机还没有为此仓库设置 Obsidian Sync。" },
@@ -15,7 +15,6 @@ const messages = {
   stopped: { en: "Orbit stopped checking Sync on this device.", zh: "Orbit 已停止检查本机的同步状态。" },
 } satisfies Record<string, Name>;
 
-type Reading = ReturnType<ReturnType<typeof borrow>["check"]> | { reason: "stopped" };
 function words(reading: Reading): Name {
   if (reading.reason !== "too-large") return messages[reading.reason];
   return {
