@@ -588,6 +588,29 @@ export const draftChanged = signal<{
   name: { zh: "草稿已更新", en: "Draft updated" },
 });
 
+export interface DraftPlaceData {
+  readonly module: string;
+  readonly order?: number;
+}
+
+export interface DraftPlaceCode {
+  name?(parts: DraftKey): { readonly zh: string; readonly en: string } | string | undefined;
+  open(parts: DraftKey): boolean | void | Promise<boolean | void>;
+}
+
+export interface ContributedDraftPlace {
+  readonly id: string;
+  readonly data: DraftPlaceData;
+  readonly code: DraftPlaceCode;
+}
+
+export const draftPlaces = point<DraftPlaceData, DraftPlaceCode>({
+  id: "editor.draft-place",
+  feature: "editor.find-drafts",
+  name: { zh: "草稿归属位置", en: "Draft destination" },
+  eager: true,
+});
+
 export const triggers = point<TriggerData, TriggerCode>({
   id: "editor.trigger",
   feature: "editor.insert-menu",
@@ -628,6 +651,31 @@ export const deleteDraft = operation({
   },
   example: {
     input: { draft: "comment:thread-1" },
+  },
+});
+
+export const openDrafts = operation({
+  id: "editor.open-drafts",
+  feature: "editor.find-drafts",
+  does: "read",
+  agent: "may",
+  name: { zh: "打开未发送草稿", en: "Open unsent drafts" },
+  what: {
+    zh: "打开本机未发送草稿弹窗，查看草稿内容、回到原处继续写或直接删除并支持撤销。",
+    en: "Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.",
+  },
+  input: shape({
+    module: maybe(text(60, { zh: "按所属模块筛选", en: "Filter by owning module" })),
+  }),
+  output: shape({
+    shown: one({
+      here: { zh: "已显示", en: "Shown" },
+      offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" },
+      headless: { zh: "无界面", en: "No screen" },
+    }),
+  }),
+  example: {
+    input: {},
   },
 });
 
@@ -777,12 +825,16 @@ export const editorModule = contract({
     deleteDraft,
     focusPanel,
     listDrafts,
+    openDrafts,
     setDraft,
     editorStatus,
   },
   signals: [draftChanged],
-  points: [noteMarks, notePanels, triggers],
-  gives: [command(focusPanel, { needs: "note" })],
+  points: [draftPlaces, noteMarks, notePanels, triggers],
+  gives: [
+    command(focusPanel, { needs: "note" }),
+    command(openDrafts, { icon: "file-pen-line" }),
+  ],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },
