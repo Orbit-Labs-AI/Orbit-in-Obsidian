@@ -47,6 +47,7 @@ export function createObsidianPages(options: {
   const journal = deviceJournal(storage);
   const controller = createPagesAdapter({
     ...rest,
+    mobile: Platform.isMobile,
     clock: clock(window, document, lifetime.signal, Platform.isMobile),
     signal: lifetime.signal,
     clashes,
