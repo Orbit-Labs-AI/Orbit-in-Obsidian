@@ -33,8 +33,8 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
   };
   await work({
     screen, until, make: input => screen.run((input: object) => detail.make(input), input),
-    async open(item, among) { await screen.run(async (item: TaskKey, among: TaskKey[] | null) => { await detail.open(item, among ?? undefined); }, item, among ?? null); await until(() => document.querySelector(".orbit-dialog") !== null); await screen.rest(60); },
-    async press(words, which = -1) { await until((words: string, which: number, spot: string) => (0, eval)(`(${spot})`)(words, which) !== null, words, which, String(spot)); await screen.click((await screen.run(spot, words, which))!); await screen.rest(60); },
+    async open(item, among) { await screen.run(async (item: TaskKey, among: TaskKey[] | null) => { await detail.open(item, among ?? undefined); }, item, among ?? null); await until(() => { const dialog = document.querySelector(".orbit-dialog"); return dialog !== null && getComputedStyle(dialog).visibility === "visible"; }); await screen.rest(0); },
+    async press(words, which = -1) { await until((words: string, which: number, spot: string) => (0, eval)(`(${spot})`)(words, which) !== null, words, which, String(spot)); await screen.click((await screen.run(spot, words, which))!); await screen.rest(0); },
   });
   deepStrictEqual(await screen.run(() => detail.errors), []);
 }
@@ -107,6 +107,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.type("Order the labels");
     await press("Add");
     await press("Project");
+    await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Guide");
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Guide"));
@@ -118,6 +119,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     ok(await screen.run(() => document.querySelector(".orbit-dialog-path")!.textContent!.startsWith("Belongs toGuide")));
     await press("Add");
     await press("Subtasks", -1);
+    await until(() => document.activeElement?.matches("input, textarea") === true);
     await screen.type("Ask the printer");
     await screen.key("Enter");
     await until(() => [...document.querySelectorAll('.orbit-dialog [role="row"]')].some(row => row.textContent!.includes("Ask the printer")));
@@ -149,6 +151,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("bob");
     await until(chosen, key!, "bob");
     await press("bob");
+    await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Me");
     await screen.key("Enter");
     await until(chosen, key!, "ada");
