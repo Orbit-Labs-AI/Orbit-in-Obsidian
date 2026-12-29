@@ -511,6 +511,52 @@ test("private canary words planted in every note construct never appear in outgo
   ok(res.text.includes("Safe embedded"));
 });
 
+test("adversarial HTML attributes, script/style bodies, link titles, UNC paths, quoted comments, and embed splices never leak", { tags: ["export.redact"] }, () => {
+  const htmlAttrs = assertIdempotent([
+    '<input type="image" src="Private/secret.png">',
+    '<frame src="file:///Users/me/secret.html">',
+    '<div data="obsidian://open?vault=Secret">hi</div>',
+    '<a href="https://example.com" poster="Private/secret.png" data="file:///secret">hi</a>',
+    '<style>body{background:url(file:///Users/me/secret.png)} /* %%secret2%% */</style>',
+    '<script>const x = "obsidian://open?vault=Secret";</script>',
+  ].join("\n"), undefined, "adversarial html");
+  ok(!/Private|secret|Secret|obsidian:|file:/.test(htmlAttrs.text), htmlAttrs.text);
+  ok(htmlAttrs.text.includes("<div>hi</div>"));
+  ok(htmlAttrs.text.includes('<a href="https://example.com">hi</a>'));
+
+  const uncAndTitle = assertIdempotent('See \\\\server\\share\\secret.txt and [ok](https://example.com "obsidian://open?vault=Secret").', undefined, "unc and link title");
+  ok(!/server|secret|Secret|obsidian:/.test(uncAndTitle.text), uncAndTitle.text);
+  ok(uncAndTitle.text.includes("https://example.com"));
+
+  const sameAnchor = assertIdempotent("[go][#intro]\n\n[#intro]: #intro", { link: r => r.heading === "intro" ? "#custom-intro" : null }, "linkdef same anchor");
+  strictEqual(sameAnchor.text, "[go][#intro]\n\n[#intro]: #custom-intro");
+
+  const htmlPct = assertIdempotent("<div>%% secret 1</div>\n\nmiddle secret 2\n\n<div>secret 3 %%</div>\n\nPublic", undefined, "html pct across blocks");
+  ok(!htmlPct.text.includes("secret") && htmlPct.text.includes("Public"), htmlPct.text);
+
+  const quoteUnclosedPct = assertIdempotent("> Public\n> %% secret\n\nMore secret", undefined, "unclosed pct in quote");
+  ok(!quoteUnclosedPct.text.includes("secret") && quoteUnclosedPct.text.includes("Public"), quoteUnclosedPct.text);
+
+  const quotedReview = assertIdempotent("> [!danger|orbit-review-10000000-0000-4000-8000-000000000000] Agent 撰写 · 待 bob 审阅\n> Review detail for bob\n\nPublic body", undefined, "review callout quoted body");
+  ok(!quotedReview.text.includes("bob") && quotedReview.text.includes("Public body"), quotedReview.text);
+
+  const labelEmbed = assertIdempotent("[see ![[Sub]]](Private/Secret.md)", { embed: () => "SUB_TEXT" }, "embed inside link label");
+  ok(!labelEmbed.text.includes("Secret") && !labelEmbed.text.includes("SUB_TEXT"), labelEmbed.text);
+
+  const emptySplice = assertIdempotent("%![[Empty]]%secret%%\nPublic", { embed: () => "" }, "empty embed splice");
+  ok(!emptySplice.text.includes("secret"), emptySplice.text);
+
+  const pctSplice = assertIdempotent("%![[Sub]]", { embed: () => "%secret" }, "nonempty embed pct splice");
+  strictEqual(pctSplice.text, "");
+
+  const htmlSplice = assertIdempotent("<!-![[Sub]]", { embed: () => "- secret" }, "nonempty embed html splice");
+  strictEqual(htmlSplice.text, "");
+
+  const embedResolved = outgo("![[Sub]]", { embed: () => "[[Other|go]]", link: r => r.note === "Other" ? "other.md" : null });
+  assertValid(embedResolved, "embed resolved link");
+  strictEqual(embedResolved.text, "[go](other.md)");
+});
+
 test("1 MB adversarial bracket and delimiter inputs finish in bounded time", { tags: ["export.redact"] }, () => {
   const inputs = [
     ["open-brackets", "[".repeat(1_000_000)],
