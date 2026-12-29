@@ -17,7 +17,7 @@ export const mayChangeProposal: MayChange<typeof proposals> = (change, by) => {
   const mine = decision && proposalKey(decision, by.person) === change.key;
   if (mine && (change.is === "create" || change.before.$.private && authorOf(change.before.$.made)?.person === by.person &&
     !(change.is === "change" && change.field === "decision" && change.new !== decision))) return { yes: true };
-  return { yes: false, code: "not-owner", says: { zh: "只有拟定人可以改这份草稿。", en: "Only the writer can change this draft." } };
+  return { yes: false, code: "not-owner", says: { zh: "只有拟定人可以修改这份草稿。", en: "Only the writer can change this draft." } };
 };
 
 export function countSeen(row: Decision, current: Poll | null, look: Pick<Look, "wrote">) {
