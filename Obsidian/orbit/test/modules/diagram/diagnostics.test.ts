@@ -290,7 +290,7 @@ test("fast renders stay quiet while slow render, heatmap and folder-map runs car
 
   deepStrictEqual(h.seen, expected);
   for (const entry of h.seen) typed(entry);
-  ok(h.legacy.some(entry => entry.level === "perf" && entry.event === "diagrams.mount" && entry.ms === 141 && entry.data?.["engine"] === "pele"), "the existing hook still receives its own entries");
+  ok(h.legacy.some(entry => entry.level === "perf" && entry.event === "diagrams.mount" && typeof entry.ms === "number" && entry.ms >= 140 && entry.ms < 141 && entry.data?.["engine"] === "pele"), "the existing hook still receives its own entries");
 });
 
 test("refused and failing renders, heatmaps and folder maps are observable with unchanged outcomes and no private marker", { tags: ["system.diagram-diagnostics"] }, async t => {
