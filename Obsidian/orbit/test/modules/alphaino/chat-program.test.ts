@@ -64,15 +64,16 @@ test("a chat confirms its own words and records what the model read before finis
   strictEqual(lab.door.sent.length, 1);
 });
 
-test("the model sees only the newest whole pairs that fit, without stray answers or interrupted text", { tags: ["alphaino.program"] }, () => {
+test("the model sees only the newest whole pairs that fit, without stray answers or interrupted text", { tags: ["alphaino.program"] }, async () => {
   const row = (word: string, after: string | null = null, whole = true) => ({
     turn: `turn:${word}` as const, after: after ? `turn:${after}` as const : null, words: word, at: null, cut: 0, about: [], files: [], whole,
   });
-  const page = { title: "", about: null, model: null, thinking: null, left: 4, turns: [
+  const page = { title: "", about: null, model: null, thinking: null, left: 0, turns: [
     row("q0"), row("a0", "q0"), row("q1"), row("a1", "q1"), row("a2", "q1"), row("q3"), row("a3", "q3", false), row("a4", "q4"),
   ] };
-  deepStrictEqual(forModel(page, 7), { exchanges: [["q1", "a2"]], earlier: 10 });
-  deepStrictEqual(forModel(page, 8), { exchanges: [["q0", "a0"], ["q1", "a2"]], earlier: 8 });
+  const older = async () => { throw new Error("There are no older turns"); };
+  deepStrictEqual(await forModel(page, 7, older), { exchanges: [["q1", "a2"]], earlier: 6 });
+  deepStrictEqual(await forModel(page, 8, older), { exchanges: [["q0", "a0"], ["q1", "a2"]], earlier: 4 });
 });
 
 test("three questions get one private answer each, in order, with earlier exchanges once in every provider request", { tags: ["alphaino.live-answer", "alphaino.correct"] }, async t => {
