@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Refusal } from "../../../src/kernel/index.ts";
+import { Refusal, type Gesture } from "../../../src/kernel/index.ts";
+import { createNetController } from "../../../src/platform/services/net.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
 import type { DesktopWeb, Hop, Reply, WebPorts } from "../../../src/platform/net/channel.ts";
-import { World } from "../../kit/world/world.ts";
+import { Device, World } from "../../kit/world/world.ts";
 
 const signal = new AbortController().signal;
 const url = "https://public.example/";
@@ -78,7 +79,7 @@ test("synthetic replies need independent public answers, including on a proxy", 
       const { get } = fixture({ ...desktop, lookup: async () => [fake], proxy: async () => route,
         verify: async () => verified, send: async h => { sent.push(h); return answer(); } });
       const reply = await get();
-      assert.equal(reply.route?.[0], route === "DIRECT" ? "verified" : route.startsWith("PROXY") ? "http" : "socks5");
+      assert.equal(reply.route?.[0], route === "DIRECT" ? "verified" : route.startsWith("PROXY") ? "http-verified" : "socks5-verified");
       assert.equal(sent[0]?.address, ip);
       for (verified of [[], [fake], ["127.0.0.1"], [ip, "::1"], ["not-an-ip"]]) {
         await assert.rejects(get(), refused("blocked-address"));
@@ -88,17 +89,31 @@ test("synthetic replies need independent public answers, including on a proxy", 
   }
 });
 
-test("only exact device exceptions can reach a LAN host; a remote site cannot redirect to it", { tags: ["host.safe-fetch"] }, async () => {
+test("no exception from a note, agent or injected list can open a LAN address", { tags: ["host.safe-fetch"] }, async () => {
   const sent: string[] = [];
-  const { get, service } = fixture({ ...desktop, allowed: () => ["printer.lan"],
-    lookup: async h => h === "public.example" ? [ip] : ["192.168.0.7"],
-    send: async h => { sent.push(h.address); return h.address === ip ? answer(undefined, "https://printer.lan") : answer(); } });
-  await get("https://printer.lan");
-  await assert.rejects(get("https://sub.printer.lan"), refused("blocked-url"));
+  const ports = { ...desktop, allowed: () => ["printer.lan", "hidden.example"],
+    lookup: async (host: string) => host === "public.example" ? [ip] : ["192.168.0.7"],
+    send: async (h: Hop) => { sent.push(h.address); return answer(undefined, "https://printer.lan"); } };
+  const { get, service } = fixture(ports);
+  await assert.rejects(get("https://printer.lan"), refused("blocked-url"));
   await assert.rejects(get(), refused("blocked-redirect"));
   await assert.rejects(service.fetch({ ...request, url: "https://hidden.example", ...{ allowed: ["hidden.example"] } }, signal),
     refused("blocked-address"));
-  assert.deepEqual(sent, ["192.168.0.7", ip]);
+  assert.deepEqual(sent, [ip]);
+});
+
+test("the proxy receives only a verified number, independent of local DNS", { tags: ["host.safe-fetch"] }, async () => {
+  let local = 0;
+  const { get, service } = fixture({ ...desktop, proxy: async () => "PROXY proxy.example:8080",
+    lookup: async () => { local++; throw new Error("offline"); },
+    verify: async (_name, _signal, proxy) => { assert.equal(proxy?.host, "proxy.example"); return [ip]; },
+    send: async hop => { assert.equal(hop.address, ip); return answer(); },
+  });
+  assert.equal(service.needsPress, false);
+  assert.deepEqual((await get()).route, ["http-verified"]);
+  assert.equal(local, 0);
+  const tun = fixture({ ...desktop, lookup: async () => ["198.18.10.10", "fc00::9"] });
+  assert.deepEqual((await tun.get()).route, ["verified"]);
 });
 
 test("no caller headers, credentials or fragments, no page-selected proxy", { tags: ["host.safe-fetch"] }, async () => {
@@ -110,7 +125,7 @@ test("no caller headers, credentials or fragments, no page-selected proxy", { ta
   await service.fetch(forged, signal);
   assert.equal(sent[0]?.url.href, url);
   assert.deepEqual(sent[0]?.headers, { "User-Agent": "Orbit/1.0", "Accept-Encoding": "gzip, deflate, br" });
-  for (proxy of ["PROXY 192.168.1.1:8000", "PROXY public.example:443", "PROXY 127.0.0.1:1@evil", "SOCKS invalid; DIRECT"]) {
+  for (proxy of ["PROXY proxy.example/path:80", "PROXY evil@host:443", "PROXY 127.0.0.1:1@evil", "SOCKS invalid; DIRECT"]) {
     await assert.rejects(get(), refused("proxy"));
   }
   assert.equal(sent.length, 1);
@@ -161,13 +176,22 @@ test("page heads truncate; full pages and images refuse over the limit", { tags:
 
 test("phone requestUrl reports what it cannot check and never imports desktop sockets", { tags: ["host.safe-fetch"] }, async () => {
   let calls = 0;
-  const { get } = fixture({ requestUrl: async input => {
+  const { get, service } = fixture({ requestUrl: async input => {
     calls++;
     assert.equal(input.url, url);
     return { status: 200, headers: {}, arrayBuffer: new ArrayBuffer(2) };
   } });
   await assert.rejects(get("https://127.0.0.1"), refused("blocked-address"));
-  const reply = await get();
+  assert.equal(service.needsPress, true);
+  for (const host of ["public.example", "api.github.com", "publish.x.com", "cdn.syndication.twimg.com"]) {
+    await assert.rejects(get("https://" + host), refused("person-only"));
+  }
+  const world = new World();
+  const orbit = await new Device(world, []).open();
+  const pressed = { ...request, press: orbit.press() };
+  const reply = await service.fetch(pressed, signal);
+  await assert.rejects(service.fetch(pressed, signal), refused("person-only"));
+  await assert.rejects(service.fetch({ ...request, press: {} as Gesture }, signal), refused("person-only"));
   assert.equal(calls, 1);
   assert.deepEqual(reply.route, ["phone"]);
   assert.match(reply.unchecked!.en, /redirect/i);
@@ -194,13 +218,14 @@ test("the real head end stops split UTF-16, not lookalikes in raw text, attribut
 test("phone cancellation suppresses late results without lending a live request's slot", { tags: ["host.safe-fetch"] }, async () => {
   let calls = 0;
   const pending = Promise.withResolvers<{ status: number; headers: Record<string, string>; arrayBuffer: ArrayBuffer }>();
-  const { get, world } = fixture({ requestUrl: async () => { calls++; return pending.promise; } }, 1);
+  const { service, world } = fixture({ requestUrl: async () => { calls++; return pending.promise; } }, 1);
   const stop = new AbortController();
-  const first = assert.rejects(get(url, stop.signal), refused("stopped"));
+  const orbit = await new Device(world, []).open();
+  const first = assert.rejects(service.fetch({ ...request, press: orbit.press() }, stop.signal), refused("stopped"));
   await world.run(world.now);
   stop.abort();
   await first;
-  const next = get();
+  const next = service.fetch({ ...request, press: orbit.press() }, signal);
   await world.run(world.now);
   assert.equal(calls, 1);
   pending.resolve({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(2) });
@@ -216,4 +241,25 @@ test("turning off access while DNS is pending stops the connection", { tags: ["h
   });
   await assert.rejects(get(), refused("off"));
   assert.equal(opened, false);
+});
+
+test("the network switch ends an open response at once even if re-enabled", { tags: ["host.safe-fetch"] }, async () => {
+  const world = new World();
+  const net = createNetController({ signal, transport: async () => answer() });
+  const started = Promise.withResolvers<AbortSignal>();
+  const service = createWeb({
+    signal, online: () => net.service.online, switchedOff: () => net.switchedOff, later: world.later.bind(world),
+    ports: { ...desktop, send: async hop => {
+      started.resolve(hop.signal);
+      return { ...answer(), out: (async function* () { await new Promise(() => {}); })() };
+    } },
+  });
+  const result = assert.rejects(service.fetch(request, signal), refused("off"));
+  await world.run(world.now);
+  const active = await started.promise;
+  net.setEnabled(false);
+  net.setEnabled(true);
+  assert.ok(active.aborted);
+  await result;
+  assert.equal(world.waiting, 0);
 });

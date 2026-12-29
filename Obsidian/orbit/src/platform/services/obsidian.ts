@@ -213,7 +213,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
-    offer<Web>(web, createObsidianWeb(desktop, time, signal, () => netCtrl.service.online)),
+    offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));

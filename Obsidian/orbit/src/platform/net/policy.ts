@@ -13,7 +13,7 @@ export const proxyError = () => new Refusal("proxy", {
   zh: "Orbit 无法使用此设备的代理。请检查代理地址和登录要求。",
 });
 
-type Range = "public" | "private" | "synthetic" | "reserved";
+type Range = "public" | "synthetic" | "reserved";
 
 export function range(ip: string): Range {
   if (ip.includes(":")) {
@@ -22,7 +22,6 @@ export function range(ip: string): Range {
     try { normalized = new URL("https://[" + ip + "]").hostname.slice(1, -1); }
     catch { return "reserved"; }
     const [first = 0, second = 0, third = 0] = normalized.split(":").map(x => parseInt(x || "0", 16));
-    if ((first & 0xfe00) === 0xfc00) return "private";
     if (first === 0x2001 && second === 2 && third === 0) return "synthetic";
     if ((first & 0xe000) !== 0x2000 || first === 0x2002 || (first === 0x3fff && second < 0x1000)
       || (first === 0x2001 && (second < 0x200 || second === 0xdb8))) return "reserved";
@@ -31,7 +30,7 @@ export function range(ip: string): Range {
   const parts = ip.split(".").map(Number);
   if (parts.length !== 4 || parts.join(".") !== ip || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return "reserved";
   const [a, b = 0, c] = parts;
-  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "private";
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "reserved";
   if (a === 198 && (b === 18 || b === 19)) return "synthetic";
   if (!a || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254)
     || (a === 192 && ((b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99)))
@@ -44,7 +43,7 @@ const invalid = () => new Refusal("blocked-url", {
   zh: "请使用不含用户名、密码或自定义端口的公网 HTTPS 网址。",
 });
 
-export function target(raw: string, base?: URL, allowed: readonly string[] = []) {
+export function target(raw: string, base?: URL) {
   let url: URL;
   try { url = new URL(raw, base); }
   catch { throw base ? redirected() : invalid(); }
@@ -54,26 +53,29 @@ export function target(raw: string, base?: URL, allowed: readonly string[] = [])
   url.hash = "";
   url.hostname = url.hostname.replace(/\.$/, "");
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const local = !base && allowed.includes(host);
   const literal = host.includes(":") || /^[\d.]+$/.test(host);
   if (literal) {
-    const kind = range(host);
-    if (kind !== "public" && !(local && kind === "private")) throw base ? redirected() : blocked();
+    if (range(host) !== "public") throw base ? redirected() : blocked();
   } else if (host.length > 253 || host.split(".").some(label => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(label))
     || /(^|\.)(localhost|onion|metadata\.goog)$/.test(host)
-    || (!local && (!host.includes(".") || /(^|\.)(local|lan|internal|home\.arpa|localdomain)$/.test(host)))) {
+    || !host.includes(".") || /(^|\.)(local|lan|internal|home\.arpa|localdomain)$/.test(host)) {
     throw base ? redirected() : invalid();
   }
-  return { url, host, literal, local };
+  return { url, host, literal };
 }
 
 export function proxyOf(choice: string) {
   const first = choice.split(";", 1)[0]!.trim();
   if (first === "DIRECT") return;
-  const match = /^(PROXY|SOCKS5) (127\.0\.0\.1|\[::1\]|localhost):([1-9]\d{0,4})$/i.exec(first);
+  const match = /^(PROXY|SOCKS5) (\[[\da-f:]+\]|[a-z\d._-]+):([1-9]\d{0,4})$/i.exec(first);
   if (!match || Number(match[3]) > 65535) throw proxyError();
+  let address: URL;
+  try { address = new URL("http://" + match[2]); }
+  catch { throw proxyError(); }
+  const host = address.hostname.replace(/^\[|\]$/g, "");
+  if (!host || host === "." || host.includes("..")) throw proxyError();
   return {
     kind: match[1]!.toUpperCase() === "PROXY" ? "http" as const : "socks5" as const,
-    host: match[2] === "[::1]" ? "::1" : "127.0.0.1", port: Number(match[3]),
+    host: host === "localhost" ? "127.0.0.1" : host, port: Number(match[3]),
   };
 }

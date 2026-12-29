@@ -1,7 +1,7 @@
-import { read, type DesktopWeb } from "../net/channel.ts";
+import { read, untilStopped, type DesktopWeb } from "../net/channel.ts";
 import { blocked, range } from "../net/policy.ts";
 
-const resolvers = [["dns.alidns.com", "223.5.5.5"], ["cloudflare-dns.com", "1.1.1.1"]] as const;
+const resolvers = [["cloudflare-dns.com", "1.1.1.1"], ["dns.alidns.com", "223.5.5.5"]] as const;
 
 function question(host: string, family: number) {
   const labels = host.split(".").map(label => Buffer.from(String.fromCharCode(label.length) + label, "ascii"));
@@ -34,27 +34,31 @@ function answers(query: Buffer, data: Buffer): string[] {
   return found;
 }
 
-export async function verifyAddress(host: string, signal: AbortSignal, send: DesktopWeb["send"]) {
+export async function verifyAddress(
+  host: string, signal: AbortSignal, send: DesktopWeb["send"], timeout = (ms: number) => AbortSignal.timeout(ms),
+) {
   for (const [name, address] of resolvers) {
+    signal.throwIfAborted();
+    const limit = timeout(2500);
     const verified: string[] = [];
     for (const family of [1, 28]) {
       signal.throwIfAborted();
       const query = question(host, family);
       const url = new URL("https://" + name + "/dns-query?dns=" + query.toString("base64url"));
       const end = new AbortController();
-      let data: Buffer;
+      const scope = AbortSignal.any([signal, limit, end.signal]);
+      let list: string[];
       try {
-        const reply = await send({
-          url, address, proxy: undefined, signal: AbortSignal.any([end.signal, signal]),
-          headers: { Accept: "application/dns-message", "User-Agent": "Orbit/1.0" },
-        });
-        if (reply.status !== 200) break;
-        data = Buffer.from(await read(reply, 65535));
+        scope.throwIfAborted();
+        const response = await untilStopped(send({
+          url, address, proxy: undefined, signal: scope, headers: { Accept: "application/dns-message" },
+        }), scope);
+        if (response.status !== 200) break;
+        list = answers(query, Buffer.from(await untilStopped(read(response, 65535), scope)));
       } catch {
         signal.throwIfAborted();
         break;
       } finally { end.abort(); }
-      const list = answers(query, data);
       if (list.some(ip => range(ip) !== "public")) throw blocked();
       verified.push(...list);
       if (family === 28 && verified.length) return verified;

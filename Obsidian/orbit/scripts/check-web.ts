@@ -3,13 +3,14 @@ import { createWeb } from "../src/platform/net/channel.ts";
 import { Refusal } from "../src/kernel/index.ts";
 
 const route = process.argv[2] ?? "DIRECT";
+const url = process.argv[3] ?? "https://example.org/";
 const desktop = desktopWeb(async () => route);
 const web = createWeb({
   ports: {
     ...desktop,
     async proxy(origin, signal) {
       const choice = await desktop.proxy(origin, signal);
-      console.log("Proxy:", choice);
+      console.log("Proxy:", choice.split(" ", 1)[0]);
       return choice;
     },
     async lookup(host, signal) {
@@ -34,7 +35,7 @@ const web = createWeb({
   later(ms, run) { const timer = setTimeout(run, ms); return () => clearTimeout(timer); },
 });
 try {
-  const answer = await web.fetch({ url: "https://example.org/", kind: "head", most: 524288 }, new AbortController().signal);
+  const answer = await web.fetch({ url, kind: "head", most: 524288 }, new AbortController().signal);
   console.log("Route:", answer.route.join(", "), "Bytes:", answer.body.length);
 } catch (error) {
   if (!(error instanceof Refusal)) throw error;

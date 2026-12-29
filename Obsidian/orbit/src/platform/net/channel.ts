@@ -1,5 +1,5 @@
 import type { NetAnswer, Web, WebRequest, WebResponse, WebRoute } from "../../contracts/services.ts";
-import { Refusal } from "../../kernel/index.ts";
+import { Refusal, type Gesture } from "../../kernel/index.ts";
 import { bomEncoding, headScanner } from "../../shared/web-head.ts";
 import { REDIRECT_CODES } from "../services/net.ts";
 import { blocked, proxyOf, range, redirected, target } from "./policy.ts";
@@ -18,7 +18,6 @@ export interface DesktopWeb {
   verify(host: string, signal: AbortSignal, proxy: Hop["proxy"]): Promise<string[]>;
   proxy(origin: string, signal: AbortSignal): Promise<string>;
   send(hop: Hop): Promise<Reply>;
-  allowed?(): readonly string[];
 }
 
 type PhoneWeb = {
@@ -33,7 +32,7 @@ const unchecked = {
   en: "On a phone, Orbit cannot check resolved addresses or hidden redirects, stop the transfer or limit bytes until it finishes.",
   zh: "在手机上，Orbit 无法核实解析地址和隐藏的跳转，也无法在下载完成前停止传输或限制大小。",
 };
-const offline = () => new Refusal("off", { en: "Web access is off or the device is offline.", zh: "网络访问已关闭或设备已离线。" });
+export const offline = () => new Refusal("off", { en: "Web access is off or the device is offline.", zh: "网络访问已关闭或设备已离线。" });
 const timeout = () => new Refusal("too-long", { en: "The website took too long to respond.", zh: "网站响应超时。" });
 const large = () => new Refusal("too-large", { en: "The download is too large.", zh: "下载内容过大。" });
 const maximum = { head: 512 * 1024, page: 2 * 1024 ** 2, picture: 8 * 1024 ** 2 };
@@ -63,20 +62,20 @@ export async function read(reply: Reply, most: number, head = false) {
 }
 
 async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal, online: () => boolean): Promise<Reply> {
-  const { host, local, literal, url } = to;
+  const { host, literal, url } = to;
   const check = () => {
     signal.throwIfAborted();
     if (!online()) throw offline();
   };
-  const proxy = local ? undefined : proxyOf(await ports.proxy(url.origin, signal));
+  const proxy = proxyOf(await ports.proxy(url.origin, signal));
   check();
-  let answers = literal ? [host] : await ports.lookup(host, signal);
+  let answers = literal ? [host] : proxy ? [] : await ports.lookup(host, signal);
   check();
-  const synthetic = answers.length > 0 && answers.every(ip => range(ip) === "synthetic");
-  route.push(proxy?.kind ?? (synthetic ? "verified" : "direct"));
-  if (synthetic) answers = await ports.verify(host, signal, proxy);
+  const verify = !literal && (proxy !== undefined || answers.some(ip => range(ip) === "synthetic"));
+  route.push(proxy ? (verify ? `${proxy.kind}-verified` : proxy.kind) : verify ? "verified" : "direct");
+  if (verify) answers = await ports.verify(host, signal, proxy);
   check();
-  if (!answers.length || !answers.every(ip => range(ip) === "public" || (local && !synthetic && range(ip) === "private"))) throw blocked();
+  if (!answers.length || !answers.every(ip => range(ip) === "public")) throw blocked();
   const address = answers.find(ip => !ip.includes(":")) ?? answers[0]!;
   const headers = { "User-Agent": "Orbit/1.0", "Accept-Encoding": "gzip, deflate, br" };
   return ports.send({ url, headers, address, proxy, signal });
@@ -92,7 +91,7 @@ async function phoneHop(ports: PhoneWeb, url: URL, route: WebRoute[], most: numb
   return { status, headers, out: (async function* () { yield new Uint8Array(response.arrayBuffer); })() };
 }
 
-function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const stop = () => reject(signal.reason);
     if (signal.aborted) stop();
@@ -129,22 +128,35 @@ function slots(max: number) {
 
 export function createWeb(options: {
   ports: WebPorts; signal: AbortSignal; online: () => boolean; later: Later; maxConcurrent?: number;
+  switchedOff?: () => AbortSignal;
 }): Web {
   const { ports, later } = options;
   const acquire = slots(options.maxConcurrent ?? 6);
   const phone = "requestUrl" in ports;
+  const used = new WeakSet<Gesture>();
   const online = () => !options.signal.aborted && options.online();
   return {
+    needsPress: phone,
     get online() { return online(); },
-    async fetch({ kind, url, most }: WebRequest, stop): Promise<WebResponse> {
+    async fetch({ kind, url, most, press }: WebRequest, stop): Promise<WebResponse> {
       if (!Number.isSafeInteger(most) || most < 1 || !Object.hasOwn(maximum, kind)) throw large();
       most = Math.min(most, maximum[kind]);
       const deadline = new AbortController(), route: WebRoute[] = [];
-      const signal = AbortSignal.any([options.signal, stop, deadline.signal]);
+      const off = options.switchedOff?.() ?? options.signal;
+      const signal = AbortSignal.any([options.signal, off, stop, deadline.signal]);
       const expire = () => deadline.abort(timeout());
       const cancel = later(15000, expire);
       try {
-        let to = target(url, undefined, phone ? [] : ports.allowed?.());
+        let to = target(url);
+        if (phone) {
+          if (!press || typeof press !== "object" || !Object.isFrozen(press) || used.has(press)) {
+            throw new Refusal("person-only", {
+              en: "Tap the link to load this preview on your phone.",
+              zh: "在手机上，请点按链接加载预览。",
+            });
+          }
+          used.add(press);
+        }
         for (;;) {
           if (!online()) throw offline();
           signal.throwIfAborted();
@@ -179,7 +191,7 @@ export function createWeb(options: {
           }
         }
       } catch (error) {
-        const problem = !online() ? offline()
+        const problem = off.aborted || !online() ? offline()
           : stop.aborted ? new Refusal("stopped", { en: "The request was stopped.", zh: "请求已停止。" })
           : deadline.signal.aborted ? timeout()
           : error instanceof Refusal ? error

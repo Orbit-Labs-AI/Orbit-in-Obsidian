@@ -2,20 +2,17 @@ import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import tls from "node:tls";
 import { compose } from "node:stream";
 import { createGunzip, createInflate, createBrotliDecompress } from "node:zlib";
 import type { DesktopWeb, Hop } from "../net/channel.ts";
-import { proxyError, proxyOf } from "../net/policy.ts";
+import { blocked, proxyError, proxyOf } from "../net/policy.ts";
 import { verifyAddress } from "./web-dns.ts";
 
 export async function chooseProxy(origin: string, resolve: (url: string) => Promise<string>): Promise<string> {
   const decision = await resolve(origin);
-  const candidate = proxyOf(decision);
-  if (candidate) {
-    const trusted = proxyOf(await resolve("https://example.org/"));
-    if (!trusted || trusted.kind !== candidate.kind || trusted.port !== candidate.port || trusted.host !== candidate.host) throw proxyError();
-  }
+  proxyOf(decision);
   return decision;
 }
 
@@ -73,6 +70,19 @@ function secure(socket: net.Socket, host: string) {
   return tls.connect({ socket, host, ...(net.isIP(host) ? {} : { servername: host }), rejectUnauthorized: true });
 }
 
+function onDeviceSubnet(address: string) {
+  const local = new net.BlockList();
+  for (const group of Object.values(os.networkInterfaces())) {
+    for (const item of group ?? []) {
+      const family = item.family === "IPv6" ? "ipv6" : "ipv4";
+      const prefix = item.cidr?.split("/")[1];
+      if (prefix === undefined) local.addAddress(item.address, family);
+      else local.addSubnet(item.address, Number(prefix), family);
+    }
+  }
+  return local.check(address, net.isIPv6(address) ? "ipv6" : "ipv4");
+}
+
 export function socketTransport(sockets: {
   dial?: (address: string, port: number) => net.Socket;
   secure?: (socket: net.Socket, host: string) => net.Socket;
@@ -81,6 +91,7 @@ export function socketTransport(sockets: {
   return async hop => {
     const { signal, proxy, address, url, headers } = hop;
     signal.throwIfAborted();
+    if (onDeviceSubnet(address)) throw blocked();
     let socket = dial(proxy?.host ?? address, proxy?.port ?? 443);
     const stop = () => socket.destroy();
     signal.addEventListener("abort", stop, { once: true });
