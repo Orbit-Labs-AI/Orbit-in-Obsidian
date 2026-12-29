@@ -5,9 +5,9 @@ import { Hand, walk } from "../../e2e/hand.ts";
 
 const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OUT"], FORM = "```orbit\nform: 看到的\n```\n";
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
-const MANY = Array.from({ length: 6 }, (_, at) => `## 第 ${at + 1} 天\n\n| 物种 | 数量 |\n| --- | --- |\n| 白鹭 | 1 |\n\n${FORM}`).join("\n");
+const MOMENTS = [0, 5, 14, 35];
 
-const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, "Kill.md": `# 观察\n\n${MANY}` } });
+const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), out ? join(out, "press-") : undefined, 12_000);
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -42,7 +42,8 @@ const fillIn = async (form: number, species: string, count: string) => {
   await hand.type(count);
 };
 const toast = (words: string) => hand.until("a line says " + words, (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-text")].some(one => one.innerText.includes(words)), words);
-const undo = () => [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-toast .orbit-button")].find(one => /撤销|Undo/.test(one.innerText));
+/** The way back beside the line that says these words. */
+const undo = (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-toast .orbit-button")].find(one => /撤销|Undo/.test(one.innerText) && [...document.querySelectorAll<HTMLElement>(".orbit-toast-text")].some(text => text.innerText.includes(words) && text.parentElement!.contains(one)));
 
 const steps: Parameters<typeof walk>[4] = [
   ["reading view: the row goes to the table above the form and to no other, the form is empty again, Undo takes it out and gives the words back", async () => {
@@ -58,7 +59,7 @@ const steps: Parameters<typeof walk>[4] = [
     await hand.until("the row is seen and the form is empty", () => [...document.querySelectorAll<HTMLElement>("table")].some(one => one.innerText.includes("翻石鹬")) && ![...document.querySelectorAll<HTMLInputElement>(".orbit-block input")].some(one => one.value));
     await toast("翻石鹬");
     await hand.picture("2-added");
-    await hand.reach("Undo", undo);
+    await hand.reach("Undo", undo, "翻石鹬");
     await has("Read.md", "翻石鹬", 0);
     await hand.until("the words are back in the second form", () => [...document.querySelectorAll<HTMLInputElement>(".orbit-block input")].some(one => one.value === "翻石鹬"));
     assert.deepEqual([await typed(0), await typed(1)], [["", ""], ["翻石鹬", "2"]]);
@@ -75,8 +76,9 @@ const steps: Parameters<typeof walk>[4] = [
     await hand.reach("the button of the first form", button, 0);
     await has("Live.md", "| 黑腹滨鹬 | 14 |\n| 红颈滨鹬 | 40 |", 1);
     await hand.picture("4-live");
-    await hand.reach("Undo", undo);
+    await hand.reach("Undo", undo, "红颈滨鹬");
     await has("Live.md", "红颈滨鹬", 0);
+    await has("Live.md", "蛎鹬", 1);
     assert.deepEqual(await typed(0), ["红颈滨鹬", "40"]);
   }],
   ["the note moves while it is open: words and row follow it; once it lies in an archive, nothing can be sent", async () => {
@@ -101,27 +103,25 @@ const steps: Parameters<typeof walk>[4] = [
     await hand.picture("5-archived");
   }],
   ["the app is killed: words half typed stand in their own form again, and a row that was sent stands there once or its words do", async () => {
-    await open("Kill.md");
-    await hand.reach("the third form", input, 2, 0);
-    await hand.type("只打了一半");
-    await wait(120);
     const told: string[] = [];
-    for (const [round, ms] of [0, 4, 12, 30].entries()) {
-      const name = `鸟${round}`, form = 3 + (round % 3);
-      await fillIn(form, name, "1");
+    for (const [round, ms] of MOMENTS.entries()) {
+      const path = `Kill${round}.md`, name = `鸟${round}`;
+      await open(path);
+      await fillIn(1, name, "1");
+      await hand.reach("the first form", input, 0, 0);
+      await hand.type("只打了一半");
       await wait(150);
-      await hand.reach("the button before the end", button, form);
+      await hand.reach("the button before the end", button, 1);
       await wait(ms);
       await session.crash();
       await session.launch();
       await ready();
-      await open("Kill.md");
+      await open(path);
       await wait(900);
-      const rows = (await file("Kill.md")).split(name).length - 1, words = (await typed(form))[0] === name;
+      const rows = (await file(path)).split(name).length - 1, words = (await typed(1))[0] === name;
       told.push(`${ms} ms: ${rows} row${words ? ", words in the form" : ""}`);
       assert.equal(rows + (words ? 1 : 0), 1, told.join("; "));
-      assert.equal((await typed(2))[0], "只打了一半");
-      if (words) { await hand.reach("the field", input, form, 0); await hand.run((form: number) => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form]!.querySelector<HTMLInputElement>("input")!; one.select(); }, form); await hand.type(""); }
+      assert.deepEqual(await typed(0), ["只打了一半", ""]);
     }
     console.log("    " + told.join("; "));
     await hand.picture("6-after-the-end");

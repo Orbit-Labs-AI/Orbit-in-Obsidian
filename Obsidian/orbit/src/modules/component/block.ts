@@ -520,8 +520,10 @@ export function mountBlock(options: BlockMountOptions): void {
         return again.target?.called === placed.target?.called && stretch(now, again.target) === stretch(currentSnap, placed.target) ? again : null;
       };
 
-      const { path: note, tree: noteTree, block: ownBlock } = currentSnap, { bound, target: table } = placed;
-      const form = bound?.asked.length && note && noteTree && ownBlock
+      const { path: note } = currentSnap, { bound, target: table } = placed;
+      /** In a card of a canvas the lines of the block are all the text there is. */
+      const noteTree = currentSnap.tree ?? parse(`\`\`\`orbit\n${body}\n\`\`\``), ownBlock = currentSnap.tree ? currentSnap.block : [...noteTree.blocks()][0];
+      const form = bound?.asked.length && note && ownBlock
         ? presses.drafts.at(screen.el, { note, tree: noteTree, block: ownBlock, table: table?.table.at ?? null, bound })
         : null;
       isForm = form !== null;
@@ -531,7 +533,11 @@ export function mountBlock(options: BlockMountOptions): void {
         here,
         draft: form?.draft ?? emptyDraft,
         keep: values => form?.keep(values),
-        drop: id => form?.drop(id),
+        drop: id => {
+          void form?.drop(id).then(back => {
+            if (back) sayToast(say(here, "The words were cleared.", "已清掉这些内容。"), async () => { await back(); });
+          });
+        },
         ready(act: Act): ReadyAct {
           const op = registry.operation(act.does);
           const says = placed.bound && act === placed.bound.act

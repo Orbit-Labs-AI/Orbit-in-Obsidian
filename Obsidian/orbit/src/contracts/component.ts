@@ -291,8 +291,10 @@ export interface PressHands {
   look(says: string, plan: Plan): Promise<boolean>;
 }
 /** A form as it was drawn, with its draft. */
-export interface FormDraft extends Pick<BlockFrame, "draft" | "keep" | "drop"> {
+export interface FormDraft extends Pick<BlockFrame, "draft" | "keep"> {
   readonly id: DraftKey;
+  /** Gives the way back, or null where nothing was lost. */
+  drop(id: string): Promise<(() => Promise<void>) | null>;
   readonly spot: { readonly note: string; readonly asks: string; readonly block: string; readonly table: string | null };
 }
 /** `act` is whole: what was `typed` into the `form` has joined it. */

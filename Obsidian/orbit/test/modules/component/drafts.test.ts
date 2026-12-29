@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockDrafts } from "../../../src/contracts/component.ts";
-import { bench, FORM, PAGE, row, TEXT } from "./press-desk.ts";
+import { bench, click, FORM, PAGE, row, TEXT } from "./press-desk.ts";
 
 const drafts = { tags: ["component.drafts"] }, DAY = 86_400_000;
 const red = (text: string, change: (part: string) => string) => { const cut = text.indexOf("## Blue"); return change(text.slice(0, cut)) + text.slice(cut); };
@@ -93,6 +93,51 @@ test("a form that asks something else by now, or that is gone, leaves its words:
     assert.deepEqual([after.draft.values, after.draft.lost, one.left], [row, undefined, [["Dunlin", "typing"]]]);
     await one.close();
   }
+});
+
+test("the block is drawn anew in the very moment of a letter: the letter stands in the new drawing", drafts, async () => {
+  const one = await bench(), all = await one.ready(), old = one.draw(all, 1), before = one.left;
+  old.keep(row);
+  assert.deepEqual([before, one.left, one.draw(all, 1).draft.values, one.draw(all, 0).draft.values], [[], [], row, {}]);
+  one.draw(all, 1).keep({ ...row, Count: "20" });
+  await one.world.run();
+  assert.deepEqual([...one.orbit.me.all(blockDrafts)].map(({ values }) => values), [{ ...row, Count: "20" }]);
+  await one.close();
+});
+
+test("words that he throws away can be had back; words that stand elsewhere in the note need no way back", drafts, async () => {
+  const one = await bench();
+  await one.type(await one.form());
+  const form = await one.form(), back = await one.world.finish(form.drop(form.draft.id!));
+  assert.deepEqual([one.left, (await one.form()).draft.values], [[], {}]);
+  await one.world.finish(back!());
+  assert.deepEqual((await one.form()).draft.values, row);
+  const other = await one.form(1);
+  await one.type(other);
+  assert.equal(await one.world.finish(other.drop((await one.form()).draft.id!)), null);
+  await one.close();
+});
+
+test("Undo doesn't cover what he has typed since, also where the note was changed around the form", drafts, async () => {
+  const one = await bench(), outcome = await one.submit(await one.form(), await one.table()), newer = { Species: "Ruff", Count: "1" };
+  await one.type(await one.form(), newer);
+  one.pages.outside(PAGE, red(one.file, part => part.replace(FORM, "Just above it.\n\n" + FORM)));
+  assert.ok(outcome.done && outcome.undo && (await one.world.finish(outcome.undo(click()))).done);
+  assert.deepEqual([(await one.form()).draft.values, one.left], [newer, [["Ruff", "typing"]]]);
+  await one.close();
+});
+
+test("a form in a card of a canvas keeps its words as long as the canvas is there", drafts, async () => {
+  const one = await bench(), CARD = "Board.canvas", text = `${TEXT.slice(TEXT.indexOf("| Species"), TEXT.indexOf("## Blue"))}`;
+  one.pages.files.set(CARD, text);
+  await one.type(await one.form(0, {}, CARD));
+  await one.world.run(one.world.now + 90 * DAY);
+  await one.reopen();
+  assert.deepEqual([one.left, (await one.form(0, {}, CARD)).draft.values], [[["Dunlin", "typing"]], row]);
+  one.pages.files.delete(CARD);
+  for (const days of [1, 31]) { await one.world.run(one.world.now + days * DAY); await one.reopen(); }
+  assert.deepEqual(one.left, []);
+  await one.close();
 });
 
 test("a draft goes along when its note is moved, and is offered again when that happened while Orbit was closed", drafts, async () => {

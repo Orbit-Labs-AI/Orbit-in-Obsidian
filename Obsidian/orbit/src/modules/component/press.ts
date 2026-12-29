@@ -7,6 +7,7 @@ import { Drafts } from "./drafts.ts";
 import { takeBack, writeRow } from "./row.ts";
 
 const SAYS = {
+  done: { zh: "已完成：{what}", en: "Done: {what}" },
   own: { zh: "只有本人在笔记中点击才会执行。", en: "Only a person's own press does this." },
   stale: { zh: "这一块刚刚改过，什么也没有做，请再看一眼。", en: "This block has just changed. Nothing was done; look at it again." },
   left: { zh: "没有执行。", en: "Nothing was done." },
@@ -99,6 +100,7 @@ export class Presses {
   async #way(act: ReadyAct, { by, press }: NotePress, form: Form, key: string | undefined, hands: PressHands): Promise<PressOutcome> {
     const operation = this.#named(act.does), options = { press, ...(key && { key }), ...(act.expect && { expect: act.expect }) };
     if (!operation) return this.#no("not-allowed", SAYS.off);
+    let begun = false;
     try {
       if (!(await hands.stands(act.on))) return this.#no("stale", SAYS.stale);
       let done: Done<unknown> | undefined, seal: string | undefined;
@@ -112,22 +114,23 @@ export class Presses {
         }
       }
       if (form && !(await this.drafts.send(form.at, form.typed, { key: key!, does: act.does, with: act.with as Json }))) return this.#no("pending", SAYS.other);
+      begun = true;
       done ??= await by.call(operation, act.with, { ...options, ...(seal && { plan: seal }) });
       if (form) await this.drafts.settled(form.at.id, "done");
-      return { done: true, says: act.says, ...this.#back(operation, done, form) };
+      return { done: true, says: this.#context.say(SAYS.done, { what: act.says }), ...this.#back(operation, done, form) };
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
-      return this.#refused(act, operation, error, form);
+      return this.#refused(act, operation, error, form, begun);
     }
   }
 
-  async #refused(act: ReadyAct, operation: Operation, error: Refusal, form: Form): Promise<PressOutcome> {
+  async #refused(act: ReadyAct, operation: Operation, error: Refusal, form: Form, begun: boolean): Promise<PressOutcome> {
     const { code } = error, id = form?.at.id, says = (instead: Words) => this.#context.say(isUnsaid(error) ? instead : error.says);
-    if (operation.does === "reach" && OPEN.has(code)) {
+    if (begun && operation.does === "reach" && OPEN.has(code)) {
       if (!id || !this.drafts.get(id)?.sent) return { done: false, why: code === "pending" ? "pending" : "uncertain", says: says(SAYS.unsure) };
       if (code === "pending") this.#inNote.add(id);
       const is = await this.#context.work.run({ lane: "now" }, turn => this.#clear(id, turn));
-      if (typeof is === "object") return { done: true, says: act.says, ...this.#back(operation, is, form) };
+      if (typeof is === "object") return { done: true, says: this.#context.say(SAYS.done, { what: act.says }), ...this.#back(operation, is, form) };
       return is === "free" ? this.#no("stale", addRow.refuses.changed!) : { done: false, why: is === "waits" ? "pending" : "uncertain", says: says(SAYS.unsure) };
     }
     if (id) await this.drafts.settled(id, "free");

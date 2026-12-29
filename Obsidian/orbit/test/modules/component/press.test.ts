@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addRow, blockDrafts, dropDraft, keepDraft } from "../../../src/contracts/component.ts";
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { ballots, bench, click, count, hands, jot, LINE, PAGE, publish, published, row, TEXT, vote, type Bench } from "./press-desk.ts";
 
 const presses = { tags: ["component.add-row"] }, drafts = { tags: ["component.drafts"] };
@@ -11,7 +12,8 @@ test("a press writes one row into the table that was shown, also inside a quote,
   const one = await bench(), form = await one.form(1);
   await one.type(form);
   assert.deepEqual(one.left, [["Dunlin", "typing"]]);
-  assert.equal(plainly(await one.submit(form, await one.table(1))), "done");
+  const outcome = await one.submit(form, await one.table(1));
+  assert.deepEqual([outcome.done, outcome.says], [true, `已完成：${addRow.id}`]);
   assert.equal(one.file, TEXT.replace("> | Knot | 7 |\n", "> | Knot | 7 |\n> | Dunlin | 2 |\n"));
   assert.deepEqual(one.left, []);
   await one.close();
@@ -24,7 +26,8 @@ test("Undo takes the row out again and puts the words back into the form, once, 
   const [first, second] = await one.world.finish(Promise.all([outcome.undo(click()), outcome.undo(click())]));
   assert.deepEqual([plainly(first!), plainly(second!), one.left], ["done", "done", [["Dunlin", "typing"]]]);
   assert.equal(one.file, TEXT.replace("| Godwit | 1 |", "| Godwit | 100 |\n| Curlew | 5 |"), "what others did to the table stays");
-  assert.deepEqual((await one.form()).draft.values, row);
+  const again = await one.form();
+  assert.deepEqual([again.draft.values, plainly(await one.submit(again, await one.table())), count(one.file), one.left], [row, "done", 1, []], "and he can send them once more");
   await one.close();
 });
 
@@ -57,6 +60,25 @@ test("while one attempt of a form is under way, other words are refused and noth
   await one.world.run();
   assert.deepEqual([count(one.file), count(one.file, "| Dunlin | 3 |"), one.left], [1, 0, [["Dunlin", "typing"]]]);
   assert.deepEqual((await one.form()).draft.values, other);
+  await one.close();
+});
+
+test("a refused attempt leaves the words that he typed last, and only them", drafts, async () => {
+  const one = await bench(), form = await one.form(), table = await one.table(), all = await one.ready(), other = { Species: "Dunlin", Count: "3" };
+  one.pages.outside(PAGE, one.file.replace("| Species | Count |", "| Species | Number |"));
+  const sent = one.send(all, form, table);
+  form.keep(other);
+  assert.equal(plainly(await one.world.finish(sent)), "stale");
+  await one.world.run();
+  assert.deepEqual([...one.orbit.me.all(blockDrafts)].map(({ values }) => values), [other]);
+  await one.close();
+});
+
+test("the device can't note the attempt: nothing is sent, nobody says that it may have been done, and the words stay", drafts, async () => {
+  const one = await bench(), form = await one.form(), all = await one.ready();
+  all.drafts.send = async () => { throw new Refusal("failed", "the disk is full"); };
+  assert.equal(plainly(await one.submit(form, await one.table())), "failed");
+  assert.deepEqual([one.file, one.left], [TEXT, [["Dunlin", "typing"]]]);
   await one.close();
 });
 

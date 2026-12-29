@@ -64,13 +64,15 @@ export class Bench extends Desk {
     return given!;
   }
   /** The table no. `nth` as the frame names it when it draws a block: short names, good for the text that it reckoned the version from. */
-  async table(nth = 0, path = PAGE): Promise<TableAt & { head: NonNullable<TableAt["head"]>; columns: readonly string[] }> {
+  async table(nth = 0, path = PAGE) { return this.aim(nth, path); }
+  aim(nth = 0, path = PAGE): TableAt & { head: NonNullable<TableAt["head"]>; columns: readonly string[] } {
     const tree = parse(this.now(path)), table = [...tree.blocks()].filter(block => block.kind === "table")[nth]!, head = table.children[0]!;
     return { file: path, since: hash(tree.text, 10), at: placeFor(tree, table), head: { at: placeFor(tree, head), text: tree.source(head) }, columns: head.children.map(cell => tree.plainText(cell).trim()) };
   }
   /** The form no. `nth` as the frame draws it, for the table no. `of`. A new `owner` is another drawing of the block. */
-  async form(nth = 0, owner: object = {}, path = PAGE, of = nth): Promise<FormDraft> {
-    const { drafts } = await this.ready(), tree = parse(this.now(path)), block = [...tree.blocks()].filter(one => one.kind === "code")[nth]!, table = await this.table(of, path);
+  async form(nth = 0, owner: object = {}, path = PAGE, of = nth): Promise<FormDraft> { return this.draw(await this.ready(), nth, owner, path, of); }
+  draw({ drafts }: Presses, nth = 0, owner: object = {}, path = PAGE, of = nth): FormDraft {
+    const tree = parse(this.now(path)), block = [...tree.blocks()].filter(one => one.kind === "code")[nth]!, table = this.aim(of, path);
     const asked = table.columns.map(name => ({ name, label: name, needed: false, as: "text" as const, most: 5_000 }));
     return drafts.at(owner, { note: path, tree, block, table: table.at, bound: { act: { does: addRow.id, with: {} }, name: addRow.name, asked, open: [], says: "" } });
   }

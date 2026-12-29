@@ -1,7 +1,7 @@
 import { blockDrafts, dropDraft, keepDraft, type Attempt, type BlockDraft, type Bound, type DraftKey, type FormDraft } from "../../contracts/component.ts";
 import { digest, files, same, type Caller, type Context, type FileChange, type Rec, type Stop } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { find, follow, placeOf, spanOf, spotOf, type FileKey, type Found, type Place } from "../../shared/markdown/place.ts";
+import { find, follow, placeOf, read, spanOf, spotOf, type FileKey, type Found, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { tableAt } from "./world.ts";
 
@@ -48,6 +48,12 @@ function keptPlace(tree: MarkdownTree, block: Block, kind: Kind): string {
   const all = alike(tree, kind, says(tree, block, kind)), place = placeOf(tree, NOTE, spotOf([block])).slice(NOTE.length);
   return all.length > 1 ? `${place} ${all.indexOf(block)}/${all.length}` : place;
 }
+/** Whether two drafts were typed into one form: the same lines at the same rank, whatever was changed around them. */
+interface Whose { readonly note: string; readonly asks: string; readonly block?: string | null }
+function isSame(one: Whose, two: Whose): boolean {
+  const lines = (kept: string | null | undefined) => { const [place, rank] = kept?.split(" ") ?? []; return place && [read(`${NOTE}${place}` as Place)?.first?.key, rank].join(" "); };
+  return one.note === two.note && one.asks === two.asks && lines(one.block) !== undefined && lines(one.block) === lines(two.block);
+}
 /** What a kept place means now. A form that says something else by now is another form; for the table it is enough that it can be the one, since nothing is written here. */
 function placed(tree: MarkdownTree, kept: string | null | undefined, kind: Kind): Meant {
   const [place, rank] = kept?.split(" ") ?? [], found = place ? find(tree, `${NOTE}${place}` as Place) : null;
@@ -86,14 +92,14 @@ export class Drafts {
     const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])]));
     const target = table ? tableAt(tree, table) ?? undefined : undefined;
     const spot: Spot = { note, asks, block: keptPlace(tree, block, "code"), table: target ? keptPlace(tree, target, "table") : null };
-    const { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? this.#fresh(owner);
+    const { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? [...this.#typed].find(([, typed]) => isSame(typed.spot, spot))?.[0] ?? this.#fresh(owner);
     if (mine && mine.asks === asks && (mine.block !== spot.block || (mine.table ?? null) !== spot.table)) this.#context.work.once(`place:${id}`, "soon", () => this.#replace(id, spot));
     const draft: BlockDraft = {
       id, values: this.#typed.get(id)?.values ?? mine?.values ?? {}, state: mine?.sent?.asked ? "uncertain" : mine?.sent || this.#held.has(id) ? "sending" : "typing",
       ...(lost && { lost: { id: lost.key, values: lost.values } }),
     };
     this.#drawn.set(spot, { tree, code: exactly(block), table: exactly(target) });
-    return { id, spot, draft, keep: values => this.#keep(id, spot, values), drop: one => { void this.drop(one as DraftKey); } };
+    return { id, spot, draft, keep: values => this.#keep(id, spot, values), drop: one => this.drop(one as DraftKey) };
   }
   /** Once it was seen in one text, a draft is followed into the next, also where its lines were changed; before that its place is looked up. */
   #standing(row: Row, tree: MarkdownTree): Standing {
@@ -206,14 +212,21 @@ export class Drafts {
       this.#told();
     });
   }
-  drop(id: DraftKey): Promise<void> {
+  /** Gives the way back, or null where the same words stand in another draft of this note. */
+  drop(id: DraftKey): Promise<(() => Promise<void>) | null> {
     this.#typed.delete(id);
-    return this.#write(async own => { await this.#remove(own, id); this.#told(); });
+    return this.#write(async own => {
+      const row = this.get(id), standing = this.#seen.get(id), words = Object.values(row?.values ?? {}).filter(value => value.trim());
+      await this.#remove(own, id);
+      this.#told();
+      if (!row || !words.length || this.all.some(other => other.note === row.note && words.every(word => Object.values(other.values).includes(word)))) return null;
+      return () => this.#write(async own => { await this.#put(own, this.#new(), row, row.values, row.sent ?? null, standing); this.#told(); });
+    });
   }
   /** After an undo the words stand in the form again, unless something new was typed there. */
   restore(spot: Spot, values: Typed): Promise<void> {
     return this.#write(async own => {
-      if (!this.all.some(row => row.note === spot.note && row.asks === spot.asks && row.block === spot.block)) await this.#put(own, this.#new(), spot, values, null);
+      if (!this.all.some(row => isSame(row, spot))) await this.#put(own, this.#new(), spot, values, null);
       this.#told();
     });
   }
@@ -233,6 +246,7 @@ export class Drafts {
   async sweep(read: (note: string) => Promise<string | null>): Promise<void> {
     for (const row of this.all) {
       if (this.#context.now() - Date.parse(row.at ?? "") < KEPT_DAYS * DAY) continue;
+      if (!/\.md$/i.test(row.note) && this.#context.has(files) && this.#context.use(files).get(row.note)) continue;
       const text = row.block ? await read(row.note) : null;
       if (text !== null && placed(parse(text), row.block, "code").all.length) continue;
       await this.#write(async own => {
