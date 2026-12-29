@@ -2,10 +2,11 @@ import type { Account, ActRefusal } from "../../contracts/forge-act.ts";
 import type { Problem } from "../../contracts/forge.ts";
 import type { Net } from "../../contracts/services.ts";
 import { Refusal, type Context, type Json } from "../../kernel/index.ts";
+import { defaultBase, graphOf } from "./connection/host.ts";
 import type { Line, Reply } from "./once.ts";
 import { Limits } from "./limits.ts";
 
-export const api = "https://api.github.com";
+export const api = defaultBase;
 
 export class Failure extends Error {
   readonly problem: Problem;
@@ -38,21 +39,24 @@ function messageOf(text: string, secret: string): string | undefined {
   return undefined;
 }
 
-export function nextPath(link: string, currentPath: string, page: number): string {
+export function nextPath(link: string, currentPath: string, page: number, apiBase = defaultBase): string {
   const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
   if (!match) {
     if (/;\s*rel\s*=\s*"?next\b/i.test(link.replace(/<[^>]*>/g, ""))) throw new Failure();
     return "";
   }
-  const next = new URL(match[1]!), base = new URL(api + currentPath);
-  const alias = /^\/repositories\/\d+(\/.*)$/.exec(next.pathname)?.[1];
-  if (next.origin !== api || next.username || next.password || next.hash || next.href.length > 1024 ||
-    (next.pathname !== base.pathname && alias !== base.pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
+  const next = new URL(match[1]!), base = new URL(apiBase + currentPath);
+  const prefix = new URL(apiBase).pathname.replace(/\/$/, "");
+  const nextRel = prefix && next.pathname.startsWith(prefix + "/") ? next.pathname.slice(prefix.length) : next.pathname;
+  const baseRel = prefix && base.pathname.startsWith(prefix + "/") ? base.pathname.slice(prefix.length) : base.pathname;
+  const alias = /^\/repositories\/\d+(\/.*)$/.exec(nextRel)?.[1];
+  if (next.origin !== base.origin || next.username || next.password || next.hash || next.href.length > 1024 ||
+    (nextRel !== baseRel && alias !== baseRel.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
     ![...base.searchParams].every(([key, value]) => key === "page" || next.searchParams.get(key) === value) ||
     !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) {
     throw new Failure();
   }
-  return next.pathname + next.search;
+  return nextRel + next.search;
 }
 
 export class Wire {
@@ -60,9 +64,15 @@ export class Wire {
   readonly #ctx: Timing;
   readonly #net: Net;
   readonly #token: string;
+  readonly base: string;
+  readonly graph: string;
+  readonly #current: () => boolean;
   #serial = 0;
 
-  constructor(ctx: Timing, net: Net, token: string) {
+  constructor(ctx: Timing, net: Net, token: string, apiBase = defaultBase, current = () => true) {
+    this.base = apiBase;
+    this.graph = graphOf(apiBase);
+    this.#current = current;
     this.#ctx = ctx;
     this.#net = net;
     this.#token = token;
@@ -70,9 +80,10 @@ export class Wire {
   }
 
   async request(url: string, signal: AbortSignal, method: Method, body?: string, tag = "", before?: () => void, background = false) {
-    const bucket = url === api + "/graphql" ? "graphql" : url.startsWith(api + "/search/") ? "search" : "core";
+    const bucket = url === this.graph ? "graphql" : url.startsWith(this.base + "/search/") ? "search" : "core";
     const guard = () => {
       signal.throwIfAborted();
+      if (!this.#current()) throw new Failure("signed-out", true);
       if (this.limits.wait(background ? bucket : undefined).until) throw new Failure("limited", true);
       if (!this.#net.online) throw new Failure("offline", true);
     };
@@ -122,7 +133,7 @@ export class Wire {
     const ask = async (method: Method, path: string, signal: AbortSignal, data?: Json, background = false): Promise<Reply> => {
       if (!current() || life.aborted) return no("account");
       if (!/^\/(?!\/)/.test(path) || /[\\#\s]/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return no("refused");
-      const url = api + path;
+      const url = path === "/graphql" ? this.graph : this.base + path;
       const clock = new AbortController(), key = "forge-send-" + ++this.#serial;
       const scope = AbortSignal.any([signal, life, clock.signal]);
       let sent = false;
@@ -167,7 +178,7 @@ export class Wire {
       }
     };
     return {
-      account,
+      account: Object.freeze({ ...account }),
       get: (path, signal, background) => ask("GET", path, signal, undefined, background),
       send: (method, path, body, signal) => ask(method, path, signal, body),
       graph: (query, variables, signal, background) => ask("POST", "/graphql", signal, { query, variables }, background),

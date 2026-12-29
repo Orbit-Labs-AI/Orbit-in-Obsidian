@@ -110,12 +110,13 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
     settle,
     run: ms => world.run(world.now + ms),
     async connect(token = "synthetic-first-entry") {
-      let load: (() => Promise<{ change(t: string | null, s: unknown, p?: Gesture): Promise<{ login?: string; problem?: string }> }>) | undefined;
+      let load: (() => Promise<{ change(t: string | null | { accept: number }, s: unknown, p?: Gesture): Promise<{ login?: string; problem?: string; ticket?: number }> }>) | undefined;
       const stop = orbit.me.items(gitHubEntry, items => { load = items[0]?.load as typeof load; });
       await world.run(world.now + 10);
       stop();
       const entry = await settle(load!());
-      const result = await settle(entry.change(token, orbit.me, orbit.press()));
+      let result = await settle(entry.change(token, orbit.me, orbit.press()));
+      if (result.ticket !== undefined) result = await settle(entry.change({ accept: result.ticket }, orbit.me, orbit.press()));
       if (!result.login) throw new Error("connect failed: " + String(result.problem));
       return result.login;
     },

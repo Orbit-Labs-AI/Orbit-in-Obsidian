@@ -1,5 +1,5 @@
 import { amongOf, openItem } from "../../contracts/detail.ts";
-import { changed, openGitHub, type Item, type Reading } from "../../contracts/forge.ts";
+import { changed, connectGitHub, openGitHub, type Item, type Reading } from "../../contracts/forge.ts";
 import { createIssue, getRepository, refusals } from "../../contracts/forge-act.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
@@ -10,7 +10,7 @@ import {
 } from "../../ui/index.ts";
 import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
 import {
-  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, visible, words,
+  actions, ageOf, detail, lastProject, mark, observe, showBody, status, visible, words,
 } from "./item/page.ts";
 import { keyOf } from "./once.ts";
 import { createPublishedTab } from "./publish/published.ts";
@@ -119,6 +119,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
   mount(screen, stay, surface => {
     const { life, ground } = surface;
     surface.title(words.github);
+    void session.opened();
     const all = surface.live<Project>(projects, { where: (row: Project) => !row.archived });
     const parsed = openGitHub.input.check(screen.input ?? {});
     const place = lastProject(ctx);
@@ -134,7 +135,6 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     const read = state<Reading | undefined>(undefined);
     const health = state<RepoOut | null>(null);
     const typed = state("");
-    const token = state("");
     const adding = state(false);
     const error = state<Words | null>(null);
     const project = derived(() => all.value.find(row => row.key === selected.value) ?? all.value[0]);
@@ -201,10 +201,9 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     });
 
     stay.on(changed, ({ reset, repository: changedRepo }) => {
-      if (reset && !changedRepo) { search.value = ""; token.value = ""; health.value = null; }
+      if (reset && !changedRepo) { search.value = ""; health.value = null; }
       else if (changedRepo && changedRepo.toLowerCase() === repo.peek().toLowerCase()) void loadHealth(repo.peek(), "open");
     });
-    life.own(() => { token.value = ""; });
 
     const refreshAll = async () => {
       if (tab.peek() === "published") {
@@ -214,12 +213,9 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       await Promise.all([reader.refresh(), loadHealth(repo.peek(), "refresh")]);
     };
 
-    const connect = (disconnect: boolean) => async ({ event }: From) => {
-      const secret = token.peek();
-      token.value = "";
+    const disconnect = async ({ event }: From) => {
       error.value = null;
-      const result = await session.change(disconnect ? null : secret, stay, screen.pressed(event));
-      if ("problem" in result && !disconnect) error.value = reasons[result.problem];
+      await session.change(null, stay, screen.pressed(event));
     };
 
     const add = async () => {
@@ -302,12 +298,12 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const act = name && login && activeTab === "issue"
         ? { label: extra.newIssue, icon: "plus", tone: "main" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }
         : name && login && activeTab === "pull"
-          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name), "_blank", "noopener,noreferrer"); } }
+          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name, session.host), "_blank", "noopener,noreferrer"); } }
           : undefined;
       const more: Line[] = [
         ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
         ...(folder ? [{ id: "forge.reveal", label: extra.revealFolder, note: asWritten(folder), icon: "folder", section: "open" as const, onPress: () => { ctx.use(screens).notes.show(folder); } }] : []),
-        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: connect(true) }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: disconnect }] : []),
       ];
 
       const healthStrip: Child = (branchName || folder) ? h(ActionRow, { label: extra.health },
@@ -316,7 +312,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           label: asWritten(branchName),
           icon: "git-branch",
           onPress: () => {
-            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }), "_blank", "noopener,noreferrer");
+            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host), "_blank", "noopener,noreferrer");
           },
         }) : null,
         folder ? h(Button, {
@@ -352,10 +348,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           h(PlainField, { label: words.repository, value: typed, placeholder: asWritten("owner/name") }),
           h(Button, { label: words.add, icon: "plus", onPress: add }),
         ],
-        !!name && !login && reading && [
-          h(PlainField, { label: words.token, value: token, kind: "secret", keychain: words.keychain }),
-          h(Button, { label: words.connect, tone: "main", onPress: connect(false), ...(!token.value.trim() && { blocked: words.token }) }),
-        ],
+        !!name && !login && reading && h(Button, { label: words.connect, tone: "main", onPress: () => ctx.use(screens).open(connectGitHub, {}) }),
         !!name && !reading && h(LoadingState, {}),
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,
@@ -374,7 +367,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
             { id: "author", name: words.author, width: 120, draw: item => item.author ? "@" + item.author : words.unknown },
             { id: "when", name: words.updates, width: 100, draw: item => h(Time, { at: item.updated }) },
           ],
-          actions: item => actions(ctx, stay, name, item).map(({ id, icon, name: actionName, run }) => ({
+          actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name: actionName, run }) => ({
             id, icon, label: [actionName.zh, actionName.en], onPress: ({ event }) => run(event),
           })),
           onOpen: item => {

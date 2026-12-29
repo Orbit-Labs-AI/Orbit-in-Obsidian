@@ -1,6 +1,6 @@
 import { act, openItem } from "../../contracts/detail.ts";
 import { changed, connection, type Problem } from "../../contracts/forge.ts";
-import { checkRequests, news, newsKinds, pulls, rememberCheck, requests, watchByItself } from "../../contracts/forge-act.ts";
+import { checkRequests, copiesCleared, news, newsKinds, pulls, rememberCheck, requests, watchByItself } from "../../contracts/forge-act.ts";
 import { projects } from "../../contracts/project.ts";
 import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts";
 import type { Ask, Happened, HappenedSource } from "../../contracts/activity.ts";
@@ -8,7 +8,7 @@ import { screens } from "../../ui/index.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Of, type Rec, type Revision, type Speaker, type Tx } from "../../kernel/index.ts";
 import { itemKey } from "./display.ts";
 import { readHead } from "./head.ts";
-import { account as connectionKey, type Session } from "./session.ts";
+import type { Session } from "./session.ts";
 import { offerCards } from "./cards.ts";
 
 export const FIVE_MINUTES = 300_000;
@@ -356,7 +356,7 @@ export function others(context: Context, session: Session) {
   };
 
   const checkRun = async (signal: AbortSignal): Promise<{ asked: boolean; problem?: Problem }> => {
-    const connRow = context.get(connection, connectionKey), conn = connRow?.revision ?? 0;
+    const connRow = context.get(connection, session.key), conn = connRow?.revision ?? 0;
     const identity = session.account;
     if (!identity || !session.login || identity.connection !== conn) {
       const hasRows = [...context.all(requests)].some(row => row.connection === conn) || [...context.all(news)].some(row => row.connection === conn);
@@ -397,6 +397,12 @@ export function others(context: Context, session: Session) {
       context.live(projects, {}, () => schedule());
       context.live(connection, {}, () => schedule());
       context.hear(changed, () => schedule());
+      context.hear(copiesCleared, () => {
+        lastDone = undefined;
+        partial = undefined;
+        const conn = context.get(connection, session.key)?.revision ?? 0;
+        if (!context.signal.aborted) void emptyRemember(conn, context.signal).catch(() => {});
+      });
       if (context.has(screens)) context.work.minute(() => schedule(), context.signal);
     }
     if (!canRing()) {
@@ -421,7 +427,7 @@ export function others(context: Context, session: Session) {
 
   const waitingSource: WaitingSource = {
     read(look: Eye) {
-      const conn = look.get(connection, connectionKey)?.revision ?? 0;
+      const conn = look.get(connection, session.key)?.revision ?? 0;
       const wanted = new Set(wantedRepos(look.all(projects))), entries: Found[] = [];
       for (const row of look.all(requests)) {
         if (row.connection !== conn || !wanted.has(row.repository.toLowerCase())) continue;
@@ -441,7 +447,7 @@ export function others(context: Context, session: Session) {
 
   const happenedSource: HappenedSource = {
     read(look: Eye, ask: Ask) {
-      const conn = look.get(connection, connectionKey)?.revision ?? 0;
+      const conn = look.get(connection, session.key)?.revision ?? 0;
       const wanted = new Set(wantedRepos(look.all(projects))), cutoff = context.now() - NEWS_KEEP_MS, lines: Happened[] = [];
       for (const row of look.all(news)) {
         if (row.connection !== conn || !wanted.has(row.repository.toLowerCase()) || !row.at || !isoMoment(row.at) || Date.parse(row.at) < cutoff) continue;

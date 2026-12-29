@@ -2,7 +2,7 @@ import { act, openItem, type ItemCode, type ItemTool, type Line, type Mark, type
 import { canRegisterPath, pagePrivacy } from "../../../contracts/document.ts";
 import { fields } from "../../../contracts/editor.ts";
 import { changed, copyLink, linkItem, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../../contracts/forge.ts";
-import { updateItem } from "../../../contracts/forge-act.ts";
+import { copiesCleared, updateItem } from "../../../contracts/forge-act.ts";
 import { net, secrets } from "../../../contracts/services.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { files, type Context, type Files, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts";
@@ -111,6 +111,7 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
     tell(problem ? empty(problem) : undefined);
     if (!problem) void show("open");
   });
+  stay.on(copiesCleared, () => { serial++; tell(empty()); });
   ctx.work.minute(() => {
     if (visible && point && ctx.now() - at >= lifetime) void show("open");
   }, signal);
@@ -141,11 +142,11 @@ export function status(reading: Reading, now: number, refresh: () => Promise<voi
     ...(problem && problem !== "signed-out" && problem !== "rejected" && { exits: [{ label: words.retry, onPress: refresh }] }) });
 }
 
-export function actions(ctx: Context, stay: Stay, repo: string, item: Item): ItemTool[] {
+export function actions(ctx: Context, stay: Stay, repo: string, item: Item, host = "github.com"): ItemTool[] {
   const pull = item.facts?.pull;
   return [
     { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => {
-      ctx.use(screens).here.win.peek().open(urlOf(repo, item), "_blank", "noopener,noreferrer");
+      ctx.use(screens).here.win.peek().open(urlOf(repo, item, undefined, host), "_blank", "noopener,noreferrer");
     } },
     { id: "copy", name: pair(words.copyLink), icon: "copy", run: async event => {
       const ui = ctx.use(screens);
@@ -395,7 +396,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
             name: pair(words.merge),
             run: () => { openMergeDialog(ctx, stay, session, point.repository, item, account); },
           }] : []),
-          ...(item ? actions(ctx, stay, point.repository, item) : []),
+          ...(item ? actions(ctx, stay, point.repository, item, session.host) : []),
         ];
         show({
           fate: "here",
@@ -430,7 +431,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
             else if (event.key === "r") { event.preventDefault(); void here.reader.refresh(); }
             else if (event.key === "x" && item) {
               event.preventDefault();
-              ctx.use(screens).here.win.peek().open(urlOf(point.repository, item), "_blank", "noopener,noreferrer");
+              ctx.use(screens).here.win.peek().open(urlOf(point.repository, item, undefined, session.host), "_blank", "noopener,noreferrer");
             }
           });
           return () => {

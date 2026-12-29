@@ -1,4 +1,5 @@
 import { changed, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { copiesCleared } from "../../contracts/forge-act.ts";
 import { projects } from "../../contracts/project.ts";
 import { createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
@@ -6,19 +7,20 @@ import { clipboard } from "../../contracts/services.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { stateActs } from "./acts/state.ts";
 import { wordsActs } from "./acts/words.ts";
+import { others } from "./asked.ts";
+import { empty } from "./client.ts";
+import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
 import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail } from "./item/page.ts";
-import { view } from "./view.ts";
-import { empty } from "./client.ts";
 import { doings } from "./once.ts";
-import { others } from "./asked.ts";
 import { makePlan } from "./publish/plan.ts";
 import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
 import { publishNoteReach } from "./publish/send.ts";
 import { openPublishWindow } from "./publish/window.ts";
 import { PullReader } from "./pull.ts";
 import { RepositoryReader } from "./repository.ts";
-import { account, Session } from "./session.ts";
+import { Session } from "./session.ts";
+import { view } from "./view.ts";
 
 export default implement(forgeModule, ctx => {
   let sessionInstance: Session | undefined;
@@ -30,10 +32,12 @@ export default implement(forgeModule, ctx => {
   const getRepoReader = () => (repoInstance ??= new RepositoryReader(ctx, getSession()));
   const getDetail = () => (detailInstance ??= detail(ctx, getSession()));
   const observers = new Set<() => void>();
+  const refreshTies = () => { for (const refresh of observers) refresh(); };
   const extra = others(ctx, getSession());
   const lineOf: Session["lineOf"] = confirmed => getSession().lineOf(confirmed);
   const afterAct = (repo: string, number?: number) => getSession().refreshAfterAct(repo, number);
-  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
+  ctx.hear(changed, refreshTies);
+  ctx.hear(copiesCleared, refreshTies);
   return {
     alarms: extra.alarms,
     operations: {
@@ -72,25 +76,40 @@ export default implement(forgeModule, ctx => {
       },
       async copyLink({ repository: repo, number, of }, eye) {
         if (eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        const session = getSession();
         if (of && ("whole" in of || "branch" in of)) {
-          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of) });
+          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of, session.host) });
           return;
         }
-        const item = getSession().find(repo, number);
+        const item = session.find(repo, number);
         if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item, of) });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, of, session.host) });
       },
-      rotate(tx) {
+      rotate(tx, { old }) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
-        const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
-        if (row) tx.change(connection, account, { revision, copies: [] });
-        else tx.create(connection, { revision }, { key: account });
+        const session = getSession();
+        const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
+        const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
+        if (row) tx.change(connection, session.key, fields);
+        else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
         return { revision };
       },
       keepCopies(tx, { revision }) {
-        const copies = sessionInstance?.copies;
-        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
-          tx.change(connection, account, { copies });
+        const session = getSession();
+        const row = tx.get(connection, session.key);
+        if (tx.by.person !== ctx.me || (row?.revision ?? 1) !== revision) return;
+        if (row) tx.change(connection, session.key, session.saved);
+        else tx.create(connection, { ...session.saved, revision, cleared: 0, old: false }, { key: session.key });
+      },
+      getAccount(_, eye) {
+        const session = getSession();
+        return { account: eye.by.person === ctx.me && eye.get(connection, session.key) ? session.info : null };
+      },
+      clearCopies(tx) {
+        if (tx.by.person !== ctx.me) throw new Refusal("not-allowed", "Only the current member can clear these copies.");
+        const session = getSession();
+        const row = tx.get(connection, session.key);
+        if (row) tx.change(connection, session.key, { copies: [], cleared: row.cleared + 1 });
       },
       readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? getSession().read(input.repository, input.number, input.mode) : empty("denied"),
@@ -112,7 +131,12 @@ export default implement(forgeModule, ctx => {
     },
     gives: {
       ...extra.gives,
-      "forge.entry": { change: (token, caller, press) => getSession().change(token, caller, press) },
+      "forge.account": accountLines(ctx, getSession()),
+      "forge.connect": connectDialog(ctx, getSession()),
+      "forge.entry": {
+        change: (token, caller, press, base) => getSession().change(token, caller, press, base),
+        opened: () => getSession().opened(),
+      },
       "forge.github": (screen, stay) => view(ctx, getSession())(screen, stay),
       "forge.item": {
         watch: (key, stay, show) => getDetail().watch(key, stay, show),
@@ -124,6 +148,7 @@ export default implement(forgeModule, ctx => {
         choices: () => [],
         nameOf: (_, value) => String(value),
       },
+      "forge.maintenance": clearLines,
       "forge.ties": {
         address: key => address(key) ? key.slice(7) : undefined,
         watch(_, refresh) { observers.add(refresh); return () => { observers.delete(refresh); }; },
