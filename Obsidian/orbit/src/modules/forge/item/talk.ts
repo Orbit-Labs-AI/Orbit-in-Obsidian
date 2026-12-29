@@ -1,16 +1,16 @@
 import { fields } from "../../../contracts/editor.ts";
-import { copyLink, type Item, type Message, type Reading } from "../../../contracts/forge.ts";
+import type { Item, Message, Reading } from "../../../contracts/forge.ts";
 import {
   createComment, react, reactions, refusals, reviewPull, updateItem, type Account, type Reaction,
 } from "../../../contracts/forge-act.ts";
 import { Refusal, type Context, type Of, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, FilterChip, Native, PlainField, StateMark, Thread,
-  UnfoldingAction, asWritten, h, menu, pair, popover, screens, sentence, state, toast,
+  UnfoldingAction, asWritten, h, menu, pair, popover, screens, sentence, state,
   type Child, type From, type Life, type State, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { commentAct, createComposerSender, reviewAct } from "../acts/words.ts";
-import { urlOf, type CopyTarget } from "../display.ts";
+import { copyItemLink, openWeb, urlOf, type CopyTarget } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
 import { openMergeDialog } from "./merge.ts";
@@ -30,7 +30,6 @@ const words = {
   requestChanges: ["要求修改", "Request changes"],
   placeholder: ["写下评论…", "Write a comment…"],
   copyLink: ["复制链接", "Copy link"],
-  copied: ["已复制链接", "Link copied"],
   openWeb: ["在浏览器中打开", "Open on GitHub"],
   approved: ["已通过", "Approved"],
   changesRequested: ["要求修改", "Changes requested"],
@@ -136,19 +135,13 @@ export function createTalkPart(
         id: "copy",
         icon: "copy",
         label: words.copyLink,
-        onPress: async ({ event }) => {
-          const ui = ctx.use(screens);
-          await stay.call(copyLink, { repository: repo, number, of }, { press: ui.pressed(event) });
-          toast(ui.here, { key: "forge.copy", text: words.copied });
-        },
+        onPress: ({ event }) => copyItemLink(ctx, stay, event, repo, number, of),
       },
       {
         id: "open",
         icon: "external-link",
         label: words.openWeb,
-        onPress: () => {
-          ctx.use(screens).here.win.peek().open(urlOf(repo, item, of, session.host), "_blank", "noopener,noreferrer");
-        },
+        onPress: () => openWeb(ctx, urlOf(repo, item, of, session.host)),
       },
     ];
   };
