@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cannot } from "../../../src/contracts/agent.ts";
+import { cannot, requestsView, stopRequest } from "../../../src/contracts/agent.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
-import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
 import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
@@ -28,6 +28,7 @@ class Open extends Desk {
   refreshed = 0; unwatch = (): void => {};
   pressed = 0;
   list!: TriggerCode<Row>;
+  seat!: Screens;
   constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }, register = documentEntry) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
@@ -39,16 +40,18 @@ class Open extends Desk {
     ] });
     this.notes = notes;
     const bench = this, { device } = this, setup = device.setup.bind(device), seat = {
-      host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
+      host, here: host.home, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
       pressed: (event: Event): Gesture | undefined => { if (event.type !== "real" && event.type !== "click") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
-    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat)] }; };
+    this.seat = seat;
+    const showFields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; return { update: async (next: string) => { parent.textContent = next; } }; } })) as unknown as FieldsService;
+    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat), offer(fields, showFields)] }; };
   }
   override async open(): Promise<this> {
     await super.open();
     this.notes.open(NOTE);
     this.list = await this.given(triggers as Point<any, TriggerCode<Row>>);
-    this.unwatch = (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", set: panels => { this.panels = panels; } });
+    this.unwatch = (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", text: () => this.text, set: panels => { this.panels = panels; } });
     await this.pass();
     return this;
   }
@@ -154,6 +157,36 @@ test("a model that the box shows holds for each name of the agent, also when the
   note.hear();
   await note.press(from);
   assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
+});
+
+test("unquoting a repeated name just before a press shows its model first and asks only on the next press", { tags: ["mention.ask-here", "mention.wish", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(around(`${NAME} and ${ASK}`), "solo", host).open(), { terms } = note.program;
+  note.program.terms = async (request, as) => ({ ...await terms(request, as), model: request.ask.wish.model ?? "small-1" });
+  const line = (): string => {
+    const el = win.document.createElement("div"), end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try { return el.textContent!; } finally { end(); }
+  };
+  try {
+    const first = await note.pick("a");
+    note.picks[0] = { ...first, value: JSON.stringify({ ...JSON.parse(first.value), wish: { model: "large-1", thinking: null } }) };
+    note.hear();
+    await note.pass();
+    assert.match(line(), /large-1/);
+    note.type(NAME, "`" + NAME + "`");
+    await note.pass();
+    await note.pick("b", 1);
+    assert.match(line(), /small-1/);
+    note.type("`", "");
+    await note.pass(90);
+    assert.deepEqual(note.waiting, ["b"]);
+    const at = note.picks[1]!.from;
+    await note.press(at);
+    assert.deepEqual([note.asked.length, note.stored(), note.waiting], [0, 0, ["a", "b"]]);
+    assert.match(line(), /large-1/);
+    await note.press(at);
+    assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
+  } finally { dispose(); }
 });
 
 test("a box that is attached anew has shown nothing yet", { tags: ["mention.ask-here"] }, async () => {
@@ -350,7 +383,8 @@ test("that box is there again after the note was closed and after a restart, unt
 });
 
 test("an end without an answer is told too, also after a restart, until it is put away; an answer in its place needs no box", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
-  const failed = await new Open().open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
+  const { host, win, dispose } = domHost();
+  const failed = await new Open(undefined, undefined, host).open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
   failed.program.work = () => end.promise;
   await failed.press(from);
   await cut(failed, `${ASK}\n\n`);
@@ -360,25 +394,54 @@ test("an end without an answer is told too, also after a restart, until it is pu
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
-  await failed.soon(failed.orbit.me.call(putAwayRequest, { request: failed.rows()[0]!.request, at: "2026-12-29T00:00:00.000Z" }));
+  const by = failed.orbit.as({ person: failed.orbit.me.me, agent: { id: "alphaino" } }, "agent");
+  const input = { request: failed.rows()[0]!.request, at: new Date(failed.world.now).toISOString() };
+  await failed.soon(by.call(putAwayRequest, input));
+  await failed.pass();
+  assert.deepEqual(failed.panels, []);
+  assert.match(win.document.body.textContent!, /Request hidden/);
+  const undo = [...win.document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Undo");
+  assert.ok(undo);
+  undo.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+  await failed.pass();
+  assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
+  await failed.soon(failed.orbit.me.call(putAwayRequest, input));
   await failed.pass();
   assert.deepEqual(failed.panels, []);
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels, []);
+  dispose();
 
-  const answered = await new Open().open(), { go } = await working(answered);
-  answered.hear("closed");
-  answered.unwatch();
-  answered.picks = [];
-  await answered.device.close();
-  await answered.open();
-  assert.deepEqual([answered.rows().map(({ why }) => why), answered.panels.map(({ id }) => id)], [["interrupted"], ["left"]]);
-  await go();
   const calm = await new Open().open();
   await calm.press((await calm.pick()).from);
   await cut(calm, `${ASK}\n\n`);
   assert.deepEqual([calm.rows().map(({ state }) => state), calm.panels], [["answered"], []]);
+});
+
+test("after an interruption only a saved preview reattaches to the paragraph; neither case sends again", { tags: ["mention.ask-here", "agent.answer-in-note", "agent.progress"] }, async () => {
+  for (const preview of [false, true]) {
+    const note = await new Open().open(), end = Promise.withResolvers<null>();
+    note.program.work = async handoff => {
+      if (preview) note.begin(handoff).say(TEXT);
+      return end.promise;
+    };
+    await note.press((await note.pick()).from);
+    note.hear("closed");
+    note.unwatch();
+    note.picks = [];
+    await note.device.close();
+    await note.open();
+    await note.pass(60_000);
+    assert.deepEqual(note.rows().map(({ why }) => why), ["interrupted"]);
+    assert.deepEqual([...note.orbit.me.all(answers)].map(({ text }) => text), preview ? [TEXT] : []);
+    if (preview) assert.deepEqual(boxes(note).map(([, line]) => line), [ASK]);
+    else assert.deepEqual(note.panels.map(({ id }) => id), ["left"]);
+    assert.deepEqual([note.asked.length, note.stored(), note.text], [1, 0, around(ASK)]);
+    end.resolve(null);
+    await note.pass();
+    await note.device.close();
+  }
 });
 
 test("a second pane of the note shows no box while the question stands in the first", { tags: ["mention.ask-here"] }, async () => {
@@ -476,5 +539,275 @@ test("when reading sendings fails once or during cleanup, the note reports it in
     } finally {
       dispose();
     }
+  }
+});
+
+test("after a failed answer in a note, the panel says why, shows the terms line, and offers Ask again beside Hide for one new press and sending", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(undefined, undefined, host).open();
+  try {
+    const { from } = await note.pick();
+    note.program.work = async () => "provider";
+    await note.press(from);
+    assert.deepEqual([note.asked.length, note.rows().map(({ state, why }) => [state, why])], [1, [["failed", "provider"]]]);
+    await note.pass(10_000);
+    assert.equal(note.asked.length, 1, "nothing goes out by itself after a failure");
+
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const buttons = () => [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+      assert.match(el.textContent ?? "", /takes no more questions/i, "shows failure words");
+      assert.match(el.textContent ?? "", /on the account/i, "shows the line of terms as at first");
+      assert.ok(buttons().includes("Ask again"), `expected Ask again beside Hide, got ${JSON.stringify(buttons())}`);
+      assert.ok(buttons().includes("Hide"), `expected Hide button, got ${JSON.stringify(buttons())}`);
+
+      (host.language as ReturnType<typeof state<string>>).value = "zh";
+      await new Promise(done => setImmediate(done));
+      assert.match(el.textContent ?? "", /不再接受请求/);
+      assert.ok(buttons().includes("再问一次"), `expected 再问一次 in Chinese, got ${JSON.stringify(buttons())}`);
+      assert.ok(buttons().includes("收起"), `expected 收起 in Chinese, got ${JSON.stringify(buttons())}`);
+
+      (host.language as ReturnType<typeof state<string>>).value = "en";
+      await new Promise(done => setImmediate(done));
+
+      const hold = Promise.withResolvers<void>();
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); await hold.promise; return note.end(draft); };
+      const askAgain = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Ask again")!;
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass();
+      assert.equal(note.asked.length, 2, "one new sending, never twice");
+      assert.notEqual(note.asked[0]!.request, note.asked[1]!.request, "new sending gets a new request key");
+
+      hold.resolve();
+      await note.pass();
+      assert.equal(note.text, around(`${ASK}\n\n${TEXT}`));
+      await note.device.close();
+      await note.open();
+      assert.deepEqual(note.panels, [], "the old failed request was put away and does not return after restart");
+    } finally {
+      end();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("Ask again refuses unseen terms and Hide after a failure removes the panel cleanly", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(undefined, undefined, host).open();
+  try {
+    const { from } = await note.pick();
+    note.program.work = async () => "provider";
+    await note.press(from);
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const { terms } = note.program;
+      note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+      const askAgain = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Ask again")!;
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass();
+      assert.equal(note.asked.length, 1, "changed unseen terms must not send on first press");
+      assert.deepEqual(note.waiting, ["a"], "name waits again with updated terms");
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); return note.end(draft); };
+      await note.press(from);
+      assert.deepEqual([note.asked.length, note.program.runs[1]!.terms.account], [2, "account-2"]);
+    } finally {
+      end();
+    }
+
+    const hideNote = await new Open(undefined, undefined, host).open();
+    const { from: hideFrom } = await hideNote.pick();
+    hideNote.program.work = async () => "provider";
+    await hideNote.press(hideFrom);
+    const hideEl = win.document.createElement("div");
+    const endHide = hideNote.panels[0]!.render(hideEl as never, {} as never) as () => void;
+    try {
+      await hideNote.pass();
+      const hideBtn = [...hideEl.querySelectorAll("button")].find(b => b.textContent?.trim() === "Hide")!;
+      hideBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await hideNote.pass();
+      assert.deepEqual(hideNote.panels, [], "Hide removes the failed panel completely");
+      assert.deepEqual(hideNote.waiting, [], "Hide leaves no waiting Ask chip");
+    } finally {
+      endHide();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("after a restart, a kept answer reattaches beside its proven paragraph with Place and Throw it away, even if requestsView arrives late, and never sends again (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    for (const action of ["place", "drop"] as const) {
+      const note = await new Open(undefined, undefined, host).open();
+      const hold = Promise.withResolvers<void>(), { from } = await note.pick();
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
+      await note.press(from);
+      const request = note.rows()[0]!.request;
+      await note.soon(note.orbit.me.call(stopRequest, { request }));
+      hold.resolve();
+      await note.pass();
+      assert.deepEqual(note.rows().map(({ state }) => state), ["stopped"]);
+      assert.equal([...note.orbit.me.all(answers)][0]?.text, "Three more boats");
+
+      await note.device.close();
+      note.picks = [];
+      await note.open();
+      await note.pass(60_000);
+      assert.deepEqual([note.asked.length, note.stored()], [1, 0], "restart never sends again");
+      assert.equal(note.panels.length, 1);
+      assert.notEqual(note.panels[0]!.id, "left", "proven paragraph must reattach beside the paragraph, not in the fallback list");
+      assert.deepEqual(boxes(note).map(([, line]) => line), [ASK], "panel attaches right below the proven paragraph");
+
+      const el = win.document.createElement("div");
+      const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+      try {
+        await note.pass();
+        const buttons = () => [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+        assert.ok(buttons().some(b => /Insert partial answer below/i.test(b)), `expected Place button, got ${JSON.stringify(buttons())}`);
+        assert.ok(buttons().includes("Throw it away"), `expected Throw it away button, got ${JSON.stringify(buttons())}`);
+        if (action === "place") {
+          const placeBtn = [...el.querySelectorAll("button")].find(b => /Insert partial answer below/i.test(b.textContent ?? ""))!;
+          placeBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+          await note.pass();
+          assert.equal(note.text, around(`${ASK}\n\nThree more boats`));
+        } else {
+          const dropBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Throw it away")!;
+          dropBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+          await note.pass();
+          assert.deepEqual(note.panels, []);
+          await note.device.close();
+          await note.open();
+          assert.deepEqual(note.panels, []);
+        }
+      } finally {
+        end();
+      }
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("when requestsView arrives after a kept-answer panel mounts on startup, Place and Throw it away still appear (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    const { wireMention } = await import("../../../src/modules/mention/index.ts");
+    const note = await new Open(undefined, undefined, host).open();
+    const hold = Promise.withResolvers<void>(), { from } = await note.pick();
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Three more boats"); await hold.promise; return null; };
+    await note.press(from);
+    const request = note.rows()[0]!.request;
+    await note.soon(note.orbit.me.call(stopRequest, { request }));
+    hold.resolve();
+    await note.pass();
+
+    let pushView: ((items: readonly { readonly id: string; readonly data: Record<never, never>; readonly code?: { readonly draw: unknown }; load(): Promise<{ readonly draw: unknown }> }[]) => void) | undefined;
+    let realDraw: { readonly draw: unknown } | undefined;
+    note.orbit.me.items(requestsView, ([one]) => { realDraw = one?.code; });
+    assert.ok(realDraw, "real requestsView must be loaded");
+
+    const base = note.orbit.me, deferred: (() => void)[] = [], timers = new Map<string, () => void>();
+    const wrapped = {
+      me: base.me, workspace: base.workspace, signal: base.signal,
+      now: () => Date.now(),
+      has: (s: unknown) => s === screens,
+      use: () => note.seat,
+      isOn: (m: unknown) => base.isOn(m as never),
+      hear: () => () => {},
+      defer: (fn: () => void) => { deferred.push(fn); },
+      modules: (fn: () => void) => { fn(); return () => {}; },
+      work: {
+        once: (_k: string, _l: string, run: () => void) => { void Promise.resolve().then(run); },
+        after: (_ms: number, k: string, run: () => void) => { timers.set(k, run); void Promise.resolve().then(() => { if (timers.get(k) === run) { timers.delete(k); run(); } }); },
+        forget: (k: string) => { timers.delete(k); },
+        breathe: async () => {},
+      },
+      items(point: unknown, show: (...args: any[]) => void) {
+        if (point === requestsView) { pushView = show; show([]); return () => {}; }
+        return base.items(point as never, show as never);
+      },
+    };
+    const { front } = wireMention(wrapped as never);
+    let mounted: readonly NotePanelSpec[] = [];
+    const stop = front!.panels.watch({ note: NOTE, pane: "late", mode: "live", text: () => note.text, set: panels => { mounted = panels; } });
+    await note.pass();
+    assert.equal(mounted.length, 1);
+    const el = win.document.createElement("div");
+    const end = mounted[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      assert.equal(el.querySelectorAll("button").length, 0, "before requestsView arrives, nothing is drawn yet");
+      pushView!([{ id: "agent.requests-here", data: {}, code: realDraw, load: async () => realDraw! }]);
+      await note.pass();
+      const buttons = [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+      assert.ok(buttons.some(b => /Insert partial answer below/i.test(b)), `expected Place after late requestsView, got ${JSON.stringify(buttons)}`);
+      assert.ok(buttons.includes("Throw it away"), `expected Throw it away after late requestsView, got ${JSON.stringify(buttons)}`);
+    } finally {
+      end();
+      stop();
+      for (const fn of deferred) fn();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("after a restart, uncertain or deleted passages wait in one kept-answer list and never send again (talk-20)", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const { host, win, dispose } = domHost();
+  try {
+    const note = await new Open(around(`${ASK}\n\n${NAME} second question?`), undefined, host).open();
+    const hold1 = Promise.withResolvers<void>();
+    await note.pick("a", 0);
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("First kept"); await hold1.promise; return null; };
+    await note.press(note.picks[0]!.from);
+    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[0]!.request }));
+    hold1.resolve();
+    await note.pass();
+
+    const hold2 = Promise.withResolvers<void>();
+    await note.pick("b", 1);
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say("Second kept"); await hold2.promise; return null; };
+    await note.press(note.picks[1]!.from);
+    await note.soon(note.orbit.me.call(stopRequest, { request: note.rows()[1]!.request }));
+    hold2.resolve();
+    await note.pass();
+
+    await note.device.close();
+    note.picks = [];
+    const pane = note.notes.panes(NOTE)[0]!;
+    pane.type({ from: 0, to: pane.text.length, insert: "# Harbour\n\nTwelve boats lie here.\n\nThe end.\n" });
+    note.notes.files.set(NOTE, pane.text);
+    await note.open();
+    await note.pass(60_000);
+    assert.equal(note.asked.length, 2, "restart never sends again");
+    assert.deepEqual(note.panels.map(({ id }) => id), ["left"], "both deleted kept answers wait in one list");
+
+    await note.device.close();
+    pane.type({ from: 0, to: pane.text.length, insert: `# Other\n\n${ASK}\n\n${ASK}\n\n${NAME} second question?\n\n${NAME} second question?\n\nOther end.\n` });
+    note.notes.files.set(NOTE, pane.text);
+    await note.open();
+    await note.pass(60_000);
+    assert.equal(note.asked.length, 2, "duplicated restart never sends again");
+    assert.deepEqual(note.panels.map(({ id }) => id), ["left"], "uncertain duplicated passages wait in one list");
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const text = el.textContent ?? "";
+      assert.match(text, /how many boats pay\?/);
+      assert.match(text, /second question\?/);
+      assert.equal([...el.querySelectorAll("button")].filter(b => b.textContent?.trim() === "Throw it away").length, 2);
+    } finally {
+      end();
+    }
+  } finally {
+    dispose();
   }
 });

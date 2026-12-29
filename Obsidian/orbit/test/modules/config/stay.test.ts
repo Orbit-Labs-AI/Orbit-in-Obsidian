@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { firstLines, paletteWords } from "../../../src/modules/config/start.ts";
+import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { switchOffNotice } from "../../../src/modules/config/switches.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
@@ -12,7 +12,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own, ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -101,6 +101,27 @@ test("first start never opens a modal when nothing has to be told, and switch-of
   const [zh, en] = switchOffNotice(one, [dep]);
   assert.ok(zh.includes("同步") && zh.includes("Git"));
   assert.ok(en.includes("Sync") && en.includes("Git"));
+});
+
+test("agents may call beginStart and finishStart without asking even when there is nothing new", async () => {
+  assert.equal(beginStart.agent, "may");
+  assert.equal(finishStart.agent, "may");
+  const { world, orbit } = await open("ada"), agent = orbit.as({ person: "ada", agent: { id: "helper" } }, "agent");
+  const expect = () => [orbit.me.get(start, "here")!.$.revision];
+  const started = await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }));
+  assert.equal(started.out.show, false);
+  await world.finish(agent.call(finishStart, { settings: [] }, { expect: expect() }));
+  assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
+});
+
+test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+  const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
+  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => introWords(again, lines).map(words => /带下划线的词|underlined word/.test(words));
+  for (const again of [false, true]) {
+    assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
+    assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
+  }
+  assert.notDeepEqual(introWords(true, [choice]), introWords(false, [choice]));
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {

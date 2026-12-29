@@ -1,10 +1,11 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
+import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -14,6 +15,7 @@ import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
+import { caretSource } from "../note-layer/caret.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -121,6 +123,7 @@ export class Shell extends Component {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
@@ -130,6 +133,7 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);

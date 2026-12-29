@@ -20,6 +20,7 @@ import {
   whole as count,
   writes,
   give,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -217,6 +218,7 @@ export interface Setting<T = any> {
   readonly restarts?: true;
   readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
+  readonly agent?: "may" | "asks";
 }
 
 type ValueOfType<S> =
@@ -255,11 +257,13 @@ export type LineWord =
   | {
       readonly now: string;
       readonly name: Name;
+      readonly offer?: string;
       readonly choose: readonly {
         readonly id: string;
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
+        readonly sample?: Sample;
       }[];
     };
 
@@ -460,6 +464,7 @@ export const keepOwnAppearance = declareSetting({
   normal: false,
   for: "device",
   level: "advanced",
+  agent: "may",
   when: { workspace: "team" },
   name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
   what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
@@ -517,7 +522,7 @@ export const start = collection({
   fields: { told: ids, on: ids, shown: count(0, 2), seen: maybe(moment()) },
 });
 
-const starts = { feature: "config.first-start", does: "write", silent: true, agent: "asks", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
 
 export const beginStart = operation({
   ...starts,
