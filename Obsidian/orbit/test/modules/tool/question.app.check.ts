@@ -304,17 +304,22 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
   }],
 
   ["always-ask operation opens unfolded from the start and Don’t declines immediately", async () => {
-    const created = await callMe("decision.create", { question: "Move winter moorings?" });
-    const decisionKey = created?.decisions?.[0] ?? "";
-    assert.ok(decisionKey, "created synthetic decision");
-    const decisionRev = await hand.run((key: string) => {
+    const created = await callMe("cite.create-reference", {
+      kind: "book",
+      title: "Winter Moorings Atlas",
+      authors: [{ family: "Chen", given: "Lin" }],
+      issued: "2026",
+    });
+    const refKey = created?.reference ?? "";
+    assert.ok(refKey, "created synthetic reference");
+    const refRev = await hand.run((key: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const col = orbit.part("decision").of.collections[0];
+      const col = orbit.part("cite").of.collections.find((c: any) => c.id === "cite.references");
       return orbit.me.get(col, key)?.$?.revision ?? "";
-    }, decisionKey);
-    assert.ok(decisionRev, "read decision revision before delete");
+    }, refKey);
+    assert.ok(refRev, "read reference revision before delete");
     await startRun("r2", "walk-r2", [
-      { operation: "decision.delete", input: { decisions: [decisionKey] }, expect: [decisionRev] },
+      { operation: "cite.delete-reference", input: { reference: refKey }, expect: [refRev] },
     ]);
     await hand.until("plan r2 waits", () => {
       const box = (window as any).__toolRuns?.r2;
