@@ -126,7 +126,7 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
 test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
   const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/shared/table.ts": table,
     "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),

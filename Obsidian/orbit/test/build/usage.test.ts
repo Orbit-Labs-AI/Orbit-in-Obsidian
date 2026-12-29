@@ -15,10 +15,34 @@ import { telemetryModule } from "../../src/contracts/telemetry.ts";
 import { framesOf, type Build } from "../../src/shared/usage.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 
+function decodePackedBytes(data: string): Buffer {
+  if (data[0] !== "~") return Buffer.from(data, "base64");
+  const extra = data.charCodeAt(1) - 48, alphabet = data.slice(2, 93), body = data.slice(93);
+  const reverse = new Int16Array(128).fill(-1);
+  for (let i = 0; i < alphabet.length; i++) reverse[alphabet.charCodeAt(i)] = i;
+  const out = new Uint8Array(Math.floor(body.length / 2 * 13 / 8) - extra);
+  let value = 0, bits = 0, at = 0;
+  for (let i = 0; i < body.length; i += 2) {
+    value |= (reverse[body.charCodeAt(i)]! + reverse[body.charCodeAt(i + 1)]! * 91) << bits;
+    bits += 13;
+    while (bits >= 8 && at < out.length) {
+      out[at++] = value & 255;
+      value >>>= 8;
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
 function unpackStrings(code: string) {
-  return code + "\n" + [...code.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)]
-    .map(([, data]) => gunzipSync(Buffer.from(data!, "base64")).toString("utf8"))
-    .join("\n");
+  const chunks: string[] = [code];
+  for (const [, data] of code.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)) {
+    chunks.push(gunzipSync(Buffer.from(data!, "base64")).toString("utf8"));
+  }
+  for (const [, data] of code.matchAll(/["'](~[01]!#[^"'\\]+)["']/g)) {
+    chunks.push(gunzipSync(decodePackedBytes(data!)).toString("utf8"));
+  }
+  return chunks.join("\n");
 }
 
 test("the default bundle contains no sender, consent sentence, receiver or source map", { tags: ["telemetry.community-build"] }, async () => {

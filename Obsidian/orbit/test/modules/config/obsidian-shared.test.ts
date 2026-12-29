@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contract, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import {
   appearanceState,
   config,
@@ -247,7 +247,7 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     id: "guard",
     name: words("Guard"),
     what: words("Guard"),
-    gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
+    gives: [give(maintainersPoint, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} })],
   });
   const guardMod: Module = {
     of: guardContract,
@@ -383,7 +383,7 @@ test("replayed team Obsidian settings without verified maintainer authority are 
     id: "guard",
     name: words("Guard"),
     what: words("Guard"),
-    gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
+    gives: [give(maintainersPoint, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} })],
   });
   const guardStub: Module = {
     of: guardStubContract,

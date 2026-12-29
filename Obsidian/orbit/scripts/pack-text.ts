@@ -1,3 +1,4 @@
+import { SourceMap, type SourceMapPayload } from "node:module";
 import { gzipSync } from "node:zlib";
 import { transformSync } from "esbuild";
 import * as ts from "typescript/ast";
@@ -102,7 +103,164 @@ interface Use {
   readonly nested: boolean;
 }
 
-export function packText(source: string, replaced?: (offset: number, bytes: number) => void) {
+const VLQ_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const VLQ_VALUE = new Int8Array(128).fill(-1);
+for (let i = 0; i < VLQ_CHARS.length; i++) VLQ_VALUE[VLQ_CHARS.charCodeAt(i)] = i;
+
+function encodeVlq(value: number): string {
+  let vlq = value < 0 ? ((-value) << 1) | 1 : value << 1;
+  let out = "";
+  do {
+    let digit = vlq & 31;
+    vlq >>>= 5;
+    if (vlq > 0) digit |= 32;
+    out += VLQ_CHARS[digit]!;
+  } while (vlq > 0);
+  return out;
+}
+
+function lineStarts(text: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return starts;
+}
+
+function offsetToLineCol(starts: readonly number[], offset: number): readonly [number, number] {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (starts[mid]! <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return [lo, offset - starts[lo]!];
+}
+
+interface TextEdit {
+  readonly origStart: number;
+  readonly origEnd: number;
+  readonly outStart: number;
+  readonly outEnd: number;
+}
+
+function composePackedMap(
+  rawMapText: string,
+  transformMapText: string,
+  prefix: string,
+  source: string,
+  preTransform: string,
+  edits: readonly TextEdit[],
+): string {
+  const raw = JSON.parse(rawMapText) as SourceMapPayload;
+  const rawLookup = new SourceMap(raw);
+  const step2 = JSON.parse(transformMapText) as { mappings: string };
+  const srcStarts = lineStarts(source);
+  const preStarts = lineStarts(preTransform);
+  const prefixStarts = lineStarts(prefix);
+  const lineShift = prefixStarts.length - 1;
+  const firstColShift = prefix.length - prefixStarts[lineShift]!;
+
+  const sourceIndex = new Map<string, number>();
+  raw.sources.forEach((s, idx) => { if (s !== null) sourceIndex.set(s, idx); });
+  const nameIndex = new Map<string, number>();
+  (raw.names ?? []).forEach((n, idx) => nameIndex.set(n, idx));
+
+  const mapBackToSource = (outOffset: number): number => {
+    let lo = 0, hi = edits.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (edits[mid]!.outEnd <= outOffset) lo = mid + 1;
+      else hi = mid;
+    }
+    const prev = lo > 0 ? edits[lo - 1] : undefined;
+    const cur = edits[lo];
+    if (cur && cur.outStart <= outOffset && outOffset < cur.outEnd) return cur.origStart;
+    const delta = prev ? prev.origEnd - prev.outEnd : 0;
+    return Math.max(0, Math.min(source.length, outOffset + delta));
+  };
+
+  const outLines: string[][] = [];
+  for (let i = 0; i < lineShift; i++) outLines.push([]);
+  const mappings = step2.mappings;
+  let genLine = 0, genCol = 0, origLine = 0, origCol = 0, i = 0;
+  let prevSrc = 0, prevOrigLine = 0, prevOrigCol = 0, prevName = 0;
+
+  while (i < mappings.length) {
+    const ch = mappings.charCodeAt(i);
+    if (ch === 59) {
+      genLine++;
+      genCol = 0;
+      i++;
+      continue;
+    }
+    if (ch === 44) {
+      i++;
+      continue;
+    }
+    const fields: number[] = [];
+    while (i < mappings.length) {
+      const c = mappings.charCodeAt(i);
+      if (c === 44 || c === 59) break;
+      let result = 0, shift = 0, cont = true;
+      while (cont) {
+        const digit = VLQ_VALUE[mappings.charCodeAt(i++)]!;
+        cont = (digit & 32) !== 0;
+        result += (digit & 31) << shift;
+        shift += 5;
+      }
+      fields.push((result & 1) !== 0 ? -(result >>> 1) : result >>> 1);
+    }
+    if (fields.length < 4) {
+      if (fields.length >= 1) genCol += fields[0]!;
+      continue;
+    }
+    genCol += fields[0]!;
+    origLine += fields[2]!;
+    origCol += fields[3]!;
+    const outLine = genLine + lineShift;
+    const outCol = genLine === 0 ? genCol + firstColShift : genCol;
+    while (outLines.length <= outLine) outLines.push([]);
+
+    const preLineStart = preStarts[origLine];
+    if (preLineStart === undefined) continue;
+    const srcOffset = mapBackToSource(preLineStart + origCol);
+    const [srcLine, srcCol] = offsetToLineCol(srcStarts, srcOffset);
+    const found = rawLookup.findEntry(srcLine, srcCol);
+    if (!("originalSource" in found) || !found.originalSource) continue;
+    const sIdx = sourceIndex.get(found.originalSource);
+    if (sIdx === undefined) continue;
+    const lineSegments = outLines[outLine]!;
+    const prevGenCol = lineSegments.length ? Number(lineSegments.pop()!) : 0;
+    let seg = encodeVlq(outCol - prevGenCol)
+      + encodeVlq(sIdx - prevSrc)
+      + encodeVlq(found.originalLine - prevOrigLine)
+      + encodeVlq(found.originalColumn - prevOrigCol);
+    prevSrc = sIdx;
+    prevOrigLine = found.originalLine;
+    prevOrigCol = found.originalColumn;
+    if ("name" in found && typeof found.name === "string" && found.name) {
+      const nIdx = nameIndex.get(found.name);
+      if (nIdx !== undefined) {
+        seg += encodeVlq(nIdx - prevName);
+        prevName = nIdx;
+      }
+    }
+    lineSegments.push(seg, String(outCol));
+  }
+
+  return JSON.stringify({
+    ...raw,
+    mappings: outLines.map(segs => {
+      if (segs.length) segs.pop();
+      return segs.join(",");
+    }).join(";"),
+  });
+}
+
+export function packTextWithMap(
+  source: string,
+  mapText?: string,
+  replaced?: (offset: number, bytes: number) => void,
+): { readonly code: string; readonly map?: string } {
   const payload = "ORBIT_PACKED_TEXT", assignment = "ORBIT_TEXT_TABLE";
   const start = source.indexOf(payload);
   if (start < 0 || start !== source.lastIndexOf(payload) || !source.includes(assignment) || source.indexOf(assignment) !== source.lastIndexOf(assignment)) {
@@ -221,8 +379,18 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       values.push(value);
     }
   }
-  const chunks = [source.slice(header, prologue)];
-  if (constants.length) chunks.push("var ", constants.join(","), ";");
+  const chunks: string[] = [];
+  const textEdits: TextEdit[] = [];
+  let outPos = 0;
+  const push = (text: string) => { chunks.push(text); outPos += text.length; };
+  const pushEdit = (origStart: number, origEnd: number, text: string) => {
+    const outStart = outPos;
+    push(text);
+    textEdits.push({ origStart, origEnd, outStart, outEnd: outPos });
+  };
+  if (header > 0) textEdits.push({ origStart: 0, origEnd: header, outStart: 0, outEnd: 0 });
+  push(source.slice(header, prologue));
+  if (constants.length) pushEdit(prologue, prologue, "var " + constants.join(",") + ";");
   let offset = prologue;
   for (const { pos, end, entry, place, width } of edits) {
     let name = entry.binding;
@@ -232,17 +400,47 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       name = entry.reader + "(" + entry.index + ")";
     }
     replaced?.(pos, width);
-    chunks.push(source.slice(offset, pos));
-    if (place === "key") chunks.push("[", name, "]");
-    else if (place === "fields") chunks.push("...", name);
-    else if (place === "template") chunks.push("${", name, "}");
-    else chunks.push(" ", name, " ");
+    push(source.slice(offset, pos));
+    const rep = place === "key" ? "[" + name + "]"
+      : place === "fields" ? "..." + name
+      : place === "template" ? "${" + name + "}"
+      : " " + name + " ";
+    pushEdit(pos, end, rep);
     offset = end;
   }
-  chunks.push(source.slice(offset), `\nvar ${eager},${lazy};function ${install}(t,c){${eager}=t;${lazy}=c}\n`);
+  push(source.slice(offset));
+  pushEdit(source.length, source.length, `\nvar ${eager},${lazy};function ${install}(t,c){${eager}=t;${lazy}=c}\n`);
   const packed = [immediate, nested].map(values => packBytes(JSON.stringify(values)));
-  const code = chunks.join("").replace(assignment, () => install).replace(payload, () => JSON.stringify(packed));
-  return source.slice(0, header) + transformSync(code, {
+  const rawJoined = chunks.join("");
+  const packedJson = JSON.stringify(packed);
+  let code = rawJoined;
+  const applySimple = (needle: string, rep: string) => {
+    const idx = code.indexOf(needle);
+    if (idx < 0) return;
+    const delta = rep.length - needle.length;
+    code = code.slice(0, idx) + rep + code.slice(idx + needle.length);
+    if (!mapText || delta === 0) return;
+    for (let k = 0; k < textEdits.length; k++) {
+      const e = textEdits[k]!;
+      if (e.outStart >= idx + needle.length) {
+        textEdits[k] = { origStart: e.origStart, origEnd: e.origEnd, outStart: e.outStart + delta, outEnd: e.outEnd + delta };
+      } else if (e.outEnd > idx) {
+        textEdits[k] = { origStart: e.origStart, origEnd: e.origEnd, outStart: e.outStart, outEnd: e.outEnd + delta };
+      }
+    }
+  };
+  applySimple(assignment, install);
+  applySimple(payload, packedJson);
+  const bannerPrefix = source.slice(0, header);
+  const transformed = transformSync(code, {
     target: "es2022", format: "cjs", charset: "utf8", minify: true, legalComments: "inline",
-  }).code;
+    ...(mapText ? { sourcemap: true, sourcesContent: false } : {}),
+  });
+  const finalCode = bannerPrefix + transformed.code;
+  if (!mapText) return { code: finalCode };
+  return { code: finalCode, map: composePackedMap(mapText, transformed.map, bannerPrefix, source, code, textEdits) };
+}
+
+export function packText(source: string, replaced?: (offset: number, bytes: number) => void) {
+  return packTextWithMap(source, undefined, replaced).code;
 }
