@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"diagram.buttons","zh":"按一下放大示意图，悬停时可复制","en":"Press a diagram to see it large, copy it on hover","what":"A press on a diagram or heatmap shows it large. While the pointer is on it, two quiet buttons copy it or show it large; the Redraw diagrams command and the image copy in the file menu stay.","platforms":{"mobile":"another way: a tap shows the diagram large, where copy and save stand"}},
+  {"id":"diagram.buttons","zh":"按一下放大示意图，悬停时可复制","en":"Press a diagram to see it large, copy it on hover","what":"A press on a diagram or heatmap shows it large. While the pointer is on it, two quiet buttons copy it or show it large; diagrams redraw automatically on theme or setting changes and the image copy in the file menu stays.","platforms":{"mobile":"another way: a tap shows the diagram large, where copy and save stand"}},
   {"id":"diagram.cache","zh":"示意图内存缓存","en":"In-memory diagram render cache","what":"Reuse already-drawn diagrams from an in-memory 4 MB content-addressed cache.","platforms":"all"},
   {"id":"diagram.check","zh":"检查示意图语法错误","en":"Check diagram syntax for errors","what":"Let scripts and agents verify whether each diagram in a note or text renders cleanly, reporting line and column numbers for errors.","platforms":"all"},
   {"id":"diagram.classes","zh":"内置示意图样式类与色盲友好配色","en":"Built-in diagram classes and color-blind-safe palette","what":"Provide ready-to-use accent, ok, warn, crit and muted node classes and an eight-color series palette distinguishable by color-blind readers.","platforms":"all"},
