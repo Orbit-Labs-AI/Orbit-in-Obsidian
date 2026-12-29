@@ -1,14 +1,21 @@
 import { give, point, type Operation } from "../kernel/index.ts";
+import type { Actor, PlaceMay } from "./access.ts";
 
 /** What somebody is about to do with files. `path` is a path or the lasting key of a note; a folder means all that lies in it. */
 export type Touch =
   /** `puts`: every change only puts a block into the note, here are their texts. Some may go into a closed note, such as one's own vote. */
-  | { readonly does: "edit"; readonly path: string; readonly puts?: readonly string[] }
+  | { readonly does: "edit"; readonly path: string; readonly puts?: readonly string[]; readonly change?: { readonly before: string; readonly after: string } }
   | { readonly does: "create" | "delete" | "hand-over"; readonly path: string }
   | { readonly does: "move" | "copy"; readonly path: string; readonly into: string }
   /** Something for the whole workspace that a team leaves to its maintainers, such as tidying all notes. */
   | { readonly does: "look-after" };
 export type Deed = Touch["does"];
+
+/** How another module decides about places, such as `guard` about protected paths. Everyone has to say yes; null: nothing to say. */
+export type PlaceRule = (touch: Touch, by: Actor) => PlaceMay | null;
+export const placeRules = point<Record<string, never>, PlaceRule>({
+  id: "access.place-rules", feature: "access.check", eager: true, name: { zh: "谁可以改动文件", en: "Who may change files" },
+});
 
 /** Which places an operation changes, worked out from its input and the folder where a note lives. Whoever declares the operation gives it; then access answers for its button, its call, the command line and an agent alike, and nobody asks for a role. */
 export interface Touches<I = any> { readonly of: Operation<I, any, any>; readonly places: (input: I, folderOf: (path: string) => string) => readonly Touch[] }

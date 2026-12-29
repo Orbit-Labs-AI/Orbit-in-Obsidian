@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askToEdit, checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { accessBlock } from "../../../src/modules/access/block.ts";
+import { readOldBlock } from "../../../src/modules/component/old.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { propertyReads } from "../../../src/contracts/property.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { tasks, cancelTask } from "../../../src/contracts/task.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
@@ -15,7 +18,7 @@ const VAULT = { "Finance/Budget.md": "Budget.\n", "Finance/Secret/Pay.md": "Pay.
 /** What module `guard` will prove: who maintained when he wrote something. Without an entry nothing is known. */
 type Proof = Readonly<Record<string, { readonly from?: string; readonly until?: string } | null>>;
 const guardOf = (proof: Proof): Module => {
-  const of = contract({ id: "keepers", points: [maintainers], gives: [give(maintainers, { id: "keepers.maintainers", feature: maintainers.feature, data: {} })] });
+  const of = contract({ id: "keepers", points: [maintainers], gives: [give(maintainers, { id: "keepers.maintainers", feature: maintainers.feature, order: 0, data: {} })] });
   const maintained = ({ by, at = "" }: Stamp) => { const one = by && proof[by.person]; return one === undefined ? null : one ? (!one.from || at >= one.from) && (!one.until || at < one.until) : false; };
   const code: Maintainers = { administrator: () => "alice", maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "keepers.maintainers": code } })) }) };
@@ -34,6 +37,29 @@ async function press(people: readonly string[], { proof, roles = ["alice"], with
 const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
 const rule = { path: "Finance", edits: "chosen", editors: { add: ["bob"] }, owners: { add: ["dan"] } } as const;
 const may = async (one: Home, path = "Finance/Budget.md") => one.write(path, "me");
+
+test("the old permissions fence and new access block list only shared rules under the requested folder and open them by path", { tags: ["access.rules-block"] }, async t => {
+  const { desks, close, world } = await press(["alice"], { proof: { alice: {} } });
+  t.after(close);
+  const alice = desks.alice!;
+  await alice.press(updateRule, { ...rule, duty: "Check totals" });
+  await alice.press(updateRule, { path: "Notes", edits: "owners" });
+  await world.run();
+  assert.equal(readOldBlock("orbit-access", " Finance/\nignored")?.block, 'access:\nunder: "Finance/"');
+  const here = { note: "Index.md", archived: false, workspace: "team" as const, me: alice.person, myAgents: [], today: "", language: "en" as const, nameOf: (key: string) => key };
+  const values = { under: "Finance" };
+  assert.deepEqual(accessBlock.wants(values, here).ask?.with, { under: "Finance", sharedOnly: true });
+  const { out } = await alice.press(listPlaces, { under: "Finance", sharedOnly: true });
+  const shown = accessBlock.shows(values, { answer: out, table: null }, here, "Access"), part = shown.parts[0];
+  assert.ok(part?.part === "list");
+  const rows = part.groups[0]!.rows;
+  assert.deepEqual(rows.map(row => row.open?.with), [{ path: "Finance" }]);
+  assert.equal(rows[0]!.facts[1]?.text, "Check totals");
+  await alice.press(updateSettings, { for: "team", set: { [privateFolder.id]: "Finance" } });
+  await world.run();
+  assert.equal((await alice.press(listPlaces, { under: "Finance", sharedOnly: true })).out.rows.length, 0);
+  assert.equal(accessBlock.shows(values, { answer: out, table: null }, { ...here, workspace: "alone" }, "").parts.length, 0);
+});
 
 test("asking to edit creates one linked task per person and place without granting a right, even after a second press", { tags: ["access.ask"] }, async t => {
   const { desks, meet, close } = await press(["alice", "bob"], { proof: { alice: {} }, withTasks: true });
@@ -210,6 +236,38 @@ test("the role that the kernel holds counts at once, when it comes and when it g
   alice!.orbit.setRole("maintainer");
   assert.equal(await may(alice!), null);
   await close();
+});
+
+test("moves and copies check the resulting file, not the name of the destination folder", { tags: ["access.lifecycle-right"] }, async t => {
+  const { desks, close } = await press(["alice", "bob"]);
+  t.after(close);
+  const bob = desks.bob!;
+  for (const does of ["move", "copy"] as const) {
+    const check = (path: string, into: string) => bob.reads.may({ does, path, into }, bob.orbit.me.by);
+    const root = check("Notes/README.md", "");
+    assert.equal(!root.yes && root.from, "README.md");
+    assert.equal(check("Notes/Plan.md", "Finance").yes, true);
+    assert.equal(check("Notes/Plan.md", "guides").yes, false);
+    assert.equal(check("Notes/Plan.md", "New/Inside").yes, false);
+    assert.equal(desks.alice!.reads.may({ does, path: "Notes/README.md", into: "" }, bob.orbit.me.by).yes, false);
+  }
+});
+
+test("only a known author may hand over a note without an Owner, never an unreadable Owner", { tags: ["access.note-policy"] }, async t => {
+  const of = contract({ id: "people", gives: [give(propertyReads, { id: "people.notes", feature: propertyReads.feature, data: {} })] });
+  const people: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: {
+    "people.notes": { of: (path: string) => ({
+      path, added: null, updated: null, agents: null, types: null, people: { owner: null, authors: ["mei"], reviewers: null },
+      unclear: path === "Notes/Draft.md" ? [] : ["Owner"],
+    }) },
+  } })) }) };
+  const one = await home({ "Notes/Draft.md": "Draft", "Notes/Other.md": "Other" }, { team: true, person: "gh-mei", more: [people] });
+  t.after(() => one.close());
+  await one.world.finish(one.orbit.part("people").start());
+  const can = (path: string, person: string) => one.reads.may({ does: "hand-over", path }, { person }).yes;
+  assert.equal(can("Notes/Draft.md", "gh-mei"), true);
+  assert.equal(can("Notes/Draft.md", "gh-lin"), false);
+  assert.equal(can("Notes/Other.md", "gh-mei"), false);
 });
 
 test("a member whom the rule keeps out can't open the folder for the others by renaming it", { tags: ["access.rule-rename"] }, async () => {

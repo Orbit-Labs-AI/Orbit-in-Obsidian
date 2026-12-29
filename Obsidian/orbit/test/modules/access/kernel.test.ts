@@ -380,7 +380,7 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
     "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns", "anchor.passages",
     "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "cite.references",
     "component.device", "config.appearance-state", "config.device-settings",
@@ -402,7 +402,7 @@ test("only access guards, and each shared collection is accounted for by its own
 });
 
 test("every operation that can write files names its targets or explains where their rights are checked", () => {
-  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(g => g.to === touches && "data" in g ? [(g.data as NonNullable<typeof touches.data>).of.id] : [])));
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
@@ -412,7 +412,6 @@ test("every operation that can write files names its targets or explains where t
     "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
     "template.insert": "managed.write checks the target note through docmodel.patch",
     "cite.list-candidates": "reads local citation files without writing to the vault",
-    "forge.publish-note": "reads a note and publishes the approved plan without changing local files",
     "review.hand-in": "submits notes through review.submit and only writes review and message records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,

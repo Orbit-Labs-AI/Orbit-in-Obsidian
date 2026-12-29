@@ -22,10 +22,10 @@ export function readsOf(context: Context, here: Places, vault: Files | undefined
       const answer = here.reads.may(touch, person != null && context.workspace.kind === "team" ? { person } : eye.by), why = answer.yes ? answer.reminds : answer;
       return { may: answer.yes, code: why?.code ?? null, says: why?.says ?? null, ask: why?.ask ?? [], about };
     },
-    listPlaces({ under, after }: Of<typeof listPlaces.input>, eye: Eye) {
+    listPlaces({ under, after, sharedOnly }: Of<typeof listPlaces.input>, eye: Eye) {
       const located = here.all(), inside = under && folderKey(under) + "/";
       if (!located) throw new Refusal("not-ready", refusals["not-ready"]);
-      const rows = located.filter(one => isSet(one.row) && (!inside || (folderKey(one.path) + "/").startsWith(inside)) && eye.get(places, one.row.place)).sort(byPath);
+      const rows = located.filter(one => isSet(one.row) && (!sharedOnly || !one.row.$.private && here.scope(one.path, !one.row.note) === "shared") && (!inside || (folderKey(one.path) + "/").startsWith(inside)) && eye.get(places, one.row.place)).sort(byPath);
       const next = after ? rows.filter(one => byPath(one, { path: after }) > 0) : rows;
       return {
         rows: next.slice(0, PAGE).map(({ row, path }): PlaceRow => ({

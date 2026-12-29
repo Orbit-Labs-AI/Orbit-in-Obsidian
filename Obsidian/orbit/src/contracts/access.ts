@@ -1,15 +1,19 @@
 import {
-  collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settingsPart, shape, text, way, whole, writes,
+  collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { AnyCollection, By, KeyOf, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
+import type { AnyCollection, By, KeyOf, Of, Rec, Revision, Stamp, Watch, Words } from "../kernel/index.ts";
 import { recordRule, recordRules, type Known } from "./access-records.ts";
-import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
+import { placeRules, touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
+import { decisions } from "./decision.ts";
+import { kinds } from "./component.ts";
+import type { Moving, SentChange } from "./guard.ts";
 import { known } from "./identity.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { pathRules } from "./reference.ts";
 import { createTask, tasks } from "./task.ts";
 
-export { touches, touching, type Deed, type Touch, type Touches } from "./access-touches.ts";
+export { placeRules, touches, touching, type Deed, type PlaceRule, type Touch, type Touches } from "./access-touches.ts";
 
 export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
@@ -79,10 +83,12 @@ export const places = collection({
     editors: each(person, MOST, { zh: "选定的人", en: "The chosen people" }),
     duty: text(200, { zh: "负责人在这里负责什么", en: "What whoever is in charge takes care of here" }),
     agents: maybe(one(agentsWords, { zh: "Agent 能否修改；不写则沿用上级文件夹", en: "Whether agents may change it; without it as the folder above says" })),
+    oldEnforced: maybe(flag({ zh: "曾在旧版强制执行编辑规则", en: "The older version enforced edit rules" })),
     locked: flag({ zh: "已锁定，解锁前谁都不能修改或删除", en: "Locked: nobody changes or deletes it until it is unlocked" }),
     priority: maybe(one(priorities, { zh: "笔记的优先级", en: "Priority of the note" })),
   },
-  quiet: ["path"], signed: ["owners", "edits", "editors"],
+  oldRights: { owners: "remove", editors: "remove", edits: [null, "everyone", "chosen", "owners"], locked: [false, true], agents: ["may", null, "never"], oldEnforced: [null, false, true], note: [], path: [] },
+  quiet: ["path", "oldEnforced"], signed: ["owners", "edits", "editors"],
 });
 export type Place = Rec<typeof places>;
 
@@ -108,12 +114,6 @@ export interface Why {
 }
 /** `reminds`: he may, because the team only shows its rules for now, and this is what he should know. */
 export type PlaceMay = { readonly yes: true; readonly reminds?: Why } | ({ readonly yes: false } & Why);
-
-/** How another module decides about places, such as `guard` about protected paths. Everyone has to say yes; null: nothing to say. */
-export type PlaceRule = (touch: Touch, by: Actor) => PlaceMay | null;
-export const placeRules = point<Record<string, never>, PlaceRule>({
-  id: "access.place-rules", feature: "access.check", eager: true, name: { zh: "谁可以改动文件", en: "Who may change files" },
-});
 
 const from = text(1_000, { zh: "规则所在的文件夹或笔记", en: "The folder or note that says so" });
 const about = shape({
@@ -174,7 +174,7 @@ export const listPlaces = operation({
   id: "access.list-places", feature: "access.rules", does: "read", agent: "may",
   name: { zh: "列出权限设置", en: "List permission settings" },
   what: { zh: "列出已设置规则的文件夹和笔记，可只看某个文件夹之内。", en: "Lists the folders and notes for which something is set, all or only those in one folder." },
-  input: shape({ under: maybe(text(1_000, { zh: "只看这个文件夹之内", en: "Only in this folder" })), after: maybe(text(1_000, { zh: "从上一页最后一个路径继续", en: "Go on after this path, the last one of the page before" })) }),
+  input: shape({ sharedOnly: maybe(flag({ zh: "仅显示可以共享的规则", en: "Only rules safe to share" })), under: maybe(text(1_000, { zh: "只看这个文件夹之内", en: "Only in this folder" })), after: maybe(text(1_000, { zh: "从上一页最后一个路径继续", en: "Go on after this path, the last one of the page before" })) }),
   output: shape({ rows: list(row, 200), all: whole(0, 1_000_000), enforced: flag() }),
   replaces: ["team/orbit-identity/operation/access.get"],
   example: { input: { under: "Finance" } },
@@ -312,18 +312,71 @@ export const confirmPeople = operation({
   says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
 });
 
+export interface HeldBack extends Why {
+  readonly path: string;
+  readonly because: string | null;
+}
+
+export interface Going {
+  send(files: readonly Moving[], signal: AbortSignal): Promise<readonly HeldBack[]>;
+  watch(changed: () => void): () => void;
+  readonly audit: ((commit: SentChange) => Promise<void>) | undefined;
+}
+export const goingRule = point<Record<string, never>, Going>({ id: "access.going", feature: "access.commit-hold", eager: true, name: { zh: "哪些修改暂不发出", en: "Which changes wait on this device" } });
+
+/** What arrived against the rules, from an older Orbit or by hand. Only on the devices of maintainers; nothing is undone. */
+export const crossings = collection({
+  id: "access.crossings", feature: "access.crossings", place: "device", most: 200, key: { crossing: key("crossing") }, shownAs: "path",
+  fields: { path: text(1_000), person: maybe(person), at: maybe(moment()), rule: from, commit: text(80) },
+});
+const crossing = shape({ crossing: key("crossing"), path: text(1_000), person: orNull(person), at: moment(), rule: from, commit: text(80) });
+export const listCrossings = operation({
+  id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
+  what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
+  input: shape({}), output: shape({ rows: list(shape({ ...crossing.fields, revision: text<Revision>(1_600) }), 200) }),
+});
+export const clearCrossings = operation({
+  id: "access.clear-crossings", feature: "access.crossings", does: "write", silent: true, agent: "never", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "清空已看过的列表", en: "Clear the list" }, what: { zh: "清空越过规则的修改列表，文件不变。", en: "Clears the list of changes against the rules. No file changes." },
+  input: shape({ seen: list(key("crossing"), 200) }), writes: [writes(crossings, { delete: true })],
+});
+
+export const noteCrossings = operation({
+  id: "access.note-crossings", feature: "access.crossings", does: "write", silent: true, agent: "may", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "记录越过规则的修改", en: "Record changes against the rules" },
+  what: { zh: "同步时在本机记录需要维护者核对的提交，不更改文件。", en: "During sync, keep a local record of commits to review without changing files." },
+  input: shape({ rows: list(crossing, 200) }),
+  writes: [writes(crossings, { create: true })],
+});
+
+export const ruleCreated = event({ id: "access.rule-created", feature: "access.history", of: places, is: "created",
+  name: { zh: "已设置权限", en: "Permissions set" } });
+export const ruleChanged = event({ id: "access.rule-changed", feature: "access.history", of: places, is: "changed",
+  name: { zh: "已修改权限", en: "Permissions changed" }, replaces: ["team/orbit-identity/event/orbit-access:changed"] });
+
+export const oldPlaceWriter = oldWriter(places, "access.policy-lines");
+
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
-  collections: [places, editRequests], reads: [tasks, known], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
+  events: [ruleChanged, ruleCreated],
+  collections: [crossings, places, editRequests], reads: [tasks, known, decisions, settings], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { askToEdit, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
+    give(kinds, { id: "access.block", feature: "access.rules-block", order: 68, data: {
+      name: "access", icon: "folder-lock", words: { zh: "编辑权限", en: "Edit permissions" }, teamOnly: true,
+      when: { zh: "显示共享文件夹和笔记的负责人、职责与编辑规则。", en: "Show who looks after shared folders and notes, their responsibilities and who can edit." },
+      examples: [{ zh: "access: 编辑权限\nunder: 财务", en: "access: Edit permissions\nunder: Finance" }],
+    } }),
     foldersPart,
+    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
     protectWay("lock", { locked: true }, { zh: "锁定", en: "Lock" }, "lock", 70),
+    give(oldKinds, { id: "access.old", feature: "access.read-recovery", data: { feature: oldPlaceWriter.team.feature } }),
     command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
     way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
     give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
@@ -344,8 +397,6 @@ export const accessModule = contract({
   },
 });
 
-/* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
-
 /** The panes of one open note. The host treats editor, properties and title alike, also in a second window. */
 export interface LockPane {
   path(): string;
@@ -354,48 +405,6 @@ export interface LockPane {
 }
 export interface NoteLock {
   /** For each pane that shows a note, and again when the note in it changes. What it returns runs when the pane goes. */
-  watch(shown: (pane: LockPane) => () => void): () => void;
+  watch(shown: (pane: LockPane) => () => void, hint?: (path: string) => string | null): () => void;
 }
 export const noteLock = service<NoteLock>("host.note-lock", { zh: "此处无法锁定笔记。", en: "Notes can’t be locked here." }, ["access"]);
-
-/** One file that a carrier is about to send: as others have it, and as it stands here. */
-export interface GoingFile {
-  readonly path: string;
-  /** Where others still have it, if it was moved here. */
-  readonly from: string | null;
-  readonly before: () => Promise<string | null>;
-  readonly after: () => Promise<string | null>;
-}
-export interface HeldBack extends Why {
-  readonly path: string;
-  /** The refused file with which this one waits: both ends of a move, and whatever took over a name. */
-  readonly because: string | null;
-}
-/** Asked by `guard` for what leaves this device by a carrier that asks at all. What isn't named may go. A failure holds everything back. */
-export type Going = (files: readonly GoingFile[], signal: AbortSignal) => Promise<readonly HeldBack[]>;
-export const goingRule = point<Record<string, never>, Going>({ id: "access.going", feature: "access.commit-hold", eager: true, name: { zh: "哪些修改暂不发出", en: "Which changes wait on this device" } });
-
-/** What arrived against the rules, from an older Orbit or by hand. Only on the devices of maintainers; nothing is undone. */
-export const crossings = collection({
-  id: "access.crossings", feature: "access.crossings", place: "device", most: 200, key: { crossing: key("crossing") }, shownAs: "path",
-  fields: { path: text(1_000), person: maybe(person), at: maybe(moment()), rule: from },
-});
-const crossing = shape({ crossing: key("crossing"), path: text(1_000), person: orNull(person), at: moment(), rule: from });
-export const listCrossings = operation({
-  id: "access.list-crossings", feature: "access.crossings", does: "read", agent: "may", when: { workspace: "team", role: "maintainer" },
-  name: { zh: "列出越过规则的修改", en: "List changes against the rules" },
-  what: { zh: "列出从别处到达、按规则本不该发出的修改。它们没有被撤销。", en: "Lists changes that arrived from elsewhere although the rules forbid them. None of them was undone." },
-  input: shape({}), output: shape({ rows: list(crossing, 200) }),
-});
-export const clearCrossings = operation({
-  id: "access.clear-crossings", feature: "access.crossings", does: "write", silent: true, agent: "never", when: { workspace: "team", role: "maintainer" },
-  name: { zh: "清空已看过的列表", en: "Clear the list" }, what: { zh: "清空越过规则的修改列表，文件不变。", en: "Clears the list of changes against the rules. No file changes." },
-  input: shape({ seen: list(key("crossing"), 200) }), writes: [writes(crossings, { delete: true })],
-});
-
-export const toBuild = {
-  collections: [crossings], operations: { clearCrossings, listCrossings }, points: [goingRule],
-  gives: [
-    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
-  ],
-} as const;

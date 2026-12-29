@@ -33,6 +33,7 @@ export const guardTeamPlatforms = {
 } as const;
 
 export const guardReasons = {
+  rights: { zh: "当前无权修改，内容已留在本机。获权后会自动同步，也可采用另一版本。", en: "You cannot edit this yet. Your work stays here and syncs when you have access. You can also take the other version." },
   private: { zh: "这个文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
   excluded: { zh: "Git 已忽略这个文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
@@ -46,10 +47,6 @@ export type GuardReason = keyof typeof guardReasons;
 
 export const guardTeamReasons = {
   ...guardReasons,
-  rights: {
-    zh: "按编辑规则，这项修改暂不发出。请联系负责人或维护者。",
-    en: "Edit rules hold this change on this device. Ask whoever is in charge or a maintainer.",
-  },
   protected: {
     zh: "这个路径受维护者保护，已保留这台设备上的版本并暂不同步。",
     en: "Maintainers protect this path. Your local version is kept aside and not synced.",

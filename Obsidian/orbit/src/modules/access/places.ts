@@ -2,17 +2,22 @@ import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, known } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, known, personOfLogin } from "../../contracts/identity.ts";
+import { changed as propertiesChanged, propertyReads } from "../../contracts/property.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
-import type { Asked, By, Context, Files, Item, May, Point, Stamp } from "../../kernel/index.ts";
+import { tasks, type Home, type TaskKey } from "../../contracts/task.ts";
+import { settings, type Asked, type By, type Context, type Files, type Item, type May, type Point, type Stamp } from "../../kernel/index.ts";
 import { authorOf, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 import { cleaned, folderKey } from "../../shared/home.ts";
-import { Judge, type Facts, type Word, type Writer } from "./judge.ts";
+import { ownsVote, uncertain, voteChange, voteOnly } from "./exceptions.ts";
+import { Judge, type Facts, type People, type Word, type Writer } from "./judge.ts";
 
 export interface Located { readonly row: Place; readonly path: string }
 export interface Places {
   readonly reads: AccessReads;
+  before(touch: Touch, by: By, prior: People): PlaceMay;
+  maintains(person: string): boolean;
   readonly nameOf: Facts["nameOf"];
   contacts(): ReadonlyMap<string, string>;
   /** Where something is that is named by its path or by its lasting key. */
@@ -70,7 +75,8 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     };
   };
   const register = once(fileRegister, code => code.watch(changed)), keepers = once(maintainers, code => code.watch(changed));
-  const identity = once(identityReads);
+  const identity = once(identityReads), properties = once(propertyReads);
+  if (isTeam) context.hear(propertiesChanged, changed);
   if (isTeam) context.hear(identityChanged, changed);
   let others: readonly Item<unknown, PlaceRule>[] = [];
   context.defer(context.items(placeRules, items => { others = items; changed(); }));
@@ -88,9 +94,17 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     }
   })();
 
+  let oldEnforced = false;
   const facts: Facts = {
-    get enforced() { return isTeam && context.setting(enforceRules); },
-    people: () => ({ owner: null, unclear: true, authors: [] }),
+    get enforced() {
+      return isTeam && (context.setting(enforceRules) || oldEnforced && context.get(settings, "access")?.values[enforceRules.id] == null);
+    },
+    people(path) {
+      const record = isTeam && properties()?.of(path);
+      if (!record || !record.people || record.unclear.some(key => key === "Owner" || key === "orbit_owner" || key === "orbit_author")) return uncertain;
+      const { owner, authors } = record.people;
+      return { owner: owner ? personOfLogin(owner) : null, authors: authors?.map(personOfLogin) ?? [], unclear: false };
+    },
     maintainers: () => isTeam ? keepers()?.people() ?? [] : [],
     nameOf(person) {
       const [zh, en] = nameAuthor({ person }, { me: context.me, workspace: context.workspace.kind, device: context.device, identity: identity(), nameOf: id => context.nameOf(id) }).name;
@@ -99,6 +113,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
   };
   /** May he do it is a question for the role that the kernel holds. Whether somebody else's name counts, only the proof of the maintainers says: not known is no. */
   function writerOf(stamp: Stamp | null): Writer | null {
+    if (stamp?.old) return null;
     const by = authorOf(stamp), person = stamp && by && who(by.person, stamp, "writer");
     return person ? { person, maintained: person === context.me && localRights(context, { person }).maintains || isTeam && keepers()?.maintained(stamp!) === true } : null;
   }
@@ -123,6 +138,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     const last = context.newest(places);
     if (judge && !isStale && last === newest) return judge;
     const rows = [...context.all(places)], hasNotes = rows.some(row => row.note), files = hasNotes ? register() : undefined;
+    oldEnforced = rows.some(row => row.oldEnforced);
     newest = last;
     isStale = false;
     if (hasNotes && !files || isTeam && rows.some(row => row.edits || row.owners.length || row.editors.length) && keepers() === null) return located = judge = null;
@@ -139,7 +155,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     if (!files) return "not-ready";
     return files.keysOf(path as FileKey, context).map(key => files.about(key, context)).find(one => one.is === "here")?.path ?? "outside";
   }
-  function may(touch: Touch, by: By): PlaceMay {
+  function may(touch: Touch, by: By, prior?: People): PlaceMay {
     const rules = now();
     if (!rules) return no("not-ready");
     let real = touch;
@@ -148,7 +164,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       if (path === "not-ready" || path === "outside") return no(path);
       real = { ...touch, path };
     }
-    const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false }, own = rules.may(real, actor);
+    const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false }, own = rules.may(real, actor, prior);
     if (!own.yes && own.code === "outside") return own;
     let reminds = own.yes ? own.reminds : undefined;
     for (const { code } of others) {
@@ -157,11 +173,16 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       if (other?.yes === false) return other;
       if (other) reminds ??= other.reminds;
     }
+    if (!own.yes && (own.code === "in-charge" || own.code === "nobody") && real.does === "edit" && real.puts?.length) {
+      const owns = ownsVote(context, by);
+      if (real.puts.every(text => voteOnly(text, owns)) && (!real.change || voteChange(real.change.before, real.change.after, owns))) return yes;
+    }
     return own.yes && reminds ? { yes: true, reminds } : own;
   }
 
   now();
   return {
+    before: may, maintains: person => keepers()?.maintains(person) === true,
     nameOf: facts.nameOf,
     contacts() {
       const found = new Map<string, string>();
@@ -184,8 +205,34 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
       if (may.yes || by.person !== context.me) return may;
       return register() === null ? no("not-ready") : scope(path, isFolder) === "private" ? yes : may;
     },
-    asked({ operation, input, by }) {
+    asked({ operation, input, by, changes }) {
       now();
+      const homes = new Set<string>();
+      const include = (id: TaskKey) => {
+        const task = context.get(tasks, id) ?? context.deleted(tasks, id);
+        if (!task?.home) return;
+        const file = task.home.file, state = register()?.about(file, context);
+        if (state?.is === "deleted") {
+          if (state.path) homes.add(state.path);
+        } else homes.add(file);
+      };
+      if (!changes && operation.does === "write" && operation.id.startsWith("task.") && input) {
+        const draft = input as { tasks?: readonly TaskKey[]; parent?: TaskKey; home?: Home; set?: { home?: Home } };
+        if (Array.isArray(draft.tasks)) for (const key of draft.tasks) include(key);
+        if (draft.parent) include(draft.parent);
+        if (draft.home?.file) homes.add(draft.home.file);
+        if (draft.set?.home?.file) homes.add(draft.set.home.file);
+      }
+      for (const change of changes ?? []) if (change.in === tasks.id && !change.old) {
+        if (!change.made) include(change.id as TaskKey);
+        const next = change.set.home as Home | null | undefined;
+        if (next?.file) homes.add(next.file);
+        if (typeof change.set.parent === "string") include(change.set.parent as TaskKey);
+      }
+      for (const path of homes) {
+        const answer = may({ does: "edit", path }, by);
+        if (!answer.yes) return answer;
+      }
       const one = input === undefined ? undefined : said.get(operation.id);
       for (const touch of one?.places(input, folderOf) ?? []) {
         const answer = may(touch, by);
