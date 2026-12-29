@@ -527,7 +527,7 @@ export default class OrbitPlugin extends Plugin {
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
-        me.settings([uiLanguage], follow);
+        active.register(me.settings([uiLanguage], follow));
         if (modules.some(({ of }) => of.id === guardModule.id)) {
           const guard = running.orbit.part(guardModule.id);
           if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));

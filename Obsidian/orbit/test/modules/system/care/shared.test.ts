@@ -1,5 +1,13 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { careContract, cleanShared, inspectShared } from "../../../../src/contracts/system-care.ts";
+import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
+import { transport, type Transport } from "../../../../src/contracts/sync.ts";
+import { oldVersion, start, transferHost } from "../../../../src/contracts/transfer.ts";
+import { contract, implement, offer, settingsParts, updateSettings } from "../../../../src/kernel/index.ts";
+import { modules } from "../../../../src/modules/index.ts";
+import { careHandlers } from "../../../../src/modules/system/care/index.ts";
+import { sharedCare } from "../../../../src/platform/services/system-care.ts";
 import type { DeviceInfo, DeviceSummary } from "../../../../src/contracts/transfer.ts";
 import { reviewCleanup, type CleanupSource } from "../../../../src/platform/services/obsolete.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -55,7 +63,7 @@ function workspace() {
   };
   const signal = new AbortController().signal;
   const review = (view = devices) => reviewCleanup(source, view, clock.now(), signal);
-  return { disk, old, moved, state, devices, commits, review, signal, clock };
+  return { disk, old, moved, state, devices, commits, review, signal, clock, source, world };
 }
 
 test("only a recognized retired index and a genuinely silent device marker qualify, never a profile, note or pending record", { tags }, async () => {
@@ -100,4 +108,111 @@ test("one immutable set is approved under the lock; replacement, revocation, int
   state.interrupt = false;
   equal(await (await review()).commit(yes, signal), true);
   deepStrictEqual(commits, [[snapshot]]);
+});
+
+const care = contract({ id: "system", name: systemModule.name, signals: [diagnostic], ...careContract });
+async function team(t: TestContext, kind: "solo" | "team" = "team", supported = true) {
+  const { world, disk, state, commits, source } = workspace();
+  const device = new Device(world, [
+    ...modules.filter(({ of }) => ["docmodel", "guard", "sync", "transfer"].includes(of.id)),
+    { of: care, load: async () => ({ default: implement(care, careHandlers) }) },
+  ], "gh-ada");
+  const local = { old: false, held: false, during: () => {} };
+  const road: Transport = {
+    state: { phase: "settled", waiting: 0, since: null, says: null, cause: null },
+    watch: () => () => {}, held: () => [], choices: () => null, place: () => null,
+    choose: async () => false, keepBranch: async () => false, followAgain: async () => false,
+    use() {}, nudge() {}, async now() {}, suspend(on) { local.held = on; }, async drained() { local.during(); },
+  };
+  const paths = [snapshot, marker];
+  const host = sharedCare({
+    ready: () => !local.held, watch: road.watch,
+    review: (view, signal) => reviewCleanup(source, view, world.now, signal),
+  });
+  device.setup = () => ({
+    person: device.person, workspace: { kind, name: "Local test" },
+    environment: { carrier: "git", device: "computer", role: "maintainer" },
+    services: [offer(transport, road), ...supported ? [host] : [],
+      offer(transferHost, { open() {}, inspect: async () => ({ installed: [], carrierRunning: false }),
+        versions: { build: "0.1.0-dev.24", local: () => null,
+          list: async folder => paths.filter(p => p.slice(0, p.lastIndexOf("/")) === folder),
+          read: async path => disk.peek(path) ?? null } }),
+      offer(oldVersion, {
+        read: async path => disk.peek(path) ?? null, devices: async () => [],
+        records: async () => !local.old ? null : { store: "team", host: { paths: () => paths, roster: [], read: async path => disk.peek(path) } },
+      }),
+    ],
+  });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.still());
+  await world.finish(orbit.part("system").start());
+  let visible = false;
+  const life = new AbortController(), stay = orbit.stay(orbit.me, life.signal);
+  t.after(() => life.abort());
+  stay.items(settingsParts, items => {
+    const stop = items.find(item => item.id === "system.care")!.code!(stay, lines => {
+      visible = lines.some(line => line.id === "system.obsolete");
+    });
+    if (stop) stay.leaving(stop);
+  });
+  const preview = async () => (await world.finish(orbit.me.call(inspectShared, {}, { press: orbit.press() }))).out;
+  const accept = (id: string, confirm = true) => world.finish(orbit.me.call(cleanShared, { preview: id, confirm }, { press: orbit.press() }));
+  const migrate = () => world.finish(orbit.me.call(start, {}, { press: orbit.press() }));
+  return { world, orbit, local, state, preview, accept, migrate, commits, visible: () => visible };
+}
+
+test("personal vaults and unsupported transports have no shared action even for a maintainer", { tags }, async t => {
+  for (const [kind, supported] of [["solo", true], ["team", false]] as const) {
+    const { orbit, preview, commits, visible } = await team(t, kind, supported);
+    equal(visible(), false);
+    equal(orbit.me.may(inspectShared, {}).yes, false);
+    await rejects(preview());
+    equal(commits.length, 0);
+  }
+});
+
+test("a maintainer reviews after takeover; cancel, expiry and an agent cannot use the review, and sync resumes on every exit", { tags }, async t => {
+  const { world, orbit, local, state, preview, accept, migrate, commits, visible } = await team(t);
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  deepStrictEqual(await preview(), { preview: null, files: [] });
+  local.old = true;
+  await rejects(preview(), { code: "busy" });
+  await migrate();
+  equal(visible(), true);
+  const first = await preview();
+  deepStrictEqual(first.files.map(row => row.path), [marker, snapshot]);
+  const id = first.preview!;
+  equal(cleanShared.input.check({ preview: id, confirm: true, path: "Notes/ada.json" }).ok, false);
+  const input = { preview: id, confirm: true };
+  const agent = orbit.as({ person: "gh-ada", agent: { id: "helper" } }, "agent");
+  await rejects(world.finish(agent.call(cleanShared, input)), { code: "person-only" });
+  await rejects(world.finish(orbit.me.call(cleanShared, input)), { code: "person-only" });
+  equal((await accept(id, false)).out.removed, 0);
+  await rejects(accept(id), { code: "stale" });
+  const expired = (await preview()).preview!;
+  world.now += 120_001;
+  await rejects(accept(expired), { code: "stale" });
+  const changed = (await preview()).preview!;
+  local.during = () => { state.stamp++; };
+  await rejects(accept(changed), { code: "stale" });
+  equal(local.held, false);
+  local.during = () => orbit.setRole(undefined);
+  await rejects(accept((await preview()).preview!));
+  equal(local.held, false);
+  equal(orbit.me.may(inspectShared, {}).yes, false);
+  equal(visible(), false);
+  orbit.setRole("maintainer");
+  local.during = () => { ok(local.held); };
+  state.interrupt = true;
+  await rejects(accept((await preview()).preview!), { code: "failed" });
+  equal(local.held, false);
+  equal(commits.length, 0);
+  state.interrupt = false;
+  const approved = (await preview()).preview!;
+  equal((await accept(approved)).out.removed, 2);
+  await rejects(accept(approved), { code: "stale" });
+  equal(local.held, false);
+  deepStrictEqual(commits, [[marker, snapshot]]);
 });

@@ -52,7 +52,7 @@ function candidates(view: DeviceSummary, files: readonly OldFile[], now: number)
     const row = silent.get(name);
     if (!row || !people.has(row.person) || !UUID.test(row.device) || Object.keys(value).length !== 6 ||
         value.device !== row.device || value.login !== row.person || value.build !== row.build ||
-        value.decisionFormat !== row.decisionFormat || !row.seen || !(date(value.at) <= date(row.seen)) ||
+        value.decisionFormat !== row.decisionFormat || !(now - date(row.seen) > deviceSilence) || !(date(value.at) <= date(row.seen)) ||
         !(now - file.modified > deviceSilence)) return [];
     return [file];
   }).sort((a, b) => compare(a.path, b.path));

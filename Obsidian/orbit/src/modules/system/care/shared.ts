@@ -33,8 +33,8 @@ async function evidence(turn: Speaker, held: boolean) {
   const { out: move } = await turn.call(transferStatus, {});
   if (move.is === "nothing") return null;
   const last = move.later[0] ?? move.first;
-  if (move.is !== "done" || move.looks || move.waits || move.now || !last?.ended || last.store === "personal" ||
-      last.counts.some(row => row.waiting || row.unread)) throw refused("busy");
+  if (move.is !== "done" || move.waits || move.now || !last?.ended || last.store === "personal" || !move.store || move.store !== last.store ||
+      last.counts.some(row => row.waiting || row.kind !== "unclaimed" && row.unread)) throw refused("busy");
   const { out: devices } = await turn.call(listDevices, {});
   const { out: sync } = await turn.call(syncStatus, {});
   if (!devices.team || devices.problems.length || devices.storeWaiting.length || devices.waiting.length ||
@@ -42,10 +42,10 @@ async function evidence(turn: Speaker, held: boolean) {
       sync.ownCommits || sync.waiting || sync.held || sync.asks || sync.conflicts ||
       (held ? sync.phase !== "paused" || sync.holds?.length !== 1 || sync.holds[0]?.operation !== cleanShared.id || sync.holds[0].interrupted
         : sync.phase !== "settled" || sync.holds?.length)) throw refused("busy");
-  return { devices, stamp: JSON.stringify([last, devices]) };
+  return { devices, stamp: JSON.stringify([last, move.looks, devices]) };
 }
 
-export function sharedHandlers(context: Context, caller: Speaker) {
+export function sharedHandlers(context: Context) {
   let current: Review | undefined;
   const maintains = (turn: Speaker) => !turn.by.agent && turn.by.person === context.me && context.workspace.kind === "team" &&
     context.role() === "maintainer" && !turn.signal.aborted && !context.signal.aborted;
@@ -87,11 +87,13 @@ export function sharedHandlers(context: Context, caller: Speaker) {
         const host = context.use(sharedFiles, turn);
         if (!valid() || !host.ready()) throw refused("stale");
         try {
-          const { out: { token } } = await caller.call(syncHold, { operation: cleanShared.id, for: cleanShared.name });
-          try {
-            const validNow = async () => valid() && (await evidence(turn, true))?.stamp === reviewed.stamp && valid();
-            if (!await host.commit(reviewed.plan, validNow)) throw refused("stale");
-          } finally { await caller.call(syncRelease, { token }); }
+          await context.work.run({ lane: "now", from: turn }, async owner => {
+            const { out: { token } } = await owner.call(syncHold, { operation: cleanShared.id, for: cleanShared.name });
+            try {
+              const validNow = async () => valid() && (await evidence(turn, true))?.stamp === reviewed.stamp && valid();
+              if (!await host.commit(reviewed.plan, validNow)) throw refused("stale");
+            } finally { await owner.call(syncRelease, { token }); }
+          });
         } catch (error) {
           throw notify(turn, error instanceof Refusal && error.code === "stale" ? "stale" : "failed");
         }

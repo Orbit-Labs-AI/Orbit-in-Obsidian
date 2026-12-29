@@ -154,10 +154,9 @@ export class Folder {
     return changed;
   }
 
-  async eligible(path: string, create = false) {
-    if (neverMoves(path)) return false;
+  async #directories(parts: string[], create: boolean) {
     let dir = this.#root;
-    for (const name of path.split("/").slice(0, -1)) {
+    for (const name of parts) {
       const parent = dir;
       dir = join(dir, name);
       let entry = await stat(dir);
@@ -169,6 +168,11 @@ export class Folder {
       if (!entry) return !create;
       if (!entry.isDirectory() || await stat(join(dir, ".git"))) return false;
     }
+    return true;
+  }
+
+  async eligible(path: string, create = false) {
+    if (neverMoves(path) || !await this.#directories(path.split("/").slice(0, -1), create)) return false;
     const file = await stat(join(this.#root, path));
     return !file || file.isFile();
   }
@@ -184,8 +188,8 @@ export class Folder {
     const cache = new Map<string, Promise<Set<string> | null>>();
     let total = 0;
     for (const dir of retiredFolders) {
+      if (!await this.#directories(dir.split("/"), false)) throw busy();
       if (!await this.#exactPath(dir, cache)) continue;
-      if (!await this.eligible(dir + "/probe")) throw busy();
       const names = await this.#entries(join(this.#root, dir), cache);
       for (const name of names ?? []) {
         signal.throwIfAborted();

@@ -233,7 +233,10 @@ export class GitCarrier implements Carrier, Transport {
     this.#arm(0, { all: true });
   }
 
-  async drained(): Promise<void> { await this.#round; }
+  async drained(): Promise<void> {
+    await this.#round;
+    if (this.#cleaning) await Promise.allSettled([this.#cleaning]);
+  }
 
   async recordNow(signal: AbortSignal): Promise<void> {
     if (!this.#backup || this.#holds) return;
@@ -327,7 +330,7 @@ export class GitCarrier implements Carrier, Transport {
       if (!opened || !this.cleanup.ready()) throw new Trouble("held");
       return opened.exchange.cleanup(view, signal, async (stop, work) => {
         const run = this.#run;
-        if (this.#cleaning || !run || this.#opened !== opened || this.#holds !== 1) return false;
+        if (this.#cleaning || !run || this.#opened !== opened || !this.#suspended || this.#holds !== 1) return false;
         const held = AbortSignal.any([stop, run.signal]);
         this.#holds++;
         try {
@@ -351,7 +354,7 @@ export class GitCarrier implements Carrier, Transport {
         await unlock.verify();
         await opened.release.verify();
         signal.throwIfAborted();
-        if (this.#opened !== opened || this.#holds !== 2) throw new Trouble("held");
+        if (this.#opened !== opened || !this.#suspended || this.#holds !== 2) throw new Trouble("held");
       };
       await verify();
       return await work(signal, verify);
@@ -363,7 +366,7 @@ export class GitCarrier implements Carrier, Transport {
     this.#holds++;
     if (this.#backup) this.#bell.abort();
     void this.#is.clock.wait(pauses.hold, signal).then(() => { this.#holds--; this.#arm(0); });
-    await this.#round;
+    await this.drained();
   }
 
   carries(path: string, bytes: number): ReturnType<Carrier["carries"]> {

@@ -744,7 +744,7 @@ export class Exchange {
     const { copy, guard, folder, repo, remote, author, team, signing, waits, now } = this.#is;
     const generation = () => {
       this.#authorized();
-      if (!this.#tip || this.#tip !== copy.head || copy.points.shared !== this.#tip || copy.pending ||
+      if (this.#is.guard !== guard || !this.#tip || this.#tip !== copy.head || copy.points.shared !== this.#tip || copy.pending ||
           this.#apart.size || this.waiting || this.#touched.size || this.#refresh || this.#dirty || this.ownCommits) throw new Trouble("moved");
       return this.#tip + ":" + guard.generation;
     };
@@ -770,13 +770,15 @@ export class Exchange {
           approve: async () => {
             await copy.publishing(held);
             if (await repo.staged(copy.head, held) || (await folder.inUse(names)).size) return false;
-            if (!await this.#approved(names, held) || !await approve()) return false;
+            if (!await approve() || !await this.#approved(names, held)) return false;
             await stillHeld();
             return generation() === expected && names.every(allowed);
           },
         });
-        if (committed) guard.delivered("going");
-        return !!committed;
+        if (!committed) return false;
+        for (const { path, version } of changes) copy.removed.set(path, version);
+        guard.delivered("going");
+        return true;
       }),
     }, view, now(), signal);
   }
