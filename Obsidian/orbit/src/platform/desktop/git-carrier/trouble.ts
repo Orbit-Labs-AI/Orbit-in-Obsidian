@@ -22,7 +22,7 @@ const troubles = {
   detached: ["stopped", { zh: "仓库当前不在任何分支上", en: "The repository isn't on a branch" }],
   moved: ["stopped", { zh: "仓库换了分支或远端地址。请切换回去；要改用现在的，请在这里关闭再打开 Git 同步", en: "The repository is on another branch or address than before. Switch back, or switch Git off and on here to follow this one" }],
   signs: ["stopped", { zh: "这个仓库要求签名提交，Orbit 还不能签名", en: "This repository signs its commits, which Orbit can't do yet" }],
-  hooks: ["stopped", { zh: "这个仓库有自己的提交或推送检查（hook），Orbit 不会绕过它们", en: "This repository has its own checks for commits or pushes (hooks), and Orbit doesn't pass them over" }],
+  hooks: ["stopped", { zh: "这个仓库有自己的提交或推送检查，Orbit 不会绕过这些检查", en: "This repository has its own checks for commits or pushes (hooks), and Orbit doesn't pass them over" }],
   addresses: ["stopped", { zh: "这个仓库的收取地址和推送地址不同，Orbit 还不支持", en: "This repository fetches from one address and pushes to another, which Orbit can't follow yet" }],
   "separate-history": ["stopped", { zh: "这里与远端没有共同的提交，请检查连接的仓库和分支", en: "There is no shared commit. Check the repository and branch you connected" }],
   volume: ["stopped", { zh: "这块磁盘不支持硬链接，或仓库与 Git 目录位于不同磁盘，无法安全安装文件", en: "This volume does not support hard links, or the vault and Git directory are on different volumes. Orbit cannot install files safely" }],
@@ -35,7 +35,7 @@ export type TroubleKind = keyof typeof troubles;
 
 const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
   "checked-out": ["stopped", { zh: "另一个工作树也检出了这个分支，当前分支和暂存区保持原样", en: "Another worktree has this branch checked out. The branch and index have not moved" }],
-  "no-git": ["not-set-up", { zh: "这台电脑没有安装 Git", en: "Git isn't installed on this computer" }],
+  "no-git": ["not-set-up", { zh: "找不到可用的 Git。请核对程序路径，或清空路径让 Orbit 自动查找", en: "No usable Git program was found. Check the path or clear it to search automatically" }],
   "too-old": ["not-set-up", { zh: "Git 版本太旧，需要 2.46 或更高版本", en: "Git is too old; version 2.46 or newer is needed" }],
   subfolder: ["not-set-up", { zh: "这个仓库位于更大的 Git 仓库内。请打开根目录，不要在里面另建 Git 仓库", en: "This vault is inside a larger Git repository. Open its root instead of creating another repository inside it" }],
   "not-repository": ["not-set-up", { zh: "这个仓库文件夹不是 Git 仓库", en: "The folder of this vault isn't a Git repository" }],

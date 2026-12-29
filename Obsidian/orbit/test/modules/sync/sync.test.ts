@@ -8,6 +8,7 @@ import {
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
+import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -45,10 +46,10 @@ class Road implements Transport {
   async now() {}
 }
 
-async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"] } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
+async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"], language = (): "en" | "zh" => "en" } = {}) {
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id)), "me");
   device.setup = () => ({
-    person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
+    person: "me", language, workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
   });
   const orbit = await device.open();
@@ -92,6 +93,21 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   strictEqual(calm(now({ phase: "offline" }), asking).phase, "working");
   deepStrictEqual(said(now({ held: 1 })).long, ["1 个文件还没有同步，其余内容都已同步。", "1 file not in step yet. Everything else is."], "a page never says that all is out above a file that isn't");
   ok(said(at).short.every(words => /\d\d/.test(words)));
+});
+
+test("the sync status item reads the current interface language on each update", { tags: ["sync.status-bar", "ui.language"] }, async t => {
+  let language: "en" | "zh" = "en";
+  const { orbit, world, road } = await open(t, { language: () => language });
+  const stop = new AbortController(), seen: string[] = [];
+  t.after(() => stop.abort());
+  road.state = { ...settled, phase: "working", waiting: 3 };
+  statusItem(orbit.stay(orbit.me, stop.signal), ({ words }) => seen.push(words));
+  await world.finish(orbit.still());
+  strictEqual(seen.at(-1), "3 files to send");
+  language = "zh";
+  road.tell();
+  await world.finish(orbit.still());
+  strictEqual(seen.at(-1), "3 个文件待发出");
 });
 
 test("the state names the carrier, the cause and how many things wait for a person", { tags: ["sync.status-op", "sync.delivery-status"] }, async t => {

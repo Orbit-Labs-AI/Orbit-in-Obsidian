@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS } from "../../../../src/modules/export/pdf/settings.ts
 import type { Format } from "../../../../src/modules/export/session.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfPrintOptions } from "../../../../src/platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
+import { renderStillToWordBytes } from "../../../../src/workers/word/render.ts";
 import type { Screens } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
@@ -66,7 +67,8 @@ export function start() {
   const note = (path: string): ExportNoteRef => ({ kind: "note", path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md" });
   const desktop = { pickSavePath: async () => bench.target, pickFolder: async () => bench.target && "/Users/lin/Documents", openPath: (path: string) => { opened.push(path); }, writeFile: async (path: string) => { written.push(path); }, folder: async (dir: string) => exportFolder(dir, [], (base, name) => base + "/" + name), dirnamePath: (path: string) => path.replace(/\/[^/]*$/, "") };
   const adapter = {
-    isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getLanguage: () => lang, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
+    paperLocale: () => lang,
+    isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
     getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : asked.has("diagrams") ? GUIDE + DIAGRAMS : GUIDE; },
     resolveLink: () => null, parseFrontmatter: () => ({ author: "Lin" }), formatDateNow: () => ({ date: "2026-12-29", time: "10:00" }), readOldChoices: async () => ({}),
     formulas: async () => (latex: string) => { const drawn = document.createElement("i"); drawn.textContent = latex.replace("\\cdot", "·"); return drawn; },
@@ -83,7 +85,7 @@ export function start() {
       }) }) };
     } }),
   } as unknown as ExportHostAdapter;
-  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
+  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, drawDiagram, renderWord: renderStillToWordBytes, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
   const say = module.say.bind(module);
   module.say = (text, tone) => { said.push(module.inLanguage(text)); say(text, tone); };
   module.pdf.settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries([...asked].filter(([key]) => key in DEFAULT_SETTINGS)) };

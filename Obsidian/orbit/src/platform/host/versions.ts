@@ -5,7 +5,7 @@ import type { Local } from "./local.ts";
 const index = "private/versions/", body = "private/bytes/", total = "private/version-room";
 const lifetime = 30 * 86_400_000, room = 512 * 1024 * 1024;
 const lock = <T>(work: () => Promise<T>) => navigator.locks.request("orbit:versions", work);
-const missing = () => new Refusal("missing", { en: "This version is no longer on this device.", zh: "本机已没有这个版本。" });
+const missing = () => new Refusal("missing", { en: "This version is no longer on this device.", zh: "这台设备上已没有这个版本。" });
 
 interface Usage { used: number; count: number; oldest: number; last?: number }
 const jump = (usage: Usage, now: number) => Math.abs(now - (usage.last ?? usage.oldest)) > lifetime;
@@ -58,7 +58,7 @@ export async function keepVersion(local: Local, path: string, previous: Uint8Arr
     if (error instanceof Refusal) throw error;
     throw new Refusal("full", {
       en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
-      zh: "无法在本机保留副本。请检查可用空间后重试。文件尚未替换。",
+      zh: "无法在这台设备上保留副本。请检查可用空间后重试，文件尚未替换。",
     }, { path, needed: bytes, cause: error instanceof Error ? error.name : "storage" });
   }
 }

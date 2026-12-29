@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ExportPdfModule } from "../../../src/modules/export/pdf/module.ts";
 import { DEFAULT_SETTINGS, settingsFrom } from "../../../src/modules/export/pdf/settings.ts";
-import { defaultPaperForLanguage } from "../../../src/modules/export/word/themes.ts";
+import { defaultPaperForLanguage } from "../../../src/shared/word-export.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 
 const NOTES = {
@@ -102,7 +102,7 @@ describe("PDF export settings and legacy migration", () => {
       assert.equal(defaultPaperForLanguage(lang), expected, lang);
       const world = await createMockPdfWorld({ files: NOTES, language: lang });
       try {
-        const direct = new ExportPdfModule({ ...world.adapter, getLanguage: () => lang }, { read: () => null, write: async () => {} });
+        const direct = new ExportPdfModule(world.adapter, { read: () => null, write: async () => {} }, () => lang.startsWith("zh") ? "zh" : "en");
         await direct.load();
         assert.equal(direct.settings.pageSize, expected, lang);
         direct.stop();
