@@ -180,6 +180,11 @@ function isClearedLegacy(row: DraftRow): boolean {
     && !row.question && !row.options.length && !row.background.length && !row.reason.length && !row.ownWords && !row.target && !row.closes;
 }
 
+function draftFields(input: KeepInput) {
+  const { target, question = "", options = [], background = "", reason = "", ownWords = "", closes, priority = "none" } = input;
+  return { ...(target && { target }), question, options: [...options], background, reason, ownWords, ...(closes && { closes }), priority };
+}
+
 export function decisionDraftOps(context: Context): Pick<
   Implementation<typeof decisionModule>["operations"],
   "discardDecisionDraft" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "purgeDecisionDraft" | "restoreDecisionDraft"
@@ -194,15 +199,13 @@ export function decisionDraftOps(context: Context): Pick<
       const nowIso = new Date(context.now()).toISOString();
       const existing = input.draft ? tx.get(decisionDrafts, input.draft) : undefined;
       if (existing && !isClearedLegacy(existing) && existing.account === account && existing.workspace === ws) {
+        const patch: Omit<KeepInput, "draft" | "options"> = {};
+        for (const key of ["target", "question", "background", "reason", "ownWords", "closes", "priority"] as const) {
+          if (input[key] !== undefined) Object.assign(patch, { [key]: input[key] });
+        }
         tx.change(decisionDrafts, existing.key, {
-          ...(input.target !== undefined && { target: input.target }),
-          ...(input.question !== undefined && { question: input.question }),
+          ...patch,
           ...(input.options !== undefined && { options: [...input.options] }),
-          ...(input.background !== undefined && { background: input.background }),
-          ...(input.reason !== undefined && { reason: input.reason }),
-          ...(input.ownWords !== undefined && { ownWords: input.ownWords }),
-          ...(input.closes !== undefined && { closes: input.closes }),
-          ...(input.priority !== undefined && { priority: input.priority }),
           updatedAt: nowIso,
           discardedAt: null,
         });
@@ -214,14 +217,7 @@ export function decisionDraftOps(context: Context): Pick<
       const created = tx.create(decisionDrafts, {
         account,
         workspace: ws,
-        ...(input.target ? { target: input.target } : {}),
-        question: input.question ?? "",
-        options: input.options ? [...input.options] : [],
-        background: input.background ?? "",
-        reason: input.reason ?? "",
-        ownWords: input.ownWords ?? "",
-        ...(input.closes ? { closes: input.closes } : {}),
-        priority: input.priority ?? "none",
+        ...draftFields(input),
         source: "current",
         updatedAt: nowIso,
       }, { key });
@@ -345,14 +341,7 @@ export function decisionDraftOps(context: Context): Pick<
         tx.create(decisionDrafts, {
           account: item.account,
           workspace: ws,
-          ...(item.target ? { target: item.target } : {}),
-          question: item.question,
-          options: [...item.options],
-          background: item.background,
-          reason: item.reason,
-          ownWords: item.ownWords,
-          ...(item.closes ? { closes: item.closes } : {}),
-          priority: item.priority,
+          ...draftFields(item),
           source: "legacy",
           legacyKey: item.legacyKey,
           updatedAt: nowIso,

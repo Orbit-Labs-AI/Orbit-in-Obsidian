@@ -1,11 +1,15 @@
-import { careContract, carePart, cleanDevice, deviceIndexes } from "../../../contracts/system-care.ts";
+import { careContract, carePart, cleanDevice, deviceIndexes, inspectShared, sharedFiles } from "../../../contracts/system-care.ts";
 import { diagnostic } from "../../../contracts/system.ts";
+import { listDevices, transferStatus } from "../../../contracts/transfer.ts";
+import { syncHold, syncRelease, syncStatus } from "../../../contracts/sync.ts";
 import { Refusal, type Context, type Implementation, type Speaker } from "../../../kernel/index.ts";
 import { screens, toast } from "../../../ui/index.ts";
+import { sharedHandlers } from "./shared.ts";
 
 export function careHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof careContract> {
   return {
     operations: {
+      ...sharedHandlers(context),
       cleanDevice: {
         async run(_, turn) {
           const start = context.now();
@@ -27,10 +31,25 @@ export function careHandlers(context: Context, _caller: Speaker): Implementation
       },
     },
     gives: {
-      "system.care": (_, show) => show(context.has(deviceIndexes) ? [{
-        kind: "item", id: "system.rebuild", icon: carePart.icon, name: carePart.name,
-        acts: [{ by: cleanDevice, input: {}, icon: "refresh-cw", name: { zh: "重建缓存", en: "Rebuild caches" } }],
-      }] : []),
+      "system.care": (stay, show) => {
+        const host = context.workspace.kind === "team" && context.has(sharedFiles) ? context.use(sharedFiles) : null;
+        const draw = () => show([
+          ...context.has(deviceIndexes) ? [{
+            kind: "item" as const, id: "system.rebuild", icon: carePart.icon, name: carePart.name,
+            acts: [{ by: cleanDevice, input: {}, icon: "refresh-cw", name: { zh: "重建缓存", en: "Rebuild caches" } }],
+          }] : [],
+          ...host?.ready() && stay.role() === "maintainer" && stay.may(inspectShared, {}).yes &&
+            stay.may(transferStatus).yes && stay.may(listDevices).yes && stay.may(syncStatus).yes &&
+            stay.may(syncHold).yes && stay.may(syncRelease).yes ? [{
+            kind: "item" as const, id: "system.obsolete", icon: "brush", name: inspectShared.name, beside: inspectShared.what,
+            acts: [{ by: inspectShared, input: {}, name: { zh: "预览文件", en: "Review files" } }],
+          }] : [],
+        ]);
+        draw();
+        if (!host) return;
+        const stop = host.watch(draw), rights = stay.rights(draw);
+        return () => { stop(); rights(); };
+      },
     },
   };
 }
