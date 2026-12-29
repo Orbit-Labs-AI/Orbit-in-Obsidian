@@ -2,6 +2,7 @@ import { fileRegister, type FileRegister } from "./document.ts";
 import { managedNotes, noteRegions } from "./docmodel.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
+import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
@@ -840,6 +841,7 @@ export const taskModule = contract({
     give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
+    give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {

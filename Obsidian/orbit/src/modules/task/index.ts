@@ -5,6 +5,7 @@ import { marked } from "./readable.ts";
 import { countedTasks } from "./counted.ts";
 import { oldTasks } from "./old/import.ts";
 import { datedTasks } from "./dated.ts";
+import { taskReferences } from "./reference.ts";
 import { page } from "./page.ts";
 import { reads } from "./read.ts";
 import { waitingTasks } from "./waiting.ts";
@@ -14,7 +15,7 @@ import { writes } from "./write.ts";
 export default implement(taskModule, context => {
   const work = new Work(context), notebook = notes(work), item = page(work);
   return {
-    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.notes": notebook.receive, "task.readable": marked, "task.old": oldTasks(context), "task.waiting": waitingTasks(work, item) },
+    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.notes": notebook.receive, "task.readable": marked, "task.old": oldTasks(context), "task.reference": taskReferences(context), "task.waiting": waitingTasks(work, item) },
     follows: notebook.follows,
     operations: { ...reads(work), ...writes(work), ...notebook.operations, importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
   };

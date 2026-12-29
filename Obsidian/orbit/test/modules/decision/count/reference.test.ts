@@ -7,7 +7,6 @@ import {
   VOTE_GRACE_MS,
   countDecision,
   type Actor,
-  type ApplyAct,
   type BallotEvent,
   type CountOptions,
   type CountedDecision,
@@ -15,7 +14,6 @@ import {
   type DecisionOption,
   type ExtensionAct,
   type LifecycleEvent,
-  type RevisitAct,
   type TiebreakAct,
   type WordingRevision,
 } from "../../../../src/modules/decision/count/index.ts";
@@ -78,19 +76,14 @@ function slowReferenceCount(
   readonly extensions: number;
   readonly deadline: string;
   readonly needsRevote: readonly string[];
-  readonly proposalIds: readonly string[];
-  readonly appliedId: string | null;
-  readonly revisitStatus: CountedDecision["revisit"]["status"];
 } {
   const nowMs = typeof options.now === "number" ? options.now : Date.parse(String(options.now));
-  const workspace = decision.workspace ?? "team";
   const allowExtensions = options.allowExtensions ?? true;
   const graceMs = options.graceMs ?? VOTE_GRACE_MS;
   const extensionMs = (options.extensionDays ?? EXTENSION_DAYS) * DAY_MS;
   const maxExtensions = options.maxExtensions ?? MAX_EXTENSIONS;
   const held = Math.max(0, Number(options.heldBallots) || 0);
   const tiebreakAfterGrace = options.tiebreakAfterGrace ?? true;
-  const revisitLeadMs = Math.max(0, options.revisitLeadMs ?? 0);
 
   const wordings = decision.wordings ?? [];
   let wordingConflicted = false;
@@ -172,7 +165,6 @@ function slowReferenceCount(
     ? Math.max(Date.parse(decision.definitionChangedAt ?? ""), Number.isFinite(wordingDefChangedMs) ? wordingDefChangedMs : -Infinity)
     : wordingDefChangedMs;
   let lifecycleConflicted = false;
-  const proposals: { id: string; at: number }[] = [];
 
   if (lifecycle.length > 0) {
     const isStatusEv = (e: LifecycleEvent) => e.kind === "open" || e.kind === "reopen" || (e.kind === "close" && e.by.agent === undefined);
@@ -230,14 +222,7 @@ function slowReferenceCount(
       }
     }
 
-    if (status !== "closed") {
-      const roundStart = Math.max(Number.isFinite(openedAtMs) ? openedAtMs : -Infinity, Number.isFinite(wordingEpochAtMs) ? wordingEpochAtMs : -Infinity);
-      const agentCloses = orderedLc.filter(e => e.kind === "close" && e.by.agent !== undefined && Date.parse(e.at) >= roundStart);
-      agentCloses.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      for (const a of agentCloses) proposals.push({ id: a.id, at: Date.parse(a.at) });
-    }
   } else if (status === "closed" && decision.closedBy?.agent !== undefined) {
-    proposals.push({ id: "close", at: Date.parse(decision.closedAt ?? "") });
     status = "open";
     closedOutcome = "";
     closedAtMs = NaN;
@@ -245,83 +230,6 @@ function slowReferenceCount(
 
   const validOutcome = !closedOutcome || closedOutcome === "other" ? (!closedOutcome || currentAllowOther) : currentOptions.some(o => o.id === closedOutcome);
   const conflicted = decision.conflicted === true || wordingConflicted || lifecycleConflicted || (status === "closed" && !validOutcome);
-
-  const rawRevisit = decision.revisitAt ?? "";
-  const revisitAtMs = /^\d{4}-\d{2}-\d{2}$/.test(rawRevisit) ? Date.parse(rawRevisit + "T00:00:00Z") : Date.parse(rawRevisit);
-  const computeRevisitStatus = (active: boolean): CountedDecision["revisit"]["status"] => {
-    if (!active || !rawRevisit || !Number.isFinite(revisitAtMs)) return "none";
-    const reviewed = (decision.revisits ?? []).some(r => r.by.agent === undefined && Date.parse(r.at) >= revisitAtMs);
-    if (reviewed) return "reviewed";
-    if (nowMs >= revisitAtMs) return "due";
-    if (revisitLeadMs > 0 && nowMs >= revisitAtMs - revisitLeadMs) return "soon";
-    return "scheduled";
-  };
-
-  if (workspace === "solo") {
-    const counts: Record<string, number> = Object.fromEntries(currentOptions.map(o => [o.id, 0]));
-    if (currentAllowOther) counts.other = 0;
-    const revStatus = computeRevisitStatus(!decision.archived && status !== "draft" && !conflicted);
-    if (conflicted) {
-      return {
-        phase: status === "draft" ? "draft" : status === "closed" ? "chosen" : "open",
-        conflicted: true,
-        counts,
-        voters: 0,
-        outcome: "",
-        decidedBy: null,
-        waiting: "conflict",
-        extensions: 0,
-        deadline: "",
-        needsRevote: [],
-        proposalIds: proposals.map(p => p.id),
-        appliedId: null,
-        revisitStatus: revStatus,
-      };
-    }
-    if (status === "draft") {
-      return { phase: "draft", conflicted: false, counts, voters: 0, outcome: "", decidedBy: null, waiting: null, extensions: 0, deadline: "", needsRevote: [], proposalIds: proposals.map(p => p.id), appliedId: null, revisitStatus: revStatus };
-    }
-    if (status === "closed" && closedOutcome) {
-      const since = Math.max(Number.isFinite(openedAtMs) ? openedAtMs : -Infinity, Number.isFinite(wordingEpochAtMs) ? wordingEpochAtMs : -Infinity, Number.isFinite(closedAtMs) ? closedAtMs : -Infinity);
-      const validApps = (decision.applications ?? []).filter(a => Date.parse(a.at) >= since);
-      const humanApps = validApps.filter(a => a.by.agent === undefined).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
-      const applied = humanApps[humanApps.length - 1] ?? null;
-      if (!applied) {
-        const agentApps = validApps.filter(a => a.by.agent !== undefined).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
-        for (const a of agentApps) proposals.push({ id: a.id, at: Date.parse(a.at) });
-      }
-      return {
-        phase: applied ? "applied" : "chosen",
-        conflicted: false,
-        counts,
-        voters: 0,
-        outcome: closedOutcome,
-        decidedBy: "person",
-        waiting: revStatus === "due" ? "revisit" : null,
-        extensions: 0,
-        deadline: "",
-        needsRevote: [],
-        proposalIds: proposals.map(p => p.id),
-        appliedId: applied?.id ?? null,
-        revisitStatus: revStatus,
-      };
-    }
-    return {
-      phase: "open",
-      conflicted: false,
-      counts,
-      voters: 0,
-      outcome: "",
-      decidedBy: null,
-      waiting: revStatus === "due" ? "revisit" : "owner",
-      extensions: 0,
-      deadline: "",
-      needsRevote: [],
-      proposalIds: proposals.map(p => p.id),
-      appliedId: null,
-      revisitStatus: revStatus,
-    };
-  }
 
   const eligible = decision.eligible ?? [];
   const quorum = Math.max(0, decision.quorum ?? 0);
@@ -418,9 +326,6 @@ function slowReferenceCount(
       extensions: 0,
       deadline: Number.isFinite(rawClose) ? iso(rawClose) : "",
       needsRevote: [],
-      proposalIds: [],
-      appliedId: null,
-      revisitStatus: "none",
     };
   }
 
@@ -466,13 +371,11 @@ function slowReferenceCount(
   let outcome = "";
   let decidedBy: CountedDecision["decidedBy"] = null;
   let waiting: CountedDecision["waiting"] = null;
-  let decidedSince = Math.max(Number.isFinite(openedAtMs) ? openedAtMs : -Infinity, Number.isFinite(wordingEpochAtMs) ? wordingEpochAtMs : -Infinity);
 
   if (status === "closed") {
     phase = "closed";
     outcome = closedOutcome;
     decidedBy = "owner";
-    if (Number.isFinite(closedAtMs)) decidedSince = Math.max(decidedSince, closedAtMs);
   } else if (inGrace) {
     phase = "counting";
   } else if (pastDeadline && effDeadlineMs !== null) {
@@ -481,11 +384,9 @@ function slowReferenceCount(
     else if (t.voters === 0 || t.voters < quorum || t.otherConflict) waiting = "owner";
     else if (currentMode === "multiple") {
       decidedBy = "votes";
-      decidedSince = Math.max(decidedSince, effDeadlineMs);
     } else if (t.winner) {
       outcome = t.winner;
       decidedBy = "votes";
-      decidedSince = Math.max(decidedSince, effDeadlineMs);
     } else if (t.tied && t.tied.length > 1) {
       const tieBreaker = decision.decider || options.tieBreaker || decision.owner;
       const tbSince = Math.max(
@@ -502,33 +403,10 @@ function slowReferenceCount(
       if (winTb && (!tiebreakAfterGrace || nowMs >= effDeadlineMs + graceMs)) {
         outcome = winTb.choice;
         decidedBy = "tiebreak";
-        decidedSince = Math.max(decidedSince, Date.parse(winTb.at));
       } else {
         waiting = "tiebreak";
-        const agentTbs = validTbs.filter(tb => tb.by.agent !== undefined).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
-        for (const a of agentTbs) proposals.push({ id: a.id, at: Date.parse(a.at) });
       }
     }
-  }
-
-  const hasDecision = Boolean(outcome) || (currentMode === "multiple" && (phase === "ended" || phase === "closed") && t.voters > 0 && t.voters >= quorum && held === 0);
-  let appliedId: string | null = null;
-  if (hasDecision) {
-    const validApps = (decision.applications ?? []).filter(a => Date.parse(a.at) >= decidedSince);
-    const humanApps = validApps.filter(a => a.by.agent === undefined).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
-    const winApp = humanApps[humanApps.length - 1];
-    if (winApp) {
-      appliedId = winApp.id;
-      phase = "applied";
-    } else {
-      const agentApps = validApps.filter(a => a.by.agent !== undefined).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || (a.id < b.id ? -1 : 1));
-      for (const a of agentApps) proposals.push({ id: a.id, at: Date.parse(a.at) });
-    }
-  }
-
-  const revStatus = computeRevisitStatus(!decision.archived);
-  if (revStatus === "due" && waiting === null && (phase === "closed" || phase === "ended" || phase === "applied")) {
-    waiting = "revisit";
   }
 
   return {
@@ -542,15 +420,11 @@ function slowReferenceCount(
     extensions,
     deadline: effDeadlineMs !== null ? iso(effDeadlineMs) : "",
     needsRevote: t.needsRevote,
-    proposalIds: proposals.map(p => p.id),
-    appliedId,
-    revisitStatus: revStatus,
   };
 }
 
 function generateCase(seed: number): { decision: DecisionInput; ballots: BallotEvent[]; options: CountOptions } {
   const rng = makeRng(seed);
-  const solo = rng() < 0.2;
   const id = `d-${seed}`;
   const owner = "alice";
   const allPeople = ["alice", "bob", "carol", "dave", "eve"];
@@ -598,7 +472,7 @@ function generateCase(seed: number): { decision: DecisionInput; ballots: BallotE
     });
   }
 
-  const hasDeadline = !solo && rng() < 0.75;
+  const hasDeadline = rng() < 0.75;
   const closesAt = hasDeadline ? iso(BASE + (6 + Math.floor(rng() * 12)) * HOUR) : "";
   const lifecycle: LifecycleEvent[] = [{ id: "l0", at: iso(BASE), by: human(owner), kind: "open" }];
   if (rng() < 0.35) {
@@ -625,7 +499,7 @@ function generateCase(seed: number): { decision: DecisionInput; ballots: BallotE
   }
 
   const ballots: BallotEvent[] = [];
-  if (!solo) {
+  {
     const activeWordingIds = wordings.map(w => w.id);
     for (const person of allPeople) {
       if (rng() < 0.25) continue;
@@ -665,7 +539,7 @@ function generateCase(seed: number): { decision: DecisionInput; ballots: BallotE
   }
 
   const tiebreaks: TiebreakAct[] = [];
-  if (!solo && rng() < 0.4) {
+  if (rng() < 0.4) {
     tiebreaks.push({
       id: "tb1",
       at: iso(BASE + (20 + Math.floor(rng() * 40)) * HOUR),
@@ -688,33 +562,12 @@ function generateCase(seed: number): { decision: DecisionInput; ballots: BallotE
     });
   }
 
-  const applications: ApplyAct[] = [];
-  if (rng() < 0.35) {
-    applications.push({
-      id: "ap1",
-      at: iso(BASE + (45 + Math.floor(rng() * 20)) * HOUR),
-      by: rng() < 0.6 ? human(owner) : bot(owner),
-    });
-  }
-
-  const hasRevisit = rng() < 0.4;
-  const revisitAt = hasRevisit ? (rng() < 0.5 ? "2026-12-05" : iso(BASE + 80 * HOUR)) : "";
-  const revisits: RevisitAct[] = [];
-  if (hasRevisit && rng() < 0.3) {
-    revisits.push({
-      id: "rv1",
-      at: iso(BASE + 120 * HOUR),
-      by: rng() < 0.8 ? human(owner) : bot(owner),
-    });
-  }
-
-  const eligible = !solo && rng() < 0.4 ? ["alice", "bob", "carol", "dave"] : [];
-  const quorum = solo ? 0 : Math.floor(rng() * 3);
+  const eligible = rng() < 0.4 ? ["alice", "bob", "carol", "dave"] : [];
+  const quorum = Math.floor(rng() * 3);
   const nowMs = BASE + Math.floor(rng() * 14 * DAY_MS);
 
   const decision: DecisionInput = {
     id,
-    workspace: solo ? "solo" : "team",
     owner,
     status: rng() < 0.08 ? "draft" : "open",
     title: wordings[wordings.length - 1]!.title,
@@ -724,21 +577,17 @@ function generateCase(seed: number): { decision: DecisionInput; ballots: BallotE
     eligible,
     quorum,
     closesAt,
-    revisitAt,
     wordings,
     lifecycle,
     tiebreaks,
     extensions,
-    applications,
-    revisits,
   };
 
   const options: CountOptions = {
     now: nowMs,
     tieBreaker: rng() < 0.3 ? "dave" : "",
-    heldBallots: !solo && rng() < 0.1 ? 1 : 0,
+    heldBallots: rng() < 0.1 ? 1 : 0,
     allowExtensions: rng() < 0.85,
-    revisitLeadMs: rng() < 0.4 ? 2 * DAY_MS : 0,
   };
 
   return { decision, ballots, options };
@@ -756,9 +605,6 @@ function projectForCompare(s: CountedDecision) {
     extensions: s.extensions,
     deadline: s.deadline,
     needsRevote: s.needsRevote,
-    proposalIds: s.proposals.map(p => p.id),
-    appliedId: s.applied?.id ?? null,
-    revisitStatus: s.revisit.status,
   };
 }
 
@@ -778,8 +624,6 @@ describe("randomized reference oracle, order independence, and nextChangeAt inva
           lifecycle: shuffle(decision.lifecycle ?? [], rng),
           tiebreaks: shuffle(decision.tiebreaks ?? [], rng),
           extensions: shuffle(decision.extensions ?? [], rng),
-          applications: shuffle(decision.applications ?? [], rng),
-          revisits: shuffle(decision.revisits ?? [], rng),
         };
         const shuffledBallots = shuffle(ballots, rng);
         const permuted = countDecision(shuffledDecision, shuffledBallots, options);
