@@ -287,12 +287,12 @@
   }
 
   .orbit-columns-line > .orbit-columns-sign {
-    block-size: 1.6em;
+    block-size: var(--orbit-lead);
   }
 
   .orbit-columns-line > .orbit-unfolding-action {
     flex: none;
-    margin-block: max(0px, calc((1.6em - var(--orbit-target)) / 2));
+    margin-block: max(0px, calc((var(--orbit-lead) - var(--orbit-target)) / 2));
   }
 
   .orbit-columns-name {
