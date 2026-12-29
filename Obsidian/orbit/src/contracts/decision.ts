@@ -1,5 +1,7 @@
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
+import { itemSources } from "./search.ts";
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
 import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
@@ -642,6 +644,36 @@ export const openDecisions = operation({
 
 export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
+export const decisionBoardKind: KindData = {
+  of: "decision",
+  name: { zh: "决策", en: "Decisions" },
+  icon: "scale",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
+    votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },
+    closes: { name: decisionFields.closes, none: { zh: "无截止时间", en: "No deadline" }, can: ["column", "order", "filter"], width: 136 },
+    outcome: { name: decisionFields.outcome, none: { zh: "未定", en: "Undecided" }, can: ["column"], width: 180 },
+    priority: { name: decisionFields.priority, can: ["column", "group", "order", "filter"], width: 84 },
+    owner: { name: { zh: "发起人", en: "Owner" }, for: "team", can: ["column", "group", "filter"], width: 124 },
+    again: { name: decisionFields.again, can: ["column", "order", "filter"], width: 120, rare: true },
+    waitingMe: { name: { zh: "待我处理", en: "Needs me" }, for: "team", can: ["filter"] },
+    due: { name: { zh: "该再看一次", en: "Look again" }, can: ["filter"] },
+    older: { name: { zh: "较早结束", en: "Older closed" }, can: ["filter"] },
+    archived: { name: decisionFields.archived, can: ["filter"] },
+  },
+  chips: {
+    open: { name: { zh: "待决定", en: "Open" }, filters: { state: ["open", "draft", "counting", "tie", "unanswered", "incomplete"] } },
+    mine: { name: { zh: "待我处理", en: "Needs me" }, for: "team", tone: "warn", filters: { waitingMe: [true] } },
+    due: { name: { zh: "该再看一次", en: "Look again" }, filters: { due: [true] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome", "priority", "owner"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "closes" }], fields: ["votes", "closes", "outcome"], done: "all" },
+  },
+  states: { done: { older: [true] }, archived: { archived: [true] } },
+};
+
 export const decisionBlockKind = give(kinds, {
   id: "decision.block", feature: "component.decision-block", order: 60,
   data: {
@@ -676,9 +708,11 @@ export const decisionModule = contract({
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
+    give(boardKinds, { id: "decision.board", feature: "board.kinds", data: decisionBoardKind }),
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
+    give(itemSources, { id: "decision.found", feature: "search.items", data: { kind: "decision", name: decisionItem.name, icon: decisionItem.icon } }),
     give(happened, { id: "decision.happened", feature: "decision.start-end", data: { name: { zh: "投票结果", en: "Vote results" }, tells: tellDecisions }, when: { workspace: "team" } }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     way("link", openDecisions, { id: "decision.link" }),

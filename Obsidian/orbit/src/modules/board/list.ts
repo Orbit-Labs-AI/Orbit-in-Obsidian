@@ -8,14 +8,20 @@ import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
 import { boardRows } from "./rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "./tasks.ts"
+import { listKindBoardRows, type KindEntry } from "./kind.ts"
 import { ofTasks, startOf, type ViewContext } from "./views.ts"
 
-const itemOf = ({ key, title, status, due, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
-  ({ key, title, status, priority: row.priority, due, project, parent, assignees: who, tags: row.tags, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
+const itemOf = ({ key, title, status, due, finished, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
+  ({ key, title, status, priority: row.priority, due, finished, project, parent, assignees: who, tags: row.tags, files: row.files, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
 
-export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[]; readonly identity?: IdentityReads | undefined }, { of, start, view, limit = boardLimits.page, after }: {
+export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[]; readonly identity?: IdentityReads | undefined; readonly kinds?: ReadonlyMap<string, KindEntry> | undefined }, { of, start, view, limit = boardLimits.page, after }: {
   readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly limit?: number | undefined; readonly after?: string | undefined
 }): BoardAnswer {
+  if (of && of !== "task") {
+    const entry = context.kinds?.get(of)
+    if (!entry) ofTasks(of)
+    return listKindBoardRows(eye, context, entry!, { start, view, limit, after })
+  }
   ofTasks(of)
   const begun = startOf(eye, context, { start, view }), today = localDay(context.now), me = eye.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)

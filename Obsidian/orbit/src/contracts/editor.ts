@@ -4,6 +4,7 @@ import {
   contract,
   day,
   flag,
+  give,
   list,
   long,
   maybe,
@@ -20,6 +21,10 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Name, Pane } from "../kernel/index.ts";
+import { eraseCopies } from "./erase.ts";
+import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
+
+export type * from "./editor-marks.ts";
 
 export type FieldShape = "line" | "short" | "long";
 export type TriggerWhere = "note" | "orbit-fence" | FieldShape;
@@ -27,12 +32,6 @@ export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
-export type NotePaneId = string;
-export type NoteViewMode = "live" | "source";
-export type NoteMarkMode = NoteViewMode | "reading";
-export type NoteMarkKind = "inline" | "line" | "block";
-export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
-
 export interface PickedItem {
   readonly id: string;
   readonly trigger: string;
@@ -211,7 +210,10 @@ export interface ComposerHandle extends ShownHandle {
   discard(): Promise<void>;
   changed(base: DraftBase): void;
   settle(): Promise<SettleResult>;
+  /** While what was sent is at work, the button of an empty field ends it; words that are written meanwhile can be sent as always. Null: nothing is at work. */
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface TextHandle extends ShownHandle {
   readonly el: HTMLElement;
@@ -265,11 +267,6 @@ export type TriggerFound<T = unknown> =
       readonly items: readonly T[];
       readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
     };
-
-export interface NoteSpan {
-  readonly from: number;
-  readonly to: number;
-}
 
 export interface NoteParagraph {
   readonly from: number;
@@ -346,72 +343,6 @@ export interface TriggerCode<T = unknown> {
   strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
-}
-
-export interface NoteMarkBadge {
-  readonly text?: string;
-  readonly icon?: string;
-  readonly label?: string;
-  readonly tone?: NoteMarkTone;
-}
-
-export interface NoteMark {
-  readonly id: string;
-  readonly from: number;
-  readonly to: number;
-  readonly kind?: NoteMarkKind;
-  readonly tone?: NoteMarkTone;
-  readonly className?: string;
-  readonly label?: string;
-  readonly title?: string;
-  readonly attrs?: Readonly<Record<string, string>>;
-  readonly badge?: NoteMarkBadge;
-  readonly data?: unknown;
-}
-
-export interface NoteMarkClick {
-  readonly mark: NoteMark;
-  readonly note: string;
-  readonly pane: NotePaneId;
-  readonly mode: NoteMarkMode;
-  readonly event: Event;
-  readonly target: HTMLElement;
-  readonly rect: DOMRect;
-}
-
-export interface NoteEditStep {
-  readonly origin?: "editor" | "disk";
-  mapPos(at: number, side?: number): number;
-  readonly invertedDesc: NoteEditStep;
-}
-
-export interface NoteMarkHost {
-  readonly note: string;
-  readonly pane: NotePaneId;
-  readonly mode: NoteMarkMode;
-  readonly length: number;
-  readonly version: symbol;
-  set(marks: readonly NoteMark[], version: symbol): boolean;
-  slice(from: number, to: number): string;
-  visible(): readonly NoteSpan[];
-  /** Null as long as nothing of the mark is on the page: far from the screen only as much is drawn as Obsidian needs. */
-  rectOf(id: string): DOMRect | null;
-  scrollTo(from: number, to?: number): void;
-  onViewport(listener: () => void): () => void;
-  /** A disk update can be a patch of any size. Its mapped positions are not evidence of a local edit. */
-  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
-}
-
-export interface NoteMarksData {
-  readonly order?: number;
-  readonly modes?: readonly NoteMarkMode[];
-}
-
-export interface NoteMarksCode {
-  rendered?(root: HTMLElement, reading: boolean): void;
-  watch(host: NoteMarkHost): () => void;
-  onClick?(innermostListeningMark: NoteMarkClick): void;
-  onHover?(click: NoteMarkClick | null): void;
 }
 
 export interface NotePanelContext {
@@ -842,6 +773,11 @@ export const editorModule = contract({
   signals: [draftChanged],
   points: [draftPlaces, noteMarks, notePanels, triggers],
   gives: [
+    give(eraseCopies, {
+      id: "editor.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [drafts.id], label: { en: "Unsent drafts", zh: "未发送草稿" } },
+    }),
     command(focusPanel, { needs: "note" }),
     command(openDrafts, { icon: "file-pen-line" }),
   ],

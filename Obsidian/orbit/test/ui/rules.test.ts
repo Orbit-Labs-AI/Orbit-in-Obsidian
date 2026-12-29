@@ -162,6 +162,14 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
+test("the title field’s focus underline outranks its borderless resting style", () => {
+  const rules = rulesOf(read("src/ui/parts/text-field/text-field.css"));
+  const title = '.orbit-text-field[data-size="title"] > .orbit-text-field-input';
+  const focused = rules.find(rule => rule.selector.split(",").some(part => part.trim() === title + ":focus-visible"));
+  assert.match(focused?.body ?? "", /background:\s*linear-gradient\(var\(--orbit-here\).*1px no-repeat/);
+  assert.ok(rules.some(rule => rule.selector === title && rule.body.includes("background: none")));
+});
+
 test("only a touch corner toast clears the navbar and home bar; a foot toast stays in the page flow", () => {
   const rules = rulesOf(read("src/ui/parts/toast/toast.css"));
   const lifted = rules.filter(rule => rule.body.includes("--orbit-navbar"));

@@ -18,8 +18,8 @@ const call = (app: OrbitAppSession, operation: string, input: object): Promise<a
 }, operation, input);
 
 async function reads(app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
-  const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit/log")).slice(5);
-  assert.ok(file.startsWith("Orbit/log/"));
+  const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit-Ob/log")).slice(5);
+  assert.ok(file.startsWith("Orbit-Ob/log/"));
   await until(app.name + " confirms the received record", async () => (await call(app, "sync.status", { file })).file.at === "elsewhere");
   said(app.name + " has the same record as the server");
   await app.host.cdp!.send("Page.bringToFront");
@@ -190,8 +190,8 @@ try {
   const { file: item } = await call(ann, "document.ensure-key", { path: "Plan.md" });
   const { thread, comment } = await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
   const place = await until("the act has arrived", async () => {
-    const log = await readdir(join(ann.vault, "Orbit/log"), { recursive: true });
-    const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit/log/" + name.replaceAll("\\", "/") })));
+    const log = await readdir(join(ann.vault, "Orbit-Ob/log"), { recursive: true });
+    const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit-Ob/log/" + name.replaceAll("\\", "/") })));
     return states.length && states.every(({ file }) => file?.at === "elsewhere") && states.length;
   });
   said(place + " record files are elsewhere, without a command");

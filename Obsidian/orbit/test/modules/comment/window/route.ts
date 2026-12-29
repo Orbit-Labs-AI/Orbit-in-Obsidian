@@ -39,7 +39,7 @@ function hands(lab: LabHost) {
     return until(now => now.draft !== null && now.focused);
   };
   const lines = async (): Promise<readonly Written[]> => {
-    const root = join(lab.device.vault, "Orbit/log"), found: Written[] = [];
+    const root = join(lab.device.vault, "Orbit-Ob/log"), found: Written[] = [];
     if (!existsSync(root)) return found;
     for (const device of await readdir(root)) for (const name of (await readdir(join(root, device))).filter(one => one.endsWith(".jsonl")).sort()) for (const line of (await readFile(join(root, device, name), "utf8")).split("\n")) if (line.startsWith("{")) found.push(JSON.parse(line) as Written);
     return found.filter(({ op }) => op?.startsWith("comment.")).sort((a, b) => a.at < b.at ? -1 : 1);

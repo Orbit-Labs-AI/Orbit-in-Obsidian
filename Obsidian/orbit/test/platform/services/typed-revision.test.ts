@@ -36,6 +36,24 @@ test("no file is trashed or overwritten before its complete contents are kept", 
   } finally { life.abort(); }
 });
 
+test("creation time is separate from edits and remains unknown when a phone supplies no time", () => {
+  const life = new AbortController();
+  const files = [{ path: "one.md", stat: { size: 7, mtime: 12, ctime: 4 } }, { path: "phone.md", stat: { size: 3, mtime: 8 } }];
+  const app = {
+    workspace: { onLayoutReady(callback: () => void) { callback(); } },
+    vault: { getAllLoadedFiles: () => files, on() {}, offref() {} },
+  } as unknown as App;
+  const controller = createObsidianFiles({
+    app, signal: life.signal, clock: new Device(new World(), []).clock, emit() {},
+    protection: { check() {}, async keep() {} },
+  });
+  try {
+    assert.equal(controller.service.get("one.md")?.created, 4);
+    assert.equal(controller.service.get("phone.md")?.created, undefined);
+    assert.equal(controller.service.get("phone.md")?.changed, 8);
+  } finally { life.abort(); }
+});
+
 test("a foreign edit taints the whole revision but not a later clean save", async () => {
   const life = new AbortController();
   const changes: FileChange[] = [];
@@ -95,7 +113,7 @@ test("a caller that ends while the folder of a new note is made gets no note", a
     app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {},
     protection: { check() {}, async keep() { assert.fail("no previous version of a new note"); } },
   });
-  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit/Tasks.md", null, "x"), { code: "stopped" });
-  assert.deepEqual(made, ["Orbit"]);
+  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit-Ob/Tasks.md", null, "x"), { code: "stopped" });
+  assert.deepEqual(made, ["Orbit-Ob"]);
   life.abort();
 });

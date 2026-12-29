@@ -1,7 +1,9 @@
+import { foundDecisions } from "./found.ts";
 import { decisionList, decisionModule } from "../../contracts/decision.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { decisionKindCode, decisionsKindCode } from "./blocks.ts";
+import { decisionBoardCode } from "./board-kind.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
 import { decisionDraftOps, draftAlarms } from "./drafts.ts";
@@ -36,7 +38,8 @@ export default implement(decisionModule, context => {
     },
     gives: {
       "decision.block": decisionKindCode,
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
+      "decision.board": decisionBoardCode(context),
+      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context),
       "decision.item": page(context, receipts), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
       "decision.progress": progressDecisions(context), "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
     },

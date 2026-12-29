@@ -81,6 +81,7 @@ const EnterKey = component({
   onEnter(ui, screen, send);
   return () => {
     const one = kept.value.find(line => line.account === account.value), at = one?.provider ?? provider.value, name = one?.providerName ?? nameOf(at);
+    const keys = providerAt(at)?.keys;
     const plan = ways.value.find(way => way.provider === at && way.method === "plan" && way.blocked), again = trouble.value && account.value && waits.has(trouble.value.why) ? account.value : null;
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
       one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。保存新密钥后，原密钥将立即失效。`, `Account “${one.label}” at ${name}. The current key stops being used as soon as a new key is saved.`] })
@@ -95,7 +96,7 @@ const EnterKey = component({
           `The key stays in the keychain of this device, never in the vault, isn't synced, and goes to ${name} alone. Connecting checks it once, which costs nothing. Your questions and what is read for them go to ${name} too, and this account pays; the terms are shown before anything is sent for the first time.`]
         : ["密钥只存进这台设备的钥匙串，不写进仓库，也不会同步。", "The key is kept only in the keychain of this device, never in the vault, and is not synced."] }),
       Boolean(at) && h(Disclosure, { label: ["没有密钥，或想用订阅", "No key yet, or a subscription instead"], place: "auth.connect", folds: [{ id: "help", says: ["没有密钥，或想用订阅？", "No key yet, or a subscription instead?"], draw: () => [
-        h(UnfoldingAction, { icon: "external-link", label: [`到 ${name} 的网站新建密钥`, `Make a key on the website of ${name}`], words: "shown", onPress: () => { ui.ground.win.peek().open(providerAt(at)!.keys, "_blank"); } }),
+        !!keys && h(UnfoldingAction, { icon: "external-link", label: [`到 ${name} 的网站新建密钥`, `Make a key on the website of ${name}`], words: "shown", onPress: () => { ui.ground.win.peek().open(keys, "_blank", "noopener,noreferrer"); } }),
         plan?.blocked && h(SettingIntro, { text: pair(plan.blocked.says) }),
         h(SettingIntro, { text: ["检查密钥看不出账号里还有没有余额。", "A check can't show whether the account has credit."] }),
       ] }] }),
