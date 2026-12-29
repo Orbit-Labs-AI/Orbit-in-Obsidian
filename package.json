@@ -19,6 +19,7 @@
     "check:public": "node scripts/public-readiness.mjs --check-public",
     "notices": "node Obsidian/orbit/scripts/notices.ts",
     "build": "node Obsidian/orbit/scripts/build.ts",
+    "measure": "node Obsidian/orbit/scripts/measure.ts",
     "test": "node Obsidian/orbit/scripts/test.ts",
     "test:apps": "node Obsidian/orbit/scripts/test.ts --apps",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",

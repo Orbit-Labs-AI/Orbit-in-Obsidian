@@ -114,6 +114,23 @@ In a solo workspace, open a saved task and write under **Comments**. **Comment**
 
 The [comment module](src/contracts/comment.ts) contributes `comments` to [the item dialog](src/modules/detail/README.md). To open at a reply, call `detail.open` with the task key as `item` and `comments/comment:…` as `at`. A comment on another task never opens here.
 
+## Measuring the installed plugin
+
+From the repository root, `npm run --silent measure` writes JSON. It compares the ten Team plugins at `2d147f669`, the current [production build](scripts/build.ts) and no community plugins. It counts uncompressed files installed, including manifests, and physical JS, TS and CSS lines in product source, including modules not yet enabled. It excludes tests, tooling and generated bundle copies. Fetch the old commit first if your clone lacks it. An extracted copy of its `Obsidian` folder also works with `--legacy <folder>`; the command checks the installed files by digest.
+
+App modes need a quiet Mac, Clang, Git and Obsidian Desktop. They use the [isolated harness](../orbit-collab-core/docs/testing.md) with fresh profiles, a local Git remote and the same 1,000 synthetic notes. No path to an existing vault is accepted. For the following commands use `npm run --silent measure --` followed by:
+
+- `--mode verify` to check the fixture, interactions and counters without reporting performance.
+- `--mode start` for three interleaved rounds, each with a first launch and restart. The clock begins at process creation. The first launch includes opening and trusting the vault. Orbit answers by reading tasks; bare Obsidian answers when the layout is available. Quiet starts only after indexing and three observed seconds of low app and child CPU use, not at a timer tick.
+- `--mode exercise` to add 1,000 tasks and time a visible frame and its longest renderer task. Measure retained memory around 20 cycles of opening and closing the board, task dialog and settings. Bare Obsidian has settings only; the old plugins have no unified settings search.
+- `--mode closed --variant legacy` for one ten-minute idle window. Repeat with `candidate` and `bare`, then use `--mode board` for each plugin build. Allow time for preparation and cleanup beyond the idle interval. `--minutes 5` measures five minutes, never an estimate for ten. CPU and wake-ups cover the app processes and their exited children. Reads and program starts count renderer APIs, not OS-wide events.
+
+Each first start sees the same notes without tasks. In `exercise`, `board` and `closed`, the second launch reads the thousand tasks made in the native format of each build. The bare baseline has the notes only. Idle counters may require a reload; never use an idle receipt for startup times.
+
+Collect three rounds of separate idle receipts, in legacy, candidate, bare order. `--mode combine file1.json file2.json …` checks that the runs belong together, then reports the range and median. Use the closed bare receipt for the open-board comparison too. In JSON, `overBare` checks each candidate run against its own round’s baseline, `absolute` checks a raw value and `worst` is the largest of those differences or values. `--check` exits unsuccessfully if a measured limit fails or there are too few observations for a verdict. The normal production build still enforces its individual file limits.
+
+Use a machine reservation for each measurement. If another job interferes, the command stops with a failure status and writes the clean observations so far plus `rejected` in JSON. The contaminated observation is never included. A missing sample is not zero. Compare medians and ranges only for the same mode, duration, machine and input digest. A smaller build or a faster launch can reflect missing work.
+
 ## Where code goes
 
 `src/main.ts` wires the plugin together. Each folder can import its own files. [The import rules](scripts/policy.ts) list the CodeMirror and Lezer packages provided by Obsidian. They follow the same rules as `obsidian` and stay out of the bundle. Do not re-export packages. Each folder may also import the following:
