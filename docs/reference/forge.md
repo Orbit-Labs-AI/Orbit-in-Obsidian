@@ -23,7 +23,7 @@ Read project issues and pull requests, link them to tasks, and publish notes to 
 
 ### GitHub API endpoint (`forge.api-address`)
 
-Base URL for the GitHub API on this device (defaults to https://api.github.com). Change this only when connecting to GitHub Enterprise or a self-hosted instance.
+This device uses https://api.github.com by default; change the address only for GitHub Enterprise or a self-hosted instance.
 
 | Property | Value |
 | --- | --- |
@@ -38,7 +38,7 @@ Base URL for the GitHub API on this device (defaults to https://api.github.com).
 
 ### GitHub connection source (`forge.auth-source`)
 
-Choose how this device signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain. Available on computers only.
+Choose how this computer signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain.
 
 | Property | Value |
 | --- | --- |
@@ -73,7 +73,7 @@ Notifies you when your GitHub pull requests are merged, approved, have changes r
 
 ### Check GitHub automatically (`forge.watch-by-itself`)
 
-Checks GitHub on this device at most every 5 minutes while Orbit is open for review requests and pull request updates. When disabled, checks run only when you open GitHub or the Inbox.
+While Orbit is open, this device checks GitHub for review requests and pull request updates at most every 5 minutes; turn this off to check only when you open GitHub or the Inbox.
 
 | Property | Value |
 | --- | --- |
@@ -84,8 +84,8 @@ Checks GitHub on this device at most every 5 minutes while Orbit is open for rev
 
 | Value | Sentence |
 | --- | --- |
-| `true` | While I use Orbit, it looks by itself for what waits on GitHub. |
-| `false` | Orbit looks for what waits on GitHub only when I open it. |
+| `true` | This device checks GitHub automatically. |
+| `false` | This device checks for updates only when I open GitHub or the Inbox. |
 
 ## Operations
 
@@ -518,6 +518,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -541,6 +542,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

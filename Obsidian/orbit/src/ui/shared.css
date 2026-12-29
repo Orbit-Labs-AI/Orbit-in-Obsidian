@@ -742,8 +742,7 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-field-frame,
-  .orbit-block-long {
+  .orbit-field-frame {
     display: grid;
     gap: 3px;
     min-inline-size: 0;

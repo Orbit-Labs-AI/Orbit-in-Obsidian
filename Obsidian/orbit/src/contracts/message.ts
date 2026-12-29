@@ -3,7 +3,7 @@ import {
 } from "../kernel/index.ts";
 import { requests } from "./agent.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
-import { sightRule } from "./access.ts";
+import { sightRule, type Actor } from "./access.ts";
 import { itemRules } from "./comment-items.ts";
 import { longest, said, sourceOf } from "./comment.ts";
 import { kinds } from "./component.ts";
@@ -106,6 +106,19 @@ export function concernOf({ to, automatic, coSenders, askReply, $: { made } }: P
   if (coPerson || asked || to.some(one => one.to === "everyone" || one.to === "person" && mine(one.person, made))) return "to-me";
   return own || toAgent() || coAgent() ? "to-my-agents" : null;
 }
+const seesMessage = (msg: Message, by: Actor, waitingFor: (person: string) => boolean): boolean => {
+  const origin = msg.$.made.old;
+  if (origin) {
+    if (by.agent) return false;
+    if (origin.edition === "personal") return by.solo && msg.$.private;
+    return origin.edition === "team" && !by.solo && !msg.$.private && msg.asWritten?.sure === true &&
+      msg.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
+  }
+  const mine: Mine = by.solo ? () => true : person => person === by.person;
+  if (concernOf(msg, by, mine) !== null) return true;
+  return !by.agent && !by.solo && waitingFor(by.person);
+};
+
 /** Its author takes it back, and a person also what an agent of his wrote. What an old Orbit wrote stays as history. */
 export const mayWithdraw = ({ $: { made } }: Pick<Message, "$">, by: By, mine: Mine): boolean =>
   !made.old && made.by !== undefined && mine(made.by.person, made) && (!by.agent || made.by.agent?.id === by.agent.id);
@@ -381,26 +394,28 @@ export const messageModule = contract({
     listMessages, openMessages, setDraft, withdrawMessage,
   },
   gives: [
+    sightRule(acknowledgements, ({ before, other }, by) => {
+      const parent = other(messages, before.message)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [messages, replyWaits], { solo: true }),
     give(itemRules, { id: "message.answers", feature: "message.board", data: { kind: "message" } }),
     messagesBlockKind,
     messageBoard,
+    sightRule(coSenderConfirms, ({ before, other }, by) => {
+      const parent = other(messages, before.message)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [messages, replyWaits], { solo: true }),
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
-    sightRule(messages, ({ before, other }, by) => {
-      const origin = before.$.made.old;
-      if (origin) {
-        if (by.agent) return false;
-        if (origin.edition === "personal") return by.solo && before.$.private;
-        return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
-          before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
-      }
-      const mine: Mine = by.solo ? () => true : person => person === by.person;
-      if (concernOf(before, by, mine) !== null) return true;
-      return !by.agent && !by.solo && other(replyWaits, waitOf(before.message, by.person)) !== null;
-    }, [replyWaits], { solo: true }),
+    sightRule(messages, ({ before, other }, by) =>
+      seesMessage(before, by, person => other(replyWaits, waitOf(before.message, person)) !== null), [replyWaits], { solo: true }),
     newMessage,
     give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
+    sightRule(replyWaits, ({ before, other }, by) => {
+      const parent = other(messages, before.message)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [messages, replyWaits], { solo: true }),
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
