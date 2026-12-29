@@ -10,8 +10,8 @@ Orbit in Obsidian 是一个面向个人空间与团队空间的 Obsidian 插件�
 | --- | --- |
 | 了解安装、迁移或使用方法 | [文档索引](docs/README.zh-CN.md)、[文档 Wiki](docs/wiki/README.zh-CN.md) 与 [模块参考](docs/reference/README.zh-CN.md) |
 | 报告可复现的缺陷 | [缺陷报告表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml) |
-| 建议新功能或工作流改动 | [功能建议表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml) |
-| 报告安全缺陷、凭据泄露或私密数据外泄 | [安全策略](.github/SECURITY.md) 与 [GitHub Security](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/security)（仅私密提交） |
+| 建议新功能或工作流修改 | [功能建议表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=feature_request.yml) |
+| 报告安全缺陷、密钥泄露或私密数据外泄 | [安全策略](.github/SECURITY.md) 与 [GitHub Security](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/security)（仅私密提交） |
 | 申请非安全事项的私下沟通渠道 | [私密联系表单](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml) |
 | 贡献代码或文档 | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) 与 [GOVERNANCE.zh-CN.md](GOVERNANCE.zh-CN.md) |
 | 查看发布状态与已知问题 | [发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md) 与 [常见问题](docs/faq.zh-CN.md) |
@@ -24,11 +24,11 @@ Orbit 要求的最低 Obsidian 版本为 `1.15.0`（见 `Obsidian/orbit/manifest
 
 | 平台 | 状态 | 已验证范围与当前限制 |
 | --- | --- | --- |
-| macOS | 主要桌面目标 | 主要开发环境与本地 Obsidian 应用测试宿主。任务、评论、审阅、导出、设置和隔离测试仓库均在 macOS 上运行检查。尚未记录使用经校验的 正式发布包完成安装的验证结果。 |
+| macOS | 主要桌面目标 | 主要开发环境与本地 Obsidian 应用测试宿主。任务、评论、审阅、导出、设置和隔离测试仓库均在 macOS 上运行检查。尚未记录使用经校验的正式发布包完成安装的验证结果。 |
 | Windows | 支持的桌面目标，验证尚不完整 | `src/platform/desktop/` 中已有桌面打包代码以及 Windows 路径、进程与原子写入处理，`.github/workflows/windows-app.yml` 也定义了 Windows 上的 Obsidian 应用检查。但在 2026-12-30 查看的近期托管工作流运行均为跳过状态，尚未在 Windows 硬件上用正式发布包完成完整人工走查。 |
 | Linux | 可运行桌面构建，人工验证尚不完整 | 使用同一插件产物，并提供 Linux 安装启动脚本（`install.sh`）。Linux 已用于自动化构建与测试，但用打包发布物完成完整人工走查仍待执行。在 Windows 或 Linux 导出 PDF 时，如有需要请在“中文、日文、韩文”下选择对应字体。 |
-| iOS（iPhone） | 未用正式发布包在实体设备上验证 | 移动端类型检查随 `npm run typecheck` 运行，界面适配手机抽屉与底部面板。Git 子进程、本地模型服务、向量语义检索和外部智能体程序改由电脑承担；手机使用关键词检索与网页模型接口。移动端 PDF 导出依赖 Obsidian `1.16` 及以上版本的原生打印能力，并受相应平台限制。 |
-| iPadOS（iPad） | 未用正式发布包在实体设备上验证 | 触控布局、个人仓库的 Obsidian Sync、Word 与 Markdown 导出以及网页模型 AlphainO 调用均已声明支持平板。Git 同步、本地模型服务与向量检索模型仍在电脑上运行；PDF 导出在 Obsidian `1.16` 及以上版本使用原生打印，不支持 CSS 页眉页脚。使用正式发布包的 iPad 实机验证仍待完成。 |
+| iOS（iPhone） | 未用正式发布包在实体设备上验证 | 移动端类型检查随 `npm run typecheck` 运行，界面适配手机抽屉与底部面板。Git 子进程、本地模型服务、向量语义搜索和外部 Agent 程序改由电脑承担；手机使用关键词搜索与网页模型接口。移动端 PDF 导出依赖 Obsidian `1.16` 及以上版本的原生打印能力，并受相应平台限制。 |
+| iPadOS（iPad） | 未用正式发布包在实体设备上验证 | 触控布局、个人仓库的 Obsidian Sync、Word 与 Markdown 导出以及网页模型 AlphainO 调用均已声明支持平板。Git 同步、本地模型服务与向量搜索模型仍在电脑上运行；PDF 导出在 Obsidian `1.16` 及以上版本使用原生打印，不支持 CSS 页眉页脚。使用正式发布包的 iPad 实机验证仍待完成。 |
 | Android | 暂停 | 项目负责人已暂停 Android 的主动开发与模拟器测试。当前发布计划不依赖 Android 验证，在测试恢复前不声明支持 Android。 |
 
 团队空间要求电脑上的 Git 与共享 Git 远程仓库（`sync.git`）；Obsidian Sync 用于个人仓库。在个人仓库中，你可以选择 Obsidian Sync、Git 同步、Obsidian Sync 配合 Git 实时备份，或者完全不同步；详见[让电脑保持同步](docs/guide/devices.zh-CN.md)。
@@ -42,11 +42,11 @@ Orbit 在这台设备上最多保留 500 条近期诊断记录（`system.device-
 3. 使用 **搜索本机日志** 阅读和筛选条目（也可通过操作 `system.recent` 按步骤、级别、模块和时间筛选），确认相关时间段。
 4. 点击 **复制以便反馈**（操作 `system.copy-report`，只能由本人的点击触发）。Orbit 会把包含 `version` 和最多 500 条 `entries`（含 UTC ISO 时间戳）的 JSON 复制到剪贴板，自身不发送任何内容。请先阅读一遍，再手动粘贴到议题或私密安全报告中。
 
-智能体与维护者也可以通过 `system.recent` 读取同一份脱敏 JSON 日志，并用 `system.stats` 统计条数。若怀疑本地索引过期，**维护** 下的 **重建缓存** 可以重建索引而不触碰笔记、草稿、设置或未同步的改动。排查问题时切勿手动修改或删除 `Orbit-Ob/`。
+Agent 与维护者也可以通过 `system.recent` 读取同一份脱敏 JSON 日志，并用 `system.stats` 统计条数。若怀疑本地索引过期，**维护** 下的 **重建缓存** 可以重建索引而不触碰笔记、草稿、设置或未同步的修改。排查问题时不要手动修改或删除 `Orbit-Ob/`。
 
 ## 提交问题前的准备
 
-1. 在虚构内容的测试仓库中复现问题，切勿在个人仓库或存有真实工作的共享仓库中测试。
+1. 在虚构内容的测试仓库中复现问题，不要在个人仓库或存有真实工作的共享仓库中测试。
 2. 记录 Orbit 版本、Obsidian 版本、操作系统及版本、空间类型（个人或团队），以及同步方式（不同步、Obsidian Sync、Git 同步，或 Obsidian Sync 配合 Git 实时备份）。
 3. 写明具体操作步骤、预期行为与实际表现，并附上核对后的 **复制以便反馈** 输出。
 4. 公开发布前删除 API 密钥、令牌、密码、真实笔记内容和私人文件夹名称。涉及隐私、权限或数据丢失的缺陷，请改用[安全策略](.github/SECURITY.md)中的私密渠道。
