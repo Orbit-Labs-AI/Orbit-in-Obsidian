@@ -446,19 +446,21 @@ refuse_edition() {
 }
 
 refuse_enabled_legacy() {
-  [[ -f "$enabled_file" ]] || return 0
+  local list_file="${1:-$enabled_file}"
+  [[ -f "$list_file" ]] || return 0
   local legacy_out="" first_id=""
-  legacy_out="$(json matches "$enabled_file" $REFUSES "orbit-collab-*")" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+  legacy_out="$(json matches "$list_file" $REFUSES "orbit-collab-*")" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
   first_id="${legacy_out%%$'\n'*}"
   if [[ -n "$first_id" ]]; then refuse_edition "$first_id"; fi
 }
 
 check_paths() {
+  local list_file="${1:-$enabled_file}"
   local id name dir conflict="" orbit_conflict=""
   checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
   if [[ "$edition" == "orbit" ]]; then
-    if [[ $uninstall -eq 0 ]]; then refuse_enabled_legacy
-    elif [[ -f "$enabled_file" ]]; then json matches "$enabled_file" "${plugin_ids[@]}" >/dev/null || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+    if [[ $uninstall -eq 0 ]]; then refuse_enabled_legacy "$list_file"
+    elif [[ -f "$list_file" ]]; then json matches "$list_file" "${plugin_ids[@]}" >/dev/null || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
     fi
     for id in "${plugin_ids[@]}"; do
       checked d "$plugins_dir/$id"
@@ -466,12 +468,12 @@ check_paths() {
     done
     return 0
   fi
-  if [[ $uninstall -eq 0 && -f "$enabled_file" && -n "$REFUSES_ENABLED" ]]; then
-    orbit_conflict="$(json check "$enabled_file" $REFUSES_ENABLED)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+  if [[ $uninstall -eq 0 && -f "$list_file" && -n "$REFUSES_ENABLED" ]]; then
+    orbit_conflict="$(json check "$list_file" $REFUSES_ENABLED)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
     if [[ -n "$orbit_conflict" ]]; then refuse_edition "$orbit_conflict"; fi
   fi
-  if [[ -f "$enabled_file" ]]; then
-    conflict="$(json check "$enabled_file" $REFUSES)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+  if [[ -f "$list_file" ]]; then
+    conflict="$(json check "$list_file" $REFUSES)" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
   fi
   for id in $REFUSES; do
     dir="$plugins_dir/$id"
@@ -535,8 +537,16 @@ unpack_archive() {
 
 created=(); targets=(); originals=(); replacements=()
 save_original() {
+  [[ ! -L "$1" ]] || die_u "$1 is a symbolic link; refusing to write through it."
+  [[ ! -e "$1" || -f "$1" ]] || die_u "$1 is not a regular file."
   [[ -f "$1" ]] || return 0
   cp -p -- "$1" "$2" && command -p cmp -s "$1" "$2" || die_u "cannot back up $1."
+}
+
+enabled_unchanged() {
+  if [[ -n "$1" ]]; then matches "$enabled_file" "$1"
+  else [[ ! -L "$config_dir" && ! -L "$enabled_file" && ! -e "$enabled_file" ]]
+  fi
 }
 
 create_dir() {
@@ -576,12 +586,15 @@ restore() {
 }
 
 apply_changes() {
-  local id name dir i next_list="$work/next-list" action="enable" next
+  local id name dir i next_list="$work/next-list" saved_list="$backup/community-plugins.json" old_list="" action="enable" next
   if [[ $uninstall -eq 1 ]]; then action="disable"; fi
-  wait_for_obsidian; check_paths
+  wait_for_obsidian
+  checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
   mkdir -- "$backup"
-  save_original "$enabled_file" "$backup/community-plugins.json"
-  save_original "$backup/community-plugins.json" "$next_list"
+  save_original "$enabled_file" "$saved_list"
+  if [[ -f "$saved_list" ]]; then old_list="$saved_list"; fi
+  check_paths "$saved_list"
+  save_original "$saved_list" "$next_list"
   enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
   for id in "${plugin_ids[@]}"; do
     dir="$plugins_dir/$id"
@@ -590,6 +603,7 @@ apply_changes() {
       for name in "${build_files[@]}"; do save_original "$dir/$name" "$backup/$id/$name"; done
     fi
   done
+  enabled_unchanged "$old_list" || die_u "$enabled_file changed during installation."
   installing=1
   if [[ $uninstall -eq 0 ]]; then create_dir "$config_dir"; create_dir "$plugins_dir"; fi
   for id in "${plugin_ids[@]}"; do
@@ -600,10 +614,15 @@ apply_changes() {
       change_file "$dir/$name" "$backup/$id/$name" "$next"
     done
   done
-  if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$backup/community-plugins.json" "$next_list"; fi
+  if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
+  else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+  fi
   for ((i = 0; i < ${#targets[@]}; i++)); do
     matches "${targets[$i]}" "${replacements[$i]}" || die "verification failed for ${targets[$i]}."
   done
+  if [[ "$enabled" == 0 ]]; then
+    enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+  fi
   installing=0
 }
 

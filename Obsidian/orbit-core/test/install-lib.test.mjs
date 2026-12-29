@@ -84,6 +84,60 @@ describe("orbit-core install-lib", () => {
     assert.equal(await readFile(disk.at("Vault/.obsidian/community-plugins.json"), "utf8"), '["other","orbit-sample"]');
     assert.equal(await readFile(disk.at("Vault/.obsidian/plugins/orbit-sample/main.js"), "utf8"), "// v1\n");
   });
+
+  it("retains the community-plugins.json read precondition on no-op plans and aborts or rolls back on concurrent sync changes", async t => {
+    const disk = createFolderDisk(t, {
+      "dist/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }),
+      "dist/orbit/main.js": "// new orbit\n",
+      "dist/orbit/styles.css": "/* new */\n",
+      "Vault/.obsidian/community-plugins.json": '["other","orbit"]',
+      "Vault/.obsidian/plugins/orbit/main.js": "// old orbit\n",
+      "Vault/.obsidian/plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
+      "Vault/.obsidian/plugins/orbit/styles.css": "/* old */\n",
+    });
+    const sourceDir = disk.at("dist/orbit");
+    const vaultPath = disk.at("Vault");
+    const enabledFile = disk.at("Vault/.obsidian/community-plugins.json");
+    const refuseEnabled = { match: id => id === "orbit-sync", message: id => `refused ${id}` };
+
+    const prePlan = await planInstallPlugins({ sources: [{ sourceDir, id: "orbit" }], vaultPath, replace: true, enable: true, refuseEnabled });
+    assert.deepEqual(prePlan.enableAdded, []);
+    assert.equal(prePlan.changes.some(c => c.key === "community-plugins.json"), false);
+    assert.equal(prePlan.guards.length, 1);
+    const syncedBetween = '["other","orbit","orbit-sync"]\n';
+    await writeFile(enabledFile, syncedBetween);
+    await assert.rejects(applyInstallPlan(prePlan), /Verification failed .*Nothing was changed\./);
+    assert.equal(await readFile(enabledFile, "utf8"), syncedBetween);
+    assert.equal(await readFile(disk.at("Vault/.obsidian/plugins/orbit/main.js"), "utf8"), "// old orbit\n");
+
+    await writeFile(enabledFile, '["other","orbit"]');
+    const midPlan = await planInstallPlugins({ sources: [{ sourceDir, id: "orbit" }], vaultPath, replace: true, enable: true, refuseEnabled });
+    const syncedMid = '["other","orbit-sync"]\n';
+    disk.faults.after("rename", { path: "Vault/.obsidian/plugins/orbit/main.js" }, () => writeFile(enabledFile, syncedMid));
+    await assert.rejects(applyInstallPlan(midPlan, { rename: disk.fs.promises.rename }), /Verification failed .*The previous installation was restored\./);
+    disk.faults.assertUsed();
+    assert.equal(await readFile(enabledFile, "utf8"), syncedMid);
+    assert.equal(await readFile(disk.at("Vault/.obsidian/plugins/orbit/main.js"), "utf8"), "// old orbit\n");
+
+    const absentDisk = createFolderDisk(t, {
+      "dist/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.24" }),
+      "dist/orbit/main.js": "// new orbit\n",
+      "dist/orbit/styles.css": "/* new */\n",
+      "Vault/.obsidian/": "",
+    });
+    const absentPlan = await planInstallPlugins({
+      sources: [{ sourceDir: absentDisk.at("dist/orbit"), id: "orbit" }],
+      vaultPath: absentDisk.at("Vault"),
+      replace: false,
+      enable: false,
+      refuseEnabled,
+    });
+    assert.equal(absentPlan.guards.length, 1);
+    await writeFile(absentDisk.at("Vault/.obsidian/community-plugins.json"), '["orbit-sync"]\n');
+    await assert.rejects(applyInstallPlan(absentPlan), /Verification failed .*Nothing was changed\./);
+    assert.equal(await readFile(absentDisk.at("Vault/.obsidian/community-plugins.json"), "utf8"), '["orbit-sync"]\n');
+    assert.deepEqual(await readdir(absentDisk.at("Vault/.obsidian")), ["community-plugins.json"]);
+  });
 });
 
 describe("orbit-core install-lib swap", () => {

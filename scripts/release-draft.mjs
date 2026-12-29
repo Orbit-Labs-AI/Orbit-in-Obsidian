@@ -18,6 +18,7 @@ const VERSION_RE = /^0\.1\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
 const DESCRIPTOR_KEYS = Object.freeze([
   "archive", "assets", "id", "minAppVersion", "name", "pluginFiles", "prerelease", "schema", "tag", "version",
 ]);
+const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
 
 export function releaseVersion(tag) {
   if (typeof tag !== "string" || !tag.startsWith(ORBIT_TAG_PREFIX)) {
@@ -54,7 +55,11 @@ function verifyFileMap(expected, actual, label) {
   if (JSON.stringify(keys) !== JSON.stringify(actualKeys)) throw new Error(`Mismatched ${label} entries in release.json`);
   for (const key of keys) {
     const item = expected[key];
-    if (!item || typeof item !== "object" || Array.isArray(item) || item.size !== actual[key].size || item.sha256 !== actual[key].sha256) {
+    if (
+      !item || typeof item !== "object" || Array.isArray(item)
+      || JSON.stringify(Object.keys(item).sort()) !== JSON.stringify(FILE_RECORD_KEYS)
+      || item.size !== actual[key].size || item.sha256 !== actual[key].sha256
+    ) {
       throw new Error(`Mismatched ${label} digest for ${key} in release.json`);
     }
   }

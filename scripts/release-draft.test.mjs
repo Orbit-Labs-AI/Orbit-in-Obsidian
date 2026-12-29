@@ -108,6 +108,8 @@ test("packaged unified releases require all three plugin files, exact assets, SH
   tamperDescriptor("pluginFiles-keys", d => { delete d.pluginFiles["styles.css"]; }, /Mismatched pluginFiles entries in release\.json/);
   tamperDescriptor("pluginFiles-digest", d => { d.pluginFiles["main.js"].size += 1; }, /Mismatched pluginFiles digest for main\.js in release\.json/);
   tamperDescriptor("assets-digest", d => { d.assets["install.sh"].sha256 = "0".repeat(64); }, /Mismatched assets digest for install\.sh in release\.json/);
+  tamperDescriptor("pluginFiles-extra-key", d => { d.pluginFiles["styles.css"].extra = true; }, /Mismatched pluginFiles digest for styles\.css in release\.json/);
+  tamperDescriptor("assets-extra-key", d => { d.assets["install.sh"].extra = true; }, /Mismatched assets digest for install\.sh in release\.json/);
   tamperDescriptor("extra-key", d => { d.extra = true; }, /Invalid release\.json keys/);
 });
 

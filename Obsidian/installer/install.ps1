@@ -165,13 +165,13 @@ function Cmp-Ver($a, $b) {
   return 0
 }
 
-function Read-Plugins([string]$p) {
+function Read-Plugins([string]$p, [string]$Label = $p) {
   if (-not (Has $p)) { return ,@() }
   try { $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim() }
-  catch { Stop-FileError $p $_.Exception }
-  if (-not $txt.StartsWith('[')) { Stop-U "$p is not a list of plugin IDs; fix or remove it." }
+  catch { Stop-FileError $Label $_.Exception }
+  if (-not $txt.StartsWith('[')) { Stop-U "$Label is not a list of plugin IDs; fix or remove it." }
   $it = (ConvertFrom-Json -InputObject ('{"items":' + $txt + '}')).items
-  foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$p is not a list of plugin IDs; fix or remove it." } }
+  foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$Label is not a list of plugin IDs; fix or remove it." } }
   return ,$it
 }
 
@@ -233,9 +233,9 @@ function Assert-OrbitNoEnabledLegacy([string[]]$enabled) {
   }
 }
 
-function Assert-Vault {
+function Assert-Vault([string]$ListFile = $enabledFile) {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
-  $enabled = Read-Plugins $enabledFile
+  $enabled = Read-Plugins $ListFile $enabledFile
   if ($Edition -eq 'orbit') {
     if (-not $Uninstall) { Assert-OrbitNoEnabledLegacy $enabled }
     foreach ($id in $Plugins) {
@@ -288,12 +288,22 @@ function Assert-SameFile([string]$Dest, [string]$Source) {
 }
 
 function Save-Original([string]$Source, [string]$Old) {
+  Assert-Path $Source $false
   if (Has $Source Leaf) {
     try {
       [System.IO.File]::Copy($Source, $Old, $false)
       Assert-SameFile $Old $Source
     } catch [InstallStop] { throw }
     catch { Stop-FileError $Source $_.Exception }
+  }
+}
+
+function Assert-EnabledUnchanged([string]$Expected) {
+  Assert-Path $configDir $true
+  $changed = if ($Expected) { -not (Same-File $enabledFile $Expected) } else { Assert-Path $enabledFile $false; Has $enabledFile }
+  if ($changed) {
+    if ($script:Installing) { Stop-Install "$enabledFile changed during installation." }
+    Stop-U "$enabledFile changed during installation."
   }
 }
 
@@ -354,11 +364,14 @@ function Restore-Changes {
 }
 
 function Invoke-Changes {
-  Wait-Obsidian $target; Assert-Vault
+  Wait-Obsidian $target
+  Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   Mkdir $backup
   $savedList = P $backup 'community-plugins.json'
   Save-Original $enabledFile $savedList
-  $items = Read-Plugins $savedList
+  $oldList = if (Has $savedList Leaf) { $savedList } else { '' }
+  Assert-Vault $savedList
+  $items = Read-Plugins $savedList $enabledFile
   $listChanged = $false
   if ($Uninstall) {
     $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
@@ -368,7 +381,7 @@ function Invoke-Changes {
     $added = @($Plugins | Where-Object { $items -cnotcontains $_ })
     $next = @($items) + @($added)
     $count = $added.Count
-    $listChanged = ($count -gt 0 -or -not (Has $enabledFile Leaf))
+    $listChanged = ($count -gt 0 -or -not $oldList)
   }
   $nextList = P $work 'next-list'
   if ($listChanged) { Write-Plugins $nextList $next }
@@ -379,6 +392,7 @@ function Invoke-Changes {
       foreach ($n in $BuildFiles) { Save-Original (P $dir $n) (P $sv $n) }
     }
   }
+  Assert-EnabledUnchanged $oldList
   $script:Installing = $true
   if (-not $Uninstall) { Ensure-Folder $configDir; Ensure-Folder $pluginsDir }
   foreach ($id in $Plugins) {
@@ -390,7 +404,9 @@ function Invoke-Changes {
     }
   }
   if ($listChanged) { Change-File $enabledFile $savedList $nextList }
+  else { Assert-EnabledUnchanged $oldList }
   foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
+  if (-not $listChanged) { Assert-EnabledUnchanged $oldList }
   $script:Installing = $false
   return $count
 }
