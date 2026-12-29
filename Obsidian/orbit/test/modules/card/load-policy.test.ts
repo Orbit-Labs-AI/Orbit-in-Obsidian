@@ -5,10 +5,8 @@ import {
   type GitHubSource, type PathExclusion,
 } from "../../../src/contracts/card.ts";
 import { web } from "../../../src/contracts/services.ts";
-import { contract, give, offer, type Context, type Module } from "../../../src/kernel/index.ts";
-import { makeDesk } from "../../../src/modules/card/desk.ts";
-import { Pictures } from "../../../src/modules/card/pictures.ts";
-import { CardStore } from "../../../src/modules/card/store.ts";
+import { contract, give, offer, type Module } from "../../../src/kernel/index.ts";
+import type { CardDesk } from "../../../src/modules/card/parts.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
 import { World } from "../../kit/world/world.ts";
 import { Desk } from "../docmodel/desk.ts";
@@ -39,9 +37,10 @@ async function reading(t: TestContext, options: {
     sent.push(address);
     const image = address === picture;
     const headers = { "content-type": image ? "image/png" : "text/html" };
+    const meta = options.phone ? `<meta property="og:image" content="${picture}">` : "";
     const body = image ? Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) :
-      new TextEncoder().encode(`<head>${options.head ?? ""}<title>Salt marsh</title><meta property="og:image" content="${picture}"></head>`);
-    return { status: 200, headers, arrayBuffer: body.buffer, async *out() { yield body; } };
+      new TextEncoder().encode(`<head>${options.head ?? ""}<title>Salt marsh</title>${meta}</head>`);
+    return { status: 200, headers, arrayBuffer: body.buffer, out: (async function* () { yield body; })() };
   };
   const stop = new AbortController();
   const channel = createWeb({
@@ -51,19 +50,14 @@ async function reading(t: TestContext, options: {
       send: async hop => reply(hop.url.href),
     },
   });
-  let context!: Context;
-  const cards: Module = { of: cardModule, load: async () => {
-    const code: Module["load"] = () => import("../../../src/modules/card/index.ts");
-    const loaded = await code();
-    return { default: (here, caller) => { context = here; return loaded.default(here, caller); } };
-  } };
-  const device = new Desk(world, undefined, true, [cards, ...options.more?.(world) ?? []]);
+  const cards = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
+  const device = new Desk(world, undefined, true, [cards, ...(options.more?.(world) ?? [])]);
   device.pages.files.set(path, line(url));
   const setup = device.setup();
   device.setup = () => ({ ...setup, services: [...setup.services!, offer(web, channel)] });
   const orbit = await device.open();
   t.after(async () => { stop.abort(); await device.close(); });
-  return { device, world, orbit, sent, channel, context: () => context };
+  return { device, world, orbit, sent };
 }
 
 test("the first card waits for all exclusions, including a slower second contribution", { tags: ["card.load-policy", "card.skip-archive"] }, async t => {
@@ -101,7 +95,7 @@ test("a note in a nested private folder stays offline even when it is refreshed"
   const input = { ...link, path: hidden };
   await world.finish(orbit.me.call(getCard, input));
   await world.finish(orbit.me.call(fetchCard, { ...input, force: true }));
-  await world.finish(orbit.me.call(refreshCards, { path: hidden }));
+  await assert.rejects(world.finish(orbit.me.call(refreshCards, { path: hidden })), { code: "no-note" });
   assert.deepEqual(sent, []);
   await world.finish(orbit.me.call(getCard, link));
   assert.deepEqual(sent, [url]);
@@ -149,15 +143,9 @@ test("the phone web channel counts a separate press for the preview and its firs
 });
 
 test("separate short passes over the same card never add up to a rest", { tags: ["card.load-policy"] }, async t => {
-  const { orbit, world, sent, channel, context } = await reading(t);
-  await world.finish(orbit.part("card").start());
-  const store = new CardStore({ web: channel, clock: { now: () => world.now, after: world.later.bind(world) } });
-  const pictures = new Pictures();
-  t.after(() => { pictures.dispose(); store.dispose(); });
-  const { desk } = makeDesk({
-    context: context(), web: channel, pictures, store, skipped: () => false, readHeight: () => undefined,
-    load: (ref, force, allowed) => store.load(ref, { force, allowed }),
-  });
+  const { orbit, world, sent } = await reading(t);
+  const { handlers } = await world.finish(orbit.part("card").start());
+  const desk = (handlers as { desk: CardDesk }).desk;
   const ref = desk.ref(url, "card", false, path);
   assert.ok(ref);
   for (let turn = 0; turn < 3; turn++) {
