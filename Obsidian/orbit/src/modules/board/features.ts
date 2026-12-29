@@ -30,7 +30,7 @@ export const features = [
   {"id":"board.narrow","zh":"在窄处","en":"In a narrow place","what":"Below 510 px facts stand below the title, and one column at a time is shown with the others as tabs above it."},
   {"id":"board.nest","zh":"拖成子任务","en":"Drop onto a task to nest it","what":"The middle half of a row nests a task; dropping beside it uses that row’s parent. While levels are off only the menu offers it."},
   {"id":"board.open","zh":"打开看板","en":"Open the board","what":"A tab in the main area that opens as it was left, the first time with Today.","solo":"changed: his own tasks and those of his agents"},
-  {"id":"board.order","zh":"手动排序","en":"Order by hand","what":"Dragging between two tasks, or Alt with an arrow key, sets the place of a task in manual order."},
+  {"id":"board.order","zh":"手动排序","en":"Order by hand","what":"Drag between rows or use Alt with an arrow key to set the place of one task. Switching to manual order and the move undo together."},
   {"id":"board.progress","zh":"完成进度","en":"Progress","what":"Show completed out of all tasks in the filtered view as numbers and a bar. Each project also shows its total done and overdue, even when those tasks are hidden."},
   {"id":"board.refresh","zh":"刷新看板","en":"Refresh board","what":"The board menu and command reread local records and notes and update the current view, even offline or with both sync methods off.","level":"advanced"},
   {"id":"board.search","zh":"在看板中搜索","en":"Search on the board","what":"Rows that carry all the words in title, tag or project, while one types."},

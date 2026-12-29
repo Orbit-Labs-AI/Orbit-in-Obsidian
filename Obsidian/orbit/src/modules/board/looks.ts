@@ -24,7 +24,7 @@ export const layoutOf = (view: BoardView, guests: Guests = []): string => {
 export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
   const layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
-  const { swimlane: _, ...rest } = view, merged = { ...beginsOf(layout, guests), ...rest, layout }
+  const { swimlane: _, ...rest } = view, merged = { ...beginsOf(layout, guests), ...layout === "columns" ? view : rest, layout }
   return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
 }
 

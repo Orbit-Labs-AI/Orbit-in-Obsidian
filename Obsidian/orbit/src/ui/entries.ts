@@ -42,7 +42,7 @@ export type Group = {
 
 /** Where a row can go: under a heading or into a column, into the cell of a column and a band, onto another row, or between two rows that stand below each other. The IDs are those of headings and rows. */
 export type Spot =
-  | { readonly at: "group"; readonly id: string }
+  | { readonly at: "group"; readonly id: string; readonly end?: true }
   | { readonly at: "cell"; readonly id: string; readonly band: string }
   | { readonly at: "onto"; readonly id: string }
   | { readonly at: "between"; readonly after: string | null; readonly before: string | null };

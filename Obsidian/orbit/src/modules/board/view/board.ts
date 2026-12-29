@@ -295,7 +295,7 @@ export class Board {
     for (const key of keys) this.#moving.set(key, run)
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
-  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean } = {}): Promise<Came> {
+  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void } = {}): Promise<Came> {
     const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
@@ -303,7 +303,7 @@ export class Board {
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
         if (!row) { toast(ground, { ...about, text: fill(words.gone, { title: item.title }) }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said)
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -312,12 +312,12 @@ export class Board {
       }
     })())
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
       const { act } = await this.#call(what, event)
       if (!act) return "done"
-      this.did(key, said(this.stay.get(taskRecords, item.key)), { act })
+      this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } })
       return "done"
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
