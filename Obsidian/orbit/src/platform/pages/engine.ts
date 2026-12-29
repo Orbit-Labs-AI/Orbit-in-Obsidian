@@ -367,13 +367,18 @@ export class PagesEngine {
           }
           if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
           this.#adapter.protection?.check(path);
-          const keep = async () => {
+          const keep = async (notify = true) => {
             const previous = offers.get(path);
             if (previous && bytesEqual(previous.bytes, was)) {
               previous.records.push(entry.id);
               return;
             }
             const id = await this.#adapter.protection?.keep(path, was, "restore");
+            if (!notify && this.#adapter.protection) {
+              await journal.clear(entry.id);
+              cleared++;
+              return;
+            }
             if (!id) {
               skipped.push(path);
               return;
@@ -384,15 +389,18 @@ export class PagesEngine {
               for (const record of records) await journal.clear(record);
             } });
           };
-          if (disk && !isTruncatedBytes(disk, was, wanted)) {
-            const text = entry.kind === "text" ? decodeUtf8(disk) : "";
-            if (was.length && !(entry.kind === "text" && (text.includes(entry.was) || entry.wanted && text.includes(entry.wanted)))) return keep();
+          const empty = disk !== null && disk.every(byte => byte === 0);
+          const cut = !disk || empty || isTruncatedBytes(disk, was, wanted);
+          if (!cut) {
+            if (!entry.confirmed && was.length) return keep(false);
             await journal.clear(entry.id);
             cleared++;
             return;
           }
+          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) return keep(empty);
           if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
-            || (entry.confirmed ? !sameStamp(entry.file, stamp) : disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime)))) return keep();
+            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) return keep();
+          if (empty && disk.length > 0) return keep();
           let restored: boolean;
           if (entry.kind === "text" && this.#adapter.restoreText) {
             restored = await this.#adapter.restoreText(path, entry.was, entry.wanted, stamp, disk ? decodeUtf8(disk) : undefined);

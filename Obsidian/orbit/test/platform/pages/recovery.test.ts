@@ -399,9 +399,9 @@ describe("Pages crash-safe recovery journal", () => {
     const second = env.start();
     const report = await second.ctrl.recover();
     assert.deepEqual(report.recovered, []);
-    assert.equal(report.cleared, 1);
-    assert.equal(report.kept[0]?.path, editedPath);
-    await report.kept[0]!.told();
+    assert.equal(report.cleared, 2);
+    assert.deepEqual(report.kept, []);
+    assert.equal(env.versions[0]?.path, editedPath);
     assert.equal(fromUtf8(env.disk.get(editedPath)!), "Brand new edit written by user in another app\n");
     assert.equal(fromUtf8(env.disk.get(emptiedPath)!), "");
     assert.equal(env.local.recoveryKeys().length, 0);
@@ -701,7 +701,7 @@ describe("Pages crash-safe recovery journal", () => {
   });
 
   it("never drops a confirmed copy because a cut, a replacement or a missing path changed its stamp", async () => {
-    for (const raw of ["", "# Heading\n", null]) {
+    for (const raw of ["", "\0\0", "# Heading\n", null]) {
       const env = createCrashEnv(), path = "Changed.md";
       const journal = deviceJournal(() => env.local);
       const wanted = "# Heading\nAnswer\n";
@@ -710,14 +710,36 @@ describe("Pages crash-safe recovery journal", () => {
       if (raw !== null) env.disk.set(path, utf8(raw));
       const run = env.start();
       const result = await run.ctrl.recover();
-      assert.equal(result.kept.length, 1);
+      const alert = raw !== null && !raw.replaceAll("\0", "");
+      assert.equal(result.kept.length, Number(alert));
       assert.equal(env.versions[0]?.text, wanted);
       assert.equal(env.disk.has(path) ? fromUtf8(env.disk.get(path)!) : null, raw);
-      assert.equal((await journal.all()).length, 1);
-      await result.kept[0]!.told();
+      assert.equal((await journal.all()).length, Number(alert));
+      if (alert) await result.kept[0]!.told();
       assert.equal((await journal.all()).length, 0);
       run.dispose();
     }
+  });
+
+  it("a day editing the beginning, middle and end of ten confirmed notes causes no recovery prompt", async () => {
+    const env = createCrashEnv();
+    const journal = deviceJournal(() => env.local);
+    const wanted = "one\ntwo\nthree\n";
+    const edits = ["new\ntwo\nthree\n", "one\nnew\nthree\n", "one\ntwo\nnew\n"];
+    for (let at = 0; at < 10; at++) {
+      const path = "Day" + at + ".md";
+      const id = await journal.begin({ at, path, kind: "text", was: "one\n", wanted });
+      await journal.complete(id, { ctime: at, mtime: at });
+      env.disk.set(path, utf8(edits[at % edits.length]!));
+    }
+    const run = env.start();
+    const report = await run.ctrl.recover();
+    assert.deepEqual(report.kept, []);
+    assert.deepEqual(report.recovered, []);
+    assert.equal(report.cleared, 10);
+    assert.equal(env.versions.length, 0);
+    assert.equal((await journal.all()).length, 0);
+    run.dispose();
   });
 
   it("refuses to touch the disk unless a separate read confirms the entire journal record", async () => {
