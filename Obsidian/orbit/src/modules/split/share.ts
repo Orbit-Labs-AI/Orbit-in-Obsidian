@@ -40,7 +40,6 @@ export interface SharePlan {
   replacePlaces?: boolean;
   replacePaneFolders?: boolean;
   following?: boolean;
-  policy?: boolean;
   skipLocal?: boolean;
   device?: boolean;
 }
@@ -280,7 +279,7 @@ export class ShareGate {
     if (plan.panes && publicPanes) {
       const old = tx.get(panes, "default"), { settle, alternatives } = plan.panes;
       const other = (alternatives ?? old?.alternatives?.filter(p => settle !== "all" && p.id !== settle) ?? []).map(pin);
-      const kept = other.length && !plan.policy ? other : null;
+      const kept = other.length ? other : null;
       const rivals = old?.$.open.flatMap(r => r.is === "other-value" && (alternatives || settle === "all" ||
         r.field === "panes/" + settle || this.#blocked(panes.id, r.field, r.value)) ? [r.field] : []) ?? [];
       if (rivals.length || !same(old?.alternatives, kept) || !same(publicPanes, old?.panes ?? defaultPanes(this.#engine.context.workspace.kind, true))) {
@@ -312,7 +311,7 @@ export class ShareGate {
       });
       const legacy = source && (kept?.length || old?.legacy) ? { source: source.source, patterns: kept ?? [] } : null;
       const groups = (rules.alternatives === undefined ? old?.alternatives : rules.alternatives)?.map(select).filter(g => g.length);
-      const alternatives = groups?.length && !plan.policy ? groups : null;
+      const alternatives = groups?.length ? groups : null;
       const rivals = old?.$.open.flatMap(r => r.is === "other-value" ? [r.field] : []) ?? [];
       const fields = { patterns: next, legacy, alternatives };
       const changed = !same(old?.patterns ?? [], next) || !same(old?.legacy, legacy) || !same(old?.alternatives, alternatives);
@@ -356,6 +355,6 @@ export class ShareGate {
         else this.#save(tx, update);
       }
     }
-    return { shared: !!witness, publicPanes };
+    return { shared: !tx.device, publicPanes };
   }
 }

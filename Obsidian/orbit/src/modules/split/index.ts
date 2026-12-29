@@ -7,7 +7,7 @@ import {
 } from "../../contracts/split.ts";
 import { digest, files, filesChanged, implement, key, Refusal, resolveConflict, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { policyChanged } from "../../contracts/guard.ts";
+import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
@@ -32,7 +32,11 @@ const denied = () => new Refusal("forbidden", maintainers);
 export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(splitModule, (context, owner) => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
-  const engine = new SplitEngine(context, vaultFiles, host, privacy);
+  let guard: Guard | undefined;
+  if (context.workspace.kind === "team" && context.isOn(guardModule)) {
+    context.items(transferGuard, items => { guard = items.find(item => item.module === guardModule.id)?.code; });
+  }
+  const engine = new SplitEngine(context, vaultFiles, host, (space, path) => privacy(space, path, guard));
   const { gate } = engine;
   const { review } = gate;
 

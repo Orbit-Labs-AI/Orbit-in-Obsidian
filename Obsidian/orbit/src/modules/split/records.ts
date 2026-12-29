@@ -124,7 +124,7 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
     : null;
 
   gate.share(tx, {
-    places: writes, following: true, policy,
+    places: writes, following: true,
     ...(configs && { panes: { next: arranged(configs.panes), alternatives: arranged(alternatePanes(configs)) } }),
     ...(shared && { rules: {
       patterns: patterns(shared.patterns), hiddenExceptions: hidden(shared.hiddenExceptions), alternatives: rulesAlts,

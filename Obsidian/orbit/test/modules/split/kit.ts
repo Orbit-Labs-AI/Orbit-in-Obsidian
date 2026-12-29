@@ -1,6 +1,6 @@
 import { splitHost, splitModule, type SplitHostAdapter } from "../../../src/contracts/split.ts";
 import { pagePrivacy } from "../../../src/contracts/document.ts";
-import { policyChanged } from "../../../src/contracts/guard.ts";
+import { guardModule, policyChanged } from "../../../src/contracts/guard.ts";
 import { contract, files, filesChanged, implement, offer, Orbit, updateSettings, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -65,7 +65,7 @@ export async function openSplit(options: {
   workspace?: { kind: "solo" } | { kind: "team"; name: string };
   world?: World;
   device?: Device;
-  privacy?: ((path: string) => "shared" | "private" | "unknown") | "actual";
+  privacy?: ((path: string) => "shared" | "private" | "unknown") | "actual" | "guarded";
   teamSettings?: (person: string) => boolean;
   person?: string;
 } = {}) {
@@ -91,10 +91,11 @@ export async function openSplit(options: {
     of: splitModule,
     load: async () => {
       const mod = await import("../../../src/modules/split/index.ts");
-      return privacy === "actual" ? mod : { default: mod.splitWithPrivacy((_space, path) => privacy(path)) };
+      return typeof privacy === "string" ? mod : { default: mod.splitWithPrivacy((_space, path) => privacy(path)) };
     },
   };
   const mods = [configured, emitterMod];
+  if (privacy === "guarded") mods.push({ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
   if (options.teamSettings) {
     const rights = contract({ id: "test-team-permissions", guards: true });
     mods.push({ of: rights, load: async () => ({ default: implement(rights, () => ({

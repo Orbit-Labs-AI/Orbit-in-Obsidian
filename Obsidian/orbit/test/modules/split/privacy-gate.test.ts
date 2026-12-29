@@ -8,8 +8,8 @@ import {
   createSnapshot, deviceRules, followPaths, importRules, inspectPath, markKind, moveDeviceRulesToVault,
   panes, places, restoreSnapshot, switchSection, updatePane, updateRules, vaultRules,
 } from "../../../src/contracts/split.ts";
-import { pathPrivacy } from "../../../src/contracts/guard.ts";
-import { resolveConflict, undo } from "../../../src/kernel/index.ts";
+import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
+import { resolveConflict, undo, updateSettings } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { openSplit } from "./kit.ts";
@@ -170,7 +170,6 @@ test("judge A1b: .split-explorer separates bare private folder lines to device w
 });
 
 test("judge A2a-g: private folder paths stay on device across places, promotion, rename, policy, snapshot, unindexed, whitespace and prefixes", { tags: ["split.section-rules", "split.move-section"] }, async () => {
-  // A2a: updateRules with mixed places
   {
     const { world, ann, ben, call, meet, at } = await guardPair();
     await world.finish(call(updateRules, { scope: "vault", patterns: [], places: { "Team/Private": { section: "agent" }, "Notes/brief.md": { section: "agent" } } }));
@@ -180,7 +179,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ben, "Team/Private/diary.md")).section, "human");
     assert.equal((await at(ben, "Notes/brief.md")).section, "agent");
   }
-  // A2b: switchSection on Team/Private + shared Note then moveDeviceRulesToVault keeps private on device and promotes shared
   {
     const { world, ann, ben, call, meet, at } = await guardPair();
     await world.finish(call(switchSection, { paths: ["Team/Private"], section: "agent" }));
@@ -192,7 +190,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ben, "Team/Private/diary.md")).section, "human");
     assert.equal((await at(ben, "Notes/brief.md")).section, "agent");
   }
-  // A2c: rename shared folder Notes -> Secret
   {
     const { world, ann, ben, call, meet, move, at } = await guardPair();
     await world.finish(call(switchSection, { paths: ["Notes"], section: "agent" }));
@@ -203,7 +200,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ann, "Secret/plan.md")).section, "agent");
     assert.equal((await at(ben, "Secret/plan.md")).section, "human");
   }
-  // A2d: policyChanged when folder OpenDir becomes privateFolder
   {
     const { world, ann, ben, call, meet, setFolder, at } = await guardPair({ files: { "OpenDir/a.md": "" } });
     await world.finish(call(switchSection, { paths: ["OpenDir"], section: "agent" }));
@@ -220,7 +216,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ann, "OpenDir/a.md")).section, "agent");
     assert.equal((await at(ann, "OpenDir/a.md")).pane, "agent");
   }
-  // A2e: restoreSnapshot after OpenDir becomes privateFolder restores shared to vault and OpenDir to device without leak
   {
     const { world, ann, ben, call, meet, setFolder, at } = await guardPair({ files: { "OpenDir/a.md": "" } });
     const snapEmpty = (await world.finish(call(createSnapshot, { name: "Empty" }))).out.snapshot;
@@ -238,7 +233,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ben, "OpenDir/a.md")).section, "human");
     assert.equal((await at(ann, "OpenDir/a.md")).section, "agent");
   }
-  // A2f: switchSection on unindexed folder Ghost/Private
   {
     const { world, ann, ben, call, meet, at } = await guardPair({ files: {} });
     await world.finish(call(switchSection, { paths: ["Ghost/Private"], section: "agent" }));
@@ -247,7 +241,6 @@ test("judge A2a-g: private folder paths stay on device across places, promotion,
     assert.equal((await at(ann, "Ghost/Private/x.md")).section, "agent");
     assert.equal((await at(ben, "Ghost/Private/x.md")).section, "human");
   }
-  // A2g: leading whitespace in pattern and record:/audit:/comment prefix in hiddenExceptions
   {
     const { world, ann, ben, call, meet } = await guardPair();
     await world.finish(call(updateRules, {
@@ -391,7 +384,6 @@ test("judge D1: a person's own section or kind mark made while private can be ch
 });
 
 test("judge D3: connecting a team to a solo vault migrates all three collections once, hashing shared keys and moving private entries to device", { tags: ["split.section-rules", "split.move-section"] }, async () => {
-  // Part 1: actual pagePrivacy (all unknown -> everything moves to device, old rows emptied naming nothing)
   {
     const world = new World(777);
     const soloOpen = await openSplit({
@@ -428,7 +420,6 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     const inspectPersonal = (await world.finish(teamOpen.orbit.me.call(inspectPath, { path: "Notes/personal.md" }))).out;
     assert.equal(inspectPersonal.section, "agent");
     assert.equal(inspectPersonal.kind, "audit");
-    // New log acts must not name Diary/2026.md or folder Notes in set/words
     const newActs = edits().trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
     for (const act of newActs) {
       assert.equal(act.words, undefined);
@@ -438,8 +429,6 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
       }
     }
   }
-
-  // Part 2: mixed solo vault (Notes shared, Private private) -> Notes hashed, Private moved to device
   {
     const world = new World(778);
     const soloOpen = await openSplit({
@@ -466,6 +455,66 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     assert.deepEqual(teamOpen.orbit.me.get(panes, "default")?.panes.find(p => p.id === "upper")?.folders, [folder("Notes")]);
     assert.deepEqual(dRec2.paneFolders["upper"], [folder("Private")]);
   }
+});
+
+test("the installed split module consults the live transfer guard for both files and bare folder names", { tags: ["split.section-rules"] }, async () => {
+  const { world, orbit, dev } = await openSplit({ workspace: team, privacy: "guarded" });
+  const set = (folder: string) => world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
+  await set("Secret");
+  await world.finish(orbit.still());
+  const edits = changesAfter(dev);
+  await world.finish(orbit.me.call(markKind, { paths: ["Shared", "Secret", "Private/brief.md"], kind: "record" }, { key: "guarded" }));
+  await world.finish(orbit.still());
+  assert.deepEqual([...orbit.me.all(places)].filter(r => r.kind).map(r => r.file), ["Shared"]);
+  assert.doesNotMatch(edits(), /Secret|Private/);
+  const mine = () => [...orbit.me.all(deviceRules)][0]!.places;
+  assert.equal(mine().Secret?.kind, "record");
+  assert.equal(mine()["Private/brief.md"]?.kind, "record");
+  await set("Shared");
+  await world.run(world.now + 500);
+  assert.equal(mine().Shared?.kind, "record");
+  assert.ok(![...orbit.me.all(places)].some(r => r.kind));
+  assert.deepEqual(orbit.problems.map(p => p.where), []);
+});
+
+test("a keyed no-op cannot quote a private path in an empty shared receipt", { tags: ["split.section-rules"] }, async () => {
+  const { world, ann, call } = await guardPair();
+  const input = { action: "update", pane: "upper", folders: [folder("Private")] } as const;
+  await world.finish(call(updatePane, input));
+  await world.finish(ann.orbit.still());
+  const edits = changesAfter(ann.dev);
+  await world.finish(call(updatePane, input, { key: "repeat" }));
+  await world.finish(call(markKind, { paths: ["Private/never.md"], kind: "inherit" }, { key: "already-clear" }));
+  await world.finish(ann.orbit.still());
+  assert.doesNotMatch(edits(), /Private/);
+});
+
+test("old raw assignments migrate once; a clearing row has only its old key and null fields", { tags: ["split.move-section"] }, async () => {
+  const first = await openSplit({ workspace: solo, privacy: "actual" });
+  const { orbit, world, dev } = first;
+  const table = orbit.store.table(places);
+  await world.finish(orbit.store.commit({ by: { person: orbit.me.me }, via: "window", op: switchSection.id,
+    do: ["Notes/public.md", "Private/hidden.md"].map(path => table.change(path, { section: "agent" }, true)) }));
+  await world.finish(orbit.close());
+  const edits = changesAfter(dev);
+  const join = () => openSplit({ device: dev, workspace: team, privacy: p => pathPrivacy(p, { folder: "Secret", ignored: false }) });
+  const joined = await join();
+  await world.finish(joined.orbit.still());
+  assert.deepEqual([...joined.orbit.me.all(places)].filter(r => r.section).map(r => r.file), ["Notes/public.md"]);
+  assert.equal([...joined.orbit.me.all(deviceRules)][0]?.places["Private/hidden.md"]?.section, "agent");
+  for (const line of edits().trim().split("\n").filter(Boolean)) {
+    const act = JSON.parse(line);
+    assert.equal(act.words, undefined);
+    for (const ch of act.do ?? []) {
+      if (ch.id === "Private/hidden.md") assert.deepEqual(ch.set, { section: null });
+      assert.doesNotMatch(JSON.stringify(ch.set), /Private/);
+    }
+  }
+  await world.finish(joined.orbit.close());
+  const later = changesAfter(dev), again = await join();
+  await world.finish(again.orbit.still());
+  assert.doesNotMatch(later(), /split\.places|Private/);
+  await world.finish(again.orbit.close());
 });
 
 test("judge D4: mixed batch of 250 shared + 1 private shares the 250 and keeps the 1 on device with zero leak", { tags: ["split.move-section", "split.batch-actions"] }, async () => {
