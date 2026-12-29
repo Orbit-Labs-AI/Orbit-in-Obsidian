@@ -7,16 +7,20 @@ import { carried } from "../../../src/modules/ui/files.ts";
 import { samples } from "../../../src/modules/ui/theme.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 
 export const appParts = ["first", "start", "own", "updated", "refused", "looks-en", "looks-zh"] as const;
 const [scenario = appParts[0], shots] = process.argv.slice(2), zh = scenario === "start" || scenario === "looks-zh";
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const paper = { "theme.css": "body { --background-primary: #fbf3e4; --background-secondary: #efe3cc; }\n.theme-dark { --background-primary: #2b2418; --background-secondary: #221c12; }\n", "manifest.json": JSON.stringify({ name: "Paper", version: "1.0.0", minAppVersion: "1.0.0", author: "Ada" }) };
+/** Light, whatever this machine is; nothing else has been chosen in Obsidian. */
+const light = { theme: "moonstone" };
 const seedFiles: Record<string, string> = {
+  ".obsidian/appearance.json": JSON.stringify(light),
   "Marsh.md": "# Birds of the marsh\n\nThe reed warbler hangs its nest between four stalks.\n\n- [ ] Count the nests at the north bank\n- [x] Mend the boardwalk\n",
   ...scenario === "own" && {
     ".obsidian/themes/Paper/theme.css": paper["theme.css"], ".obsidian/themes/Paper/manifest.json": paper["manifest.json"], ".obsidian/snippets/mine.css": "body { --h1-size: 3em; }\n",
-    ".obsidian/appearance.json": JSON.stringify({ cssTheme: "Paper", accentColor: "#2f7d4f", enabledCssSnippets: ["mine"] }),
+    ".obsidian/appearance.json": JSON.stringify({ ...light, cssTheme: "Paper", accentColor: "#2f7d4f", enabledCssSnippets: ["mine"] }),
   },
   ...scenario === "refused" && { ".obsidian/themes": "This is a file where Obsidian has a folder." },
 };
@@ -239,7 +243,7 @@ if (scenario === "first") {
     assert.equal((await session.readVaultFile(".obsidian/themes")).text, "This is a file where Obsidian has a folder.");
   });
 } else {
-  const shape = (width: number, height: number, mobile = false) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+  const shape = (width: number, height: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   const dark = (on: boolean) => hand.run(on => { (window as any).app.changeTheme(on ? "obsidian" : "moonstone"); }, on);
   /** Nothing of the page leaves it, and what is pressed is large enough. */
   const holds = async (target: number) => assert.deepEqual(await hand.run(target => {
@@ -274,26 +278,20 @@ if (scenario === "first") {
     }
   });
   step("on a phone and on a tablet a finger puts it on, and the settings say so", async () => {
+    const finger = new Touch(session);
     await dark(false);
     await saved("");
-    for (const [name, width, height] of [["phone", 390, 844], ["tablet", 820, 1180]] as const) {
-      await shape(width, height, true);
-      await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-      await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
-      await rest(); await rest(); await rest();
-      await hand.until("the small Obsidian stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
-      await ready();
+    for (const name of ["phone", "tablet"] as const) {
+      await finger.emulate(name);
       if (name === "phone") {
         await pageStands();
         await holds(44);
         await hand.picture("phone-offered");
-        const at = await hand.run(label => { const box = [...document.querySelectorAll<HTMLElement>(".orbit-segmented-option")].find(one => one.innerText.trim() === label)!.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 3 }; }, words.orbit);
-        await session.host.cdp!.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
-        await session.host.cdp!.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await finger.tap(".orbit-segmented-option:not(:first-of-type)");
         await wears(samples.light["--background-primary"]);
         await rest();
         await hand.picture("phone-orbit");
-        await hand.press("the button", words.go);
+        await finger.tap(".orbit-setting-sheet button[data-tone=main]");
         await pageGone();
         await saved("Orbit");
       }
