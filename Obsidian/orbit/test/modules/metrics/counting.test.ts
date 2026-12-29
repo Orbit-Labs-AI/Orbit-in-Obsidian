@@ -102,6 +102,7 @@ test("history starts on demand, keeps both commits in a second and replaces rath
   const at = Date.UTC(2026, 11, 23, 14), author = { name: "Ann", email: "ann@example.org", local: true };
   const blobs: Record<string, string> = { v1: "x ".repeat(201), v2: "x ".repeat(201) + "two", v3: "rewritten" };
   const history: VaultHistory = {
+    self: async () => null,
     head: async () => { requests++; return head; },
     async *commits(_, after) {
       if (after && head === "z") throw new Error("rewritten");
@@ -137,6 +138,7 @@ test("history starts on demand, keeps both commits in a second and replaces rath
 test("later Git backfill cannot publish a day of opted-out writing even after sharing resumes", { tags: ["metrics.member-scope"] }, async () => {
   const path = "Memo.md";
   const { world, device, orbit, write, close } = await desk({
+    self: async () => null,
     head: async () => "a",
     async *commits() {
       yield { id: "a", author: { name: "Ann", email: "a@example.org", local: true }, at: world.now,
@@ -161,6 +163,7 @@ const ann = { name: "Ann", email: "ann@example.org", local: true };
 const bob = { name: "Bob", email: "bob@example.org", local: false };
 function historyFor(author: typeof ann & { person?: string }, files: Record<string, string>, at: () => number): VaultHistory {
   return {
+    self: async () => null,
     head: async () => "head",
     async *commits() {
       yield { id: "head", author, at: at(), message: "edit", changes: Object.keys(files).map(path => ({ path, before: null, after: path, was: null })) };
@@ -225,6 +228,7 @@ for (const person of [undefined, "bob"]) test(`team history respects Bob's opt-o
 
 test("anonymous teammate commits and attachments add to the local writer's on the same day", async () => {
   const { world, orbit, close } = await desk({
+    self: async () => null,
     head: async () => "b",
     async *commits() {
       for (const author of [bob, ann]) {
@@ -287,6 +291,7 @@ test("an own-chat agent counts shared history without drawing private content", 
 
 test("a long Git walk reports progress even when the first commits are all excluded", async () => {
   const { world, orbit, close } = await desk({
+    self: async () => null,
     head: async () => "walk",
     async *commits() {
       for (let i = 0; i < 260; i++) yield { id: String(i), author: ann, at: world.now, message: "merge", changes: [] };

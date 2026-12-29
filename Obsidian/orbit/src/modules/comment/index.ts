@@ -281,7 +281,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           throw new Refusal("invalid", invalidTarget);
         }
         if (input.selection !== undefined && input.selection !== null) {
-          if (eye.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
+          if (eye.by.agent) throw new Refusal("person-only", { zh: "只有本人可以打开所选原文的草稿。", en: "Only the person can open a draft for a saved selection." });
           const choice = eye.by.person === context.me && options.chosen?.(input.selection);
           if (!choice || choice.file !== input.on) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         }

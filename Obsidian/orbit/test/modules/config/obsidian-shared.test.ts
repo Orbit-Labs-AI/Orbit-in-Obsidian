@@ -408,7 +408,7 @@ test("replayed team Obsidian settings without verified maintainer authority are 
           saveAppearanceState: saveAppearanceStateHandler,
           revertAppearance: revertAppearanceHandler,
         },
-        gives: { "config.shared": () => {}, "config.revert-appearance": () => {} },
+        gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.shared": () => {}, "config.revert-appearance": () => {} },
       })),
     }),
   };

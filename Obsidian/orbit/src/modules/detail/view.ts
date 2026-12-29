@@ -57,7 +57,6 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
 export class PageView extends View {
   readonly page: Page;
   /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
-  readonly historyAt = state<{ act: string } | null>(null);
   readonly #begun = state<ReadonlySet<string>>(new Set());
   readonly historyAt = state<{ act: string } | null>(null);
   /** What a link leads to stands open, whatever this person has folded. */

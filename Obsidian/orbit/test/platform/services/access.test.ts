@@ -163,7 +163,7 @@ test("usage network access ignores inherited team defaults and requires personal
   const { access, network, sent } = device(usage), sender = network.for(call("telemetry"));
   const report = { ...request, why: usage.setting, url: usage.url, method: "POST" };
   const world = new World(18), mac = new Device(world, []);
-  const cfgPart: Module = { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) };
+  const cfgPart: Module = { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) };
   const telPart: Module = { of: telemetryModule, load: async () => ({ default: implement(telemetryModule, () => ({ alarms: () => {}, operations: { save: () => {}, listMessages: () => [] }, gives: { "telemetry.sent": () => {}, "telemetry.messages": () => {} } })) }) };
   const orbit = await world.finish(Orbit.open(mac.host(), [cfgPart, telPart], { person: "alice", workspace: { kind: "team", name: "Team" } }));
   access.attach(orbit);

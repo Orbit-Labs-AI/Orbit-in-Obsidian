@@ -11,7 +11,7 @@ test("shared file reads check the requested and resolved paths and discard conte
     async read(path: string) { seen.push(path); return "private"; },
   };
   assert.equal(await readSharedFile(vault, "alias", () => true), null);
-  assert.deepEqual(seen, []);
+  assert.equal(seen.length, 0);
   assert.equal(await readSharedFile(vault, "alias", path => path === "Workspace.json"), null);
   assert.deepEqual(seen, ["alias"]);
   assert.equal(await readSharedFile(vault, "alias", () => seen.includes("Workspace.json")), null);

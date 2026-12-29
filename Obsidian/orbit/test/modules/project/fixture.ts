@@ -1,8 +1,9 @@
 import type { ItemNow, Row, Step } from "../../../src/contracts/detail.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { projects, type ProjectKey } from "../../../src/contracts/project.ts";
 import { createTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, files, filesChanged, give, implement, offer, type FileChange, type Key, type Module, type Operation, type Options, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { contract, files, filesChanged, give, implement, offer, updateSettings, type FileChange, type Key, type Module, type Operation, type Options, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import type { Page } from "../../../src/modules/detail/page.ts";
@@ -36,6 +37,11 @@ export async function open({ team = false, person = "ada", world = new World(5),
   const orbit: Orbit = await device.open(), end = new AbortController(), { me } = orbit;
   for (const { of } of [...modules.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
   for (const name of ["document", "project", "task", "decision", "detail", "board"]) await world.finish(orbit.part(name).start());
+  if (team && !me.setting(privateFolder)) {
+    orbit.setRole("maintainer");
+    await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }, { press: orbit.press() }));
+    orbit.setRole(null);
+  }
   const told: Told[] = [], errors: unknown[] = [], calls: string[] = [], reads = new Map<string, number>();
   const during = (signal: AbortSignal): Stay => {
     const one = orbit.stay(me, signal);

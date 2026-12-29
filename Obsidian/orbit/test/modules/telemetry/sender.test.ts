@@ -23,7 +23,7 @@ const fail = operation({ id: "trial.fail", name: words, what: words, feature: "t
 const trial = contract({ id: "trial", name: words, operations: { fail, read } });
 const parts: Module[] = [
   ...modules,
-  { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) },
+  { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) },
   { of: trial, load: async () => ({ default: implement(trial, () => ({ operations: {
     read: () => {},
     fail: ({ title }) => {
