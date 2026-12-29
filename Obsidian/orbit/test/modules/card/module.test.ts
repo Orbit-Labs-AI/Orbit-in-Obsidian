@@ -5,7 +5,7 @@ import {
   cardCache,
   cardDiagnostics,
   cardModule,
-  checkLinks,
+  listCards,
   deleteCache,
   fetchCard,
   fetchOnline,
@@ -97,7 +97,7 @@ test("web service is required for online fetches; absent web or generic net keep
   assert.equal(fakeWeb.requests.length, 1);
 });
 
-test("archive at any depth and vault exclusions block both checkLinks and getCard, and exclusions hold even when showInArchive is on", { tags: ["card.skip-archive", "card.link-rule", "card.github-private", "card.diagnostics"] }, async t => {
+test("archive at any depth and vault exclusions block both listCards and getCard, and exclusions hold even when showInArchive is on", { tags: ["card.skip-archive", "card.link-rule", "card.github-private", "card.diagnostics"] }, async t => {
   const diags: CardDiagnostic[] = [];
   const privSource: GitHubSource = {
     connected: () => true,
@@ -153,7 +153,7 @@ test("archive at any depth and vault exclusions block both checkLinks and getCar
   t.after(async () => { await world.finish(orbit.close()); });
 
   for (const path of ["Archive/2025.md", "Project/Archive/report.md", "团队/归档/log.md", "Ignored/report.md"]) {
-    const checked = await world.finish(orbit.me.call(checkLinks, { text: '[Guide](https://example.com/guide "card")', path }));
+    const checked = await world.finish(orbit.me.call(listCards, { text: '[Guide](https://example.com/guide "card")', path }));
     assert.equal(checked.out.skipped, true, path);
     assert.equal(checked.out.links.length, 0, path);
     const loaded = await world.finish(orbit.me.call(getCard, { url: "https://example.com/guide", titled: true, path }));
@@ -163,11 +163,11 @@ test("archive at any depth and vault exclusions block both checkLinks and getCar
   assert.equal(fakeWeb.requests.length, 0);
 
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [showInArchive.id]: true } }));
-  const archiveShown = await world.finish(orbit.me.call(checkLinks, { text: '[Guide](https://example.com/guide "card")', path: "Project/Archive/report.md" }));
+  const archiveShown = await world.finish(orbit.me.call(listCards, { text: '[Guide](https://example.com/guide "card")', path: "Project/Archive/report.md" }));
   assert.equal(archiveShown.out.skipped, false);
   assert.equal(archiveShown.out.links.length, 1);
 
-  const stillIgnoredCheck = await world.finish(orbit.me.call(checkLinks, { text: '[Guide](https://example.com/guide "card")', path: "Ignored/report.md" }));
+  const stillIgnoredCheck = await world.finish(orbit.me.call(listCards, { text: '[Guide](https://example.com/guide "card")', path: "Ignored/report.md" }));
   assert.equal(stillIgnoredCheck.out.skipped, true);
   const stillIgnoredGet = await world.finish(orbit.me.call(getCard, { url: "https://example.com/guide", titled: true, path: "Ignored/report.md" }));
   assert.equal(stillIgnoredGet.out.state, "refused");
@@ -189,7 +189,7 @@ test("archive at any depth and vault exclusions block both checkLinks and getCar
   assert.ok(diags.length >= 2);
 
   await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [namedLinks.id]: true } }));
-  const withNamed = await world.finish(orbit.me.call(checkLinks, { text: "[Named](https://x.com/a/status/2)", path: "Notes/today.md" }));
+  const withNamed = await world.finish(orbit.me.call(listCards, { text: "[Named](https://x.com/a/status/2)", path: "Notes/today.md" }));
   assert.equal(withNamed.out.links.length, 1);
 });
 
@@ -365,7 +365,7 @@ test("failures and gone are remembered across restarts, failed renewals show kep
     "",
     `[tooLong](${tooLong} "card")`,
   ].join("\n");
-  const checked = await world.finish(orbit.me.call(checkLinks, { text: noteText }));
+  const checked = await world.finish(orbit.me.call(listCards, { text: noteText }));
   assert.equal(checked.out.skipped, false);
   assert.deepEqual(checked.out.links.map(l => l.url), ["https://example.com/ok", long610, long3900]);
   assert.ok(checked.out.links.every(l => l.refId.length <= 300));

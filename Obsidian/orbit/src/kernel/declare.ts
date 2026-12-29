@@ -179,8 +179,8 @@ export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
   readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
-  /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
-  readonly needs?: "note";
+  /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
+  readonly needs?: "note" | "link";
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
 }

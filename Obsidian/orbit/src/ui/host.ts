@@ -4,7 +4,8 @@ import type { Clock, Keep } from "./draft.ts";
 import type { Child, Ground, Live } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
-import type { Language } from "./words.ts";
+import type { From } from "./press.ts";
+import type { Language, Words } from "./words.ts";
 
 export type Front = {
   readonly elements: readonly Element[];
@@ -57,10 +58,85 @@ export interface Picked {
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /**
+   * The last place of the cursor in this note, counted as in `Picked`: in whichever pane or window it was used last, carried along through later edits, and kept while a dialog, the palette or a menu has the focus.
+   * Null in Reading view, when the note is closed, and where nobody has set a cursor. It is never guessed.
+   */
+  caret?(path: string): number | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */
   show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
+}
+
+/** A link in the text of a note. */
+export interface TextLink {
+  /** The address, or the target of `[[…]]`. */
+  readonly to: string;
+  readonly isNote: boolean;
+  /** What stands in quotes behind the address, such as `card`; empty without. */
+  readonly title: string;
+  /** Its words as they are written; null for a bare address. */
+  readonly label: string | null;
+}
+/** `editor` is Live Preview; `paper` is what an export draws, and nothing there can be pressed. */
+export type StandWhere = "editor" | "reading" | "paper";
+/** What is drawn in place of a link learns this about its place. */
+export interface StandPlace {
+  readonly link: TextLink;
+  readonly in: StandWhere;
+  /** The note or the canvas from which the text comes; empty where it is in no file. */
+  readonly path: string;
+  /** The cursor stands in the words, which are then seen above it. */
+  readonly isEdited: Live<boolean>;
+  /** How wide the text is here. */
+  readonly room: Live<number>;
+  /** The line of the note in which the link stands at this moment, from 1. Null in a comment, on a canvas, and where it can't be said for certain: nothing can be changed there. */
+  line(): number | null;
+}
+export interface StandIn {
+  /** Where it is the same, what is on the screen stays, however much is typed around it. */
+  readonly key: string;
+  /** How high it was the last time; held until it is drawn, so that nothing below it moves. */
+  readonly height?: number | undefined;
+  /** Hears how high it has become in which width. */
+  measured?(height: number, width: number): void;
+  draw(at: StandPlace, ground: Ground, life: Life): () => Child;
+}
+export interface StandIns {
+  /** A link alone on its line, or one within a line. `words` is refused until somebody builds it. */
+  readonly where: "line" | "words";
+  /** Answers at once and asks nobody. Null leaves the link as it is; the first module that answers has it. */
+  of(link: TextLink, at: { readonly path: string; readonly in: StandWhere }): StandIn | null;
+}
+
+/** Plain text that a person has pasted. */
+export interface Pasted {
+  readonly text: string;
+  /** The note; null for a field and for a text that is in no file. */
+  readonly path: string | null;
+  /** Nothing else stands on its line, apart from the mark of a quotation or a list. */
+  readonly isAlone: boolean;
+}
+/** Where the pasted words stand now, after whatever has been typed since. Offsets as in `Picked`. */
+export interface PastedAt extends Pasted {
+  readonly from: number;
+  readonly to: number;
+  /** Puts this in their place as the person's own words, in one step of undo. */
+  replace(text: string): void;
+}
+export interface PasteOffer {
+  readonly id: string;
+  readonly label: Words;
+  readonly icon: string;
+  readonly order?: number;
+  onPress(at: PastedAt, from: From): unknown;
+}
+export interface Pasting {
+  /** For what the person has chosen once and for all in the settings: this stands there at once, in the same step of undo as the paste. */
+  instead?(pasted: Pasted): string | null;
+  /** What else could be made of it. Answers at once and asks nobody. */
+  offers(pasted: Pasted): readonly PasteOffer[];
 }
 
 /** What a module gets that opens layers itself, without a view of its own. */
@@ -81,6 +157,16 @@ export interface Screens {
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
+  /**
+   * Draws something in place of links wherever Obsidian draws the text of a note: Live Preview, Reading view, embeds, callouts, hover, canvas, comments, dialogs and paper.
+   * The note keeps its words, and they come back at once where the cursor goes. A note without such a link pays nothing. `again`: what `of` answers may have changed.
+   */
+  standIns?(given: StandIns): { again(): void; readonly end: End };
+  /**
+   * Hears of plain text that a person pastes into a note or a field, not of one in code, a formula, a comment, properties or a link.
+   * The words go in as they are; the offers of all modules stand below them in one quiet strip until somebody types on. Its coming and going is no step of undo.
+   */
+  pasting?(given: Pasting): End;
 }
 declare module "../kernel/declare.ts" {
   interface Screen { readonly host?: Host }

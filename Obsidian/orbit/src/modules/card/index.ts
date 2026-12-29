@@ -282,7 +282,7 @@ export default implement(cardModule, context => {
 
   return {
     operations: {
-      checkLinks({ text, path, named }) {
+      listCards({ text, path, named }) {
         if (noteSkipped(path)) return { skipped: true, links: [] };
         const links = findCardLinks(text, { named: named ?? context.setting(namedLinks) }).flatMap(item => {
           const ref = resolveCard(item.link.url, item.link.title === "card");
