@@ -248,7 +248,6 @@ class Source {
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
       const stops: Stop[] = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
-      if (typeof this.stay.items === "function") stops.push(this.stay.items(identityReads, tell));
       if (typeof this.stay.on === "function") this.stay.on(identityChanged, tell);
       this.#stops = stops;
     }
@@ -342,29 +341,23 @@ class Source {
   }
 }
 
+/** Gives who is who as soon as the module that knows it is here, and again when that changes, until the end of whoever asks. */
+const naming = (from: Pick<Stay, "items" | "signal">, show: (identity: IdentityReads | undefined) => void): Stop => from.items(identityReads, ([item]) => {
+  if (!item || item.code) { show(item?.code); return; }
+  void item.load().then(code => { if (!from.signal.aborted) show(code); }, () => {});
+});
+
 export function page(work: Work): ItemCode {
   let identityNow: IdentityReads | undefined;
   const sources = new WeakMap<Stay, Source>();
-  const liveSources = new Set<Source>();
-  const stopIdentity = work.context.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow = undefined; for (const source of liveSources) source.setIdentity(undefined); return; }
-    if (item.code) { identityNow = item.code; for (const source of liveSources) source.setIdentity(item.code); return; }
-    void item.load().then(code => {
-      if (work.context.signal.aborted) return;
-      identityNow = code;
-      for (const source of liveSources) source.setIdentity(code);
-    }, () => {});
-  });
-  work.context.defer(() => { stopIdentity(); liveSources.clear(); });
+  work.context.defer(naming(work.context, identity => { identityNow = identity; }));
   const of = (stay: Stay) => {
     let source = sources.get(stay);
     if (!source) {
-      source = new Source(work, stay);
-      source.setIdentity(identityNow);
-      sources.set(stay, source);
-      liveSources.add(source);
-      stay.signal.addEventListener("abort", () => { liveSources.delete(source!); }, { once: true });
+      const made = source = new Source(work, stay);
+      made.setIdentity(identityNow);
+      sources.set(stay, made);
+      if (typeof stay.items === "function") naming(stay, identity => { made.setIdentity(identity); });
     }
     return source;
   };
