@@ -31,15 +31,15 @@ function fixture(t, registry) {
     assert.deepEqual(JSON.parse(config["community-plugins.json"]), ["other-plugin", "orbit"]);
     assert.deepEqual(config.plugins.orbit, { ...tree(from), "data.json": '{"kept":true}\n' });
   }
-  return { root, homeDir, release, install, refused, installed };
+  return { root, homeDir, target, release, install, refused, installed };
 }
 
 for (const [name, registry, processes] of [
-  ["Snap", "snap/obsidian/current/.config", ["/snap/obsidian/42/obsidian --type=renderer", "snap.obsidian.obsidian"]],
+  ["Snap", "snap/obsidian/current/.config", ["/snap/obsidian/42/obsidian --type=renderer", "snap.obsidian", "/usr/lib/snapd/snap-confine snap.obsidian.obsidian"]],
   ["Flatpak", ".var/app/md.obsidian.Obsidian/config", ["md.obsidian.Obsidian", "/usr/bin/flatpak run --branch=stable md.obsidian.Obsidian"]],
 ]) {
   it(name + " discovery refuses a running app without writes and installs after it exits", { skip: !supported && "bash installer" }, async t => {
-    const { root, homeDir, release, install, refused, installed } = fixture(t, registry);
+    const { root, homeDir, target, release, install, refused, installed } = fixture(t, registry);
     const bin = path.join(root, "fake-bin");
     for (const [tool, body] of Object.entries({
       uname: "echo Linux",
@@ -56,7 +56,9 @@ for (const [name, registry, processes] of [
       const result = await attempt("bwrap", "org.example.Editor\nmd.obsidian.Obsidian");
       refused(result.code, result.out);
     }
-    const closed = await attempt("/snap/obsidian-tools/42/app\nsnap.obsidian-tools\neditor md.obsidian.Obsidian", "md.obsidian.ObsidianTools");
+    const explicit = await install(["--edition", "orbit", "--vault", target, "--uninstall", "--yes"], { env: { COMMANDS: processes[0] } });
+    refused(explicit.code, explicit.out);
+    const closed = await attempt("/snap/obsidian-tools/42/app\nsnap.obsidian-tools\neditor md.obsidian.Obsidian\nflatpak info md.obsidian.Obsidian", "md.obsidian.ObsidianTools");
     assert.equal(closed.code, 0, closed.out);
     installed();
   });
@@ -90,21 +92,22 @@ it("PowerShell refuses open NSIS, Store and renderer processes before installing
     if (supported) return t.skip("pwsh not installed");
     shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   }
-  const { root, homeDir, release, refused, installed } = fixture(t, "");
+  const { root, homeDir, target, release, refused, installed } = fixture(t, "");
   const command = [
     supported ? "Add-Type 'public static class OrbitInstallFiles { public static string DirectoryPath(string p) { return p; } public static void Replace(string src, string dst) { System.IO.File.Move(src, dst, true); } }'" : "",
-    "& $env:INSTALLER -Edition orbit -Offline $env:RELEASE -Yes; exit $LASTEXITCODE",
+    "function Get-Process { if ($env:RUNNING) { return $true } }",
+    "& $env:INSTALLER -Edition orbit -Offline $env:RELEASE -Vault $env:TARGET -Yes; exit $LASTEXITCODE",
   ].join("\n");
-  const attempt = ORBIT_INSTALL_PROCESS_LIST => run(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
+  const attempt = (ORBIT_INSTALL_PROCESS_LIST, RUNNING = "", APPDATA = homeDir) => run(shell, ["-NoProfile", "-NonInteractive", "-Command", command], {
     cwd: root, timeout: 40000,
-    env: { ...process.env, HOME: homeDir, APPDATA: homeDir, TEMP: root, TMP: root, TMPDIR: root, INSTALLER: PS1, RELEASE: release, ORBIT_INSTALL_PROCESS_LIST },
+    env: { ...process.env, HOME: homeDir, APPDATA, TEMP: root, TMP: root, TMPDIR: root, INSTALLER: PS1, RELEASE: release, TARGET: target, ORBIT_INSTALL_PROCESS_LIST, RUNNING },
   });
-  for (const name of windowsProcesses) {
-    await assert.rejects(attempt(unrelated + "\r\n" + name), error => {
-      refused(error.code, error.stdout + error.stderr);
-      return true;
-    });
+  function open(error) {
+    refused(error.code, error.stdout + error.stderr);
+    return true;
   }
+  for (const name of windowsProcesses) await assert.rejects(attempt(unrelated + "\r\n" + name), open);
+  await assert.rejects(attempt(unrelated, "1", path.join(root, "no registry")), open);
   await attempt(unrelated);
   installed();
 });
