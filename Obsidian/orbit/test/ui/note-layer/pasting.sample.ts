@@ -30,7 +30,7 @@ export const modules: readonly Module[] = [{
             label: "Comment",
             note: "Paste.md",
             draft: ["pasting-sample", "comment"],
-            send: async () => ({}),
+            send: async () => ({ done: true }),
           });
           return {
             get text() { return composer.field.text; },

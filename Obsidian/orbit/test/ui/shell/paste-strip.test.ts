@@ -237,20 +237,22 @@ test("offers-only paste opens strip on default insert, combines multiple modules
   const env = domHost();
   try {
     await withDoc(env, async () => {
-      env.host.language.value = "zh";
+      (env.host.language as unknown as { value: "zh" | "en" }).value = "zh";
       const registry = new PastingRegistry(err => env.errors.push(err));
       registry.register(createCardPasting({ enabled: () => false }));
 
-      let openedByOffer: ReturnType<typeof openLayer> = null;
-      let capturedAt: PastedAt | null = null;
+      const stateBox: { openedByOffer: ReturnType<typeof openLayer>; capturedAt: PastedAt | null } = {
+        openedByOffer: null,
+        capturedAt: null,
+      };
       const citeOffer: PasteOffer = {
         id: "cite.paper",
         label: ["引用这篇论文", "Cite this paper"],
         icon: "book-open",
         order: 40,
         onPress(at, from) {
-          capturedAt = at;
-          openedByOffer = openLayer(from.ground, from.life, {
+          stateBox.capturedAt = at;
+          stateBox.openedByOffer = openLayer(from.ground, from.life, {
             kind: "popover",
             anchor: from.at,
             spot: from.spot,
@@ -280,11 +282,11 @@ test("offers-only paste opens strip on default insert, combines multiple modules
 
         buttons[3]!.click();
         assert.equal(ed.doc, "[@whale2026]");
-        assert.equal(capturedAt?.path, "Notes/Paper.md");
-        assert.equal(capturedAt?.isAlone, true);
+        assert.equal(stateBox.capturedAt?.path, "Notes/Paper.md");
+        assert.equal(stateBox.capturedAt?.isAlone, true);
         assert.equal(env.dom.document.querySelector(".orbit-paste-strip"), null);
-        assert.equal(openedByOffer?.open, true, "popover opened by offer survives strip dismissal");
-        openedByOffer?.close("done");
+        assert.equal(stateBox.openedByOffer?.open, true, "popover opened by offer survives strip dismissal");
+        stateBox.openedByOffer?.close("done");
       } finally {
         ed.destroy();
       }
@@ -345,9 +347,9 @@ test("field paste with path: null formats standalone card and in-sentence short 
         );
         assert.ok(env.dom.document.querySelector(".orbit-paste-strip"));
         env.dom.document.querySelector<HTMLButtonElement>('[data-offer="card.paste.plain"]')!.click();
-        assert.equal(ed.doc, "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian");
+        assert.equal(ed.view.state.doc.toString(), "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian");
 
-        ed.view.dispatch({ changes: { from: 0, to: ed.doc.length, insert: "See " }, selection: EditorSelection.cursor(4) });
+        ed.view.dispatch({ changes: { from: 0, to: ed.view.state.doc.length, insert: "See " }, selection: EditorSelection.cursor(4) });
         assert.equal(ed.paste("https://example.com/doc").handled, true);
         assert.equal(ed.doc, "See [example.com · doc](https://example.com/doc)");
       } finally {

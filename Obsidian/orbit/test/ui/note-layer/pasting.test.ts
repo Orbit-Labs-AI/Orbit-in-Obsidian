@@ -250,9 +250,10 @@ test("offers-only paste measures strip placement via requestMeasure outside View
   for (const { plugin } of specs) if (typeof plugin?.create === "function") plugins.push({ value: plugin.create(view) });
 
   const triggerPaste = (plain: string) => {
+    let prevented = false;
     const event = {
-      defaultPrevented: false,
-      preventDefault() { this.defaultPrevented = true; },
+      get defaultPrevented() { return prevented; },
+      preventDefault() { prevented = true; },
       clipboardData: { files: [], getData: (t: string) => (t === "text/plain" ? plain : "") },
     } as unknown as ClipboardEvent;
     for (const { plugin } of specs) plugin.domEventHandlers?.paste?.(event, view);

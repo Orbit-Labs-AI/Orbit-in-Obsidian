@@ -321,12 +321,12 @@ test("plainCore and createFields attach the shared pasting extension to fallback
   const { app, parent } = makePlainHost();
   const { Component } = await import("obsidian");
   const { createFields, Writings } = await import("../../../src/ui/rich-field/index.ts");
-  const { MemoryDraftStore } = await import("./test-standins.ts");
+  const { FakeClock, MemoryDraftStore } = await import("./test-standins.ts");
   const marker = Facet.define<string, readonly string[]>({ combine: v => v });
 
   const owner = new Component();
   owner.load();
-  const writings = new Writings(new MemoryDraftStore());
+  const writings = new Writings(new MemoryDraftStore(), new FakeClock());
   const factory = createFields({
     triggers: [],
     writings,
