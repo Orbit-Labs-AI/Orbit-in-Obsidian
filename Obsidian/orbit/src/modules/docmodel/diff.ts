@@ -1,5 +1,5 @@
 import { minimalChange, type Change } from "../../shared/markdown/tree.ts"
-import { FileText } from "../../shared/markdown/text.ts"
+import { areSafeChanges, FileText } from "../../shared/markdown/text.ts"
 
 export { minimalChange }
 
@@ -53,15 +53,17 @@ export function diffChanges(before: string, after: string): Change[] {
 }
 
 /** The file with these changes, byte for byte the old one everywhere else. null: it would not read as that text. */
-export function fileWith(raw: string, was: string, changes: readonly Change[], text: string, undo?: readonly Change[]) {
+export function fileWith(raw: string, was: string, changes: readonly Change[], text: string, undo?: readonly Change[], receipt = false) {
   const file = new FileText(raw)
+  if (undo && (file.text !== was || !areSafeChanges(was, undo))) return null
   const exact = file.text !== was ? diffChanges(file.text, text) : undo ?? changes.flatMap(change => {
     const { from, to, insert } = change
     if (from === to || !insert.includes("\n")) return [change]
     return diffChanges(was.slice(from, to), insert).map(part => ({ from: from + part.from, to: from + part.to, insert: part.insert }))
   })
-  const next = file.with(exact, undo && file.text === was ? "original" : "local")
+  const next = file.with(exact, undo ? "original" : "local")
   if (new FileText(next).text !== text) return null
   const needsEnds = raw.includes("\r") && exact.some(({ from, to, insert }) => insert.includes("\n") || was.slice(from, to).includes("\n"))
-  return { raw: next, ...(needsEnds && { undo: file.inverse(exact) }) }
+  const back = needsEnds || receipt ? file.inverse(exact) : null
+  return { raw: next, ...(needsEnds && back && { undo: back }), ...(receipt && back && { rawBack: back }) }
 }

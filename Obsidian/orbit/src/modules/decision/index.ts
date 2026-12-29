@@ -11,7 +11,7 @@ import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
 import { decisionReferences } from "./reference.ts";
 import { alarms } from "./poll.ts";
-import { waitingDecisions } from "./waiting.ts";
+import { progressDecisions, waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
 import { DecisionNotes } from "./places.ts";
@@ -36,7 +36,7 @@ export default implement(decisionModule, context => {
       "decision.notes": door => notes.attach(door), "decision.slash": slash(context, notes),
       "decision.happened": finishedVotes(context),
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts, notes), "decision.list": listView, "decision.of-project": ofProject(context),
-      "decision.reference": decisionReferences(context), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
+      "decision.progress": progressDecisions(context, notes), "decision.reference": decisionReferences(context), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
   };
 });
