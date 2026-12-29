@@ -111,6 +111,28 @@ describe("the standalone PDF print engine", () => {
     } finally { job.destroy(); world.dispose(); }
   });
 
+  it("applies custom CSS after the app's styles only in the PDF, leaving the source note untouched", { tags: ["export.pdf-css"] }, async () => {
+    const world = await createMockPdfWorld({ files: NOTES, useRealEngine: true });
+    const path = "Notes/Page.md", file = world.note(path), host = world.module.engineHost;
+    const job = new PrintDocument(host, [file], "Page");
+    try {
+      const app = world.dom.document;
+      app.head.appendChild(app.createElement("style")).textContent = "p { letter-spacing: 1px; }";
+      const live = app.body.appendChild(app.createElement("p"));
+      const settings = { ...DEFAULT_SETTINGS, customCss: "p { letter-spacing: 3px; }" };
+      await world.clock.until(job.build(settings));
+      await world.clock.until(job.apply(settings));
+      const printed = job.preparedPage().root.querySelector("p")!;
+      const spacing = (p: HTMLElement) => p.ownerDocument.defaultView!.getComputedStyle(p).getPropertyValue("letter-spacing");
+      assert.equal(printed.textContent, NOTES[path]);
+      assert.equal(spacing(printed), "3px");
+      assert.equal(spacing(live), "1px");
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS }));
+      assert.equal(spacing(printed), "1px");
+      assert.equal(await host.readNoteMarkdown(file), NOTES[path]);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
   it("exposes the fully laid out page to a native printer only until the job closes", { tags: ["export.pdf-engine"] }, async () => {
     const { world, job, page } = await mountedNote("<h1>标题</h1><p>正文</p><table><tr><td>单元格</td></tr></table>");
     try {
