@@ -96,6 +96,7 @@ export const stays = [
   { kind: "operation", id: "git.confirm-backup", gate: "never", zone: "core", rule: "irreversible", why: "Only a person approves first publication to this destination; data sent outside the vault cannot be recalled." },
   { kind: "operation", id: "git.restore-timers", gate: "never", zone: "core", rule: "rights", why: "Hands automatic Git publication back to another plugin." },
   { kind: "operation", id: "git.update-ignore", gate: "never", zone: "core", rule: "rights", why: "Changes which files the shared repository excludes from publication." },
+  { kind: "operation", id: "export.copy-markdown", gate: "never", zone: "content", rule: "irreversible", why: "Copying replaces the system clipboard, whose previous contents cannot be restored." },
   { kind: "operation", id: "forge.change-account", gate: "never", zone: "work", rule: "only-person-knows", why: "The person chooses the device account and replaces or removes its private access token." },
   { kind: "operation", id: "forge.create-comment", gate: "never", zone: "work", rule: "irreversible", why: "Posts a comment outside the vault in the person’s name." },
   { kind: "operation", id: "forge.create-issue", gate: "never", zone: "work", rule: "irreversible", why: "Publishes a new issue to GitHub in the person’s name." },

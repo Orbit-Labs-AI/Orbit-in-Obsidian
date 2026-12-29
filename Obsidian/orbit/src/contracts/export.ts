@@ -118,7 +118,9 @@ export const getMarkdown = operation({
     notes: list(text(1_100), 5_000, { zh: "文字被一起带上的其他笔记", en: "Other notes whose words are in it" }),
     addresses: list(text(4_000), 10_000, { zh: "文中出现的网址", en: "Web addresses that stand in it" }),
   }),
-  refuses: { gone: { zh: "笔记中已没有这个位置。", en: "The place is no longer in the note." }, "no-note": noNote },
+  refuses: { gone: { zh: "笔记中已没有这个位置。", en: "The place is no longer in the note." }, "no-note": noNote,
+    unsafe: { zh: "无法确认导出内容可以分享，已停止导出。", en: "Orbit could not verify what would leave the vault. Nothing was exported." },
+  },
   example: { input: { file: "Guide/Harbour.md", reader: "github" } },
 });
 
@@ -132,7 +134,7 @@ export const copyMarkdown = operation({
     left: list(text(40), 40, { zh: "哪几类内容没有带上", en: "Which kinds were left out" }),
   }),
   says: ({ path }, language) => language === "zh" ? `把“${path}”复制为 Markdown` : `Copy "${path}" as Markdown`,
-  refuses: { "no-note": noNote },
+  refuses: getMarkdown.refuses,
   example: { input: { path: "Guide/Harbour.md" } },
 });
 

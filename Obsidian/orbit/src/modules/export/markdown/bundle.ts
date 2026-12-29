@@ -34,7 +34,7 @@ export function noNote(): never {
 }
 
 function unsafe(): never {
-  throw new Refusal("unsafe", { zh: "无法确认导出内容可以分享，已停止导出。", en: "Orbit could not verify what would leave the vault. Nothing was exported." });
+  throw new Refusal("unsafe", getMarkdown.refuses["unsafe"]!);
 }
 
 function verified(text: string, out: Outgoing): Outgoing {
