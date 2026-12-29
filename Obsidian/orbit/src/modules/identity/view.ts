@@ -135,9 +135,9 @@ const IdentityPage = component(
     let answered: { readonly at: Element; readonly source: Source } | null = null;
     ui.drawn(() => {
       if (!answered || answered.at.isConnected) return;
-      const { document, CSS } = ground.win.peek(), { source } = answered;
+      const win = ground.win.peek(), { activeElement, body } = win.document, { source } = answered;
       answered = null;
-      if (!document.activeElement || document.activeElement === document.body) screen.el.querySelector<HTMLElement>(`[data-id="${CSS.escape(source)}"]`)?.focus();
+      if (!activeElement || activeElement === body) screen.el.querySelector<HTMLElement>(`[data-id="${win.CSS.escape(source)}"]`)?.focus();
     });
     const pressed = (event: Event | undefined): Pressed => ({ press: screen.pressed(event) });
     const answer = (source: Source, act: (by: Pressed) => PromiseLike<unknown>) => async ({ at, event }: From) => {
@@ -257,11 +257,11 @@ const IdentityPage = component(
       );
     };
 
-    const barOf = ({ id, text }: PageSays["bars"][number], { asks }: PageSays, info: Here, self: Source) => {
+    const barOf = ({ id, text }: PageSays["bars"][number], { asks }: PageSays, info: Here, own: Source) => {
       const confirming = {
         label: W.confirmSelf,
         onPress: async (from: From) => {
-          await answer(self, by => stay.call(confirmDevice, { seen: [...info.stoppedKeys] }, by))(from);
+          await answer(own, by => stay.call(confirmDevice, { seen: [...info.stoppedKeys] }, by))(from);
           toast(ground, { text: W.confirmedToast });
         },
       };
@@ -272,8 +272,8 @@ const IdentityPage = component(
         key: id,
         text,
         exits: [
-          { label: W.iWroteThat, onPress: answer(self, by => stay.call(linkRecords, { source }, by)) },
-          { label: W.notByMe, onPress: answer(self, by => stay.call(unlinkRecords, { source }, by)) },
+          { label: W.iWroteThat, onPress: answer(own, by => stay.call(linkRecords, { source }, by)) },
+          { label: W.notByMe, onPress: answer(own, by => stay.call(unlinkRecords, { source }, by)) },
         ],
       });
     };
@@ -293,11 +293,11 @@ const IdentityPage = component(
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
-      const self = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
+      const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
       return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
-        ...page.bars.map(bar => barOf(bar, page, info, self)),
+        ...page.bars.map(bar => barOf(bar, page, info, own)),
         h(
           Disclosure,
           { key: "agents", title: W.localAgentsHead, open: agentsOpen },

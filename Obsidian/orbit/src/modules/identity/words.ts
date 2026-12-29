@@ -9,8 +9,8 @@ export const W = {
   manyAsk: ["还有 {n} 台设备在等你回答。", "{n} more devices are waiting for your answer."],
   someDevice: ["另一台设备", "another device"],
   stoppedBar: [
-    "这台设备已在{who}上移除，不再接受其他设备的请求；写作照常，写过的内容都在。它还是你的，就确认它；要让{who}也重新接受它，请重新开始。如果{who}不在你手里，请先在下面移除。",
-    "This device was removed on {who} and takes no requests from other devices. Writing goes on as usual, and all you wrote is here. If it is still yours, confirm it; for {who} to let it in again, start it anew. If you don’t have {who} any more, remove that first, below.",
+    "这台设备已在{who}上移除，不再接受其他设备的请求；写作照常，写过的内容都在。如果它仍是你的，请确认；要让{who}也重新接受它，请重新开始。如果{who}不在你手里，请先在下面移除{who}。",
+    "This device was removed on {who} and takes no requests from other devices. Writing goes on as usual, and all you wrote is here. If it is still yours, confirm it; for {who} to let it in again, start it anew. If you no longer have {who}, remove it first, below.",
   ],
   restoredBar: [
     "这台设备上的记录比它发出过的旧，多半是恢复过备份。确认之前，它不接受其他设备的请求。确认之后，移除过的设备仍是移除状态，",
