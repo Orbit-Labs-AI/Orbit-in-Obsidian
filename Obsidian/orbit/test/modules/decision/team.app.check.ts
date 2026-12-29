@@ -119,4 +119,27 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await press(say("撤销", "Undo"));
   await show(say("没有得出结果", "No answer has won"));
   assert.deepEqual([(await get()).outcome, await status()], [null, before]);
+}], ["the list shows how each vote stands and says in the words of the Inbox what waits for me; its search stands in the line of its title", async () => {
+  await close();
+  const options = [say("甲印厂", "North Press"), say("乙印厂", "Lotus Print")].map(words => ({ words })), make = async (question: string, start: boolean) => {
+    const { decisions: [decision] } = await call("decision.create", { question, options });
+    if (!start) return;
+    await call("detail.open", { item: decision });
+    await press(say("开始投票", "Start the vote"));
+    await show(say("投票中", "Voting"));
+    await close();
+  };
+  await make(say("交给哪家印厂？", "Which printer do we take?"), true);
+  await make(say("要不要加一篇后记？", "Do we add an afterword?"), false);
+  await call("decision.open", {});
+  const row = (question: string) => hand.run(question => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(question))?.innerText ?? "", question);
+  await hand.until("list", question => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes(question), say("要不要加一篇后记？", "Do we add an afterword?"));
+  await new Promise(done => setTimeout(done, 400));
+  await hand.picture("list");
+  assert.match(await row(say("交给哪家印厂？", "Which printer do we take?")), new RegExp(say("请投票", "Cast your vote")));
+  assert.match(await row(say("要不要加一篇后记？", "Do we add an afterword?")), new RegExp(say("开始投票", "Start the vote")));
+  const high = (question: string) => hand.run(question => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(question))!.getBoundingClientRect().height, question);
+  assert.ok(await high(say("封面与彩插用哪种纸？", "Which paper for the cover and the plates?")) <= await high(say("交给哪家印厂？", "Which printer do we take?")), "a day stands in one line");
+  const head = await hand.run(() => { const middle = (selector: string) => { const at = document.querySelector(selector)!.getBoundingClientRect(); return Math.round(at.top + at.height / 2); }; return [middle(".orbit-page-find input"), middle(".orbit-page-tools button")]; });
+  assert.ok(Math.abs(head[0]! - head[1]!) <= 3, "search and main button stand in one line: " + head.join(", "));
 }]]);
