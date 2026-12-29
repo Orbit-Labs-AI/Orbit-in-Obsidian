@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -144,4 +144,97 @@ test("SIGTERM stops the running process group and leaves later checks missing", 
   assert.equal(report.checks[1].tries.length, 0);
   const pid = Number(readFileSync(join(root, "pid"), "utf8"));
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("empty or duplicate appParts, whitespace-only output, fake passed text, and unstartable checks cannot pass", t => {
+  for (const files of [
+    { "test/empty.app.check.ts": 'export const appParts = []; console.log("ok");' },
+    { "test/dup.app.check.ts": 'export const appParts = ["a", "a"] as const; console.log("ok");' },
+    { "test/space.app.check.ts": "process.stdout.write(String.fromCharCode(32, 10, 9, 13));" },
+  ]) {
+    const result = run(t, files);
+    assert.equal(result.exit, 2, result.output);
+    assert.equal(result.report.state, "broken");
+  }
+  for (const files of [
+    { "test/fake.app.check.ts": 'console.log("passed"); process.exit(1);' },
+    { "test/syntax.app.check.ts": "const x = ;" },
+    { "test/missing-import.app.check.ts": 'import "./no-such-helper.ts"; console.log("ok");' },
+  ]) {
+    const result = run(t, files);
+    assert.equal(result.exit, 1, result.output);
+    assert.equal(result.report.state, "failed");
+    assert.equal(result.report.checks[0].state, "failed");
+    assert.equal(result.report.checks[0].tries.length, 2);
+  }
+});
+
+test("passing checks with Error text or Chinese pass while leftover group and profile children are ended", t => {
+  const { root, report, exit, output } = run(t, {
+    "test/fine.app.check.ts": `import { spawn } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      const group = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      group.unref();
+      const profile = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "--user-data-dir=" + process.env.ORBIT_E2E_TMP + "/userdata"], { detached: true, stdio: "ignore" });
+      profile.unref();
+      writeFileSync("pids.json", JSON.stringify([group.pid, profile.pid]));
+      console.log("✔ 拒绝无效密钥 Error: refused");
+      console.log("FAIL word inside passing summary");`,
+  });
+  assert.equal(exit, 0, output);
+  assert.equal(report.state, "passed");
+  assert.equal(report.checks[0].why, null);
+  for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) {
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  }
+});
+
+test("real-timer SIGTERM kills checks that ignore SIGTERM or try to exit 0 within ten seconds and ORBIT_COMMIT is required outside Git", async t => {
+  const root = fixture(t, {
+    "scripts/build.ts": build,
+    "package.json": '{"type":"module"}',
+    "test/a.app.check.ts": `import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => {});
+      writeFileSync("a.pid", String(process.pid));
+      setInterval(() => {}, 1000);`,
+    "test/b.app.check.ts": `import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => { console.log("passed"); process.exit(0); });
+      writeFileSync("b.pid", String(process.pid));
+      setInterval(() => {}, 1000);`,
+  });
+  const command = `import { runApps } from ${JSON.stringify(runner)};
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2 });`;
+  const proc = spawn(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: root,
+    env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const waitPid = async (name: string) => {
+    for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 40))) {
+      if (existsSync(join(root, name))) return Number(readFileSync(join(root, name), "utf8"));
+    }
+    throw new Error("Timed out waiting for " + name);
+  };
+  const [pidA, pidB] = await Promise.all([waitPid("a.pid"), waitPid("b.pid")]);
+  const started = Date.now();
+  proc.kill("SIGTERM");
+  const exit = await new Promise<number | null>((done, fail) => {
+    const timer = setTimeout(() => { proc.kill("SIGKILL"); fail(new Error("runApps did not exit within 10s")); }, 10_000);
+    proc.once("exit", code => { clearTimeout(timer); done(code); });
+  });
+  assert.equal(exit, 2);
+  assert.ok(Date.now() - started < 10_000);
+  const report = JSON.parse(readFileSync(join(root, "results/run.json"), "utf8"));
+  assert.equal(report.state, "broken");
+  for (const check of report.checks) assert.equal(check.state, "missing");
+  for (const pid of [pidA, pidB]) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+
+  const noGit = fixture(t, { "scripts/build.ts": build, "package.json": '{"type":"module"}', "test/ok.app.check.ts": 'console.log("ok");' });
+  const env = { ...process.env };
+  delete env.ORBIT_COMMIT;
+  const missing = spawnSync(process.execPath, ["--input-type=module", "-e", `import { runApps } from ${JSON.stringify(runner)};
+    try { process.exitCode = await runApps(process.cwd(), { atOnce: 1 }); } catch { process.exitCode = 2; }`], {
+    cwd: noGit, env, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL",
+  });
+  assert.equal(missing.status, 2);
 });
