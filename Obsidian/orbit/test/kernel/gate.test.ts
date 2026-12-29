@@ -187,12 +187,12 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
   }
 });
 
-test("saved callbacks follow only a real commit and run once in order before live readers", { tags: ["ops.request-errors"] }, async () => {
-  const rows = collection({ id: "marks", feature: "marks.add", place: "device", key: { id: text(40) }, fields: { name: text(20) } });
+for (const place of ["device", "space"] as const) test(`saved callbacks for ${place} run once in order after a real commit and before immediate readers`, { tags: ["ops.request-errors"] }, async t => {
+  const rows = collection({ id: "marks", feature: "marks.add", place, key: { id: text(40) }, fields: { name: text(20) } });
   const add = operation({ name: "marks.add", does: "write", words: { en: "Add", zh: "添加" }, input: shape({ name: text(20) }) });
   const part = contract({ id: "marks", words: { en: "Marks", zh: "记号" }, collections: [rows], operations: { add } });
   const seen: string[] = [], broken = new Error("listener failed");
-  const { world, mac, orbit } = await start(23, [{ of: part, load: async () => ({ default: implement(part, () => ({ operations: {
+  const marks: Module = { of: part, load: async () => ({ default: implement(part, () => ({ operations: {
     add: { do(tx, { name }) {
       tx.onSaved(() => { seen.push(name); });
       tx.onSaved(() => { throw broken; });
@@ -200,13 +200,17 @@ test("saved callbacks follow only a real commit and run once in order before liv
       if (name === "refuse") throw new Refusal("invalid", "not a mark");
       if (name !== "nothing") tx.create(rows, { name });
     } },
-  } })) }) }]);
+  } })) }) };
+  const world = new World(23), mac = new Device(world, [...modules, marks], "ada"), host = mac.host.bind(mac);
+  mac.host = () => ({ ...host(), clock: { ...mac.clock, frame: async () => {} } });
+  const orbit = await mac.open();
+  t.after(() => mac.close());
   const stop = orbit.me.live(rows, {}, values => { if (values.length) seen.push("live"); });
   const input = { name: "chosen" };
   await world.finish(orbit.me.call(add, input, { dry: true }));
   await world.finish(orbit.me.call(add, { name: "nothing" }));
   await rejects(world.finish(orbit.me.call(add, { name: "refuse" })), reason("invalid"));
-  mac.local.fails = 1;
+  (place === "device" ? mac.local : mac.disk).fails = 1;
   await rejects(world.finish(orbit.me.call(add, { name: "no space" })));
   await world.run();
   deepStrictEqual(seen, []);
