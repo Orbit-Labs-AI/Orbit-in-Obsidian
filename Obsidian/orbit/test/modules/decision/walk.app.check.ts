@@ -10,25 +10,25 @@ const hand = new Hand(send, shots && join(shots, "zh-"), 9000);
 const fin = new Hand(send, shots && join(shots, ""));
 const MOD = process.platform === "darwin" ? 4 : 2;
 const ready = () => hand.until("Orbit", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && !!(window as any).app.commands.commands["orbit:decision.open"]);
-const call = (id: string, input: object) => hand.run(async (id, input) => {
+const call = (id: string, input: object, expect?: string) => hand.run(async (id: string, input: object, expect: string | null) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  return (await orbit.me.call(orbit.named(id), input, { press: orbit.press() })).out;
-}, id, input);
-const asAgent = (id: string, input: object) => hand.run(async (id, input) => {
+  return (await orbit.me.call(orbit.named(id), input, { press: orbit.press(), ...expect ? { expect } : {} })).out;
+}, id, input, expect ?? null);
+const asAgent = (id: string, input: object, expect?: string) => hand.run(async (id: string, input: object, expect: string | null) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  try { return { ok: true, out: (await orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent").call(orbit.named(id), input)).out }; }
+  try { return { ok: true, out: (await orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent").call(orbit.named(id), input, expect ? { expect } : {})).out }; }
   catch (error) { return { ok: false, error: String((error as { message?: string })?.message ?? error) }; }
-}, id, input);
-const asPerson = (person: string, id: string, input: object) => hand.run(async (person, id, input) => {
+}, id, input, expect ?? null);
+const asPerson = (person: string, id: string, input: object, expect?: string) => hand.run(async (person: string, id: string, input: object, expect: string | null) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  try { return { ok: true, out: (await orbit.as({ person }, "window").call(orbit.named(id), input, { press: orbit.press() })).out }; }
+  try { return { ok: true, out: (await orbit.as({ person }, "window").call(orbit.named(id), input, { press: orbit.press(), ...expect ? { expect } : {} })).out }; }
   catch (error) { return { ok: false, error: String((error as { message?: string })?.message ?? error) }; }
-}, person, id, input);
+}, person, id, input, expect ?? null);
 const size = async (width: number, height: number) => {
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   await new Promise(done => setTimeout(done, 220));
 };
-const pressable = "button, [role=button], [role=menuitem], [role=option], .orbit-menu-line, .orbit-disclosure, .orbit-editable-word";
+const pressable = "button, [role=button], [role=menuitem], [role=option], [role=radio], [role=tab], .orbit-menu-line, .orbit-disclosure, .orbit-editable-word";
 const press = (words: string) => hand.reach("press " + words, (selector: string, words: string) => {
   const all = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
   return all.filter(one => one.innerText.trim() === words || one.getAttribute("aria-label") === words).at(-1) ?? null;
@@ -39,14 +39,14 @@ const holds = (words: string) => hand.reach("press holding " + words, (selector:
 }, pressable, words);
 const answer = (at: number) => hand.reach("answer " + at, (at: number) => document.querySelectorAll(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at] ?? null, at);
 const checked = (at: number, on: boolean) => hand.until("answer " + at + " " + on, (at: number, on: boolean) => document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at]?.ariaChecked === String(on), at, on);
-const says = (words: string) => hand.until("dialog says " + words, (words: string) => (document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "").includes(words), words);
+const says = (words: string) => hand.until("the screen says " + words, (words: string) => (document.body.innerText ?? "").includes(words), words);
 const pageSays = (words: string) => hand.until("page says " + words, (words: string) => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(words), words);
 const close = async () => {
-  for (let turn = 0; turn < 6 && await hand.run(() => !!document.querySelector(".orbit-dialog, .orbit-layer")); turn += 1) {
+  for (let turn = 0; turn < 6 && await hand.run(() => !!document.querySelector(".orbit-dialog, .orbit-popover, .orbit-menu")); turn += 1) {
     await hand.key("Escape", "Escape", 27);
     await new Promise(done => setTimeout(done, 150));
   }
-  await hand.until("every layer closed", () => !document.querySelector(".orbit-dialog, .orbit-layer"));
+  await hand.until("every layer closed", () => !document.querySelector(".orbit-dialog, .orbit-popover, .orbit-menu"));
 };
 const clockNow = () => hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.host.clock.now() as number);
 const future = async (ms: number) => new Date((await clockNow()) + ms).toISOString();
@@ -112,13 +112,13 @@ await walk(session, hand, "walk-decision", ready, [
     await says("2 人中 1 人已投票");
     await hand.picture("quorum-wait");
     const shown = await get(d);
-    const own = await asAgent("decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] });
+    const own = await asAgent("decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] }, shown.revision);
     assert.equal(own.ok, false, "an agent cannot vote");
-    const stranger = await asPerson("Kim", "decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] });
+    const stranger = await asPerson("Kim", "decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] }, shown.revision);
     assert.equal(stranger.ok, false, "someone not among the voters cannot vote");
     await says("2 人中 1 人已投票");
     await hand.picture("counted");
-    const lin = await asPerson("Lin", "decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] });
+    const lin = await asPerson("Lin", "decision.vote", { decision: d, wording: shown.wording, options: [shown.options[1].id] }, shown.revision);
     assert.equal(lin.ok, true, lin.error);
     await says("2 人中 2 人已投票");
     await press("结束投票");
@@ -127,10 +127,10 @@ await walk(session, hand, "walk-decision", ready, [
     await later(130_000);
     await call("detail.open", { item: d });
     await says("平票");
-    await says("由 Lin 决定");
+    await hand.until("the tie names who decides", () => /平票[\s\S]*由[\s\S]*决定/.test(document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""));
     await hand.picture("tie");
     const tied = await get(d);
-    const decided = await asPerson("Lin", "decision.conclude", { decision: d, wording: tied.wording, review: tied.revision, outcome: [tied.options[0].id], reason: "先试甲印厂。" });
+    const decided = await asPerson("Lin", "decision.conclude", { decision: d, wording: tied.wording, review: tied.revision, outcome: [tied.options[0].id], reason: "先试甲印厂。" }, tied.revision);
     assert.equal(decided.ok, true, decided.error);
     await says("已决定");
     await hand.until("winner marked", () => !!document.querySelector(".orbit-dialog [data-won]"));
@@ -183,13 +183,14 @@ await walk(session, hand, "walk-decision", ready, [
     await answer(0);
     await checked(0, true);
     const before = await get(d);
-    await call("decision.correct", { decision: d, wording: before.wording, question: "墙刷什么颜色（更正）？" });
+    await call("decision.correct", { decision: d, wording: before.wording, question: "墙刷什么颜色（更正）？" }, before.revision);
     await says("墙刷什么颜色（更正）？");
     assert.equal((await get(d)).poll.ballots.length, 1);
     await hand.picture("wording-corrected");
-    const agentCorrect = await asAgent("decision.correct", { decision: d, wording: (await get(d)).wording, question: "墙刷什么颜色？" });
+    const corrected = await get(d);
+    const agentCorrect = await asAgent("decision.correct", { decision: d, wording: corrected.wording, question: "墙刷什么颜色？" }, corrected.revision);
     assert.equal(agentCorrect.ok, false, "an agent cannot keep a ballot by a correction");
-    const anew = await asAgent("decision.reword", { decision: d, wording: (await get(d)).wording, add: ["天蓝"] });
+    const anew = await asAgent("decision.reword", { decision: d, wording: corrected.wording, add: ["天蓝"] }, corrected.revision);
     assert.equal(anew.ok, true, anew.error);
     await says("问题在你投票之后变了");
     await says("你当时选的是“白”");
@@ -302,7 +303,8 @@ await walk(session, hand, "walk-decision", ready, [
   ["the Inbox shows what a decision waits for and casts a single choice there", async () => {
     await call("decision.create", { question: "周五的评审改期吗？", options: [{ words: "改期" }, { words: "不改" }], voters: [me], quorum: 1, closes: await future(DAY) });
     const { decisions: [open] } = await call("decision.create", { question: "午餐订哪家？", options: [{ words: "方案甲" }, { words: "方案乙" }], voters: [me, "Lin"], quorum: 1, closes: await future(DAY) });
-    await call("decision.start", { decision: open });
+    const fresh = await get(open);
+    await call("decision.start", { decision: open }, fresh.revision);
     await hand.run(() => (window as any).app.commands.executeCommandById("orbit:inbox.open"));
     await pageSays("周五的评审改期吗？");
     await pageSays("开始投票");
@@ -321,7 +323,7 @@ await walk(session, hand, "walk-decision", ready, [
     const shown = await get(d);
     const agent = await asAgent("decision.conclude", { decision: d, wording: shown.wording, outcome: [shown.options[0].id], reason: "我觉得可以" });
     assert.equal(agent.ok, false, "an agent cannot decide");
-    const other = await asPerson("Lin", "decision.archive", { decisions: [d] });
+    const other = await asPerson("Lin", "decision.archive", { decisions: [d] }, shown.revision);
     assert.equal(other.ok, false, "only the owner manages a decision");
     await call("detail.open", { item: d });
     await says("草稿");

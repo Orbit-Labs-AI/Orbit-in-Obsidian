@@ -38,13 +38,13 @@ const write = (path: string, text: string) => writeFileSync(join(session.vault, 
 const press = (words: string) => hand.reach("press " + words, (selector: string, words: string) => {
   const all = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
   return all.filter(one => one.innerText.trim() === words || one.getAttribute("aria-label") === words).at(-1) ?? null;
-}, "button, [role=button], [role=menuitem], [role=option], .orbit-menu-line, .orbit-disclosure, .orbit-editable-word", words);
+}, "button, [role=button], [role=menuitem], [role=option], [role=radio], [role=tab], .orbit-menu-line, .orbit-disclosure, .orbit-editable-word", words);
 const pressIn = (scope: string, words: string) => hand.reach(scope + ": " + words, (scope: string, words: string) => {
   const all = [...document.querySelectorAll<HTMLElement>(scope + " button, " + scope + " [role=button], " + scope + " [role=menuitem]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
   return all.filter(one => one.innerText.trim() === words || one.getAttribute("aria-label") === words).at(-1) ?? null;
 }, scope, words);
 const more = async (words: string) => { await press("更多"); await hand.until("menu line " + words, (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes(words)), words); await press(words); };
-const closed = async () => { await hand.key("Escape", "Escape", 27); await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog, .orbit-popover, .orbit-layer")); };
+const closed = async () => { await hand.key("Escape", "Escape", 27); await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog, .orbit-popover, .orbit-menu")); };
 const approveLine = async () => {
   const visible = await hand.run((at: string) => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button, " + at + " button")].some(one => one.getClientRects().length && one.innerText.trim() === "通过"), LINE);
   if (!visible) return await more("通过");
@@ -98,9 +98,7 @@ await walk(session, hand, "walk-review", ready, [
     assert.equal(agentChanges.ok, false);
     await says("AlphainO 已修改，请你再看一次。");
     await hand.picture("people-decide");
-    await press("更多");
-    await hand.until("the menu offers Approve", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.trim() === "通过"));
-    await press("通过");
+    await pressIn(LINE, "通过");
     await stands("Notes/Plan.md", "approved");
     await says("你已通过。");
     await hand.picture("approved");

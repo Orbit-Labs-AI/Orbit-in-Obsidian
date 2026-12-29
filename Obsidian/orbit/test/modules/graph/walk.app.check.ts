@@ -19,8 +19,8 @@ const size = async (width: number, height: number) => {
   await new Promise(done => setTimeout(done, 200));
 };
 const MAP = ".orbit-dependency-graph";
-const choose = (id: string) => hand.reach("choose " + id, (id: string) => document.querySelector(MAP + " [data-map] [data-id='" + id + "'] .orbit-dependency-graph-sign"), id);
-const into = (id: string) => hand.reach("into " + id, (id: string) => document.querySelector(MAP + " [data-id='" + id + "'] [data-into]"), id);
+const choose = (id: string) => hand.reach("choose " + id, (id: string) => document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "'] .orbit-dependency-graph-sign"), id);
+const into = (id: string) => hand.reach("into " + id, (id: string) => document.querySelector(".orbit-dependency-graph [data-id='" + id + "'] [data-into]"), id);
 const press = (scope: string, words: string, exact = true) => hand.reach("press " + words, (scope: string, words: string, exact: boolean) => {
   const all = [...document.querySelectorAll<HTMLElement>(scope + " button, " + scope + " [role=button], " + scope + " .orbit-disclosure")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]"));
   return all.filter(one => exact ? one.innerText.trim() === words : one.innerText.includes(words)).at(-1) ?? null;
@@ -63,7 +63,7 @@ await walk(session, hand, "walk-graph", ready, [
   }],
   ["the dependency graph of the goal, its deciding chain, and one reading for the agent", async () => {
     await hand.run(() => (window as any).app.commands.executeCommandById("orbit:graph.open"));
-    await hand.until("the dependency graph stands", () => Boolean(document.querySelector(MAP + " [data-map]")));
+    await hand.until("the dependency graph stands", () => Boolean(document.querySelector(".orbit-dependency-graph [data-map]")));
     await hand.until("the first due goal stands", shows, "准备印刷纸样");
     await hand.reach("goal switcher", () => document.querySelector(".orbit-dependency-graph-change"));
     await hand.until("other goal listed", shows, "发布春季鸟类指南");
@@ -72,8 +72,8 @@ await walk(session, hand, "walk-graph", ready, [
       return items.find(el => el.innerText.includes("发布春季鸟类指南")) ?? null;
     });
     await hand.until("spring guide goal stands", () => document.querySelector(".orbit-dependency-graph-heading")?.textContent?.includes("发布春季鸟类指南"));
-    await hand.until("lines are drawn", () => document.querySelectorAll(MAP + " svg path").length > 0);
-    await hand.until("a deciding line stands", () => document.querySelectorAll(MAP + " .orbit-dependency-graph-line[data-deciding]").length > 0);
+    await hand.until("lines are drawn", () => document.querySelectorAll(".orbit-dependency-graph svg path").length > 0);
+    await hand.until("a deciding line stands", () => document.querySelectorAll(".orbit-dependency-graph .orbit-dependency-graph-line[data-deciding]").length > 0);
     await hand.until("the contradiction is named under the goal", () => (document.querySelector(".orbit-dependency-graph-head")?.textContent ?? "").includes("处日期互相矛盾"));
     await hand.picture("map");
     const chain = await call("graph.list-steps", { to: goal1 }) as { steps: { title: string }[]; days: number | null };
@@ -82,7 +82,7 @@ await walk(session, hand, "walk-graph", ready, [
     assert.equal(next.tasks.some(one => one.title === "核对迁徙路线数据" && one.reasons.length > 0), true);
     const check = await call("graph.check", { project }) as { faults: unknown[]; all: number };
     assert.equal(check.all, 1);
-    assert.equal(await hand.run((id: string) => Boolean(document.querySelector(MAP + " [data-map] [data-id='" + id + "'] [aria-colindex='1']")), data), true);
+    assert.equal(await hand.run((id: string) => Boolean(document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "'] [aria-colindex='1']")), data), true);
     await hand.picture("engine");
   }],
   ["the chosen task explains what comes before and after it", async () => {
@@ -106,7 +106,7 @@ await walk(session, hand, "walk-graph", ready, [
     await hand.until("explanation closes", () => !document.querySelector(".orbit-dependency-graph-explains"));
   }],
   ["a parent stands as one card with its open parts and opens into its own level", async () => {
-    const parts = await hand.run((id: string) => document.querySelector(MAP + " [data-map] [data-id='" + id + "']")?.textContent ?? "", parentTask);
+    const parts = await hand.run((id: string) => document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + id + "']")?.textContent ?? "", parentTask);
     assert.match(parts, /个子任务/);
     await into(parentTask);
     await hand.until("parent becomes the title", () => document.querySelector(".orbit-dependency-graph-heading")?.textContent?.includes("整理插图与图版"));
@@ -123,8 +123,8 @@ await walk(session, hand, "walk-graph", ready, [
     await size(1100, 800);
   }],
   ["a contradiction is named at the task and its relation is removed by a button", async () => {
-    await hand.until("goal map returns", () => Boolean(document.querySelector(MAP + " [data-map]")));
-    await choose(conflict);
+    await hand.until("goal map returns", () => Boolean(document.querySelector(".orbit-dependency-graph [data-map]")));
+    await hand.reach("pick the contradicted card", () => document.querySelector("[data-leads='wrong']"));
     await hand.until("the contradiction is explained", () => (document.querySelector(".orbit-dependency-graph-explains")?.textContent ?? "").includes("截止日期比它等待的"));
     await hand.until("the contradiction names the prerequisite", () => (document.querySelector(".orbit-dependency-graph-explains")?.textContent ?? "").includes("校对色卡与版式"));
     await hand.picture("contradiction");
@@ -158,7 +158,7 @@ await walk(session, hand, "walk-graph", ready, [
     await hand.key("ArrowLeft", "ArrowLeft", 37);
     await hand.until("the prerequisite has the focus", () => {
       const now = (document.activeElement as HTMLElement | null)?.dataset["id"] ?? "";
-      return now !== "" && document.querySelector(MAP + " [data-map] [data-id='" + CSS.escape(now) + "'][aria-selected='true']") !== null;
+      return now !== "" && document.querySelector(".orbit-dependency-graph [data-map] [data-id='" + CSS.escape(now) + "'][aria-selected='true']") !== null;
     });
     await hand.picture("walk");
     await hand.key(...ESCAPE);
