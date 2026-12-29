@@ -2,7 +2,7 @@ import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
-import { crewToBuild, swarmParts, type Crew, type PartWorker } from "./crew.ts";
+import { atOnce, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
@@ -245,11 +245,11 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, requests, swarmParts],
-  settings: crewToBuild.swarm.settings,
+  collections: [answers, swarmParts, requests],
+  settings: [atOnce],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { ...crewToBuild.swarm.operations, confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, listParts, moveRequest, placeAnswer, receiveRequest, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, requestsView],
   gives: [

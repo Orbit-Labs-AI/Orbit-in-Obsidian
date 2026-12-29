@@ -51,7 +51,7 @@ export class Swarm {
       this.#joined = undefined;
       answer.resolve("");
     };
-    signal.addEventListener("abort", close, { once: true });
+    AbortSignal.any([signal]).onabort = close;
     return {
       ...this.#branch(root),
       join: async text => {
