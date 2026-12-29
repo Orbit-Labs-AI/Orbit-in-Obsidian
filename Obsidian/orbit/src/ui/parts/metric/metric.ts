@@ -38,7 +38,7 @@ export const Metric = component({
   const tell = popover({ title: ui.words("how"), head: "heard", draw: () => createElement("p", ui.at("how"), ui.say(ui.props.value.how)) });
   const act = pressing(ui, () => ({ onPress: from => ui.props.peek().onPress?.(from), blocked: undefined }));
   return ({ label, value, unit, change, tone, share, onPress }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
-    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: ui.words("how"), onPress: tell })),
+    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: ui.words("how"), words: "icon", onPress: tell })),
     value && onPress
       ? createElement("button", { type: "button", ...ui.at("open", { busy: act.busy.value }), ...act.popup(), "aria-busy": act.busy.value ? "true" : undefined, "aria-labelledby": `${ui.id("label")} ${ui.id("value")}`, onClick: act.press },
           createElement("span", { ...ui.at("value"), id: ui.id("value") }, ui.say(value), unit && createElement("span", ui.at("unit"), " ", ui.say(unit))))

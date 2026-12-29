@@ -1,115 +1,45 @@
 import { createElement } from "preact";
-import { state, type Example } from "../../../../src/ui/parts/../../../src/ui/component.ts";
+import { state, type Example } from "../../../../src/ui/component.ts";
 import { BarChart } from "../../../../src/ui/parts/bar-chart/bar-chart.ts";
+import { ChartGrid, type ChartTile } from "../../../../src/ui/parts/chart-grid/chart-grid.ts";
 import { Heatmap } from "../../../../src/ui/parts/heatmap/heatmap.ts";
 import { Metric } from "../../../../src/ui/parts/metric/metric.ts";
 import { TrendChart } from "../../../../src/ui/parts/trend-chart/trend-chart.ts";
-import { ChartGrid, type ChartTile } from "../../../../src/ui/parts/chart-grid/chart-grid.ts";
-
-const teamPeriod = state("30d");
-const personalPeriod = state("30d");
-const customPeriod = state("7d");
+import type { Words } from "../../../../src/ui/words.ts";
 
 const days = [
-  { key: "d1", label: ["12月23日", "Dec 23"] as const, short: ["23日", "12/23"] as const },
-  { key: "d2", label: ["12月25日", "Dec 25"] as const, short: ["25日", "12/25"] as const },
-  { key: "d3", label: ["12月27日", "Dec 27"] as const, short: ["27日", "12/27"] as const },
-  { key: "d4", label: ["12月29日", "Dec 29"] as const, short: ["29日", "12/29"] as const },
+  { key: "2026-12-23", label: ["12月23日", "Dec 23"] as const, short: ["23日", "12/23"] as const },
+  { key: "2026-12-25", label: ["12月25日", "Dec 25"] as const, short: ["25日", "12/25"] as const },
+  { key: "2026-12-27", label: ["12月27日", "Dec 27"] as const, short: ["27日", "12/27"] as const },
+  { key: "2026-12-29", label: ["12月29日", "Dec 29"] as const, short: ["29日", "12/29"] as const },
 ];
+const words = [1_240, 2_105, 860, 3_410], advanced: Words = ["高级", "Advanced"];
+const number = (id: string, label: Words, value: Words, unit: Words, change: Words, how: Words, more: Partial<ChartTile> = {}): ChartTile =>
+  ({ id, title: label, about: how, heading: false, wide: 1, draw: () => createElement(Metric, { label, value, unit, change, how }), ...more });
 
-const teamTiles: readonly ChartTile[] = [
+const tiles: readonly ChartTile[] = [
+  number("words", ["我写的字数", "My words"], ["7,615", "7,615"], ["字", "words"], ["比之前多 12%", "12% more than before"], ["在 Obsidian 里输入或粘贴的字。", "Words typed or pasted in Obsidian."]),
+  number("notes", ["修改的笔记", "Notes edited"], ["38", "38"], ["篇", "notes"], ["比之前少 4 篇", "4 fewer than before"], ["正文有修改的笔记，每篇只算一次。", "Notes whose text was changed, each once."]),
+  number("done", ["完成的任务", "Tasks done"], ["11", "11"], ["项", "tasks"], ["与之前相同", "As many as before"], ["现在已完成的任务，算在完成的那一天。", "Tasks that are done now, on the day they were finished."]),
+  number("bulk", ["批量写入的字数", "Words in bulk"], ["52,040", "52,040"], ["字", "words"], ["之前没有", "None before"], ["一次在一篇笔记里增加超过 200 字的修改，例如导入的文件。", "Changes that add more than 200 words of a note at once, such as imports."], { starts: "hidden", group: advanced }),
   {
-    id: "done",
-    title: ["完成任务", "Completed tasks"],
-    draw: period => createElement(Metric, {
-      label: ["按时完成", "Done on time"],
-      value: period === "7d" ? ["18", "18"] : ["74", "74"],
-      unit: ["项", "tasks"],
-      change: period === "7d" ? ["比上一周期多 3 项", "3 more than prior period"] : ["比上月多 12 项", "12 more than last month"],
-      how: ["所选周期内按截止日期完成的任务数。", "Tasks completed by their due date in the selected period."],
-      onPress: () => {},
-    }),
+    id: "trend", title: ["每天的字数", "Words day by day"], about: ["每天写了多少。\n中文按字计，其他文字按词计。", "How much was written on each day.\nChinese counts by character, other scripts by word."], wide: 4,
+    rows: () => [["日期", "字数"], ...days.map(({ key }, at) => [key, words[at]!])],
+    draw: () => createElement(TrendChart, { title: ["12月29日写得最多：3,410 字", "Most on Dec 29: 3,410"], unit: ["字", "words"], points: days, series: [{ id: "w", name: ["字数", "Words"], values: words, tone: "here" }] }),
   },
   {
-    id: "trend",
-    title: ["编辑趋势", "Editing trend"],
-    span: 2,
-    draw: period => createElement(TrendChart, {
-      title: ["本周协作编辑稳定增长", "Collaborative edits grew steadily"],
-      unit: ["次", "edits"],
-      points: days,
-      series: [{ id: "e", name: ["修改", "Edits"], values: period === "7d" ? [12, 16, 19, 24] : [40, 52, 61, 74], tone: "here" }],
-    }),
+    id: "folders", title: ["常用文件夹", "Active folders"], about: ["改动最多的文件夹。", "The folders with most changes."],
+    draw: () => createElement(BarChart, { title: ["手册改得最多", "Handbook changed most"], unit: ["篇", "notes"], bars: [{ id: "h", label: ["手册", "Handbook"], value: 28 }, { id: "p", label: ["产品", "Product"], value: 19 }, { id: "d", label: ["决策", "Decisions"], value: 9 }] }),
   },
   {
-    id: "folders",
-    title: ["活跃目录", "Active folders"],
-    draw: () => createElement(BarChart, {
-      title: ["手册目录更新最多", "Handbook updated most"],
-      unit: ["篇", "notes"],
-      bars: [
-        { id: "h", label: ["手册", "Handbook"], value: 28 },
-        { id: "p", label: ["产品", "Product"], value: 19 },
-        { id: "d", label: ["决策", "Decisions"], value: 9 },
-      ],
-    }),
-  },
-  {
-    id: "members",
-    title: ["成员协作矩阵", "Member collaboration"],
-    teamOnly: true,
-    span: 2,
-    draw: () => createElement(Heatmap, {
-      title: ["核心成员集中在工作日协作", "Core members collaborate on weekdays"],
-      unit: ["篇", "notes"],
-      mode: "matrix",
-      rows: [{ id: "sy", label: ["沈以宁", "Yining"] }, { id: "lw", label: ["林未", "Wei"] }],
-      columns: [{ id: "a", label: ["手册", "Handbook"] }, { id: "b", label: ["产品", "Product"] }],
-      cells: [{ row: 0, col: 0, value: 14 }, { row: 0, col: 1, value: 8 }, { row: 1, col: 0, value: 6 }, { row: 1, col: 1, value: 11 }],
-    }),
+    id: "hours", title: ["活跃时段", "Active hours"], about: ["笔记在一周里什么时候被修改。只含这台设备。", "When in the week notes are changed. Only on this device."], wide: 4, starts: "hidden", group: advanced,
+    draw: () => createElement(Heatmap, { title: ["多在上午", "Mostly in the morning"], unit: ["次", "times"], mode: "matrix", rows: [{ id: "mon", label: ["一", "Mon"] }, { id: "tue", label: ["二", "Tue"] }], columns: [{ id: "9", label: ["9 时", "9"] }, { id: "10", label: ["10 时", "10"] }], cells: [{ row: 0, col: 0, value: 6 }, { row: 0, col: 1, value: 3 }, { row: 1, col: 0, value: 5 }, { row: 1, col: 1, value: 1 }] }),
   },
 ];
+const label: Words = ["统计", "Statistics"], resting = state(false), arranging = state(true), empty = state(false);
 
 export const examples: readonly Example[] = [
-  {
-    name: ["团队统计总览（共享时间段与复制 CSV）", "Team statistics overview with shared period and CSV copy"],
-    shows: ["rest"],
-    draw: () => createElement(ChartGrid, {
-      title: ["团队工作统计", "Team statistics"],
-      period: teamPeriod,
-      workspace: "team",
-      tiles: teamTiles,
-      csvRows: period => [["period", "metric", "value"], [period, "Done on time", period === "7d" ? 18 : 74]],
-    }),
-  },
-  {
-    name: ["个人空间自动隐藏团队小组件", "Personal workspace omits team widgets and notes coverage"],
-    shows: ["personal"],
-    draw: () => createElement(ChartGrid, {
-      title: ["个人写作统计", "Personal writing statistics"],
-      period: personalPeriod,
-      workspace: "personal",
-      coverage: ["仅统计本机自 2026-11-01 起的修改记录（未启用 Git 历史）。", "Covers local edits since 2026-11-01 only (Git history is off)."],
-      tiles: [teamTiles[0]!, teamTiles[2]!, teamTiles[3]!],
-    }),
-  },
-  {
-    name: ["自定义排序、列宽与隐藏", "Customize mode: reorder, toggle span, hide and reset"],
-    shows: ["customize"],
-    draw: () => createElement(ChartGrid, {
-      title: ["调整统计卡片顺序", "Arrange statistics widgets"],
-      period: customPeriod,
-      workspace: "personal",
-      initialCustomize: true,
-      tiles: [teamTiles[0]!, teamTiles[2]!],
-    }),
-  },
-  {
-    name: ["新空间尚无统计数据", "Empty statistics in a brand-new workspace"],
-    shows: ["empty"],
-    draw: () => createElement(ChartGrid, {
-      title: ["工作统计", "Statistics"],
-      tiles: [],
-    }),
-  },
+  { name: ["一个人的统计", "One person’s statistics"], shows: ["rest"], draw: () => createElement(ChartGrid, { label, place: "gallery.rest", arranging: resting, tiles }) },
+  { name: ["布置时，下面这些可以添加", "While arranging, with what can be added"], shows: ["arranging"], draw: () => createElement(ChartGrid, { label, place: "gallery.arranging", arranging, tiles }) },
+  { name: ["全部隐藏了", "Everything is hidden"], shows: ["empty"], draw: () => createElement(ChartGrid, { label, place: "gallery.empty", arranging: empty, tiles: tiles.filter(tile => tile.starts) }) },
 ];
