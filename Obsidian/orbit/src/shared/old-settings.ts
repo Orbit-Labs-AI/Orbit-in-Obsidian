@@ -844,13 +844,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "fate": "Migrated from localStorage orbit-notify-device into notify device banner-test status."
   },
   {
-    "edition": "team",
-    "plugin": "orbit-comments",
-    "key": "showResolved",
-    "reason": "view-or-dialog-memory",
-    "fate": "Migrated from localStorage orbit-comments-show-resolved into device comments toolbar view state."
-  },
-  {
     "edition": "both",
     "plugin": "orbit-split-explorer",
     "key": "labels",

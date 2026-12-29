@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `card` |
-| 依赖 | `component`、`host` |
+| 依赖 | [`component`](component.zh-CN.md)、`host` |
 | 适用范围 | — |
 | 平台 | — |
 

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { normalizeNewlines } from "./pairs.ts";
@@ -8,8 +8,25 @@ const VALUE_MARK = /<!--\s*value\s+setting:([a-z0-9._-]+)\s*-->([\s\S]*?)<!--\s*
 
 export async function loadSettingDefaults(rootDir: string): Promise<Map<string, string>> {
   const file = join(rootDir, "Obsidian", "orbit", "scripts", "settings", "all.ts");
-  const { allSettings } = await import(pathToFileURL(file).href);
-  return new Map(allSettings().map(({ id, normal }: { id: string; normal: unknown }) => [id, String(normal)]));
+  if (existsSync(file)) {
+    const { allSettings } = await import(pathToFileURL(file).href);
+    return new Map(allSettings().map(({ id, normal }: { id: string; normal: unknown }) => [id, String(normal)]));
+  }
+  const out = new Map<string, string>();
+  const regPath = join(rootDir, "Obsidian", "orbit", "scripts", "settings", "register.jsonl");
+  if (!existsSync(regPath)) return out;
+  for (const line of readFileSync(regPath, "utf8").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const row = JSON.parse(trimmed) as { id?: unknown; normal?: unknown };
+      if (typeof row.id === "string" && row.normal !== undefined) {
+        out.set(row.id, String(row.normal));
+      }
+    } catch {
+    }
+  }
+  return out;
 }
 
 export function syncGuideValues(
