@@ -46,7 +46,7 @@ test("Settings say whom the vault is for: alone without a word about others, in 
   });
   const [alone, ...more] = (await partOf(mac, "identity.workspace", stop.signal))();
   assert.ok(alone?.kind === "item" && !more.length);
-  assert.deepEqual([alone.name.zh, alone.name.en, alone.beside?.zh.slice(0, 26)], ["工作空间", "Workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
+  assert.deepEqual([alone.name.zh, alone.name.en, alone.beside?.zh.split("，Orbit")[0]], ["工作空间", "Workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
   assert.doesNotMatch(JSON.stringify(alone), /成员|团队|维护者|别人|其他人|\b(members?|teams?|maintainers?|others|people)\b/i);
   let team: readonly Line[] = [];
   drawWorkspace({ workspace: { kind: "team", name: "Coastal birds" } }, lines => { team = lines; });
