@@ -18,7 +18,6 @@ export const storageBlocked = {
   en: "Orbit cannot store the local model safely outside the vault. Check the cache folder on this computer. Search by words still works.",
 };
 const off = blockedBy("local-off", "本机已有 EmbeddingGemma 2。请在“模型和账号”中启用。", "EmbeddingGemma 2 is installed. Enable it in Model and accounts.");
-export const localOnly = blockedBy("local-only", "本地按意思查找不会把结果交给其他模型排序。", "Local search by meaning does not send results to another model for ranking.");
 export const available = (context: Context) => context.has(localEmbeddings) && context.use(surroundings).form === "computer";
 export const inventory = (context: Context) => available(context) ? context.use(localEmbeddings).inspect() : undefined;
 
