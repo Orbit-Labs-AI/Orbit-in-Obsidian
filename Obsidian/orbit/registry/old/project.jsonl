@@ -1,6 +1,10 @@
 {"old":"identity/project.binding-role","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
 {"old":"kernel/project.bridge-bindings","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
+{"old":"personal/orbit-board/setting/projectRoot","reader":"Obsidian/orbit/src/shared/old-settings.ts#readLegacyProjectRoot","test":"Obsidian/orbit/test/modules/config/device-and-legacy.test.ts#legacy projectRoot is read safely"}
+{"old":"personal/orbit-projects/setting/projects","reader":"Obsidian/orbit/src/modules/project/old/import.ts#oldProjects","test":"Obsidian/orbit/test/modules/transfer/records/projects.test.ts#project names are settled across both editions before either reader writes"}
 {"old":"split/project.split-folder-menus","to":"project.open-from-folder","why":"The split explorer and the projects each had lines of their own in the same menu."}
+{"old":"team/orbit-board/setting/projectRoot","reader":"Obsidian/orbit/src/shared/old-settings.ts#readLegacyProjectRoot","test":"Obsidian/orbit/test/modules/config/device-and-legacy.test.ts#legacy projectRoot is read safely"}
+{"old":"team/orbit-projects/setting/projects","reader":"Obsidian/orbit/src/modules/project/old/import.ts#oldProjects","test":"Obsidian/orbit/test/modules/transfer/records/projects.test.ts#project names are settled across both editions before either reader writes"}
 {"old":"work/project.bind","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
 {"old":"work/project.binding","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}
 {"old":"work/project.default-binding","to":"project.binding","why":"A binding was a thing of its own with a table, a dialog and requests; folders and repositories are now fields of the project."}

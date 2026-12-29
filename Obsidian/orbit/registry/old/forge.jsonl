@@ -7,6 +7,7 @@
 {"old":"identity/forge.external-reviewers","to":"forge.actions"}
 {"old":"settings/config.projects-settings","to":"forge.settings","why":"Moves GitHub settings and bindings to the unified GitHub settings page (apiBase, openIn and Clear cache in Advanced) and exposes it in solo workspaces too."}
 {"old":"settings/forge.commands-and-menus","to":"forge.view","why":"Keeps Team's GitHub view, unifies mismatched Team/Personal command IDs, drops Clear cache from the command palette and removes hardcoded Split View menu deduplication."}
+{"old":"team/orbit-projects/setting/lastProject","reader":"Obsidian/orbit/src/modules/forge/item/page.ts#lastProject","test":"Obsidian/orbit/test/modules/forge/module.test.ts#the project selected in the view wins when two projects share a repository"}
 {"old":"work/export.guard","to":"forge.publish-guard","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
 {"old":"work/export.publish","to":"forge.publish-pr","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
 {"old":"work/export.publish-issue","to":"forge.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog. Publishing sends a note to GitHub, so it belongs to GitHub."}
