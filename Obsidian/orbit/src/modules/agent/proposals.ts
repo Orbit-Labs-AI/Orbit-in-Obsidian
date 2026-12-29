@@ -1,5 +1,5 @@
 import {
-  applyProposal, cannot, dismissProposal, drivers, proposals, recordProposal,
+  applyProposal, cannot, dismissProposal, drivers, proposals, recordProposal, undoProposal,
   type AgentChangeOutcome, type AgentChangeRequest, type AnswerShown, type DriverData, type Permit, type ProposalRow, type ProposedStep, type RunKey,
 } from "../../contracts/agent.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
@@ -22,7 +22,8 @@ export interface ProposeRun {
 
 const proposalWords = {
   ready: ["建议的修改", "Proposed changes"],
-  applied: ["已采纳建议的修改", "Proposed changes applied"],
+  partial: ["部分已采纳", "Partially applied"],
+  applied: ["已采纳修改", "Changes applied"],
   apply: ["采纳修改", "Apply changes"],
   dismiss: ["忽略", "Dismiss"],
   undo: ["撤销", "Undo"],
@@ -30,6 +31,12 @@ const proposalWords = {
   appliedToast: ["已采纳 {n} 项修改", "Applied {n} changes"],
   dismissed: ["已忽略建议", "Proposal dismissed"],
 } as const satisfies Record<string, Words>;
+const PRIVATE_ERR = { zh: "建议修改不能引用私密来源", en: "A proposed change cannot expose private sources" };
+const NO_CHANGE_ERR = { zh: "这个操作不能作为建议修改", en: "This operation cannot be proposed as a change" };
+const PERSON_ERR = { zh: "只能由本人亲自完成，不能作为修改建议", en: "Only the person can do this directly" };
+const expectOpt = (expect?: readonly string[] | null) => expect ? { expect: expect.map(v => v as Revision) } : {};
+type ChangeOp = Exclude<AnyOperation, { readonly does: "read" }>;
+const isChangeOp = (op: AnyOperation | undefined): op is ChangeOp => Boolean(op && op.does !== "read" && !("silent" in op && op.silent));
 
 export class ProposalManager {
   readonly #context: Context;
@@ -61,29 +68,17 @@ export class ProposalManager {
     const prepared: ProposedStep[] = [];
     for (const step of input.steps) {
       const op = this.#operations.get(step.operation);
-      if (!op || op.does === "read" || ("silent" in op && op.silent)) {
-        throw new Refusal("not-a-change", { zh: "这个操作不能作为建议修改", en: "This operation cannot be proposed as a change" });
-      }
-      if (op.agent === "never") {
-        throw new Refusal("person-only", { zh: "这个操作只能由本人亲自完成，不能作为修改建议", en: "This operation can only be done directly by the person and cannot be proposed" });
-      }
+      if (!isChangeOp(op)) throw new Refusal("not-a-change", NO_CHANGE_ERR);
+      if (op.agent === "never") throw new Refusal("person-only", PERSON_ERR);
       const checked = op.input.check(step.input, "input");
       let says: { readonly zh: string; readonly en: string } = op.name;
       try {
-        const preview = await runInfo.outer.call(op, checked, {
-          dry: true,
-          ...(step.expect ? { expect: step.expect.map(v => v as Revision) } : {}),
-          signal: runInfo.signal,
-        });
-        if (runInfo.permit && (preview.plan?.private || entry.drew(runInfo.outer))) {
-          throw new Refusal("not-allowed", { zh: "建议修改不能引用私密来源", en: "A proposed change cannot expose private sources" });
-        }
+        const preview = await runInfo.outer.call(op, checked, { dry: true, ...expectOpt(step.expect), signal: runInfo.signal });
+        if (runInfo.permit && (preview.plan?.private || entry.drew(runInfo.outer))) throw new Refusal("not-allowed", PRIVATE_ERR);
         if (preview.plan?.says) says = preview.plan.says;
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        if (runInfo.permit && (error.code === "not-allowed" || entry.drew(runInfo.outer))) {
-          throw new Refusal("not-allowed", { zh: "建议修改不能引用私密来源", en: "A proposed change cannot expose private sources" });
-        }
+        if (runInfo.permit && (error.code === "not-allowed" || entry.drew(runInfo.outer))) throw new Refusal("not-allowed", PRIVATE_ERR);
         if (error.code !== "person-only" && error.code !== "not-allowed") throw error;
         const nameOf = (k: string) => k;
         if (op.says) {
@@ -135,7 +130,12 @@ export class ProposalManager {
         if (!this.#recording.has(input.proposal)) throw cannot("over");
         const existing = tx.get(proposals, input.proposal);
         if (existing) {
-          if (input.appliedActs) tx.change(proposals, input.proposal, { state: "applied", appliedActs: [...input.appliedActs] });
+          if (input.appliedActs !== undefined || input.state !== undefined) {
+            tx.change(proposals, input.proposal, {
+              state: input.state ?? "applied",
+              ...(input.appliedActs !== undefined ? { appliedActs: [...input.appliedActs] } : {}),
+            });
+          }
           return;
         }
         if (!input.request || !input.agent || !input.steps) throw cannot("over");
@@ -149,53 +149,86 @@ export class ProposalManager {
         }, { key: input.proposal });
       },
       dismissProposal: (tx: Tx, { proposal }: Of<typeof dismissProposal.input>): void => {
-        if (tx.by.agent || tx.by.person !== this.#context.me) {
-          throw new Refusal("not-trusted", dismissProposal.refuses["not-trusted"]);
-        }
+        this.#onlyMe(tx.by, dismissProposal.refuses["not-trusted"]);
         const row = tx.get(proposals, proposal);
         if (!row || row.state !== "open") throw new Refusal("already-applied", dismissProposal.refuses["already-applied"]);
         tx.change(proposals, proposal, { state: "dismissed" });
       },
       applyProposal: {
         run: async ({ proposal }: Of<typeof applyProposal.input>, speaker: Speaker): Promise<Of<typeof applyProposal.output>> => {
-          if (speaker.by.agent || speaker.by.person !== this.#context.me) {
-            throw new Refusal("not-trusted", applyProposal.refuses["not-trusted"]);
-          }
+          this.#onlyMe(speaker.by, applyProposal.refuses["not-trusted"]);
           const row = this.#context.get(proposals, proposal);
           if (!row) throw new Refusal("not-found", applyProposal.refuses["not-found"]);
-          if (row.state !== "open" || this.#applying.has(proposal)) {
-            throw new Refusal("already-applied", applyProposal.refuses["already-applied"]);
-          }
+          if (row.state !== "open" || this.#applying.has(proposal)) throw new Refusal("already-applied", applyProposal.refuses["already-applied"]);
           this.#applying.add(proposal);
           const acts: string[] = [];
+          const ops: ChangeOp[] = [];
           try {
-            for (const [index, step] of row.steps.entries()) {
+            for (const step of row.steps) {
               const op = this.#operations.get(step.operation);
-              if (!op || op.does === "read" || ("silent" in op && op.silent) || op.agent === "never") {
-                throw new Refusal("not-allowed", { zh: "当前无法执行这项建议修改", en: "This proposed change cannot be applied now" });
-              }
-              const res = await speaker.call(op, step.input, {
-                key: `${proposal}/${index + 1}`,
-                ...(step.expect ? { expect: step.expect.map(v => v as Revision) } : {}),
-                signal: speaker.signal,
-              });
+              if (!isChangeOp(op) || op.agent === "never") throw new Refusal("not-allowed", NO_CHANGE_ERR);
+              ops.push(op);
+              await speaker.call(op, step.input, { dry: true, ...expectOpt(step.expect), signal: speaker.signal });
+            }
+            for (const [index, step] of row.steps.entries()) {
+              const res = await speaker.call(ops[index]!, step.input, { key: `${proposal}/${index + 1}`, ...expectOpt(step.expect), signal: speaker.signal });
               if (res.act) acts.push(res.act);
             }
-            this.#recording.add(proposal);
-            try {
-              await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
-                await caller.call(recordProposal, { proposal, appliedActs: acts });
-              });
-            } finally {
-              this.#recording.delete(proposal);
-            }
+            await this.#persist(proposal, "applied", acts);
             return { proposal, applied: row.steps.length, acts };
+          } catch (error) {
+            if (acts.length > 0) await this.#persist(proposal, "partial", acts);
+            throw error;
+          } finally {
+            this.#applying.delete(proposal);
+          }
+        },
+      },
+      undoProposal: {
+        run: async ({ proposal }: Of<typeof undoProposal.input>, speaker: Speaker): Promise<Of<typeof undoProposal.output>> => {
+          this.#onlyMe(speaker.by, undoProposal.refuses["not-trusted"]);
+          const row = this.#context.get(proposals, proposal);
+          if (!row) throw new Refusal("not-found", undoProposal.refuses["not-found"]);
+          const acts = row.appliedActs ?? [];
+          if (!acts.length || this.#applying.has(proposal)) throw new Refusal("nothing-to-undo", undoProposal.refuses["nothing-to-undo"]);
+          this.#applying.add(proposal);
+          let undone = 0;
+          const stayedActs: string[] = [];
+          try {
+            for (const act of [...acts].reverse()) {
+              try {
+                const { out } = await speaker.call(undo, { act }, { key: `back/${act}`, signal: speaker.signal });
+                if (out.undone > 0) undone++;
+                else stayedActs.push(act);
+              } catch (error) {
+                if (!(error instanceof Refusal)) throw error;
+                stayedActs.push(act);
+              }
+            }
+            const remaining = stayedActs.reverse();
+            await this.#persist(proposal, remaining.length ? (row.state === "partial" ? "partial" : "applied") : "undone", remaining);
+            return { proposal, undone, stayed: remaining.length };
           } finally {
             this.#applying.delete(proposal);
           }
         },
       },
     };
+  }
+
+  #onlyMe(by: Tx["by"], says: { readonly zh: string; readonly en: string }): void {
+    if (by.agent || by.person !== this.#context.me) throw new Refusal("not-trusted", says);
+  }
+
+  async #persist(proposal: Key<"proposal">, state: "partial" | "applied" | "undone", appliedActs: readonly string[]): Promise<void> {
+    this.#recording.add(proposal);
+    try {
+      await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
+        await caller.call(recordProposal, { proposal, state, appliedActs: [...appliedActs] });
+      });
+    } finally {
+      this.#recording.delete(proposal);
+    }
   }
 }
 
@@ -228,11 +261,13 @@ function proposalsView({ screen, stay, live, ground }: Surface<KernelScreen, Sta
 
   return () => rows.value.flatMap(row => {
     const isOpen = row.state === "open";
+    const label = isOpen ? proposalWords.ready : row.state === "partial" ? proposalWords.partial : row.state === "undone" ? proposalWords.undone : proposalWords.applied;
+    const markState = isOpen ? "waiting" : row.state === "partial" ? "failed" : row.state === "undone" ? "canceled" : "done";
     const summary = row.steps.map(step => ground.host.language.value === "zh" ? step.says.zh : step.says.en).join("; ");
     const acts = row.appliedActs ?? [];
     return [
-      h(ActionRow, { key: row.proposal, label: isOpen ? proposalWords.ready : proposalWords.applied },
-        h(StateMark, { state: isOpen ? "waiting" : "done", label: isOpen ? proposalWords.ready : proposalWords.applied }),
+      h(ActionRow, { key: row.proposal, label },
+        h(StateMark, { state: markState, label }),
         sentence(["{text}", "{text}"], { text: [summary, summary] }, "side"),
         isOpen && h(Button, {
           key: "apply",
@@ -256,9 +291,7 @@ function proposalsView({ screen, stay, live, ground }: Surface<KernelScreen, Sta
           icon: "undo-2",
           label: proposalWords.undo,
           onPress: run(`undo:${row.proposal}`, async press => {
-            for (const act of [...acts].reverse()) {
-              await stay.call(undo, { act }, { key: `back/${act}`, press });
-            }
+            await stay.call(undoProposal, { proposal: row.proposal }, { press });
             toast(ground, { key: `undo ${row.proposal}`, text: proposalWords.undone });
           }),
         }),

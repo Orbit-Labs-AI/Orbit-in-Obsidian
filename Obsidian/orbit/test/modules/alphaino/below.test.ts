@@ -155,7 +155,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
   const dom = domHost();
   t.after(() => dom.dispose());
 
-  const shown: { path: string; span?: { from: number; to: number }; current?: ((text: string) => boolean) | undefined }[] = [];
+  const shown: { path: string; span?: Parameters<Screens["notes"]["show"]>[1]; current?: ((text: string) => boolean) | undefined }[] = [];
   const openedItems: Key[] = [];
   const activeNote = state<OpenNote | null>(options.openNote ?? null);
   let anchorEngine: Anchors | undefined;
@@ -169,7 +169,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
       picked: () => options.picked?.() ?? null,
       cursor: () => options.cursor?.() ?? null,
       text: async path => notes.panes(path)[0]?.state.doc.toString() ?? notes.files.get(path) ?? null,
-      show: async (path, span, current) => { shown.push({ path, ...(span ? { span } : {}), ...(current ? { current } : {}) }); },
+      show: async (path, span, how) => { const current = typeof how === "function" ? how : how?.current; shown.push({ path, ...(span ? { span } : {}), ...(current ? { current } : {}) }); },
     },
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => orbit.press(),

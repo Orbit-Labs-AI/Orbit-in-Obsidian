@@ -1,4 +1,4 @@
-import { answerAskBack, askBacks, belowAnswer, BUILT_IN, desk, isActive, reasons, requests, requestsBy, requestsOn, resumeRequest, states, type AskBackRow, type RequestRow, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { answerAskBack, askBacks, belowAnswer, BUILT_IN, desk, isActive, reasons, requests, requestsBy, requestsOn, resumeRequest, states, stopRequest, type AskBackRow, type RequestRow, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { programKinds, stopPart, swarmParts, type ProgramKind, type SwarmPartRow } from "../../contracts/crew.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
@@ -24,6 +24,9 @@ const words = {
   noBelow: ["回答下方的内容未能显示，回答已保留。", "What belongs below the answer could not be shown. The answer is still here."],
   stop: ["停止", "Stop"],
   resume: ["继续", "Resume"],
+  resumeQuestionLabel: ["重新输入问题", "Re-enter question"],
+  resumeQuestionPlaceholder: ["请输入问题以继续", "Enter question to resume"],
+  cancel: ["取消", "Cancel"],
   answerNow: ["立即回答", "Answer now"],
   undo: ["撤销回答", "Undo the answer"],
   copy: ["复制回答", "Copy the answer"],
@@ -151,6 +154,14 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
   const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
+  const reenter = state<ReadonlyMap<RequestKey, State<string>>>(new Map());
+  const setReenter = (request: RequestKey, open: boolean): void => {
+    const cur = reenter.peek();
+    if (cur.has(request) === open) return;
+    const next = new Map(cur);
+    if (open) next.set(request, state("")); else next.delete(request);
+    reenter.value = next;
+  };
 
   const el: HTMLElement = screen.el, keepFocus = (): void => {
     const { activeElement, body } = el.ownerDocument;
@@ -283,9 +294,25 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
         h(StateMark, { state: mark, label: fill(words.is, { agent, state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
-        runningOther && h(Button, { key: "answer-now", tone: "main", label: words.answerNow, onPress: act(request, () => port.stop(runningOther.request)) }),
+        runningOther && h(Button, { key: "answer-now", tone: "main", label: words.answerNow, onPress: act(request, async () => {
+          for (;;) try {
+            await stay.call(stopRequest, { request: runningOther.request, next: request });
+            return;
+          } catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
+        }) }),
         (is === "waiting" || is === "working" && !stops) && h(Button, { key: "stop", icon: "circle-stop", label: progress ? ["全部停止", "Stop all"] : words.stop, onPress: act(request, () => port.stop(request)) }),
-        canResumeNow && h(Button, { key: "resume", tone: "main", label: words.resume, onPress: act(request, press => stay.call(resumeRequest, { request }, { press })) }),
+        canResumeNow && !reenter.value.has(request) && h(Button, { key: "resume", tone: "main", label: words.resume, onPress: act(request, async press => {
+          try {
+            await stay.call(resumeRequest, { request }, { press });
+          } catch (error) {
+            if (error instanceof Refusal && error.code === "need-question") {
+              setReenter(request, true);
+              trouble.value = { request, says: [error.says.zh, error.says.en] };
+              return;
+            }
+            throw error;
+          }
+        }) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
           const remaining = new Set(undos.peek());
           remaining.delete(request);
@@ -294,6 +321,19 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
       ),
       progress,
+      ...(canResumeNow && reenter.value.has(request) ? (() => {
+        const draft = reenter.value.get(request)!;
+        return [
+          h(TextField, { key: `reenter-field ${request}`, label: words.resumeQuestionLabel, value: draft, placeholder: words.resumeQuestionPlaceholder }),
+          h(ActionRow, { key: `reenter-act ${request}`, label: words.resumeQuestionLabel },
+            h(Button, { key: "resume-submit", tone: "main", label: words.resume, onPress: act(request, async press => {
+              await stay.call(resumeRequest, { request, question: draft.peek() }, { press });
+              setReenter(request, false);
+            }) }),
+            h(Button, { key: "resume-cancel", label: words.cancel, onPress: () => { setReenter(request, false); trouble.value = null; } }),
+          ),
+        ];
+      })() : []),
       ...waitingQuestions.value.filter(q => q.request === request).flatMap(q => {
         const draft = askDraftFor(q);
         return [

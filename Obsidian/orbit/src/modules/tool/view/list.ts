@@ -303,7 +303,7 @@ export function drawReportSteps({
 export function drawUndoControls(
   surface: Surface<KernelScreen, Stay>,
   rows: readonly Plan[],
-  target: { readonly request: Plan["on"] & string } | { readonly plan: Plan["plan"] },
+  target: { readonly request: Plan["on"] & string; readonly plans?: readonly Plan["plan"][] } | { readonly plan: Plan["plan"] },
   stayed: State<ReadonlyMap<StayedKey, StayedReason>>,
   summary: State<Words | null>,
   trouble: State<Words | null>,
@@ -530,7 +530,7 @@ export function drawBelowAnswer(
                   onError: error => { trouble.value = errorWords(error); },
                   onToggleAsk: toggleAsk,
                 }),
-                drawUndoControls(surface, finishedRows, { request }, stayed, undoSummary, trouble),
+                drawUndoControls(surface, finishedRows, { request, plans: finishedRows.map(row => row.plan) }, stayed, undoSummary, trouble),
               ],
             }],
           }));

@@ -80,6 +80,7 @@ export const stays = [
   { kind: "operation", id: "agent.resume-request", gate: "never", zone: "agent", rule: "rights", why: "Resuming an interrupted request may cost another model call and requires the owner's explicit confirmation." },
   { kind: "operation", id: "agent.scan-programs", gate: "never", zone: "agent", rule: "rights", why: "Starts installed programs to ask their version, and no process may start on a computer without a real press." },
   { kind: "operation", id: "agent.settle-request", gate: "never", zone: "agent", rule: "internal", why: "Only the answer writer may mark a request answered after it verifies the write." },
+  { kind: "operation", id: "agent.undo-proposal", gate: "never", zone: "agent", rule: "rights", why: "Reversing applied changes of a proposal requires the person's explicit click." },
   { kind: "operation", id: "alphaino.undo-run", gate: "asks", zone: "agent", rule: "rights", why: "Taking back or restoring all changes of an answer can affect work done by another run." },
   { kind: "operation", id: "anchor.import-passages", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "anchor.import-passages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },

@@ -1,10 +1,10 @@
-import { agentModule, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeRequest, stopRequest, type Permit, type RequestsShown, type Terms } from "../../contracts/agent.ts";
+import { agentModule, BUILT_IN, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeRequest, stopRequest, type Permit, type RequestsShown, type Terms } from "../../contracts/agent.ts";
 import { limits } from "../../contracts/alphaino.ts";
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { isWhole, type NewRequest } from "../../contracts/mention.ts";
+import { digestOf, isWhole, type Ask, type Handle, type NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
 import { implement, Refusal, type Eye, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -109,45 +109,68 @@ export default implement(agentModule, async context => {
       },
       createRequest: accept(false),
       receiveRequest: accept(true),
-      resumeRequest: {
-        async look({ request: id, ask: given }: Of<typeof resumeRequest.input>, eye: Eye) {
+      resumeRequest: (() => {
+        const handleOf = (k: Key): Handle => ({ on: k.startsWith("file:") ? { to: "file", file: k as Key<"file"> } : { to: "item", item: k }, seen: null, words: null, why: "here" });
+        const check = (eye: Pick<Eye, "by" | "get" | "all">, id: Key<"request">, now: number, agent?: string) => {
           if (eye.by.agent || eye.by.person !== context.me) throw cannot("not-trusted");
           const row = eye.get(requests, id);
           if (!row) throw cannot("over");
           if (row.from) throw cannot("not-trusted");
-          if (!isResumable(row, runs.session, context.now())) throw cannot("over");
-          const ask = given ?? runs.savedAsk(id);
-          if (!ask) throw cannot("unavailable");
-          if (!isWhole(ask) || ask.request !== id || ask.digest !== row.digest) throw cannot("over");
-          if (ask.asker !== context.me || ask.to.person !== context.me) throw cannot("not-trusted");
-          if (!runs.hasAgent(ask.to.agent)) throw cannot("no-home");
+          if (!isResumable(row, runs.session, now) || isPast(row.until, now)) throw cannot("over");
+          if (agent && !runs.hasAgent(agent)) throw cannot("no-home");
           let active = 0;
           for (const one of eye.all(requests)) if (one.session === runs.session && isActive(one.state) && ++active > limits.waiting) throw cannot("limit");
-          const request: NewRequest = { ask, until: row.until };
-          const terms = await runs.terms(request, eye.signal);
-          return { terms, request };
-        },
-        do(tx: Tx, { request: id }: Of<typeof resumeRequest.input>, { terms, request }: { terms: Terms; request: NewRequest }) {
-          if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
-          const row = tx.get(requests, id);
-          if (!row || row.from || !isResumable(row, runs.session, Date.parse(tx.now))) throw cannot("over");
-          if (isPast(row.until, Date.parse(tx.now))) throw cannot("over");
-          if (!runs.hasAgent(request.ask.to.agent)) throw cannot("no-home");
-          let active = 0;
-          for (const one of tx.all(requests)) if (one.session === runs.session && isActive(one.state) && ++active > limits.waiting) throw cannot("limit");
-          const attempt = (row.attempt ?? 1) + 1;
-          const run = runs.takeResume(tx, request, terms, attempt);
-          tx.change(requests, id, { state: "waiting", why: null, terms, session: runs.session, run, attempt, hadStep: false });
-          return { request: id, attempt, run };
-        },
-      },
-      stopRequest(tx, { request }) {
+          return row;
+        };
+        return {
+          async look({ request: id, ask: given, question }: Of<typeof resumeRequest.input>, eye: Eye) {
+            const row = check(eye, id, context.now());
+            const raw = given ?? runs.savedAsk(id);
+            let ask: Ask;
+            if (raw) {
+              if (!isWhole(raw) || raw.request !== id || raw.digest !== row.digest) throw cannot("over");
+              ask = raw;
+            } else if (typeof question === "string" && question.trim()) {
+              const keys = row.on.length ? row.on : [id];
+              const base: Ask = {
+                request: id, digest: "", asker: context.me,
+                to: { to: "agent", person: context.me, agent: row.agent ?? BUILT_IN },
+                words: question.trim(), names: [],
+                about: [handleOf(keys[0]!), ...keys.slice(1).map(handleOf)],
+                wish: { model: row.terms?.model ?? null, thinking: row.terms?.thinking ?? null },
+                answer: "reply",
+              };
+              ask = { ...base, digest: digestOf(base) };
+            } else {
+              throw new Refusal("need-question", resumeRequest.refuses["need-question"]);
+            }
+            if (ask.asker !== context.me || ask.to.person !== context.me) throw cannot("not-trusted");
+            if (!runs.hasAgent(ask.to.agent)) throw cannot("no-home");
+            const request: NewRequest = { ask, until: row.until };
+            return { terms: await runs.terms(request, eye.signal), request };
+          },
+          do(tx: Tx, { request: id }: Of<typeof resumeRequest.input>, { terms, request }: { terms: Terms; request: NewRequest }) {
+            const row = check(tx, id, Date.parse(tx.now), request.ask.to.agent);
+            const attempt = (row.attempt ?? 1) + 1;
+            const run = runs.takeResume(tx, request, terms, attempt);
+            tx.change(requests, id, { digest: request.ask.digest, state: "waiting", why: null, terms, session: runs.session, run, attempt, hadStep: false });
+            return { request: id, attempt, run };
+          },
+        };
+      })(),
+      stopRequest(tx, { request, next }) {
         if (tx.by.person !== context.me) throw new Refusal("not-trusted", stopRequest.refuses["not-trusted"]);
         const row = tx.get(requests, request);
         if (!row) tx.create(requests, { state: "stopped", on: [], digest: "", until: "", session: runs.session }, { key: request });
         else if (row.state === "waiting" || row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
+        if (next) {
+          const queued = tx.get(requests, next);
+          if (queued && queued.session === runs.session && queued.state === "waiting") {
+            tx.onSaved(() => runs.prioritize(next));
+          }
+        }
         runs.forgetAsk(request);
         const retired = trim(tx);
         for (const gone of retired) runs.forgetAsk(gone);

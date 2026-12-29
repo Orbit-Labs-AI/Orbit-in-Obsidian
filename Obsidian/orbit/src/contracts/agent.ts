@@ -197,7 +197,10 @@ export const stopRequest = operation({
   name: { zh: "停止请求", en: "Stop the request" },
   says: (_, language) => language === "zh" ? "停止请求" : "Stop the request",
   what: { zh: "停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。", en: "Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late." },
-  input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }) }),
+  input: shape({
+    request: key("request", { zh: "哪一个请求", en: "Which request" }),
+    next: maybe(key("request", { zh: "接下来优先处理的请求", en: "Queued request to start next" })),
+  }),
   writes: [writes(requests, { create: true, fields: ["state", "on", "terms", "answer"] })],
   refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
@@ -209,10 +212,17 @@ export const resumeRequest = operation({
   agent: "never",
   name: { zh: "继续已中断的请求", en: "Resume an interrupted request" },
   what: { zh: "在中断后由本人亲自点击继续这个请求，重新检查权限与额度后再开始下一次尝试。", en: "Starts a new attempt for an interrupted request only after the owner clicks Resume and current rights and allowance still hold." },
-  input: shape({ request: key("request", { zh: "哪一个请求", en: "Which request" }), ask: maybe(asked) }),
+  input: shape({
+    request: key("request", { zh: "哪一个请求", en: "Which request" }),
+    ask: maybe(asked),
+    question: maybe(text(1_000_000, { zh: "重启后重新输入的问题内容", en: "Re-entered question text after a restart" })),
+  }),
   output: shape({ request: key("request"), attempt: whole(1, 1_000), run: key("run") }),
-  writes: [writes(requests, { fields: ["state", "why", "terms", "session", "run", "attempt", "hadStep"] })],
-  refuses: refusals,
+  writes: [writes(requests, { fields: ["digest", "state", "why", "terms", "session", "run", "attempt", "hadStep"] })],
+  refuses: {
+    ...refusals,
+    "need-question": { zh: "重启后未保存原问题，请重新输入问题以继续", en: "The original question isn’t kept across restarts; re-enter it to resume" },
+  },
   says: (_, language) => language === "zh" ? "继续已中断的请求" : "Resume an interrupted request",
   example: { input: { request: "request:k7m2q9xd4p" } },
 });
@@ -353,7 +363,9 @@ export const cancelAskBack = operation({
 
 export const proposalStates = {
   open: { zh: "待采纳", en: "Ready to apply" },
+  partial: { zh: "部分已采纳", en: "Partially applied" },
   applied: { zh: "已采纳", en: "Applied" },
+  undone: { zh: "已撤销", en: "Undone" },
   dismissed: { zh: "已忽略", en: "Dismissed" },
 } as const satisfies Record<string, Words>;
 
@@ -391,8 +403,8 @@ export const recordProposal = operation({
   agent: "never",
   name: { zh: "记录 Agent 的修改建议", en: "Record changes proposed by an agent" },
   what: { zh: "当 Agent 不能直接执行修改时，由 Orbit 记录建议的修改供接收者一键采纳。", en: "Recorded only by Orbit when an agent cannot apply changes directly, so the recipient can apply them with one click." },
-  input: shape({ proposal: key("proposal"), request: maybe(key("request")), run: maybe(key("run")), agent: maybe(text(40)), why: maybe(text(1_000)), steps: maybe(list(proposedStep, 50)), appliedActs: maybe(list(text(200), 50)) }),
-  writes: [writes(proposals, { create: true, fields: ["appliedActs"], only: { state: ["open", "applied"] } })],
+  input: shape({ proposal: key("proposal"), request: maybe(key("request")), run: maybe(key("run")), agent: maybe(text(40)), why: maybe(text(1_000)), steps: maybe(list(proposedStep, 50)), state: maybe(one(["open", "partial", "applied", "undone"])), appliedActs: maybe(list(text(200), 50)) }),
+  writes: [writes(proposals, { create: true, fields: ["appliedActs"], only: { state: ["open", "partial", "applied", "undone"] } })],
   refuses: { over: refusals.over },
 });
 
@@ -428,6 +440,24 @@ export const dismissProposal = operation({
     "already-applied": { zh: "这条修改建议已经处理过", en: "This proposed change was already handled" },
   },
   says: (_, language) => language === "zh" ? "忽略建议的修改" : "Dismiss proposed changes",
+  example: { input: { proposal: "proposal:k7m2q9xd4p" } },
+});
+
+export const undoProposal = operation({
+  id: "agent.undo-proposal",
+  feature: "agent.proposals",
+  does: "reach",
+  agent: "never",
+  name: { zh: "撤销已采纳的修改建议", en: "Undo applied proposed changes" },
+  what: { zh: "在本人一次点击下逆序撤销这条修改建议已执行的全部步骤。", en: "Reverses all applied steps of this proposal in reverse order under a single click." },
+  input: shape({ proposal: key("proposal") }),
+  output: shape({ proposal: key("proposal"), undone: whole(0, 50), stayed: whole(0, 50) }),
+  refuses: {
+    "not-trusted": { zh: "只有本人可以撤销修改建议", en: "Only the person can undo a proposed change" },
+    "not-found": { zh: "找不到这条修改建议", en: "This proposed change wasn’t found" },
+    "nothing-to-undo": { zh: "这条修改建议没有可撤销的修改", en: "This proposed change has nothing to undo" },
+  },
+  says: (_, language) => language === "zh" ? "撤销已采纳的修改建议" : "Undo applied proposed changes",
   example: { input: { proposal: "proposal:k7m2q9xd4p" } },
 });
 
@@ -581,7 +611,7 @@ export const agentModule = contract({
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
-    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
   },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],

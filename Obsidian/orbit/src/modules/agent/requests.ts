@@ -59,6 +59,7 @@ export class Runs {
   #stepsItem: Item<Record<never, never>, Steps> | undefined;
   #journal: ((event: RecordedRun) => void) | undefined;
   #live: Run | undefined;
+  #next: RequestKey | null = null;
 
   readonly swarm: Swarm;
   readonly askBacks: AskBackManager;
@@ -74,7 +75,7 @@ export class Runs {
   }
 
   async open(): Promise<void> {
-    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#failedAsks.clear(); this.#begun.clear(); });
+    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#failedAsks.clear(); this.#begun.clear(); this.#next = null; });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
       this.#drivers = all;
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
@@ -89,6 +90,7 @@ export class Runs {
   outerOf(handoff: Handoff): Speaker | undefined { return this.#outer.get(handoff); }
   savedAsk(request: RequestKey): Ask | undefined { return this.#failedAsks.get(request); }
   forgetAsk(request: RequestKey): void { this.#failedAsks.delete(request); }
+  prioritize(request: RequestKey): void { this.#next = request; }
   #rememberFailedAsk(ask: Ask): void {
     if (this.#failedAsks.size >= FAILED_ASKS && !this.#failedAsks.has(ask.request)) {
       this.#failedAsks.delete(this.#failedAsks.keys().next().value!);
@@ -198,9 +200,18 @@ export class Runs {
     const active = rows.filter(row => isActive(row.state));
     for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
     if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
-    for (const row of active.toSorted((a, b) => a.$.made.n - b.$.made.n)) {
+    if (this.#next && !active.some(row => row.request === this.#next && row.session === this.session && row.state === "waiting")) {
+      this.#next = null;
+    }
+    const ordered = active.toSorted((a, b) => {
+      const ap = a.request === this.#next && a.session === this.session ? 0 : 1;
+      const bp = b.request === this.#next && b.session === this.session ? 0 : 1;
+      return ap - bp || a.$.made.n - b.$.made.n;
+    });
+    for (const row of ordered) {
       const { request, run, session, state } = row;
       if (!run || this.#begun.has(run) || session === this.session && this.#live) continue;
+      if (request === this.#next && session === this.session) this.#next = null;
       this.#begun.add(run);
       const asked = this.#asked.get(run);
       this.#asked.delete(run);

@@ -75,8 +75,9 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
         if (!found) throw new Refusal("no-plan", undoSteps.refuses["no-plan"]);
         targets.push(found);
       } else {
+        const allowed = input.plans ? new Set(input.plans) : null;
         const matched = book.all()
-          .filter(row => row.on === input.request)
+          .filter(row => row.on === input.request && row.state !== "waits" && row.state !== "working" && (!allowed || allowed.has(row.plan)))
           .sort((a, b) => a.$.made.n - b.$.made.n || a.plan.localeCompare(b.plan));
         if (!matched.length) throw new Refusal("no-plan", undoSteps.refuses["no-plan"]);
         targets.push(...matched);

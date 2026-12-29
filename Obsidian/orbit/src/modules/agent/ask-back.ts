@@ -62,14 +62,9 @@ export class AskBackManager {
   async ask(live: LiveAskBack, input: AskBackInput): Promise<{ readonly answer: string }> {
     const question = input.question.trim();
     const defaultAnswer = input.defaultAnswer.trim();
-    if (!question || !defaultAnswer) {
-      throw new Refusal("invalid", { zh: "追问内容和默认回答不能为空", en: "Both the question and its default answer are required" });
-    }
-    if (this.#live.has(live.request)) {
-      throw new Refusal("already-asking", askBack.refuses["already-asking"]);
-    }
+    if (!question || !defaultAnswer) throw new Refusal("invalid", { zh: "追问和默认回答不能为空", en: "Question and defaultAnswer are required" });
+    if (this.#live.has(live.request)) throw new Refusal("already-asking", askBack.refuses["already-asking"]);
     if (live.signal.aborted || this.#context.signal.aborted) throw cannot("over");
-
     const options = (input.options ?? []).map(item => item.trim()).filter(Boolean).slice(0, 10);
     const key = `ask-back:${digest(JSON.stringify([live.request, live.run, ++this.#seq, question]))}` as Key<"ask-back">;
     this.#live.set(live.request, key);
@@ -78,13 +73,9 @@ export class AskBackManager {
     try {
       this.#creating.add(key);
       try {
-        await this.#context.work.run({ lane: "now", from: this.#context.own, signal: live.signal }, async caller => {
-          await caller.call(askBack, { askBack: key, request: live.request, run: live.run, question, defaultAnswer, options });
-        });
+        await this.#context.work.run({ lane: "now", from: this.#context.own, signal: live.signal }, c => c.call(askBack, { askBack: key, request: live.request, run: live.run, question, defaultAnswer, options }));
         created = true;
-      } finally {
-        this.#creating.delete(key);
-      }
+      } finally { this.#creating.delete(key); }
 
       const done = Promise.withResolvers<AskBackRow | null>();
       const check = (row: AskBackRow | undefined) => {

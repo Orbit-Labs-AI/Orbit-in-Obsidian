@@ -269,3 +269,113 @@ test("alphaino.correct queues a follow-up question while streaming and Answer no
   assert.ok(afterUndo.includes("Complete answer for corrected question"), "Undo preserves second answer");
   await desk.device.close();
 });
+
+test("agent.go-on Resume UI offers owner re-entry after restart without persisting question words to disk", { tags: ["agent.go-on"] }, async () => {
+  const bench = await new Bench().open();
+  bench.program.work = never;
+  const crashedReq = await bench.send(bench.request({ key: "reenter-after-crash", words: "Secret pre-crash question" }));
+  bench.device.cut("killed");
+  await bench.open();
+  await bench.soon(bench.orbit.part("agent").start());
+  await bench.pass();
+  assert.deepEqual([bench.row(crashedReq.ask.request)?.state, bench.row(crashedReq.ask.request)?.why], ["failed", "interrupted"]);
+  assert.equal(JSON.stringify(bench.row(crashedReq.ask.request)).includes("Secret pre-crash question"), false);
+
+  bench.program.work = handoff => bench.program.answer(handoff);
+  const { host, life, win, dispose, flushFrames, errors } = domHost();
+  const el = win.document.createElement("div");
+  try {
+    await drawRequests({
+      begin() { throw new Error("unused"); },
+      follow() { return () => undefined; },
+      async undoing() { return null; },
+    }, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: crashedReq.ask.request, done: true }, title() {}, close() {}, pressed: () => bench.orbit.press(),
+    }, bench.orbit.stay(bench.orbit.me, life.signal));
+    await bench.pass();
+    flushFrames();
+    assert.deepEqual(errors, []);
+
+    const resumeBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Resume");
+    assert.ok(resumeBtn, `expected Resume button after restart, got: ${el.textContent}`);
+    resumeBtn.click();
+    await bench.pass();
+    flushFrames();
+
+    const input = el.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+    assert.ok(input, `expected owner question re-entry field after restart, got: ${el.textContent}`);
+    input.value = "Re-entered question after restart";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    flushFrames();
+
+    const submitBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Resume");
+    assert.ok(submitBtn, "expected Resume submit button beside re-entry input");
+    submitBtn.click();
+    await bench.pass();
+    flushFrames();
+  } finally {
+    dispose();
+  }
+
+  const done = bench.row(crashedReq.ask.request)!;
+  assert.deepEqual([done.state, done.why, done.attempt], ["answered", null, 2]);
+  assert.equal(bench.program.runs.at(-1)?.ask.words, "Re-entered question after restart");
+  assert.equal(JSON.stringify(done).includes("Re-entered question after restart"), false, "re-entered words never reach disk");
+  await bench.device.close();
+});
+
+test("alphaino.correct Answer now on queued C runs C before older queued B", { tags: ["alphaino.correct"] }, async () => {
+  const desk = await new Desk().open();
+  const stopA = Promise.withResolvers<void>();
+  const order: string[] = [];
+  desk.program.work = async handoff => {
+    order.push(handoff.request);
+    const draft = desk.begin(handoff);
+    if (order.length === 1) {
+      draft.say("Partial A");
+      await stopA.promise;
+      return null;
+    }
+    draft.say(`Answer for ${handoff.request}`);
+    return draft.finish();
+  };
+
+  const qa = await desk.question("Question A @AlphainO", "qa");
+  const reqA = await desk.send(desk.request({ key: "req-a", about: [{ on: { to: "item", item: qa }, seen: null, words: null, why: "here" }] }));
+  await desk.pass();
+  assert.equal(desk.row(reqA.ask.request)?.state, "working");
+
+  const qb = await desk.question("Question B @AlphainO", "qb");
+  const reqB = await desk.send(desk.request({ key: "req-b", about: [{ on: { to: "item", item: qb }, seen: null, words: null, why: "here" }] }));
+  const qc = await desk.question("Question C @AlphainO", "qc");
+  const reqC = await desk.send(desk.request({ key: "req-c", about: [{ on: { to: "item", item: qc }, seen: null, words: null, why: "here" }] }));
+  await desk.pass();
+  assert.equal(desk.row(reqB.ask.request)?.state, "waiting");
+  assert.equal(desk.row(reqC.ask.request)?.state, "waiting");
+
+  const { host, life, win, dispose, flushFrames, errors } = domHost();
+  const el = win.document.createElement("div");
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: reqC.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.deepEqual(errors, []);
+
+    const answerNow = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Answer now");
+    assert.ok(answerNow, `expected Answer now button on C, got: ${el.textContent}`);
+    answerNow.click();
+    stopA.resolve();
+    await desk.pass();
+    flushFrames();
+  } finally {
+    dispose();
+  }
+
+  assert.equal(desk.row(reqA.ask.request)?.state, "stopped");
+  assert.equal(desk.row(reqC.ask.request)?.state, "answered");
+  assert.equal(desk.row(reqB.ask.request)?.state, "answered");
+  assert.deepEqual(order, [reqA.ask.request, reqC.ask.request, reqB.ask.request], "C must run immediately after A, before older queued B");
+  await desk.device.close();
+});

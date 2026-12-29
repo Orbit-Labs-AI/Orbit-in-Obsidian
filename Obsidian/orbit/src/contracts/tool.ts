@@ -226,7 +226,11 @@ export const undoSteps = operation({
   name: { zh: "撤销一个回答的全部修改", en: "Take back all changes of an answer" },
   what: { zh: "从最后一项开始，逐项撤销仍保持原样的修改，并说明哪些没有撤销、为什么；again 为 true 时重新做一遍刚撤销的修改。", en: "Takes back, the latest first, each change that still stands as the agent left it, and says what stayed and why. With `again` it brings back what was taken back." },
   input: either(
-    shape({ request: key("request", { zh: "哪个请求的修改", en: "The request whose changes they are" }), again: maybe(flag()) }),
+    shape({
+      request: key("request", { zh: "哪个请求的修改", en: "The request whose changes they are" }),
+      plans: maybe(list(plan, limits.kept, { zh: "要撤销的已完成修改计划；不写则撤销该请求所有已完成的修改计划", en: "Finished plans to take back; all finished plans of this request without it" })),
+      again: maybe(flag()),
+    }),
     shape({ plan, again: maybe(flag()) }),
   ),
   output: shape({ back: whole(0, 10_000), stayed: list(shape({ plan: key("plan"), step: whole(1, limits.steps), why: one(staysBecause) }), 10_000) }),

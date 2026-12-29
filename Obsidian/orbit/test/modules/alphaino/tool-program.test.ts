@@ -6,7 +6,9 @@ import { docmodelModule, getBlocks, keepIntent, patchNote } from "../../../src/c
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { collection, contract, implement, key, operation, Refusal, shape, text, undo, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
+import { drawProposals } from "../../../src/modules/agent/proposals.ts";
 import { truncateToolOutput } from "../../../src/modules/alphaino/talk.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { MODEL, piece } from "./door.ts";
 import { Lab } from "./lab.ts";
@@ -60,6 +62,7 @@ const readHuge = operation({
 const sampleToolContract = contract({
   id: "sampletool", guards: true, collections: [items], operations: { createItem, deleteItem, guardedWrite, personOnlySign, readHuge },
 });
+let failApplyCount = 0;
 const sampleToolPart: Module = {
   of: sampleToolContract,
   load: async () => ({
@@ -73,7 +76,10 @@ const sampleToolPart: Module = {
       operations: {
         createItem: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
         deleteItem: (tx: Tx, { item }: { item: Key<"sample-item"> }) => { tx.delete(items, item); return {}; },
-        guardedWrite: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
+        guardedWrite: (tx: Tx, { title }: { title: string }) => {
+          if (title === "FAIL_ON_APPLY" && ++failApplyCount >= 2) throw new Refusal("changed", { zh: "内容已变化", en: "Target changed" });
+          return { item: tx.create(items, { title }) };
+        },
         personOnlySign: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
         readHuge: () => ({ body: "x".repeat(28_000) }),
       },
@@ -281,3 +287,112 @@ for (const model of [MODEL, "anthropic/claude-opus-5-6", "openai/gpt-5.4"]) {
     doesNotMatch(body, /sk-orbit-host-injected|orbit-host-injected|sk-ant-api03/);
   });
 }
+
+test("agent.proposals preserves partial progress with Undo when a later step fails, and single-click Undo reverses multi-step proposals cleanly", { tags: ["agent.proposals"] }, async t => {
+  failApplyCount = 0;
+  const lab = new Lab({ more: [toolPart, sampleToolPart] });
+  await lab.open();
+  t.after(() => lab.device.close());
+  lab.orbit.me.live(proposals, {}, () => undefined);
+  lab.orbit.me.live(items, {}, () => undefined);
+
+  let round = 0;
+  lab.door.play = sent => {
+    round++;
+    if (round === 1) {
+      sent.bytes(piece([{
+        functionCall: {
+          name: "change",
+          args: {
+            why: "Two writes where second fails",
+            steps: [
+              { operation: guardedWrite.id, input: { title: "Partial A" } },
+              { operation: guardedWrite.id, input: { title: "FAIL_ON_APPLY" } },
+            ],
+          },
+        },
+      }]));
+      return sent.end();
+    }
+    if (round === 2) {
+      sent.say("Proposed partial batch.");
+      return sent.end();
+    }
+    if (round === 3) {
+      sent.bytes(piece([{
+        functionCall: {
+          name: "change",
+          args: {
+            why: "Create A and B",
+            steps: [
+              { operation: guardedWrite.id, input: { title: "Batch A" } },
+              { operation: guardedWrite.id, input: { title: "Batch B" } },
+            ],
+          },
+        },
+      }]));
+      return sent.end();
+    }
+    sent.say("Proposed two creates.");
+    sent.end();
+  };
+
+  const req1 = await lab.ask();
+  await lab.ends(req1, 15_000);
+  const partialProp = [...lab.orbit.me.all(proposals)].find(p => p.request === req1.ask.request)!;
+  ok(partialProp && partialProp.state === "open");
+
+  await rejects(
+    lab.soon(lab.orbit.me.call(applyProposal, { proposal: partialProp.proposal }, { press: lab.orbit.press() })),
+    (error: unknown) => error instanceof Refusal && error.code === "changed",
+  );
+  const afterFail = lab.orbit.me.get(proposals, partialProp.proposal)!;
+  strictEqual(afterFail.state, "partial", "failed second step records partial state instead of leaving open without Undo");
+  strictEqual(afterFail.appliedActs?.length, 1, "first write act is preserved for Undo");
+  strictEqual([...lab.orbit.me.all(items)].map(x => x.title).join(","), "Partial A");
+
+  const ui1 = domHost();
+  const el1 = ui1.win.document.createElement("div");
+  try {
+    await drawProposals(() => ({ host: ui1.host }))({
+      el: el1, signal: ui1.life.signal, input: { request: req1.ask.request }, title() {}, close() {}, pressed: () => lab.orbit.press(),
+    }, lab.orbit.stay(lab.orbit.me, ui1.life.signal));
+    await lab.pass();
+    ui1.flushFrames();
+    const undoPartial = [...el1.querySelectorAll("button")].find(b => b.textContent?.trim() === "Undo");
+    ok(undoPartial, `expected Undo button on partial proposal: ${el1.textContent}`);
+    undoPartial.click();
+    await lab.pass();
+    ui1.flushFrames();
+    strictEqual([...lab.orbit.me.all(items)].length, 0, "Undo on partial proposal removes Partial A");
+  } finally {
+    ui1.dispose();
+  }
+
+  const req2 = await lab.ask(await lab.question("Create A and B @AlphainO", "q-multi-2"));
+  await lab.ends(req2, 15_000);
+  const multiProp = [...lab.orbit.me.all(proposals)].find(p => p.request === req2.ask.request)!;
+  ok(multiProp && multiProp.state === "open");
+
+  await lab.soon(lab.orbit.me.call(applyProposal, { proposal: multiProp.proposal }, { press: lab.orbit.press() }));
+  deepStrictEqual([...lab.orbit.me.all(items)].map(x => x.title).sort(), ["Batch A", "Batch B"]);
+
+  const ui2 = domHost();
+  const el2 = ui2.win.document.createElement("div");
+  try {
+    await drawProposals(() => ({ host: ui2.host }))({
+      el: el2, signal: ui2.life.signal, input: { request: req2.ask.request }, title() {}, close() {}, pressed: () => lab.orbit.press(),
+    }, lab.orbit.stay(lab.orbit.me, ui2.life.signal));
+    await lab.pass();
+    ui2.flushFrames();
+    const undoMulti = [...el2.querySelectorAll("button")].find(b => b.textContent?.trim() === "Undo");
+    ok(undoMulti, `expected Undo button on applied multi-step proposal: ${el2.textContent}`);
+    undoMulti.click();
+    await lab.pass();
+    ui2.flushFrames();
+    strictEqual([...lab.orbit.me.all(items)].length, 0, "single Undo click reverses BOTH Batch A and Batch B");
+    doesNotMatch(el2.textContent ?? "", /this click is not valid|invalid/i);
+  } finally {
+    ui2.dispose();
+  }
+});
