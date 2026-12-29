@@ -235,6 +235,43 @@ test("the receiving module can keep a device receipt, not borrow the writer's au
   assert.equal([...me.all(notes)].length, 0);
 });
 
+test("a receipt watcher can send a device write during its turn but cannot keep the caller", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  let sent: PromiseLike<unknown> | undefined, saved: kernel.Speaker | undefined;
+  mail.context.live(mail.rows, {}, (rows, _, by) => {
+    if (rows.length !== 1) return;
+    saved = by;
+    sent = by.call(mail.save, { id: "heard" });
+  });
+  await world.finish(mail.context.own.call(mail.save, { id: "first" }));
+  await world.run();
+  assert.ok(sent && saved);
+  await sent;
+  assert.ok(me.get(mail.rows, "heard"));
+  await assert.rejects(world.finish(saved.call(mail.save, { id: "late" })), over);
+});
+
+test("a person's save in the same frame cannot widen a receipt watcher or a watched answer", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const drawn: string[] = [], ctx = mail.context;
+  ctx.live(mail.rows, {}, (rows, _, by) => { if (rows.length) drawn.push("live:" + rows.length + ":" + by.may(mail.publish).yes); });
+  ctx.answer(mail.peek, { id: "all" }, (text, by) => { if (text) drawn.push("answer:" + text + ":" + by.may(mail.publish).yes); });
+  await world.run();
+  const frame = Promise.withResolvers<void>(), resume = orbit.host.clock.frame;
+  orbit.host.clock.frame = () => frame.promise;
+  try {
+    await world.finish(ctx.own.call(mail.save, { id: "a" }));
+    await world.finish(me.call(mail.save, { id: "b" }));
+  } finally {
+    orbit.host.clock.frame = resume;
+    frame.resolve();
+  }
+  await world.run();
+  assert.deepEqual(drawn.sort(), ["answer:a,b:false", "live:2:false"]);
+});
+
 test("a watcher writing through the module counts the same automatic steps as an ordinary watcher", { tags: ["ops.dispatch"] }, async () => {
   const writes = async (voice: boolean) => {
     const mail = receipts(), { world, orbit, me } = await setup([mail.module]);

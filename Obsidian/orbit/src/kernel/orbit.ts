@@ -7,7 +7,7 @@ import { deviceSettings, doings, own, personSettings, settings } from "./own.ts"
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
-import { memory, Store, type Head, type Query } from "./store/store.ts";
+import { memory, pendingReceipt, Store, type Head, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
@@ -387,7 +387,10 @@ export class Orbit {
 
   readonly #handling = new WeakMap<AbortSignal, Caller>();
   #source(owner: Caller): Caller {
-    if (owner.own) return this.#inheritHops(owner.signal, owner);
+    if (owner.own) {
+      const voice = this.#inheritHops(owner.signal, owner);
+      return owner === this.#picture && owner.own !== "view" && owner.own.living ? { ...voice, signal: owner.own.living.signal } : voice;
+    }
     const active = this.#handling.get(owner.signal);
     if (active) return active;
     const turns = this.#turns.get(owner.signal) ?? [];
@@ -587,8 +590,14 @@ export class Orbit {
         void this.#gate.call(operation, input, { ...owner, hops: act?.hops ?? owner.hops ?? 0, signal: end.signal, observe }).then(done => publish(done.out), error => publish(undefined, error));
       };
       const observed = (key: string) => reads.has(key) || pending.has(key);
+      let queued: Act | undefined;
       const refresh = (act?: Act, local = false, force = false) => {
-        if (force || !act || act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) this.work.frame(readers, () => { if (readers.size) run(act, local); });
+        if (!force && act && !act.do.some(c => observed(c.in) || observed(c.in + "/" + c.id))) return;
+        if (local) queued = pendingReceipt(queued, act);
+        this.work.frame(readers, () => {
+          if (readers.size) run(queued ?? act, !!queued || local);
+          queued = undefined;
+        });
       };
       return { readers, refresh, stop: () => end.abort() };
     });

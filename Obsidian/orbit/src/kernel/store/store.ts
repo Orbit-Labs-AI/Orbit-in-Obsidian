@@ -30,6 +30,11 @@ export async function memory(host: Host): Promise<Head | undefined> {
   if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
 }
 
+export function pendingReceipt(previous?: Act, next?: Act): Act | undefined {
+  if (previous?.via !== "module") return next?.via === "module" ? next : undefined;
+  return next?.via === "module" && (next.hops ?? 0) > (previous.hops ?? 0) ? next : previous;
+}
+
 class Live {
   readonly #query: Query<any>;
   readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
@@ -42,7 +47,12 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
+  attach(table: Table | undefined, act?: Act): void {
+    this.#table = table;
+    if (table) this.#key = row => table.key(row);
+    if (act) this.#cause = pendingReceipt(this.#cause, act) ?? act;
+    this.#reset = true;
+  }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || Number(a.$.private) - Number(b.$.private) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
