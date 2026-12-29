@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { connectGitHub, forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
 import { clearCopies, getAccount, hostAddress, signInWith } from "../../../src/contracts/forge-act.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, processes, secrets, type Net, type Processes, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
 
@@ -66,19 +67,43 @@ async function setup(t: TestContext, { team = false, from }: { team?: boolean; f
   const set = (id: string, value: string) => world.finish(me().call(updateSettings, { for: "device", set: { [id]: value } }, { press: device.orbit.press() }));
   return {
     fake, device, calls, names, kept, world, change, connect, read, account, answer, set,
+    opened: () => world.finish(entry.opened()),
     async restart(person = "alice") { await device.close(); entry = await open(person); },
     move: () => set(hostAddress.id, other),
     clear: () => world.finish(me().call(clearCopies, {})),
   };
 }
 
-test("checking identity on startup neither launches a program nor contacts GitHub", async t => {
-  const here = await setup(t);
+test("sign-in waits for the member and a declined account does not prevent choosing another", async t => {
+  const here = await setup(t, { team: true });
   assert.ok(await here.account() === null);
   await here.restart();
   assert.ok(await here.account() === null);
   assert.equal(here.calls.length, 0);
   assert.equal(here.names.length, 0);
+  const offered = await here.world.finish(here.change("bob"));
+  assert.ok("ticket" in offered && offered.name === "bob");
+  const { orbit } = here.device, dom = domHost();
+  t.after(() => dom.dispose());
+  async function show() {
+    const el = dom.win.document.createElement("div"), end = new AbortController();
+    const close = () => end.abort();
+    await here.world.finish(orbit.show(connectGitHub, {
+      el, host: dom.host, signal: end.signal, input: {}, title() {}, close, pressed: () => orbit.press(),
+    }));
+    dom.flushFrames();
+    assert.equal(dom.errors.length, 0);
+    return { el, close };
+  }
+  const initial = await show();
+  assert.match(initial.el.textContent ?? "", /@bob/);
+  initial.close();
+  assert.ok(await here.account() === null);
+  const again = await show();
+  const choices = [...again.el.querySelectorAll("button")].map(button => button.textContent?.trim());
+  assert.ok(again.el.querySelector("input") || choices.some(text => text && !text.includes("@bob")),
+    "After dismissing Bob, the available choices are: " + choices.join(", "));
+  again.close();
 });
 
 test("disconnect stays disconnected on the next open even when a desktop source could sign in", async t => {
@@ -89,6 +114,7 @@ test("disconnect stays disconnected on the next open even when a desktop source 
   assert.ok(![...here.kept.values()].some(value => value.includes(keys.alice)));
   const count = here.names.length;
   await here.restart();
+  await here.opened();
   await here.world.finish(here.read("refresh"));
   assert.ok(await here.account() === null);
   assert.equal(here.calls.length, 0);
