@@ -22,14 +22,14 @@ async function open(text = head + body, scheme: Scheme = "seven") {
     tell = change => context.emit(pageChanged, change);
     return {};
   }) }) };
-  const state = { editing: false, excluded: false, scheme, left: false };
+  const state = { editing: false, excluded: false, scheme, left: false, joined: true };
   const host: PropertyHost = {
     values: () => null, changed() {}, kinds() {}, draw() {}, drawTitle() {}, templates: () => [],
     isEditing: () => state.editing,
   };
   const desk = new PropertyDesk((context, notes) => credit({
     context, notes, host, rules, schemeOf: () => state.scheme, isLeftAlone: () => state.excluded,
-    members: () => ["ada", "bo"].map(key => ({ key, name: "Alex", left: key === "ada" && state.left })),
+    members: () => (state.joined ? ["ada", "bo"] : ["bo"]).map(key => ({ key, name: "Alex", left: key === "ada" && state.left })),
   }), scheme === "four" ? "solo" : "team", new World(), [keyboard]);
   desk.pages.files.set(path, text);
   await desk.open();
@@ -184,6 +184,48 @@ test("alone only an existing head gets a date, which also comes back on undo", {
     await wait();
     assert.equal(pane.text, initial);
   }
+});
+
+test("a matching display name cannot stand in for an absent member or a member who left before the write", { tags: ["property.edit-credit"] }, async t => {
+  const { desk, change, pane, state, wait } = await open();
+  t.after(() => desk.close());
+  state.joined = false;
+  change("", more);
+  await wait();
+  assert.ok(pane.text.startsWith(head));
+  state.joined = true;
+  let reads = 0;
+  desk.pages.meanwhile = moment => {
+    if (moment === "read" && ++reads === 2) state.left = true;
+  };
+  change("", "Again.\n");
+  await wait();
+  assert.equal(state.left, true);
+  assert.ok(pane.text.startsWith(head));
+});
+
+test("nothing is attributed when the note has changed underneath the delayed edit", { tags: ["property.edit-credit"] }, async t => {
+  const { desk, change, pane, wait } = await open();
+  t.after(() => desk.close());
+  change("", more);
+  let reads = 0;
+  desk.pages.meanwhile = moment => {
+    if (moment === "read" && ++reads === 2) desk.pages.files.set(path, head + body.replace("coast", "shore"));
+  };
+  await wait();
+  assert.equal(pane.text, head + body.replace("coast", "shore") + more);
+});
+
+test("when another name is added by hand, undo removes only the credit Orbit added", { tags: ["property.edit-credit"] }, async t => {
+  const { desk, change, values, wait } = await open();
+  t.after(() => desk.close());
+  change("", more);
+  await wait();
+  change("bo, ada", "bo, ada, cy");
+  change(more, "");
+  await wait();
+  assert.deepEqual(values()["Author"], ["bo", "cy"]);
+  assert.equal(values()["updated"], "2026-12-20");
 });
 
 test("a tool asking directly during the delay cannot claim a contribution", { tags: ["property.edit-credit"] }, async t => {
