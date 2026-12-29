@@ -53,7 +53,7 @@ try {
   const draft = await call("document.ensure-key", { path: "Draft.md" });
   const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
   await hand.press("note menu", "Draft", "right");
-  await hand.press("preview deletion", "删除");
+  await hand.press("preview deletion", "连同任务一起删除…");
   await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
   await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
   await hand.until("leave task", () => !!document.querySelector(".orbit-dialog input[type=checkbox]:not(:checked)"));
