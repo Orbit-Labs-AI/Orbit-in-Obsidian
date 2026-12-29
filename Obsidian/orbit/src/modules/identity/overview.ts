@@ -26,7 +26,9 @@ export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
           what: { zh: "修改名称，核对或移除设备，设置各个 Agent 是否接受其他设备的请求。", en: "Changes names, checks or removes devices, and sets whether each agent answers other devices." },
           control: { words: { zh: "管理", en: "Manage" }, act: { opens: page, name: named(W.openPage) } },
         },
-        { kind: "item", id: "identity.this", name: named(deviceLabel(info.name, W.thisDevice)), beside: named(info.waiting > 0 ? fill(W.statusWaitingMany, { n: info.waiting }) : held > 0 ? fill(W.unconfirmedCount, { n: held }) : W.thisDevice) },
+        { kind: "section", id: "identity.device", name: named(W.thisDevice) },
+        { kind: "item", id: "identity.this", name: named(deviceLabel(info.name, W.thisDevice)), ...(info.waiting > 0 || held > 0) && { beside: named(info.waiting > 0 ? fill(W.statusWaitingMany, { n: info.waiting }) : fill(W.unconfirmedCount, { n: held })) } },
+        ...info.agents.length ? [{ kind: "section", id: "identity.agents", name: { zh: "这台设备上的 Agent", en: "Agents on this device" } } as const] : [],
         ...info.agents.map(agent => ({
           kind: "item",
           id: `identity.agent.${agent.id}`,
