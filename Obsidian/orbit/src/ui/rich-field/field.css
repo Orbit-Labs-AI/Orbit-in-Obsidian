@@ -193,7 +193,7 @@
   }
   .orbit-text:focus-visible:not([data-quiet-focus]),
   .orbit-text[data-show-focus]:focus {
-    box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+    box-shadow: 0 0 0 2px var(--orbit-focus, var(--background-modifier-border-focus));
     outline: none;
   }
   .orbit-text.is-edited {

@@ -182,7 +182,7 @@ export const taskKind = {
     acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
     parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "order", "filter"], width: 180 },
     start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 136, rare: true },
-    estimate: { name: said("预计用时", "Estimate"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 112, rare: true },
+    estimate: { name: said("预计工作日", "Estimate (working days)"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
     askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "order", "filter"], width: 124, rare: true },
     created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 136, rare: true },
     changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 136, rare: true },

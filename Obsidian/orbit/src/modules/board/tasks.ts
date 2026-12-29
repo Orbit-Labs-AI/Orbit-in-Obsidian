@@ -18,6 +18,7 @@ export interface Item {
   readonly project: ProjectKey | null
   readonly due: string | null
   readonly finished: string | null
+  readonly canceled: string | null
   readonly waiting: readonly Waiting[]
   readonly waits: boolean
   readonly ready: boolean
@@ -66,6 +67,7 @@ export class Tasks {
       return {
         key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: projectOf(row.key), due: row.due,
         finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
+        canceled: row.status === "canceled" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
         acceptance, acceptor: acceptorOf(held), askedBy: held.askedBy, subtasks: { done: kids.filter(child => child.status === "done").length, all: kids.length },
         created: row.$.made.at ?? null, changed: row.$.last.at ?? null,
