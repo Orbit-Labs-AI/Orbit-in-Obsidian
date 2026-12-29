@@ -2,9 +2,6 @@
 
 English | [简体中文](check-note.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 If the rest of a note suddenly looks like code, the code block may be missing its closing line. A check points you to the opening line without changing the note.
 
 ## See what is broken
