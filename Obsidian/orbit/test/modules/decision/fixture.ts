@@ -27,7 +27,7 @@ export const asks = (me: Stay, key: DecisionKey, now: number, solo = false) => {
 /** Lets an agent in on the way that AlphainO takes. */
 export function hands() {
   let context: Context | undefined;
-  const of = contract({ id: "tool", name: { zh: "代办", en: "Hands" }, uses: [agentEntry] });
+  const of = contract({ id: "decision-hands", name: { zh: "代办", en: "Hands" }, uses: [agentEntry] });
   const module: Module = { of, load: async () => ({ default: implement(of, given => { context ??= given; return {}; }) }) };
   return { module, open: (from: Caller, at?: "own-chat") => context!.use(agentEntry).open({
     from, ...at && { answer: { at } }, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }),
