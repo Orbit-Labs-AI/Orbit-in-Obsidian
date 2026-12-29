@@ -31,7 +31,7 @@ export type Fact<T> = {
   readonly named?: boolean;
 };
 
-export function assertFacts(facts: readonly Fact<Row>[], where: string): void {
+export function assertFacts<T>(facts: readonly Fact<T>[], where: string): void {
   for (const fact of facts) {
     if (!fact.id) throw new Error(`${where}: a fact needs an ID of its own`);
     const at = `${where}.${fact.id}`;
