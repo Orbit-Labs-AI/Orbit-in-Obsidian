@@ -293,6 +293,33 @@ for (const [name, [reason, change]] of Object.entries(failedParagraphs)) {
   });
 }
 
+test("paragraphs: live team rights checks pass for a refused promotion and a removed maintainer, and fail when broken", () => {
+  const run = goodParagraphsRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.here.checks = {
+    ...run.here.checks,
+    rights: { adminMaintains: true, adminMaintainers: ["maint"], appointed: true, removedMaintainer: true, adminMaintainersAfter: ["maint"] },
+  };
+  run.mini.checks = {
+    ...run.mini.checks,
+    rights: {
+      joinerPerson: "bob", selfPromoteRefused: true, joinerMaintainsBefore: false, joinerMaintainersBefore: ["maint"],
+      joinerMaintainsAppointed: true, joinerMaintainersAppointed: ["bob", "maint"], joinerMaintainsAfter: false,
+      joinerMaintainersAfter: ["maint"], removedWriteRefused: true,
+    },
+  };
+  const good = judge(run.plan, [run.here, run.mini], run.pair);
+  const goodChecks = new Map(good.checks!.map(check => [check.name, check]));
+  assert.equal(goodChecks.get("rights-join")?.word, "passed");
+  assert.equal(goodChecks.get("rights-removed")?.word, "passed");
+  run.mini.checks!.rights!.removedWriteRefused = false;
+  run.here.checks!.rights!.appointed = false;
+  const bad = judge(run.plan, [run.here, run.mini], run.pair);
+  const badChecks = new Map(bad.checks!.map(check => [check.name, check]));
+  assert.equal(bad.word, "failed");
+  assert.equal(badChecks.get("rights-removed")?.word, "failed");
+});
+
 function goodSameSentenceRun() {
   const plan = makePlan("same-sentence", {
     here: { note: "甲组把第 ccc111 项里程碑改到周三。" },
@@ -774,8 +801,21 @@ test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labe
   assert.equal(parseCommentAuthorLabel("@maint", "bob"), "maint");
   assert.equal(parseCommentAuthorLabel("bob", "maint"), "bob");
   assert.equal(parseCommentAuthorLabel("你", "maint"), "maint");
+  assert.equal(parseCommentAuthorLabel("Me", "bob"), "bob");
+  assert.equal(parseCommentAuthorLabel("我", "bob"), "bob");
   assert.equal(parseCommentAuthorLabel("Somebody not known yet", "maint"), "Somebody not known yet");
   assert.equal(parseCommentAuthorLabel("", "maint"), "");
+});
+
+test("own label Me reads as the viewer, but Me over another person's words stays attributed to the viewer", () => {
+  const run = goodOfflineRun();
+  run.here.looks.after!.shownComments = [
+    { author: "maint", words: run.plan.words.here.comment! },
+    { author: parseCommentAuthorLabel("Me", "maint"), words: run.plan.words.mini.comment! },
+  ];
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /visibly attributed to maint instead of bob in the comments pane/);
 });
 
 test("quality-44: stored author ids match the two real peer identities, while unknown ids stay explicit", () => {
