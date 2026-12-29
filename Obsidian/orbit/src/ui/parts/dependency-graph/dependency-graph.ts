@@ -20,7 +20,7 @@ import { Item, WORDS as ITEM, type Doing, type How, type Look } from "./items.ts
 import { Lines, PORT, SPACE, padOf, type Geometry } from "./lines.ts";
 import { namedSteps, sheetOf, type Piece, type PieceOf, type Sheet } from "./sheet.ts";
 import { BESIDE, LANE, NARROW, openSteps, tracksOf } from "./tracks.ts";
-import { waysOf, type Way } from "./ways.ts";
+import { headRun, waysOf, type Way } from "./ways.ts";
 
 const LEAST_HIGH_EM = 24, ROW_EM = 5, SPREAD = 1.3, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300, MARK_EM = 1.25, NAMED = 3;
 const WORDS = {
@@ -266,16 +266,9 @@ export const DependencyGraph = component({
     return createElement("div", { ...at("axis"), role: "row", style: { gridTemplateColumns: css } }, createElement("div", { ...at("ended-name"), style: { gridColumn: cells(0, 0) } }, wideAt(0) >= 2.5 && ui.say("ended")), steps, cell(GOALS, count + 1, cells(count + 1, count + 1), { goal: true }, createElement("span", at("step-name"), ui.say("goals"))));
   };
 
-  /** Of the columns between the lines that go through a head the first ones that are wide enough hold the name. */
-  const runOf = ({ row, from, to }: Piece) => {
-    const through = [...found.value.crossed.get(row) ?? []].filter(gap => gap >= from && gap < to).sort((a, b) => a - b), { left, right } = tracks.value, runs: { from: number; to: number; wide: number }[] = [];
-    let start = from;
-    for (const gap of [...through, to]) { runs.push({ from: start, to: gap, wide: right[gap]! - left[start]! }); start = gap + 1; }
-    return runs.find(run => run.wide >= 13) ?? runs.reduce((best, run) => run.wide > best.wide ? run : best);
-  };
   const item = (id: string, look: Look, piece: Piece, more: { readonly key?: string; readonly task?: string; readonly closed?: number; readonly collapsed?: boolean; readonly port?: boolean } = {}) => {
     const { other, parent, ties } = props.value, task = more.task ?? id, row = byId.value.get(task), all = how.value.facts, goal = look === "head" && sheet.value.places.has(`goal ${task}`);
-    return createElement(Item, { key: more.key ?? id, id, row, beside: row === undefined ? other(task) : null, look, step: piece.from, depth: piece.depth, how: how.value, doing, chain: chain.value.has(task) && look !== "head", late: late.value.has(task), apart: row !== undefined && look !== "head" && (parent?.(row) ?? null) !== piece.within, ...more.collapsed !== undefined && { collapsed: more.collapsed }, closed: more.closed ?? 0, facts: goal ? all.filter(fact => !fact.end) : all, port: ties !== undefined && row !== undefined && (look === "card" || look === "head") });
+    return createElement(Item, { key: more.key ?? id, id, row, beside: row === undefined ? other(task) : null, look, step: piece.from, depth: piece.depth, how: how.value, doing, chain: chain.value.has(task) && look !== "head", late: late.value.has(task), apart: row !== undefined && ![null, piece.within].includes(parent?.(row) ?? null), ...more.collapsed !== undefined && { collapsed: more.collapsed }, closed: more.closed ?? 0, facts: goal ? all.filter(fact => !fact.end) : all, port: ties !== undefined && row !== undefined && piece.is !== "fault" && (look === "card" || look === "head") });
   };
 
   const goalCell = ({ goal }: PieceOf<"goal">) => {
@@ -288,11 +281,11 @@ export const DependencyGraph = component({
     const { ties } = props.value;
     if (!cut || !ties) return null;
     const may = ties.mayRemove(cut), [a, b] = cut.kind === "blocks" ? [cut.to, cut.from] : [cut.from, cut.to];
-    return createElement(Button, { label: fill(cut.kind === "parent" ? WORDS.cutPart : WORDS.cut, { a: nameOf(a), b: nameOf(b) }), icon: "unlink", ...may !== true && { blocked: may }, onPress: ({ event }) => ties.remove(cut, event) });
+    return createElement(Button, { label: fill(cut.kind === "parent" ? WORDS.cutPart : WORDS.cut, { a: nameOf(a), b: nameOf(b) }), icon: "x", ...may !== true && { blocked: may }, onPress: ({ event }) => ties.remove(cut, event) });
   };
   const faultCell = (piece: Piece, fault: MapFault) => [
-    createElement("div", at("fault-says"), createElement(Icon, { name: "triangle-alert" }), ui.say(fault.is)),
-    createElement("div", at("fault-way"), fault.is === "loop" ? fault.path.map((task, index) => [index < fault.path.length - 1 || fault.path[0] !== task ? item(task, "card", piece, { key: `${index}` }) : createElement("span", { ...at("quiet"), key: "back" }, `“${nameOf(task)}”`), fault.via[index] && createElement("span", { ...at("quiet"), key: `via ${index}` }, ui.say(fault.via[index]))]) : item(fault.task, "card", piece)),
+    createElement("div", at("fault-says"), createElement(Icon, { name: "circle-alert" }), ui.say(fault.is)),
+    createElement("div", at("fault-way"), fault.is === "loop" ? fault.path.map((task, index) => createElement("div", { ...at("fault-step"), key: index }, index > 0 && createElement("span", at("quiet"), ui.say(fault.via[index - 1] ?? "waitsFor")), fault.path.indexOf(task) === index ? item(task, "card", piece) : createElement("span", at("quiet"), `“${nameOf(task)}”`))) : item(fault.task, "card", piece)),
     fault.is === "loop" && repair(fault.cut),
   ];
 
@@ -308,7 +301,7 @@ export const DependencyGraph = component({
       case "band": return cell("band", [ui.say(piece.within !== null && sheet.value.tasks.get(piece.within)!.from > 1 ? "anyOrder" : "anyTime"), " ", createElement("span", { ...at("count"), key: "count" }, piece.count)]);
       case "goal": return cell("goal", goalCell(piece), { "data-goal": piece.goal.task });
       case "fault": return cell("fault", faultCell(piece, piece.fault));
-      case "frame": { const run = runOf(piece), first = run.from === piece.from, pad = padOf(tracks.value, run.from); return cell("head", item(piece.task, run.wide < 7 ? "mark" : "head", piece, { collapsed: piece.collapsed, closed: sheet.value.told.has(piece.task) ? 0 : piece.closed.length }), { style: { ...area({ ...piece, last: piece.row, from: run.from, to: run.to, start: first ? piece.start + 1 : 0, end: run.to === piece.to ? piece.end + 1 : 0, under: 0 }), scrollMarginInline: `${pad}em` } }); }
+      case "frame": { const run = headRun(piece, found.value, tracks.value), first = run.from === piece.from, pad = padOf(tracks.value, run.from); return cell("head", item(piece.task, run.wide < 7 ? "mark" : "head", piece, { collapsed: piece.collapsed, closed: sheet.value.told.has(piece.task) ? 0 : piece.closed.length }), { style: { ...area({ ...piece, last: piece.row, from: run.from, to: run.to, start: first ? piece.start + 1 : 0, end: run.to === piece.to ? piece.end + 1 : 0, under: 0 }), scrollMarginInline: `${pad}em` } }); }
       case "bundle": return null;
     }
   };
@@ -316,7 +309,7 @@ export const DependencyGraph = component({
   const plane = () => {
     const { pieces } = sheet.value, { from, to, above, below: under } = rows.span.value, focused = stopOf(here.value), away = focused && focused.row >= 0 && (focused.row < from || focused.row >= to) ? focused : null, place = tracks.value;
     const area = (piece: Piece): Record<string, string> => ({
-      gridColumn: piece.is === "fault" ? "1 / -1" : piece.is === "project" ? `3 / -1` : cells(piece.from, piece.to), ...piece.row >= to || piece.last < from ? { position: "absolute", insetBlockStart: `${rows.top(piece.row)}px` } : { gridRow: `${Math.max(piece.row, from) - from + 2} / ${Math.min(piece.last, to - 1) - from + 3}` },
+      gridColumn: piece.is === "fault" || piece.is === "project" ? "3 / -1" : cells(piece.from, piece.to), ...piece.row >= to || piece.last < from ? { position: "absolute", insetBlockStart: `${rows.top(piece.row)}px` } : { gridRow: `${Math.max(piece.row, from) - from + 2} / ${Math.min(piece.last, to - 1) - from + 3}` },
       marginInline: `${piece.start * padOf(place, piece.from)}em ${piece.end * padOf(place, piece.to)}em`, marginBlockEnd: `${below(piece.last) + piece.under * 0.5}em`,
     });
     const drawn = pieces.filter(piece => piece.row < to && piece.last >= from), boxes = drawn.filter(piece => piece.is === "frame" || piece.is === "bundle");

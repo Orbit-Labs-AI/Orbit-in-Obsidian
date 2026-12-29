@@ -44,7 +44,7 @@ export function drawWay({ source, target, turns, run, late }: Way, { em, tracks,
   };
   const from: Point = [edgeOf(source, true, tracks) * em, height(source.row)], to: Point = [edgeOf(target, false, tracks) * em, height(target.row)], points: Point[] = [from];
   for (const turn of turns) {
-    const end = tracks.left[turn.gap + 1]! - (tracks.open.has(turn.gap + 1) || target.is === "goal" ? HEAD : 0), start = Math.max(tracks.right[turn.gap]!, end - (turn.of + 1) * LANE - 1.25);
+    const end = tracks.left[turn.gap + 1]! - (tracks.open.has(turn.gap + 1) ? HEAD : turn.gap + 2 === tracks.left.length ? 0.25 : 0), start = Math.max(tracks.right[turn.gap]!, end - (turn.of + 1) * LANE - 1.25);
     const x = ((start + end) / 2 + (turn.lane - (turn.of - 1) / 2) * Math.min(LANE, (end - start) / (turn.of + 0.5))) * em;
     points.push([x, height(turn.from)], [x, height(turn.to)]);
   }

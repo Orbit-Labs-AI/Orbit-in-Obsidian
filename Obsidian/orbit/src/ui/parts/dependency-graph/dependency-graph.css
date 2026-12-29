@@ -395,6 +395,7 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-dependency-graph-facts,
   .orbit-dependency-graph-quiet,
   .orbit-dependency-graph-belongs {
     color: var(--orbit-soft);
@@ -517,15 +518,23 @@
   .orbit-dependency-graph-fault-way {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-start;
+    gap: 0.75em 0.5em;
+  }
+
+  .orbit-dependency-graph-fault-step {
+    display: flex;
+    align-items: baseline;
     gap: 0.5em;
   }
 
-  .orbit-dependency-graph-fault-way > .orbit-dependency-graph-item {
+  .orbit-dependency-graph-fault .orbit-dependency-graph-item {
     max-inline-size: 18em;
   }
 
-  .orbit-dependency-graph-fault-way > .orbit-dependency-graph-quiet {
+  .orbit-dependency-graph-fault-step > .orbit-dependency-graph-quiet {
+    flex: none;
+    max-inline-size: 18em;
     padding: 0;
   }
 
