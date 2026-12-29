@@ -141,13 +141,11 @@ test("only a checked note link may leave through an agent, and private notes, mi
     gives: [give(noteMoments, { id: "agent.notes", feature: "card.agent", data: {} })] });
   let context!: Context;
   let note = `[Guide](${guide.url} "card")`;
-  const notes: NoteMoments = {
-    of: () => note,
-    async read({ file }) {
-      if (file !== guide.path) throw new Refusal("no-note", "No note");
-      return { path: file, text: note, version: "one", headings: [] };
-    },
+  const read = async ({ file }: { readonly file: string }) => {
+    if (file !== guide.path) throw new Refusal("no-note", "No note");
+    return { path: file, text: note, version: "one", headings: [] };
   };
+  const notes: NoteMoments = { of: () => note, read, readAs: read };
   const host = { of: helper, load: async () => ({ default: implement(helper, c => { context = c; return { gives: { "agent.notes": notes } }; }) }) };
   const fake = createFakeWeb({ handler: async () => ({ status: 200, headers: { "content-type": "text/html" }, body: enc("<title>Guide</title>") }) });
   const device = new Device(world, [...cards, host], "ada");
