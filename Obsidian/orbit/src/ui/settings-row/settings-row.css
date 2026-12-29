@@ -43,7 +43,6 @@
   .orbit-setting-intro[data-lead],
   .orbit-setting-todo[data-begins] .orbit-setting-todo-text {
     color: var(--orbit-ink);
-    font-size: var(--orbit-part);
     font-weight: 600;
     text-wrap: pretty;
   }
