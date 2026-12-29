@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { net, secrets, type Net, type Secrets } from "../../../src/contracts/services.ts";
 import { createProject } from "../../../src/contracts/project.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { changed, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { contract, implement, offer, point, type Gesture, type Module } from "../../../src/kernel/index.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
@@ -20,7 +21,7 @@ async function start(opts: { form?: "computer" | "phone" } = {}) {
   const world = new World(), fake = new FakeGitHub(), raw = new Map<string, string>();
   fake.items = [issue(1, true), issue(2, false)];
   fake.items[0]!.title = "Private pull card title";
-  const modules: Module[] = [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }, cardModuleEntry];
+  const modules: Module[] = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }, cardModuleEntry];
   const calls: { url: string; auth: string }[] = [];
   const netService: Net = {
     get online() { return fake.online; }, streams: true,

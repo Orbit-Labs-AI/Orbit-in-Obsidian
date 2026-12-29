@@ -4,6 +4,7 @@ import { net, secrets, surroundings, type Net, type Secrets, type Surroundings }
 import { screens } from "../../../src/ui/index.ts";
 import type { Screens } from "../../../src/ui/host.ts";
 import { createProject, listProjects } from "../../../src/contracts/project.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { changed, connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { checkRequests, getHead, rememberCheck, news, requests, pulls, newsKinds, tellNews, watchByItself } from "../../../src/contracts/forge-act.ts";
 import { inboxModule, listWaiting, waiting, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
@@ -43,6 +44,7 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   const modules: Module[] = [
     ...taskModules,
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const form = opts.form ?? "computer";
