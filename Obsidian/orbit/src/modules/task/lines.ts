@@ -3,14 +3,13 @@ import { notePatched, patchNote, type ManagedNotes } from "../../contracts/docmo
 import { pageChanged } from "../../contracts/services.ts";
 import { createTask, promoteCheckbox, reopenTask, submitTask, tasks, updateTask, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
 import { writeLine } from "../../contracts/task-notes.ts";
-import { digest, Refusal, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, undo, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
 import { apply } from "../../shared/markdown/text.ts";
 import { urgency } from "../../shared/task-signs.ts";
 import { boxes, change, different, plain, type Box } from "./checkbox.ts";
 import { missing, need, type Work } from "./work.ts";
 
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "promoteCheckbox" | "takeLine" | "writeLine" | "reconcileNote" | "readSource">;
-type Turn = Speaker & Eye & { readonly key: string };
 const ticked = (row: Task) => row.status === "done" || row.status === "in-review";
 const idOf = (key: TaskKey) => "^orbit-" + key.slice(5);
 const part = (box: Box) => box.raw.slice(box.start);
@@ -50,7 +49,7 @@ function sameExceptTick(box: Box, target: string | null) {
   return !!target && line.slice(0, at) === target.slice(0, at) && line.slice(at + 1) === target.slice(at + 1);
 }
 
-export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (file: FileKey) => void): Actions {
+export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (file: FileKey) => void) {
   const { context } = work, solo = context.workspace.kind === "solo";
   const pending = new Map<TaskKey, Task>(), previous = new Map<TaskKey, Task>();
   const byFile = work.homes;
@@ -78,7 +77,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     return work.register?.keysOf(file, look).some(key => [...byFile.get(key) ?? []].some(task => previous.get(task)?.home?.as === "line"));
   }
   context.hear(pageChanged, async ({ path, origin, before, after, saved }, caller) => {
-    if (origin.is === "orbit" || origin.is === "other" && !saved) return;
+    if (before === null || origin.is === "orbit" || origin.is === "other" && !saved) return;
     const look = context.look(caller), file = work.register?.keyOf(path, look);
     if (!file || !linked(file, look)) return;
     const was = new Map(boxes(before).filter(box => box.task).map(box => [box.task, box.ticked]));
@@ -107,25 +106,78 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     }
   }
 
-  async function bind(row: Task, input: Of<typeof promoteCheckbox.input>, turn: Turn) {
+  const promoting = new Map<string, Promise<boolean>>();
+  const claim = (file: FileKey, at: string) => "promote:" + digest(JSON.stringify([file, at]));
+  async function bind(row: Task, input: Of<typeof promoteCheckbox.input>, turn: Speaker, look: Look) {
     const home = row.home!, expected = project(row, solo);
     if (!expected) throw different();
-    await (await open()).write({
-      file: home.file, key: turn.key, undo: "own step",
-      make({ text }) {
-        work.requireShared(home.file, turn);
-        if (text.includes(idOf(row.key))) throw different();
-        const box = plain(text, home.at);
-        if (part(box) !== home.words || need(turn, row.key).$.revision !== row.$.revision) throw different();
-        return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
-      },
-    }, { operation: promoteCheckbox, input, turn });
-    forget(home.file);
+    const act = row.$.made.act;
+    try {
+      await (await open()).write({
+        file: home.file, key: "mark:" + act, undo: "none",
+        make({ text }) {
+          work.requireShared(home.file, look);
+          if (need(look, row.key).$.revision !== row.$.revision) throw different();
+          const marked = find(text, row.key);
+          if (typeof marked !== "string") return [];
+          if (marked === "duplicate-id" || row.$.last.act !== act) throw different();
+          const box = plain(text, home.at);
+          if (part(box) !== home.words) throw different();
+          return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
+        },
+      }, { operation: promoteCheckbox, input, turn });
+      forget(home.file);
+    } catch (error) {
+      if (error instanceof Refusal && ["changed", "ambiguous", "no-note", "repeats", "taken", "private"].includes(error.code)
+          && look.get(tasks, row.key)?.$.last.act === act) {
+        await turn.call(undo, { act });
+      }
+      throw error;
+    }
+    return { task: row.key, line: "written" as const, undo: act };
   }
 
-  return {
+  const follows: Implementation<typeof taskModule>["follows"] = {
+    async markLine(event, turn) {
+      if (event.operation !== createTask.id || !event.act.req || event.undoes || event.private) return;
+      const row = event.now(), home = row?.home;
+      if (!row || !home || !lineHome(row) || row.$.last.act !== event.act.act) return;
+      if (await promoting.get(claim(home.file, home.at))) return;
+      const look = context.look(turn);
+      if (look.get(tasks, row.key)?.$.last.act !== event.act.act) return;
+      await bind(row, { file: home.file, at: home.at }, turn, look);
+    },
+    async unmarkLine(event, turn) {
+      if (!event.undoes || event.operation !== createTask.id || event.private) return;
+      const look = context.look(turn), task = event.record, row = work.deleted(look, task);
+      if (!row?.home || !lineHome(row) || row.$.made.act !== event.undoes) return;
+      const home = row.home, expected = project(row, solo);
+      await (await open()).write({
+        file: home.file, key: event.key, undo: "none",
+        make({ text }) {
+          work.requireShared(home.file, look);
+          const box = find(text, task);
+          if (typeof box === "string" || part(box) !== expected || look.get(tasks, task)) return [];
+          return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: home.words }];
+        },
+      }, { operation: writeLine, input: { task }, turn });
+      forget(home.file);
+    },
+  };
+  const operations: Actions = {
     promoteCheckbox: { async run(input, turn) {
       const { file, at, due, priority, assignees, subtasks } = input;
+      await open();
+      const key = claim(work.register?.canonical(file, turn) ?? file, at);
+      const prior = await turn.became(createTask, key);
+      if (prior.is === "done") {
+        const row = need(turn, prior.out.tasks[0]!);
+        if (!row.home || !lineHome(row) || row.home.at !== at || !work.register?.same(file, row.home.file, turn)) throw different();
+        const { text } = await (await open()).read({ file }, turn);
+        if (typeof find(text, row.key) !== "string") return { task: row.key, line: "written", undo: row.$.made.act };
+        if (part(plain(text, at)) !== row.home.words) throw different();
+        return bind(row, input, turn, turn);
+      }
       const source = await (await open()).read({ file }, turn), box = plain(source.text, at);
       work.requireShared(file, turn);
       if (box.id || box.unclear.length || box.ticked || !box.title || part(box).length > 2_000) throw different();
@@ -137,18 +189,21 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         throw new Refusal("plain", { en: "Choose a day, priority, assignee or subtask first.", zh: "请先设置日期、优先级、负责人或子任务。" });
       if ([...byFile.get(file) ?? []].some(key => previous.get(key)?.home?.at === at)) throw different();
       const home = { file, as: "line" as const, at, words: part(box) };
-      const result = await turn.call(createTask, {
-        title: box.title, home, ...((due || box.due) && { due: due ?? box.due! }), priority: priority ?? box.priority, assignees: people,
-        ...(parent && { parent }), ...(subtasks && { subtasks }),
-      }, { key: "promote:" + digest(JSON.stringify([work.register?.canonical(file, turn) ?? file, at])) });
-      const task = result.out.tasks[0]!, row = need(turn, task);
-      if (result.again) return { task, line: "changed" };
-      try { await bind(row, input, turn); }
-      catch (error) {
-        if (error instanceof Refusal && ["changed", "ambiguous", "no-note"].includes(error.code)) return { task, line: "changed" };
-        throw error;
+      const slot = claim(file, at), ready = Promise.withResolvers<boolean>();
+      if (promoting.has(slot)) throw different();
+      promoting.set(slot, ready.promise);
+      try {
+        const result = await turn.call(createTask, {
+          title: box.title, home, ...((due || box.due) && { due: due ?? box.due! }), priority: priority ?? box.priority, assignees: people,
+          ...(parent && { parent }), ...(subtasks && { subtasks }),
+        }, { key });
+        const linked = await bind(need(turn, result.out.tasks[0]!), input, turn, turn);
+        ready.resolve(true);
+        return linked;
+      } finally {
+        ready.resolve(false);
+        promoting.delete(slot);
       }
-      return { task, line: "written" };
     } },
     writeLine: { async run({ task }, turn) {
       const row = need(turn, task);
@@ -211,4 +266,5 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       }
     } },
   };
+  return { operations, follows };
 }

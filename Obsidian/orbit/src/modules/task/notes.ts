@@ -93,10 +93,11 @@ export function notes(work: Work) {
     }
   }
   const { forget, ...checkboxes } = notebook(work, open);
+  const { operations: lineOperations, follows } = lines(work, open, forget);
   const operations: Actions = {
-    ...lines(work, open, forget),
+    ...lineOperations,
     ...checkboxes,
     writePage: { run: (input, turn) => publish(turn, { operation: writePage, input, turn }) },
   };
-  return { receive, operations };
+  return { receive, operations, follows };
 }

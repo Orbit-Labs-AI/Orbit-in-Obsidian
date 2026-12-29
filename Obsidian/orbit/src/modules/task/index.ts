@@ -15,6 +15,7 @@ export default implement(taskModule, context => {
   const work = new Work(context), notebook = notes(work), item = page(work);
   return {
     gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.item": item, "task.notes": notebook.receive, "task.readable": marked, "task.old": oldTasks(context), "task.waiting": waitingTasks(work, item) },
+    follows: notebook.follows,
     operations: { ...reads(work), ...writes(work), ...notebook.operations, importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
   };
 });

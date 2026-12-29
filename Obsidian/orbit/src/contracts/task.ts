@@ -264,7 +264,7 @@ export const promoteCheckbox = operation({
   name: { zh: "把复选框变成任务", en: "Turn a checkbox into a task" },
   what: { zh: "为普通复选框安排日期、优先级、负责人或子任务，把任务编号写回原来的那一行。", en: "Give a plain checkbox a date, priority, assignee or subtask. Mark its original line with the task ID." },
   input: shape({ file, at: boxAt, due: draft.due, priority: maybe(priority), assignees: maybe(assignees), subtasks: maybe(list(newTask, limits.members)) }),
-  output: shape({ task, line: one(["written", "changed"]) }),
+  output: shape({ task, line: one(["written"]), undo: text(100) }),
   says: ({ file }, language, name) => (language === "zh" ? "在笔记中创建任务：" : "Make a task in ") + name(file),
 });
 
@@ -755,6 +755,10 @@ export const taskModule = contract({
     setAcceptor, setPermission, repeatTask, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
+  follows: {
+    markLine: { event: created, runs: "once", feature: "task.checkbox" },
+    unmarkLine: { event: deleted, runs: "once", feature: "task.minimal-rewrite" },
+  },
   points: [
 
     beside, ties,

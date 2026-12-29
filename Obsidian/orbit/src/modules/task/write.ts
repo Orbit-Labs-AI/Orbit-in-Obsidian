@@ -188,6 +188,10 @@ export function writes(work: Work): Writes {
 
   return {
     createTask(tx, { parent, subtasks = [], ...draft }) {
+      if (draft.home?.as === "line" && tx.by.agent) {
+        tx.authorize(getBlocks, { file: draft.home.file });
+        tx.authorize(patchNote);
+      }
       if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
         throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
       }

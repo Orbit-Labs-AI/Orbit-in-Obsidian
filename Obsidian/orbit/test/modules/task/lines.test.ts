@@ -6,6 +6,7 @@ import { finishSeen, finishTask, tasks, updateTask, promoteCheckbox } from "../.
 import { checkboxes, takeLine, readSource, updateCheckbox, writeLine } from "../../../src/contracts/task-notes.ts";
 import { desk, deskWithRuns } from "../docmodel/desk.ts";
 import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
+import { undo } from "../../../src/kernel/index.ts";
 import { authorOf } from "../../../src/shared/author.ts";
 import { taskParts } from "./fixture.ts";
 
@@ -71,6 +72,54 @@ async function setup() {
   return { one, me: orbit.me, file, rows, promote, at, now, outside };
 }
 
+for (const changed of [false, true]) test("a restart after task creation " + (changed ? "takes back the task if the line moved on" : "marks the same line once, including retries"), { tags: ["task.checkbox", "task.minimal-rewrite"] }, async t => {
+  const { one, me, file, at, now } = await setup();
+  t.after(() => one.close());
+  const input = { file, at, due: "2027-02-03" } as const;
+  const turn = one.pages.turn.bind(one.pages);
+  one.pages.turn = (path, origin, work, signal) => {
+    if (origin.is === "orbit" && origin.module === "task") throw new Error("Power cut before marking");
+    return turn(path, origin, work, signal);
+  };
+  const refused = assert.rejects(Promise.resolve(me.call(promoteCheckbox, input, { key: "prom-k1" })), /Power cut/);
+  await one.world.run(one.world.now + 500);
+  await refused;
+  one.pages.turn = turn;
+  const made = [...me.all(tasks)];
+  assert.equal(made.length, 1);
+  assert.equal(now(), raw);
+  await one.close();
+  const newer = raw.replace("Proofread", "Something else");
+  if (changed) one.pages.files.set(path, newer);
+  await one.open();
+  await one.world.finish(one.orbit.part("task").start());
+  await one.world.run();
+  const caller = one.orbit.me;
+  if (changed) {
+    assert.equal([...caller.all(tasks)].length, 0);
+    assert.equal(now(), newer);
+    return;
+  }
+  assert.match(now(), /\^orbit-/);
+  for (const options of [{ key: "prom-k1" }, undefined]) {
+    const retried = await one.finish(caller.call(promoteCheckbox, input, options));
+    assert.equal(retried.task, made[0]!.key);
+    assert.equal(retried.line, "written");
+  }
+  assert.equal([...caller.all(tasks)].length, 1);
+  assert.equal(now().match(/\^orbit-/g)?.length, 1);
+});
+
+test("undoing the promotion restores the exact plain line and all its original signs", { tags: ["task.checkbox", "task.minimal-rewrite"] }, async t => {
+  const { one, me, promote, now } = await setup();
+  t.after(() => one.close());
+  const { task, undo: act } = await promote();
+  assert.match(now(), /📅.*\^orbit-/);
+  await one.finish(me.call(undo, { act }, { press: one.orbit.press() }));
+  assert.equal(me.get(tasks, task), undefined);
+  assert.equal(now(), raw);
+});
+
 test("an outside writer wins a race with promotion; the new words are not claimed by the task", { tags: ["task.minimal-rewrite"] }, async () => {
   const { one, promote, now } = await setup();
   const replacement = raw.replace("Proofread", "Other words");
@@ -81,10 +130,8 @@ test("an outside writer wins a race with promotion; the new words are not claime
       one.pages.files.set(path, replacement);
     }
   };
-  const { line, task } = await promote();
-  assert.equal(line, "changed");
-  assert.equal(now(), replacement);
-  assert.equal((await one.finish(one.orbit.me.call(writeLine, { task }))).line, "missing-id");
+  await assert.rejects(promote(), { code: "changed" });
+  assert.equal([...one.orbit.me.all(tasks)].length, 0);
   assert.equal(now(), replacement);
   await one.close();
 });
