@@ -112,7 +112,7 @@ async function* serial<T>(engine: SplitEngine, from: Speaker, task: Task<T>): As
   return await job;
 }
 
-export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Speaker; report(error: unknown): void }) {
+export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Speaker; report(error: unknown): void }, askSection?: (caller: Speaker, steps: readonly { from: string; to: string; folder: boolean }[], section: FileSection) => void) {
   const ctx = engine.context;
   const board = ctx.has(moveHost) ? ctx.use(moveHost) : undefined;
   if (ui && board?.clipboard) ctx.defer(board.clipboard({
@@ -220,25 +220,30 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     const previous = draft.undoes ? ctx.get(moves, draft.undoes) : undefined;
     const undo = previous?.links ?? [];
     let result: { changed: readonly ChangedLinks[]; lost: Draft["lost"] } = { changed: [], lost: [] };
+    const refused: Left[] = [], sections = new Map<FileSection, string[]>();
     if (moved.length) {
       tell("links", 0, moved.length);
       result = await links.settle(draft.remembered ?? [], completed.filter(isRename), undo, ctx.signal);
-      await follow(caller, moved, moved);
-      const sections = new Map<FileSection, string[]>();
-      if (draft.section) for (const step of completed.filter(isRename)) {
-        const target = previous ? step.restore : draft.section.to;
-        if (!target) continue;
-        engine.syncClassifier(ctx);
-        if (engine.classifier.sectionOf(step.to, step.folder) === target) continue;
-        if (!sections.has(target)) sections.set(target, []);
-        sections.get(target)!.push(step.to);
+      try {
+        await follow(caller, moved, moved);
+        if (draft.section) for (const step of completed.filter(isRename)) {
+          const target = previous ? step.restore : draft.section.to;
+          if (!target) continue;
+          engine.syncClassifier(ctx);
+          if (engine.classifier.sectionOf(step.to, step.folder) === target) continue;
+          if (!sections.has(target)) sections.set(target, []);
+          sections.get(target)!.push(step.to);
+        }
+          for (const [section, paths] of sections) await caller.call(switchSection, { paths, section });
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        for (const paths of sections.values()) refused.push(...paths.map(path => ({ path, why: "refused" as const })));
       }
-      for (const [section, paths] of sections) await caller.call(switchSection, { paths, section });
     }
     const allChanged = [...already, ...result.changed];
     const total = allChanged.reduce((sum, entry) => sum + entry.links.length, 0);
     await record(move, draft, completed, rest, allChanged, result.lost);
-    return { ...blank(move), moved, lost: result.lost, repaired: total };
+    return { ...blank(move), moved, lost: result.lost, repaired: total, left: refused };
   };
 
   const record = async (move: MoveId, draft: Draft, completed: readonly MoveStep[], rest: readonly MoveStep[], changed: readonly ChangedLinks[], lost: Draft["lost"], halted = false) => {
@@ -284,6 +289,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
       rest.push({ ...step, proof: stamp, ...(draft.section && !step.previous && { previous: engine.classifier.sectionOf(step.from, step.folder) }) });
       if (rest.length % 64 === 0) await ctx.work.breathe(caller);
     }
+    if (draft.section && !options.copy) askSection?.(caller, rest.filter(isRename).map(({ from, to, folder }) => ({ from, to, folder })), draft.section.to);
     if (options.settleStopped) {
       for (const prev of log()) {
         if (prev.state === "stopped" && prev.move !== options.id) await save({ ...prev, state: "done", rest: [] }, prev.move);
@@ -304,7 +310,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     }
     const completed = rest.slice(0, done), remaining = rest.slice(done);
     const answer = move ? await close(caller, move, value, completed, remaining, tell) : { ...blank(null), moved: changes(completed) };
-    return { ...answer, left: pending(remaining, why ?? "stopped") };
+    return { ...answer, left: [...answer.left, ...pending(remaining, why ?? "stopped")] };
   }
   const act = async (input: Of<typeof moveFiles.input>, caller: Speaker, tell: Progress, copy = false) => {
     services();

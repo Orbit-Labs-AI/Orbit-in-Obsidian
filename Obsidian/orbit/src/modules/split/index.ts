@@ -136,8 +136,37 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     get actor() { return actor ??= ui.stay(context.signal); },
     report: (error: unknown) => ui.host.report(error),
   };
+  type SectionReason = ReturnType<typeof engine.classifier.explainSection>["reason"];
+  const stronger = (path: string, why: string) => new Refusal("stronger-rule", {
+    zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
+  });
+  const sectionBlocked = (path: string, reason: SectionReason, scope: string) => {
+    const why = reason.by === "store-root" ? reason.root : reason.by === "property" && !team ? reason.key
+      : reason.by === "glob" && reason.scope === "device" && scope !== "device" ? "device rules" : null;
+    if (why) throw stronger(path, why);
+  };
+  const placeScope = (tx: Parameters<typeof engine.readDeviceRules>[0], paths: readonly string[], field: "section" | "kind") =>
+    paths.every(path => Boolean(engine.readDeviceRules(tx).places[path]?.[field])) ? "device" : engine.defaultMoveScope();
+  const mayShare = (by: Parameters<typeof gate.canManage>[0]) => gate.canManage(by);
+  const askSection = (caller: Speaker, steps: readonly { readonly from: string; readonly to: string; readonly folder: boolean }[], section: Of<typeof switchSection.input>["section"]) => {
+    engine.syncClassifier(context);
+    const reasonOf = (path: string, folder: boolean) => engine.classifier.explainSection(path, folder).reason;
+    const wanted = steps.filter(step => {
+      const reason = reasonOf(step.from, step.folder);
+      return reason.by === "property" ? reason.value !== section : engine.classifier.sectionOf(step.to, step.folder) !== section;
+    });
+    if (wanted.length) {
+      const paths = wanted.map(step => step.to), scope = placeScope(context, paths, "section");
+      if (scope !== "device" && !mayShare(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
+      for (const step of wanted) {
+        const reason = reasonOf(step.from, step.folder);
+        sectionBlocked(step.to, reason.by === "property" ? reason : reasonOf(step.to, step.folder), scope);
+      }
+    }
+    engine.classifier.invalidate();
+  };
   const finding = watchFinding(engine, host, actions);
-  const moving = fileMoves(engine, followChanges, actions);
+  const moving = fileMoves(engine, followChanges, actions, askSection);
 
   if (team) context.hear(policyChanged, async (_, caller) => {
     await followChanges(caller, [], [], true);
@@ -181,12 +210,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
     const field = "kind" in input ? "kind" : "section";
     const devicePlaces = engine.readDeviceRules(tx).places;
-    const allOwn = updated.every(path => Boolean(devicePlaces[path]?.[field]));
-    const scope = input.scope ?? (allOwn ? "device" : engine.defaultMoveScope());
+    const scope = input.scope ?? placeScope(tx, updated, field);
     const what = "section" in input ? switchSection.name : markKind.name;
-    const blocked = (path: string, why: string) => new Refusal("stronger-rule", {
-      zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
-    });
 
     const choice = tx.fresh(choiceKey), writes = new Map<string, PlaceWrite>();
     for (const path of updated) {
@@ -199,16 +224,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       const write: PlaceWrite = { prior: { choice, before }, alternatives: keep?.length ? keep : null, resolve: [field],
         ...(own && { clearLocal: field }) };
       if ("section" in input) {
-        const { reason } = engine.classifier.explainSection(path, folder);
-        if (reason.by === "store-root") throw blocked(path, reason.root);
-        if (reason.by === "property" && !team) throw blocked(path, reason.key);
-        if (reason.by === "glob" && reason.scope === "device" && scope !== "device") throw blocked(path, "device rules");
+        sectionBlocked(path, engine.classifier.explainSection(path, folder).reason, scope);
         write.section = input.section;
       } else {
         const { kind } = engine.classifier.explainKind(path, folder);
         write.kind = input.kind === "inherit" ? null : input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
-      if (own && !team && input.scope === "vault") throw blocked(path, "device rules");
+      if (own && !team && input.scope === "vault") throw stronger(path, "device rules");
       writes.set(path, write);
     }
     const { shared } = gate.share(tx, { places: writes, device: scope === "device", history: what });
@@ -241,8 +263,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   }
 
   const mayChangeShared = <C extends typeof panes | typeof places | typeof vaultRules>(col: C): MayChange<C> => (change, by) => {
+    if (!mayShare(by)) return { yes: false, ...maintainerRefusal };
     if (!team) return { yes: true };
-    if (!by.maintains) return { yes: false, ...maintainerRefusal };
     const blocked = change.is === "create" ? gate.blockedRecord(col, change.key, change.set)
       : change.is === "restore" ? gate.blockedRecord(col, change.key, change.before)
       : change.is === "change" ? gate.blockedField(col, change.key, change.before, change.field, change.new)
