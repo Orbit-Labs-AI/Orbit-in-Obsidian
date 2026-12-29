@@ -3,7 +3,7 @@ import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type May } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
-import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
+import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
@@ -125,6 +125,8 @@ export function checkTaskRestoreParent(row: Task, parent: Task | null | undefine
   };
 }
 
+export const wasAccepted = (row: Task) => row.status === "done" && accepted(row, false) !== null;
+
 export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   const { who, actor, stood, heldBy } = authority(by, by.device, by.solo, by.maintains);
   const under = (parent: TaskKey | null | undefined): boolean => {
@@ -158,6 +160,7 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (change.field === "archived") return may(change.new ? "archive" : "unarchive") ? yes : notYours;
   const takesBack = (change.field === "status" || change.field === "accepted") && before.status === "done" && !by.agent && acceptorOf(held) === by.person && stood(wrote)?.person === by.person;
   if (takesBack) return yes;
+  if (by.agent && (change.field === "status" || change.field === "accepted") && wasAccepted(before)) return notYours;
   if (change.field === "accepted" && !change.new) return may("reopen") ? yes : notYours;
   if (change.field === "files" && may("submit")) return yes;
   const action = change.field === "status" ? stepBetween(change.old, change.new) ?? stepBetween("todo", change.new)! : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";

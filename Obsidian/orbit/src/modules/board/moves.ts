@@ -24,7 +24,7 @@ export function callsOf(task: Moved, to: Put): readonly Doing[] {
   }
   if (to.priority !== undefined) calls.push({ by: updateTask, input: { tasks, set: { priority: to.priority } } })
   if (last === "submit") calls.push({ by: submitTask, input: { tasks } })
-  else if (last && last !== "reopen") calls.push({ by: updateTask, input: { tasks, status: to.status } })
+  else if (last && last !== "reopen" && to.status !== "done") calls.push({ by: updateTask, input: { tasks, status: to.status } })
   return calls
 }
 
