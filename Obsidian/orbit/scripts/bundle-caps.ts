@@ -32,7 +32,7 @@ export const partCaps: Readonly<Record<string, number>> = Object.freeze({
   "module:git": 35_000,
   "module:graph": 73_000,
   "module:guard": 59_000,
-  "module:history": 42_600,
+  "module:history": 21_000,
   "module:host": 10_000,
   "module:identity": 50_000,
   "module:inbox": 50_000,
