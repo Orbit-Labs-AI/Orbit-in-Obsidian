@@ -336,7 +336,7 @@ export class Board {
     for (const key of keys) this.#moving.set(key, run)
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
-  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void } = {}): Promise<Came> {
+  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after, detail }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void; readonly detail?: Words | undefined } = {}): Promise<Came> {
     const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
@@ -344,7 +344,7 @@ export class Board {
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
         if (!row) { toast(ground, { ...about, text: this.stay.fate(taskRecords, item.key) === "deleted" ? fill(words.gone, { title: item.title }) : words.hidden }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after)
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -355,15 +355,17 @@ export class Board {
   }
   /** Takes a step at once, with everything that goes along. What came of it stands in one line, beside the way back. */
   take(item: Item, step: Step, event: Event | undefined, { words: said = "", asks = false }: { readonly words?: string; readonly asks?: boolean } = {}) {
-    const { title } = step.item
-    return this.act({ ...item, title }, () => step.act({ words: said, along: step.along?.items ?? [] }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks })
+    const { title } = step.item, along = step.along?.items ?? []
+    const names = step.id === "finish" || step.id === "accept" ? along.map(one => one.title) : []
+    const detail: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined
+    return this.act({ ...item, title }, () => step.act({ words: said, along }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks, detail })
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
       const { act } = await this.#call(what, event)
       if (!act) return "done"
-      this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } })
+      this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)
       return "done"
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
@@ -373,9 +375,9 @@ export class Board {
     }
   }
   /** Says what has been done, and keeps the way back for the message and for Mod+Z; both are spent together. */
-  did(key: string, text: Words, back: Back) {
+  did(key: string, text: Words, back: Back, detail?: Words) {
     const last = this.#last = { key, back }
-    toast(this.surface.ground, { key, text, action: { label: words.undo, onPress: (from: From) => this.undo(from.event, last) } })
+    toast(this.surface.ground, { key, text, detail, action: { label: words.undo, onPress: (from: From) => this.undo(from.event, last) } })
   }
   async undo(event: Event, which = this.#last) {
     if (!which) return

@@ -294,7 +294,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(parent, "status", "done")
     await page.until("how many went along", () => /: Done, with \d+ subtasks/.test(document.querySelector(".orbit-foot-line")!.textContent!))
     await page.is(child, "status", "done")
-    ok(await page.screen.run((title: string) => document.querySelector(".orbit-foot-line")?.textContent?.includes(title) && !document.querySelector(".orbit-layer .orbit-board-steps"), was.title))
+    ok(await page.screen.run((title: string) => {
+      const detail = document.querySelector<HTMLElement>(".orbit-foot-line [role=note]")
+      const names = document.getElementById(detail?.getAttribute("aria-describedby") ?? "")
+      return detail?.tabIndex === 0 && names?.textContent?.includes(title) && !document.querySelector(".orbit-layer .orbit-board-steps")
+    }, was.title))
     await page.press("Undo", ".orbit-foot-line")
     await page.is(parent, "status", "in-progress")
     await page.is(child, "status", was.status)
