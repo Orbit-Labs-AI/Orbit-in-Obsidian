@@ -82,6 +82,7 @@ const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly 
     const { plan } = await orbit.me.call(by, request, { dry: true });
     await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
   }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
+  if (count === 1) await hand.press("show the request", "AlphainO 1");
   await said("AlphainO · Working").catch(async error => {
     const rows = await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify([...orbit.me.all(orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state, why, on }: any) => ({ state, why, on }))); });
     throw new Error(`${rows} ${String(error).slice(0, 300)}`);
@@ -246,8 +247,9 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Undo the answer");
     await edit("All of them pay. Nine berth here.", "Nine berth here.");
     await hand.press("undo", "Undo the answer");
-    await said("it or the text around it was changed since");
-    assert.ok((await note()).includes("\n\nNine berth here."));
+    await said("Orbit can no longer identify the exact answer. The note was not changed.");
+    await gone("Undo the answer");
+    assert.equal((await note()).trim(), "# Harbour fees of May\n\n" + LINE + "\n\nNine berth here.");
     await hand.picture("9-task-undo-refused");
   }],
 ], decide: [
