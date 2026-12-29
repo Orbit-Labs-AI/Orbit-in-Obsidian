@@ -9,6 +9,7 @@ const columns: readonly Column[] = [
   { id: "words", name: ["写入", "Written"], of: ["metrics.words"] }, { id: "cut", name: ["删除", "Removed"], of: ["metrics.words-cut"] },
   { id: "agent", name: ["Agent 写入", "By agents"], of: ["metrics.agent-words"] }, { id: "outside", name: ["外部写入", "Outside"], of: ["metrics.outside-words"] },
   { id: "notes", name: ["笔记", "Notes"], of: ["metrics.notes"] }, { id: "new", name: ["新建", "New"], of: ["metrics.new-notes"] }, { id: "changes", name: ["修改次数", "Changes"], of: ["metrics.changes"] },
+  { id: "votes", name: ["投票", "Votes"], of: ["decision.voted"] },
   { id: "done", name: ["完成任务", "Tasks done"], of: ["task.done"] }, { id: "comments", name: ["评论", "Comments"], of: ["comment.written"] }, { id: "decided", name: ["决定", "Decisions"], of: ["decision.decided"] }, { id: "reviews", name: ["审阅", "Reviews"], of: ["review.approved", "review.sent-back"] },
 ];
 interface Row { readonly day: Day; readonly numbers: Readonly<Record<string, number | null>>; readonly chosen: boolean; readonly estimated: boolean }

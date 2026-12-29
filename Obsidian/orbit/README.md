@@ -75,6 +75,8 @@ Open **Statistics** and choose a number below the chart to follow it over the la
 
 The page and agents use [`metrics.list`](src/contracts/metrics.ts). For a weekly comparison, ask for `days: 7` and the metrics `metrics.words` and `task.done`. The preceding week appears only when it is covered. A blank cell or `null` means no measurement. Pass on `coverage.says` with the result. A note edited on several days counts once for the period. The team total excludes private records.
 
+In a team, choose “Everyone” in the period sentence to switch to “Me”. Only a maintainer can allow member comparisons in team settings. When allowed, you can select a name or add the member comparison under “Customize”. The team activity score averages each person’s score from their first recorded day. Your active hours stay on your device. Turning off “My writing counts for the team” keeps future writing counts private.
+
 ## Getting around
 
 One line above each page of Orbit names the places one can go to; the present one is bold. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the line and the commands lead to the same places. What has no room goes into “More”, which also holds “Settings of Orbit”. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.

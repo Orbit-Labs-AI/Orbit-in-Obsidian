@@ -65,6 +65,7 @@ export const figures = {
   tasks: widget("tasks", { of: ["task.done"], beside: ["task.created", ["新建 {some}", "{n} created"]], shared: true }),
   comments: widget("comments", { of: ["comment.written"], beside: ["comment.resolved", ["解决 {some}讨论", "{some} resolved"]], shared: true }),
   decisions: widget("decisions", { of: ["decision.decided"], beside: ["decision.started", ["提出 {some}", "{n} started"]], shared: true }),
+  votes: widget("votes", { of: ["decision.voted"] }),
   reviews: widget("reviews", { title: ["审阅", "Reviews"], of: ["review.approved", "review.sent-back"], beside: ["review.requested", ["提交 {some}", "{n} requested"]] }),
   bulk: widget("bulk", { of: ["metrics.bulk-words"], beside: ["metrics.bulk-notes", inNotes], advanced: true }),
   attachments: widget("attachments", { of: ["metrics.attachments"], advanced: true }),

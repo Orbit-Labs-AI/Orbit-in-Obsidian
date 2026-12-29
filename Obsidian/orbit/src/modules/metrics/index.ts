@@ -4,7 +4,6 @@ import { implement, type Json } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { answer } from "./answer.ts";
 import type { Here } from "./here.ts";
-import { alone } from "./alone.ts";
 import { page } from "./page.ts";
 import { writeDays } from "./update.ts";
 import { Sources } from "./sources.ts";
@@ -24,7 +23,7 @@ export const createMetricsModule = (here?: Here) => implement(metricsModule, con
       },
     },
     gives: { "metrics.main": page({
-      place: "metrics", widgets: alone(version, context.workspace.kind === "team"), own: true, ...context.workspace.kind === "team" && { who: "me" },
+      version,
       async openFolder(path) {
         const ui = context.use(screens);
         if (!await ui.openFolder?.(path)) toast(ui.here, { key: "metrics.folder", text: ["无法在文件列表中打开这个文件夹。", "This folder can’t be shown in the file list."] });

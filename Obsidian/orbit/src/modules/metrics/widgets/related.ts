@@ -1,12 +1,13 @@
-import { asWritten, BarChart, h, Heatmap, type Words } from "../../../ui/index.ts";
+import { asWritten, BarChart, fill, h, Heatmap, type Words } from "../../../ui/index.ts";
 import type { Answer } from "../../../contracts/metrics.ts";
 import type { Widget } from "../widget.ts";
 
 type Pair = NonNullable<Answer["pairs"]>[number];
 
-export function connections(pairs: readonly Pair[], title: Words, unit: Words, pick: (name: string, pair: Pair) => void) {
+export function connections(pairs: readonly Pair[], title: Words, unit: Words, pick: (name: string, pair: Pair) => void, label: (id: string) => Words = asWritten) {
   const top = pairs.slice(0, 12);
-  const labels = [...new Set(top.flatMap(pair => [pair.a, pair.b]))].map((name, i) => ({ id: String(i), label: asWritten(name) }));
+  const names = [...new Set(top.flatMap(pair => [pair.a, pair.b]))];
+  const labels = names.map((name, i) => ({ id: String(i), label: label(name) }));
   const by = new Map<string, Map<string, Pair>>();
   for (const pair of pairs) {
     for (const [a, b] of [[pair.a, pair.b], [pair.b, pair.a]] as const) {
@@ -15,7 +16,6 @@ export function connections(pairs: readonly Pair[], title: Words, unit: Words, p
       by.set(a, links);
     }
   }
-  const names = labels.map(one => one.label[0]);
   const cells = names.flatMap((name, row) => names.map((other, col) => ({ row, col, value: by.get(name)?.get(other)?.weight ?? null })));
   return [
     h(Heatmap, { mode: "matrix", title, rows: labels, columns: labels, cells, unit, onPick: ({ row, col }) => {
@@ -24,7 +24,7 @@ export function connections(pairs: readonly Pair[], title: Words, unit: Words, p
     } }),
     !!top.length && h(BarChart, {
       title: ["联系最密切的组合", "Strongest pairs"], unit, limit: 5,
-      bars: top.map(({ a, b, weight }, i) => ({ id: String(i), label: asWritten(a + " / " + b), value: weight })),
+      bars: top.map(({ a, b, weight }, i) => ({ id: String(i), label: fill(["{a} / {b}", "{a} / {b}"], { a: label(a), b: label(b) }), value: weight })),
       onPick: (_, i) => pick(top[i]!.a, top[i]!),
     }),
   ];

@@ -48,6 +48,7 @@ export function answerOf({ days = 30, to, metrics = [], also = [], who = "me" }:
       return { metric, value: sum(each), before: covered ? sum(list.map(day => on(metric, addDays(day, -days) as Day, vault))) : null, agents: metric.startsWith("metrics.") ? null : Math.floor((sum(each) ?? 0) / 5), ...also.includes("days") && { days: each } };
     }),
     ...also.includes("days") && { days: list },
+    ...also.includes("people") && { people: [{ person: "p-robin", counted: true, since: from, score: 74, before: 50, figures: {}, parts: [{ id: "writing", points: 25 }] }] },
     ...also.includes("folders") && { folders: vault.empty ? [] : [{ folder: headline, notes: 3, own: days * 3, agent: 5, bulk: 0, outside: 1 }] },
     ...also.includes("keywords") && { keywords: vault.empty ? [] : [{ word: "harbour", notes: 3 }, { word: "sailing", notes: 8 }] },
     ...also.includes("pairs") && { pairs: vault.empty ? [] : [{ a: headline, b: "Notes", weight: days, by: { together: days } }] },

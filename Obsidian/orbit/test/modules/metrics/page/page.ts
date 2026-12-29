@@ -2,12 +2,12 @@ import { commentModule } from "../../../../src/contracts/comment.ts";
 import { decisionModule } from "../../../../src/contracts/decision.ts";
 import { detailModule } from "../../../../src/contracts/detail.ts";
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
-import { counted, listMetrics, metricsModule, recounted, type Asked, type Metric } from "../../../../src/contracts/metrics.ts";
+import { byMember, counted, listMetrics, metricsModule, recounted, type Asked, type Metric } from "../../../../src/contracts/metrics.ts";
 import { projectModule } from "../../../../src/contracts/project.ts";
 import { reviewModule } from "../../../../src/contracts/review.ts";
 import { release } from "../../../../src/contracts/services.ts";
 import { taskModule } from "../../../../src/contracts/task.ts";
-import { contract, give, implement, offer, Orbit, Refusal, views, type Day, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts";
+import { updateSettings, contract, give, implement, offer, Orbit, Refusal, views, type Day, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../../src/shared/day.ts";
 import { screens } from "../../../../src/ui/host.ts";
 import type { Host } from "../../../../src/ui/index.ts";
@@ -68,7 +68,7 @@ export async function start() {
       tell();
       return () => { open = false; asking.delete(tell); };
     };
-    await code({ el: place, signal, input, look, keep: (value: Json) => { look = value; }, title() {}, close() {}, pressed, host } as never, { ...stay, answer, on: (signal: unknown, hear: () => void) => { stay.on(signal as never, hear); if (signal === recounted) recount = hear; } } as never);
+    await code({ el: place, signal, input, look, keep: (value: Json) => { look = value; }, title() {}, close() {}, pressed, host } as never, { ...stay, answer, nameOf: (id: string) => id === "p-robin" ? "Robin" : stay.nameOf(id), on: (signal: unknown, hear: () => void) => { stay.on(signal as never, hear); if (signal === recounted) recount = hear; } } as never);
   };
   orbit = await Orbit.open(kernel(), modules.filter(one => !off.includes(one.of.id)), {
     person: "me", language: around.host.language.value, workspace: { kind: asked.has("team") ? "team" : "solo", name: "Spring guide" },
@@ -76,6 +76,10 @@ export async function start() {
   });
   await orbit.caughtUp();
   Object.assign(window, { statistics: {
+    async allow(on: boolean) {
+      orbit.setRole("maintainer");
+      await orbit.me.call(updateSettings, { for: "team", set: { [byMember.id]: on } }, { press: orbit.press() });
+    },
     orbit, show, questions, errors: around.errors, waiting: around.waiting, speak: around.speak, today,
     look: () => look, vault: (name: string) => { vault = vaults[name]!; for (const tell of asking) tell(); }, breaks: (on: boolean) => { broken = on; for (const tell of asking) tell(); },
     recount: () => { recount(); }, end: () => { shown?.abort(); place.replaceChildren(); },

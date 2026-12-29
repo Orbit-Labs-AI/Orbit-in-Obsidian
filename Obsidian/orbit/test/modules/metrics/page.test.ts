@@ -7,7 +7,7 @@ import { serve } from "../../ui/kit/serve.ts";
 
 declare const statistics: {
   readonly orbit: { readonly me: { call(operation: unknown, input: object): Promise<unknown> }; named(id: string): unknown; as(by: object, via: string): { call(operation: unknown, input: object): Promise<{ out: unknown }> } };
-  readonly questions: Asked[]; readonly errors: string[]; readonly today: string; look(): { all: boolean; centre: string; days: number; day: string | null; metrics: Record<string, string>; from: string }; breaks(on: boolean): void; recount(): void; vault(name: string): void;
+  readonly questions: Asked[]; readonly errors: string[]; readonly today: string; allow(on: boolean): Promise<void>; look(): { who: string; all: boolean; centre: string; days: number; day: string | null; metrics: Record<string, string>; from: string }; breaks(on: boolean): void; recount(): void; vault(name: string): void;
 };
 type Ask = { readonly front?: true; readonly vault?: string; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?]; readonly input?: object; readonly look?: object; readonly off?: string; readonly team?: true };
 
@@ -122,6 +122,21 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
     assert.match((await page.tile("hours"))!, /17:00/);
     await page.screen.run(() => statistics.vault("empty"));
     await page.until("the empty answer", () => !document.querySelector(".orbit-loading-state"));
+  }));
+
+  test("the team sentence opens my own figures and reacts when permission to inspect one member goes away", { timeout: 40_000, tags: ["metrics.member-scope", "metrics.ranking"] }, () => stand({ team: true, front: true }, async page => {
+    const { screen } = page;
+    assert.match(await page.says(), /全体/);
+    await page.press("全体", ".orbit-page-says");
+    assert.doesNotMatch(await screen.run(() => document.querySelector(".orbit-layer")?.textContent ?? ""), /Robin/);
+    await page.press("我", ".orbit-layer");
+    await page.until("my figures", () => statistics.look().who === "me" && document.querySelector(".orbit-metric-label")?.textContent === "我写的字数");
+    await screen.run(() => statistics.allow(true));
+    await page.press("我", ".orbit-page-says");
+    await page.press("Robin", ".orbit-layer");
+    await page.until("a member", () => statistics.look().who === "p-robin" && statistics.questions.at(-1)?.who === "p-robin");
+    await screen.run(() => statistics.allow(false));
+    await page.until("back to the team", () => statistics.look().who === "everyone" && !document.querySelector(".orbit-page-says")?.textContent?.includes("Robin"));
   }));
 
   test("the sentence names the time and what it is compared with; another time asks anew, and nothing is compared with days that weren't counted", { timeout: 40_000, tags: ["metrics.statistics"] }, () => stand({}, async page => {
