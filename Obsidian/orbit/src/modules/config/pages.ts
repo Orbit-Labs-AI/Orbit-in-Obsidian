@@ -318,6 +318,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
+      },
+      {
+        "of": [
           "diagram."
         ],
         "zh": "示意图",
@@ -343,6 +350,15 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "评论",
           "en": "Comments"
+        }
+      },
+      {
+        "id": "citations",
+        "level": "advanced",
+        "module": "cite",
+        "name": {
+          "zh": "文献引用",
+          "en": "Citations"
         }
       },
       {
@@ -397,6 +413,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "链接卡片的样子",
         "en": "how link cards look"
+      },
+      {
+        "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
       },
       {
         "of": [
