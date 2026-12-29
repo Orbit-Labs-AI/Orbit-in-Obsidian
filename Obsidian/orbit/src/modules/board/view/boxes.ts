@@ -1,11 +1,10 @@
-import { createElement, createRef } from "preact"
 import { priorities, promoteCheckbox, type Assignee } from "../../../contracts/task.ts"
 import { checkboxes, listCheckboxes, updateCheckbox } from "../../../contracts/task-notes.ts"
 import { act } from "../../../contracts/detail.ts"
 import type { FileKey } from "../../../contracts/document.ts"
 import { filesChanged, Refusal, rereading, type ActId } from "../../../kernel/index.ts"
 import {
-  asWritten, Button, Checkbox, component, counted, dateSlip, derived, Disclosure, fill, h, list, LoadingState, PickerList, popover, s, sentence, state, toast,
+  asWritten, Button, Checkbox, component, counted, dateSlip, derived, Disclosure, fill, h, list, LoadingState, Native, PickerList, popover, s, sentence, state, toast,
   type Fact, type From, type Group, type Life, type Live, type State, type ToolbarAction, type Words,
 } from "../../../ui/index.ts"
 import { boxesOf, countOf, notesAt, rowsOf, shownOf, tickOf, withNote, type Box, type BoxRow } from "../boxes.ts"
@@ -170,14 +169,11 @@ const BoxList = component({
   id: "board-boxes-list", name: ["复选框列表", "List of checkboxes"], purpose: ["按笔记列出复选框，看到末尾时才继续读取。", "The checkboxes by note; it reads on only when its end comes into sight."],
   props: { reading: s.own<BoxReading>() }, words, role: "none", keys: [], states: { rest: ["读完了", "All read"], reading: ["正在读取", "Reading"], empty: ["没有复选框", "None"], failed: ["没有读到", "Not read"] },
 }, ui => {
-  const { reading } = ui.props.peek(), { board } = reading, end = createRef<HTMLDivElement>(), sight = state(false), open = (file: string) => { const path = board.notes.peek().pathOf(file); if (path !== null) board.showNote(path) }
-  let watched: Element | null = null
-  ui.drawn(() => {
-    const now = end.current
-    if (now === watched) return
-    watched = now
-    if (now) ui.life.seen(now, seen => { if (watched === now) sight.value = seen }); else sight.value = false
-  })
+  const { reading } = ui.props.peek(), { board } = reading, sight = state(false), open = (file: string) => { const path = board.notes.peek().pathOf(file); if (path !== null) board.showNote(path) }
+  const end = (element: HTMLElement, life: Life) => {
+    life.seen(element, seen => { sight.value = seen })
+    life.own(() => { sight.value = false })
+  }
   ui.life.effect(() => {
     void reading.far.value
     if (sight.value && reading.more.value && !reading.failed.value) ui.life.frame(() => ui.life.frame(() => { if (sight.peek()) void reading.next() }))
@@ -215,7 +211,7 @@ const BoxList = component({
     return [
       (rows.length > 0 || !more && !failed) && list<BoxRow>({ ...own, rows, ...files.length > 1 && { group: (row: BoxRow) => row.box.file, groups } }),
       failed ? sentence(["{why} {again}", "{why} {again}"], { why: failed, again: h(Button, { label: words.again, onPress: () => reading.begin() }) })
-        : more && createElement("div", { ...ui.at("end"), ref: end }, h(LoadingState, { kind: "line", label: words.reading, ...far && far.notes > 0 && { done: far.read, total: far.notes } })),
+        : more && [h(LoadingState, { key: "far", kind: "line", label: words.reading, ...far && far.notes > 0 && { done: far.read, total: far.notes } }), h(Native, { key: "end", mount: end })],
     ]
   }
 })
