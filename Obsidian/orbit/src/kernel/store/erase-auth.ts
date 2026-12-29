@@ -12,6 +12,8 @@ export interface EraseRights {
   maintains(person: string): boolean | null;
   vouches: KeyVouch;
   wasVouched?: KeyVouch;
+  /** False while cards of devices are still to be heard. An erase can't be taken back, so it waits. */
+  isCurrent?(): boolean;
 }
 
 export function mayErase(rights: EraseRights | undefined, by: By, of: string, made: Stamp | undefined): boolean {

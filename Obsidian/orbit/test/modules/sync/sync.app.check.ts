@@ -47,7 +47,7 @@ async function alone() {
 async function repository() {
   await git(tmp, "init", "-q", "--bare", "-b", "main", server);
   await git(tmp, "clone", "-q", server, other);
-  for (const [key, value] of [["user.name", "Ben"], ["user.email", "ben@example.invalid"]]) await git(other, "config", key!, value!);
+  for (const [key, value] of [["user.name", "Ben"], ["user.email", "ben@example.invalid"], ["core.autocrlf", "false"]]) await git(other, "config", key!, value!);
   await writeFile(join(other, "Plan.md"), "# Plan\n");
   await writeFile(join(other, "table.csv"), "a,b\n1,2\n");
   await writeFile(join(other, "names.csv"), "Ann\nBen\n");
@@ -55,7 +55,7 @@ async function repository() {
   await git(other, "commit", "-qm", "first");
   await git(other, "push", "-q", "origin", "main");
   await git(session.vault, "init", "-q", "-b", "main");
-  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(session.vault, "config", key!, value!);
+  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(session.vault, "config", key!, value!);
   await git(session.vault, "fetch", "-q", "origin");
   await git(session.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
 }

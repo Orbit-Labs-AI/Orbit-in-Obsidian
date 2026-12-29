@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { dialogs, settingsParts, type Draw, type Line, type Lines, type Of, type Setup, type Stay } from "../../../src/kernel/index.ts";
-import { handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
+import { beginTeamDialog, handOverDialog, protectedPathsDialog, signersDialog, signerStatusOp, teamGuardStatus, teamProtectionPart, updateProtectedPaths } from "../../../src/contracts/guard-team.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -58,6 +58,8 @@ test("only the verified super administrator sees the handover, and an unknown ro
   send({ ...status, verified: null, maintains: null });
   assert.ok(lines.some(line => line.kind === "todo"));
   assert.deepEqual(actions().filter(id => id !== signersDialog.id), []);
+  send({ ...status, verified: null, administrator: null, maintains: null, maintainers: [], canBegin: true });
+  assert.deepEqual(actions().filter(id => id !== signersDialog.id), [beginTeamDialog.id]);
   end?.();
 });
 

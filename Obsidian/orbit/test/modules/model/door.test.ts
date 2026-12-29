@@ -25,9 +25,9 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, level = NEON.level as string, phoneWire = false, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, level = NEON.level as string, phoneWire = false, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels, maxActive = 4 } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
-  const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
+  const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal, maxActive });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
   const network = phoneWire ? (await createObsidianNet({ desktop: false, signal: end.signal, isOnline: () => true })).service : web.service;
@@ -100,7 +100,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     const no = () => said.flatMap(one => one.kind === "no" ? [one.reason] : []);
     return { answer, said, send, no, text: () => new TextDecoder().decode(Buffer.concat(said.flatMap(one => one.kind === "bytes" ? [one.bytes] : []))) };
   };
-  return { here, world, web, vault, providers, got, press, agree, ask, settle, until, begin, begun, rows, account, terms };
+  return { here, world, web, vault, providers, got, fake, press, agree, ask, settle, until, begin, begun, rows, account, terms };
 }
 type Opened = Awaited<ReturnType<typeof open>>;
 const known = (exchangeId: string, { read = 12, written = 0, cost = null as number | null } = {}): WorkerModelUsed => ({
@@ -1027,6 +1027,104 @@ test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget 
     strictEqual(it.rows()[0]?.written, 20);
     strictEqual(it.rows()[0]?.counted, true);
   }
+});
+
+test("a full worker pool holds a question until a worker is free, reads the list once and sends the question once", { tags: ["model.choose", "model.why-not", "model.usage"] }, async t => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let late = false;
+  const it = await open(t, { maxActive: 1, worker: api => listsModels({ ...api, post: message => { if (late) void gate.then(() => api.post(message)); else api.post(message); } }) });
+  await it.here.close();
+  await it.begin();
+  const listedBefore = it.fake.started.filter(id => id === "alphaino").length;
+  it.fake.register("held", () => {});
+  const hold = new AbortController();
+  it.fake.service.start("held", hold.signal);
+  late = true;
+  let opened = false;
+  const opening = it.got.door!.open({ request: "request:waits", model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: () => {} });
+  opening.then(() => { opened = true; }, () => { opened = true; });
+  await it.world.run(it.world.now + 100);
+  strictEqual(opened, false, "the question waits while the pool is full");
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, listedBefore, "no list worker starts while the pool is full");
+  hold.abort();
+  await it.world.run(it.world.now + 300);
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, listedBefore + 1, "one list worker starts once a worker is free");
+  strictEqual(opened, false, "the question waits until the list is read");
+  release();
+  const answer = await it.world.finish(opening);
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, listedBefore + 1, "the list is read once for the question");
+  await answered(it, { answer, send: () => {
+    const body = bodyOf(answer.route.longest), exchangeId = "exchange-waits";
+    passOn(answer, { kind: "send", callId: "call", exchangeId, handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body });
+    return exchangeId;
+  } }, id => known(id));
+  strictEqual(it.providers.answers.length, 1, "the question reaches the provider once");
+  strictEqual(it.rows().length, 1, "one exchange is recorded");
+});
+
+test("one caller cancelling the shared list read never refuses another caller", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 1 });
+  await it.here.close();
+  it.fake.register("held", () => {});
+  const hold = new AbortController();
+  it.fake.service.start("held", hold.signal);
+  await it.begin();
+  const door = it.got.door!, sigA = new AbortController(), sigB = new AbortController(), listedBefore = it.fake.started.filter(id => id === "alphaino").length;
+  const first = door.terms({}, sigA.signal);
+  first.catch(() => undefined);
+  await it.world.run(it.world.now + 100);
+  const listing = it.here.orbit.me.call(status, {}), joining = door.terms({}, sigB.signal);
+  await it.world.run(it.world.now + 100);
+  sigA.abort();
+  await it.world.run(it.world.now + 20);
+  hold.abort();
+  const [seen, terms] = await it.world.finish(Promise.all([listing, joining]));
+  strictEqual(seen.out.blocked, null, "the joining status is not refused");
+  ok(terms, "the joining caller still receives its terms");
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, listedBefore + 1, "the shared list is read once");
+});
+
+test("a pre-aborted caller neither starts a worker nor refuses a healthy caller in the same tick", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 2 });
+  await it.here.close();
+  await it.begin();
+  const door = it.got.door!, started = it.fake.started.filter(id => id === "alphaino").length;
+  const sigA = new AbortController();
+  sigA.abort();
+  let aDone = false, aError: unknown;
+  door.terms({}, sigA.signal).then(() => { aDone = true; }, error => { aDone = true; aError = error; });
+  const terms = await it.world.finish(door.terms({}, new AbortController().signal));
+  await it.world.run(it.world.now + 1_000);
+  strictEqual(aDone, true, "the pre-aborted caller ends at once");
+  ok(aError instanceof Refusal, "the pre-aborted caller is cancelled");
+  ok(terms, "the healthy caller in the same tick receives terms");
+  strictEqual(it.fake.started.filter(id => id === "alphaino").length, started + 1, "the list worker starts once");
+});
+
+test("a caller joining a shared list read can cancel without waiting for the read", { tags: ["model.choose", "model.why-not"] }, async t => {
+  const it = await open(t, { maxActive: 1 });
+  await it.here.close();
+  it.fake.register("held", () => {});
+  const hold = new AbortController();
+  it.fake.service.start("held", hold.signal);
+  await it.begin();
+  const door = it.got.door!, sigA = new AbortController(), sigB = new AbortController();
+  const first = door.terms({}, sigA.signal);
+  first.catch(() => undefined);
+  await it.world.run(it.world.now + 100);
+  let bDone = false, bError: unknown;
+  door.terms({}, sigB.signal).then(() => { bDone = true; }, error => { bDone = true; bError = error; });
+  await it.world.run(it.world.now + 100);
+  strictEqual(bDone, false, "the joining caller waits while the pool is full");
+  sigB.abort();
+  await it.world.run(it.world.now + 10);
+  await new Promise(setImmediate);
+  strictEqual(bDone, true, "Cancel ends the joining caller's wait at once");
+  ok(bError instanceof Refusal, "Cancel refuses the joining caller");
+  sigA.abort();
+  hold.abort();
+  await it.world.run(it.world.now + 35_000);
 });
 
 test("a question that was turned away for want of credit marks its account until another one is answered", { tags: ["model.usage", "model.why-not"] }, async t => {

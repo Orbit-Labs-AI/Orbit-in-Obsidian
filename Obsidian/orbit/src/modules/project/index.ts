@@ -57,7 +57,7 @@ export default implement(projectModule, context => {
     if (action === "connect") {
       const pending = tx.get(projects, key);
       if (pending && !pending.$) {
-        if (!localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
+        if (!localRights(context, { person: tx.by.person }).maintains) throw new Refusal("not-allowed", maintainerRequired);
         return pending;
       }
     }

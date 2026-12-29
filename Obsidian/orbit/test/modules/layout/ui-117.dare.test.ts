@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it, type TestContext } from "node:test";
-import { guardModule } from "../../../src/contracts/guard.ts";
+import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
   layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, startupConfig, tabHandoff,
 } from "../../../src/contracts/layout.ts";
 import { collection, contract, implement, key, offer, operation, Orbit, Refusal, shape, text, writes, type Act, type Module } from "../../../src/kernel/index.ts";
-import { SCRUBBED } from "../../../src/kernel/store/scrub-legacy.ts";
+import { SCRUBBED, withoutCollections } from "../../../src/kernel/store/scrub-legacy.ts";
 import guard from "../../../src/modules/guard/index.ts";
 import layout from "../../../src/modules/layout/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -320,7 +320,6 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
     assert.equal(log(later), before);
     assert.doesNotMatch(carried(hub), tabDetails);
   });
-
   it("a forged group that claims this device's key is never signed by it", async t => {
     const world = new World(138), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
     const { orbit } = await start(t, laptop, { carrier: "git" });
@@ -413,5 +412,86 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
       assert.deepEqual([...orbit.store.log.unread], [], String(seed));
       assert.equal(others(acts(laptop)).filter(act => act.op === writeMark.id).length, 5, String(seed));
     }
+  });
+});
+describe("the guard takes the scrub of old tabs for a scrub", { tags: ["layout.account-tabs"] }, () => {
+  it("the scrubbed file explains the one it replaces, going and coming", async t => {
+    const world = new World(900), laptop = new Device(world, modules, "me", keyed("k1"));
+    const started = await start(t, laptop, { carrier: "git" });
+    let g: Guard | undefined;
+    started.orbit.me.items(transferGuard, items => { g = items.find(item => item.module === "guard")?.code; });
+    await mixedHistory(world, started.orbit);
+    const pieces = () => new Map(laptop.disk.names("log/").filter(n => !n.includes("/.")).map(n => ["Orbit-Ob/" + n, laptop.disk.peek(n)!] as const));
+    const before = pieces();
+    await world.finish(laptop.disk.leave());
+    const after = pieces();
+    const removed = new Map([...before].filter(([n]) => !after.has(n)));
+    assert.ok(removed.size > 0);
+    const gone = [...removed.keys()].map(path => ({ path, gone: true, tracked: true, ignored: false, version: "old" }));
+    const files = [...gone, { path: "Deleted by me.md", gone: true, tracked: true, ignored: false, version: "note" }];
+    const signal = new AbortController().signal;
+    const out: Record<string, unknown> = {};
+    for (const way of ["going", "coming"] as const) out[way] = [...await world.finish(g![way](files, signal, { removed, kept: after }))].map(([p, w]) => [p.replace(/.*\//, "").slice(0, 24), w]);
+    assert.deepEqual(out, { going: [], coming: [] });
+  });
+});
+
+describe("a signed group keeps a signature that holds on the text that replaces it", { tags: ["layout.account-tabs"] }, () => {
+  const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
+  const lines = (text: string) => text.split("\n").filter(Boolean);
+  const resealed = (text: string, sig?: string) => lines(text).map(line => {
+    const seal = JSON.parse(line);
+    if (!("seal" in seal)) return line;
+    const { sig: was, ...rest } = seal;
+    return JSON.stringify(sig ? { ...rest, sig } : rest);
+  }).join("\n") + "\n";
+
+  it("a signature taken away, forged, or taken away with the tabs is held, going and coming", async t => {
+    const world = new World(901), laptop = new Device(world, modules, "me", keyed("k1"));
+    const started = await start(t, laptop, { carrier: "git" });
+    let g: Guard | undefined;
+    started.orbit.me.items(transferGuard, items => { g = items.find(item => item.module === "guard")?.code; });
+    await mixedHistory(world, started.orbit);
+    const pieces = () => new Map(laptop.disk.names("log/").filter(n => !n.includes("/.")).map(n => ["Orbit-Ob/" + n, laptop.disk.peek(n)!] as const));
+    const before = pieces();
+    await world.finish(laptop.disk.leave());
+    const after = pieces();
+    const removed = new Map([...before].filter(([n]) => !after.has(n)));
+    const [oldPath, oldText] = [...removed][0]!;
+    const [newPath, newText] = [...after].find(([n]) => !before.has(n))!;
+    const prefix = newPath.slice(0, newPath.length - 26);
+    const signal = new AbortController().signal;
+    const files = [{ path: oldPath, gone: true, tracked: true, ignored: false, version: "old" }];
+    const ask = async (text: string) => {
+      const kept = new Map([[prefix + short(text) + ".jsonl", text]]);
+      const out: Record<string, string | undefined> = {};
+      for (const way of ["going", "coming"] as const) out[way] = (await world.finish(g![way](files, signal, { removed, kept }))).get(oldPath);
+      return out;
+    };
+    assert.deepEqual(await ask(newText), { going: undefined, coming: undefined });
+    assert.deepEqual(await ask(resealed(oldText)), { going: "unexpected", coming: "unexpected" });
+    assert.deepEqual(await ask(resealed(oldText, "Zm9yZ2Vk")), { going: "unexpected", coming: "unexpected" });
+    assert.deepEqual(await ask(resealed(newText)), { going: "unexpected", coming: "unexpected" });
+    assert.deepEqual(await ask(resealed(newText, "Zm9yZ2Vk")), { going: "unexpected", coming: "unexpected" });
+  });
+
+  it("a group of nothing but tabs leaves a tombstone without a signature", async t => {
+    const world = new World(902), laptop = new Device(world, modules, "me", keyed("k1"));
+    const started = await start(t, laptop, { carrier: "git" });
+    let g: Guard | undefined;
+    started.orbit.me.items(transferGuard, items => { g = items.find(item => item.module === "guard")?.code; });
+    const at = new Date(0).toISOString(), by = { person: "me" }, device = started.orbit.store.device, key = "me--oldphone";
+    const act = { v: 1, act: "tabwriter0001.1", n: 1, at, by, device, via: "sync", op: saveTabHandoff.id,
+      do: [{ in: tabHandoff.id, id: key, made: true, seen: [], set: { key, person: "me", device: "oldphone", deviceName, form: "computer", paths: [first], active: first, savedAt: at } }] };
+    const line = JSON.stringify(act) + "\n";
+    const signed = line + JSON.stringify({ seal: "k1", of: 1, sum: short(line), sig: await keyed("k1").keys.sign("orbit/log/1\n" + line) }) + "\n";
+    const stone = JSON.stringify(withoutCollections(new Set([tabHandoff.id]))(act as Act)) + "\n";
+    const text = stone + JSON.stringify({ seal: "", of: 1, sum: short(stone) }) + "\n";
+    const prefix = "Orbit-Ob/log/" + device + "/tabwriter0001-1-1.";
+    const removed = new Map([[prefix + short(signed) + ".jsonl", signed]]);
+    const kept = new Map([[prefix + short(text) + ".jsonl", text]]);
+    const files = [{ path: prefix + short(signed) + ".jsonl", gone: true, tracked: true, ignored: false, version: "old" }];
+    const signal = new AbortController().signal;
+    for (const way of ["going", "coming"] as const) assert.deepEqual([...await world.finish(g![way](files, signal, { removed, kept }))], []);
   });
 });

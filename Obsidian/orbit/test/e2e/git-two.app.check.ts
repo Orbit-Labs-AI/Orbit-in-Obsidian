@@ -171,9 +171,10 @@ try {
   await git(tmp, "init", "-q", "--bare", "-b", "main", server);
   await mkdir(seed);
   await git(seed, "init", "-q", "-b", "main");
+  for (const [key, value] of [["user.name", "Seed"], ["user.email", "seed@example.invalid"], ["core.autocrlf", "false"]]) await git(seed, "config", key!, value!);
   await writeFile(join(seed, "Plan.md"), "# Plan\n\nWe go on Friday.\n");
   await git(seed, "add", "-A");
-  await git(seed, "-c", "user.name=Seed", "-c", "user.email=seed@example.invalid", "commit", "-qm", "first");
+  await git(seed, "commit", "-qm", "first");
   await git(seed, "push", "-q", server, "main");
   const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
     const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
@@ -181,7 +182,7 @@ try {
     const road = join(tmp, name + ".git");
     await symlink(server, road, "junction");
     await git(app.vault, "init", "-q", "-b", "main");
-    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
+    for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", road], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
     await git(app.vault, "fetch", "-q", "origin");
     await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
     await app.launch({ enableOrbit: true });

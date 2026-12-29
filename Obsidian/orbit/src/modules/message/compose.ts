@@ -73,6 +73,10 @@ export function isSendShortcut(event: ShortcutKeyEvent, isMac: boolean): boolean
   return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
+export function scrollToReveal(bottom: number, visibleBottom: number, gap = 8): number {
+  return Math.max(0, Math.ceil(bottom - visibleBottom + gap));
+}
+
 export function parseDaysInput(
   raw: string,
 ): { readonly ok: true; readonly days: number | null } | { readonly ok: false; readonly error: Words } {
@@ -540,6 +544,18 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           composerRoot.insertBefore(askSlot, foot);
           own.on(composerRoot, "input", () => { bodyTick.value += 1; });
           updatePreSend();
+          const scroller = element.closest<HTMLElement>(".orbit-dialog-body");
+          if (scroller) {
+            const showFoot = () => {
+              const active = element.ownerDocument.activeElement;
+              if (!element.ownerDocument.defaultView || !active || !composerRoot.contains(active) || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+              const shift = scrollToReveal(foot.getBoundingClientRect().bottom, scroller.getBoundingClientRect().bottom);
+              if (shift > 0) scroller.scrollTop += shift;
+            };
+            const sizes = own.sizes(showFoot);
+            for (const watched of [scroller, p, askSlot, foot]) sizes.add(watched);
+            own.on(composerRoot, "focusin", showFoot);
+          }
         }
 
         const afterSend = () => { void enqueueDraft().then(() => screen.close()); };
