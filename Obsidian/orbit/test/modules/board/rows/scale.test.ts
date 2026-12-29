@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
 import type { RowSource } from "../../../../src/contracts/board.ts"
 
-test("10,000 things, five levels, two groupings: one edited leaf replaces only its own row", t => {
+test("10,000 things, five levels, two groupings: one edited leaf replaces only its own row", { tags: ["board.long-lists"] }, t => {
   const items = Array.from({ length: 10_000 }, (_, i) => ({
     id: String(i), parent: i % 5 ? String(i - 1) : null, title: "周报 " + i,
     project: "p" + (Math.floor(i / 5) % 7), status: i % 11 ? "todo" : "waiting", estimate: i % 7,

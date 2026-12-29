@@ -1,3 +1,4 @@
+import { writtenAt } from "../../shared/author.ts";
 import {
   DRAFTS_KEPT,
   deleteDraft,
@@ -37,19 +38,25 @@ export function draftPartsOf(row: Rec<typeof drafts>): DraftKey {
   return [row.module || "editor", row.key];
 }
 
+const draftAt = (row: Rec<typeof drafts>) => row.at ?? writtenAt(row.$.last);
+
 export function rowToDraftRecord(row: Rec<typeof drafts>, text: string): DraftRecord {
   return {
     key: draftPartsOf(row),
     text,
-    at: row.at ?? row.$.last.at,
+    at: draftAt(row) ?? "",
     ...(row.picks.length ? { picks: row.picks } : {}),
+    ...(row.lapsed?.length ? { lapsed: row.lapsed } : {}),
     ...(row.base ? { base: row.base } : {}),
     ...(row.sending ? { sending: row.sending } : {}),
     ...(row.question ? { question: row.question } : {}),
   };
 }
 
-const editedAt = (row: Rec<typeof drafts>) => Date.parse(row.at ?? row.$.last.at);
+const editedAt = (row: Rec<typeof drafts>) => {
+  const at = draftAt(row);
+  return at ? Date.parse(at) : 0;
+};
 
 export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) => boolean): EditorDraftPort {
   const mustRun = () => {
@@ -84,6 +91,7 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
           preview: draftPreview(draft.text),
           text: draft.text,
           picks: (draft.picks ?? []).map(({ id, trigger, value, text, from, to }) => ({ id, trigger, value, text, from, to })),
+          lapsed: (draft.lapsed ?? []).map(({ id, trigger, value, text, from, to }) => ({ id, trigger, value, text, from, to })),
           base: draft.base ? { text: draft.base.text, revision: draft.base.revision } : null,
           sending: draft.sending ?? null,
           question: draft.question ?? null,

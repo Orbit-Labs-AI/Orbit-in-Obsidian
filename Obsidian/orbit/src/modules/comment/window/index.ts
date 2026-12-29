@@ -62,9 +62,9 @@ function windowOf({ host, fields, about, same }: Around, { stay, life, title, li
     return focus;
   };
   const entry = (row: CommentRow): ThreadEntry => {
-    const { made } = row.$, { person, agent } = made.by, me = person === stay.me && !("old" in made && made.old), known = stay.nameOf(person), name = me && known === person ? say(words.me) : known;
+    const { made } = row.$, { person, agent } = made.by ?? {}, me = person === stay.me && !("old" in made && made.old), known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     return {
-      id: row.comment, at: made.at,
+      id: row.comment, at: made.at ?? "",
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: agent ? { kind: "agent", name: agent.id, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
     };

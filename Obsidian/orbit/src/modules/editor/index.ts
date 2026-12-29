@@ -13,6 +13,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
+import { writtenAt } from "../../shared/author.ts";
 import { createKernelDraftPort, draftPartsOf } from "./drafts.ts";
 
 export default implement(editorModule, context => {
@@ -95,6 +96,7 @@ export default implement(editorModule, context => {
         const parts = input.parts ? [...input.parts] : existing?.parts.length ? [...existing.parts] : [input.module, input.draft];
         const at = input.at ?? new Date(context.now()).toISOString();
         const picks = input.picks ? [...input.picks] : existing?.picks ? [...existing.picks] : [];
+        const lapsed = input.lapsed ? [...input.lapsed] : existing?.lapsed ? [...existing.lapsed] : undefined;
         const base = input.base === undefined ? existing?.base ?? null : input.base;
         const sending = input.sending === undefined ? existing?.sending ?? null : input.sending;
         const question = input.question === undefined ? existing?.question ?? null : input.question;
@@ -105,6 +107,7 @@ export default implement(editorModule, context => {
             preview: input.preview,
             text: input.text,
             picks,
+            lapsed: lapsed?.length ? lapsed : null,
             base,
             sending,
             question,
@@ -120,6 +123,7 @@ export default implement(editorModule, context => {
               preview: input.preview,
               text: input.text,
               picks,
+              ...(lapsed?.length ? { lapsed } : {}),
               base,
               sending,
               question,
@@ -139,8 +143,8 @@ export default implement(editorModule, context => {
         const rows = [...eye.all(drafts)]
           .filter(row => !input.module || row.module === input.module)
           .sort((a, b) => {
-            const atA = a.at ?? a.$.last.at;
-            const atB = b.at ?? b.$.last.at;
+            const atA = a.at ?? writtenAt(a.$.last) ?? "";
+            const atB = b.at ?? writtenAt(b.$.last) ?? "";
             return atB.localeCompare(atA) || a.key.localeCompare(b.key);
           })
           .slice(0, limit);
@@ -150,7 +154,7 @@ export default implement(editorModule, context => {
             module: row.module,
             preview: row.preview,
             length: row.text.length,
-            updatedAt: row.at ?? row.$.last.at,
+            updatedAt: row.at ?? writtenAt(row.$.last) ?? "",
             sending: row.sending ?? null,
           })),
         };

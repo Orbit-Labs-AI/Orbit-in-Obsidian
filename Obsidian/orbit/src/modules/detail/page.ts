@@ -1,5 +1,6 @@
-import { act, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { act, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
 import { moveInOrder, rankAfter } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
@@ -20,8 +21,7 @@ export interface Writing { readonly field?: unknown; settle(): Promise<unknown> 
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
-export interface Difference { readonly title: string; readonly is: "changed" | "came" | "went" }
-export interface Question { readonly step: Step; readonly fields: readonly string[]; readonly differs: readonly Difference[]; readonly again: boolean; readonly gone: boolean }
+export interface Question extends Asked { readonly fields: readonly string[] }
 export type Saved = { readonly done: true; readonly base?: Text } | { readonly failed: Name } | { readonly changed: Text };
 
 type Shown = Extract<ItemNow, { readonly item: Seen }>;
@@ -29,6 +29,7 @@ const words = {
   failed: { zh: "没有完成，请再试一次。", en: "It did not work. Try again." },
   changed: { zh: "它刚刚在别处改过，这里显示的是新的内容。请看过再决定。", en: "It has just been changed elsewhere, and what stands here now is new. Look at it before you decide." },
   notUndone: { zh: "之后又有改动，所以没有撤销。", en: "It has been changed since, so nothing was undone." },
+  partly: { zh: "只撤销了一部分。其余的之后又有改动，没有动。", en: "Partly undone. The rest has been changed since and was left as it is." },
   conflict: { zh: "它有两个版本，请先选定一个。", en: "It has two versions. Choose one of them first." },
   onlyHere: { zh: "这台设备存不下刚写的内容。请在关闭 Obsidian 之前再打开它，保存或复制。", en: "This device has no room for what you just wrote. Open it again and save or copy it before Obsidian closes." },
 } satisfies Record<string, Name>;
@@ -49,6 +50,13 @@ function disputesThatChanged(was: Shown, now: Shown): string[] {
   return [...before, ...after].filter(([id]) => before.has(id) !== after.has(id)).map(([, field]) => field.split("/", 1)[0]!);
 }
 
+export async function undoWrite(send: Send, id: ActId, event: unknown, ports: Ports, key: Key, title: string) {
+  const { undone, kept } = (await send({ by: undo, input: { act: id } }, event)).out;
+  if (!undone) throw new Refusal("changed-since", words.notUndone);
+  if (kept.length) ports.tell({ key: `${key}:undo`, title, says: words.partly, tone: "warn", item: key });
+  return true;
+}
+
 export class Page {
   readonly key: Key;
   readonly data: ItemData;
@@ -62,6 +70,8 @@ export class Page {
   readonly rivals = state<readonly Rival[]>([]);
   readonly news = state<readonly string[]>([]);
   readonly #ports: Ports;
+  readonly #send: Send;
+  readonly #doing = new Set<string>();
   readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
@@ -77,6 +87,7 @@ export class Page {
 
   constructor(ports: Ports, key: Key, data: ItemData, code: ItemCode, others: readonly Part[], home?: Home) {
     this.#ports = ports;
+    this.#send = sends(ports.stay, event => ports.pressed(event));
     this.#home = home;
     this.key = key;
     this.data = data;
@@ -121,9 +132,9 @@ export class Page {
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words), press = by.agent === "never" ? this.#ports.pressed(event) : undefined;
+    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
     this.#clear(name);
-    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#ports.stay.call(by, input, press && { press })).out), event, seen); } catch (error) { this.#fail(name, error); return false; }
+    try { return await this.change(name, (made as (out: unknown) => unknown)((await this.#send({ by, input }, event)).out), event, seen); } catch (error) { this.#fail(name, error); return false; }
   }
 
   async save(name: string, text: string, base: Text): Promise<Saved> {
@@ -134,9 +145,13 @@ export class Page {
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
       if (error instanceof Refusal && error.code === "changed") {
-        while (!this.#left && this.text(name)?.text === base.text) await this.#next();
+        const expected = this.#newest(base.revision);
+        let late = false;
+        const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
+        while (!late && !this.#left && this.writable && (!this.text(name) || this.text(name)!.revision === base.revision || this.text(name)!.revision === expected)) await this.#next();
+        stop();
         const now = this.text(name);
-        if (now && now.text !== base.text) return { changed: now };
+        if (this.writable && now && now.revision !== base.revision && now.revision !== expected) return { changed: now };
       }
       if (!(error instanceof Refusal)) this.#ports.report(error);
       return { failed: reasonOf(error) };
@@ -144,22 +159,22 @@ export class Page {
   }
 
   take(step: Step, event: unknown): Promise<boolean> {
-    if (!this.writable) return Promise.resolve(false);
-    const own = step.item.key === this.key, plain = step.along || step.words ? null : step.act({ words: "", along: [] });
+    const now = this.now.peek();
+    if (!this.writable && !(now?.fate === "deleted" && now.steps.some(one => one.id === step.id && step.item.key === this.key))) return Promise.resolve(false);
+    const own = step.item.key === this.key, plain = step.along || step.words || step.says ? null : step.act({ words: "", along: [] });
     if (plain && !(plain.by.agent === "never" && own && this.news.peek().length)) return this.#step(step, plain, event);
     this.#clear(step.id);
-    this.question.value = { step, fields: own ? this.news.peek() : [], differs: [], again: false, gone: false };
+    this.question.value = { ...asking(step), fields: own ? this.news.peek() : [] };
     return Promise.resolve(false);
   }
   look(): void {
     const question = this.question.peek();
-    if (!question || question.gone) return;
-    this.question.value = { ...question, again: false };
+    if (question) this.question.value = looked(question);
   }
   drop(): void { this.question.value = null; }
   async confirm(words: string, chosen: ReadonlySet<string>, event: unknown): Promise<boolean> {
     const question = this.question.peek();
-    if (!question || question.again || question.gone) return false;
+    if (!question || question.again || question.gone || this.#confirming) return false;
     const { step } = question, { along } = step;
     this.#confirming = true;
     const done = await this.#step(step, step.act({ words, along: along ? along.whole ? along.items : along.items.filter(one => chosen.has(one.key)) : [] }), event);
@@ -231,13 +246,16 @@ export class Page {
   }
 
   async #step(step: Step, act: Act, event: unknown): Promise<boolean> {
+    const doing = `${step.item.key} ${step.id}`;
+    if (this.#doing.has(doing)) return false;
+    this.#doing.add(doing);
     this.#clear(step.id);
     try {
       const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
       if (step.item.key === this.key) this.news.value = [];
       if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: step.after, undo: event => this.#undoTold(step, undoing, event) });
       return true;
-    } catch (error) { this.#fail(step.id, error); return false; }
+    } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }
   async #undoTold(step: Step, undoing: Undoing, event: unknown): Promise<void> {
     if (this.#last === undoing) this.#last = null;
@@ -253,16 +271,9 @@ export class Page {
   }
 
   #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
-    const press = act.by.agent === "never" ? this.#ports.pressed(event) : undefined, { stay } = this.#ports;
     return this.#inTurn(writes, async () => {
-      const { act: id } = await stay.call(act.by, act.input, { expect: act.expect.map(revision => this.#newest(revision)), ...(press && { press }) });
-      return !id ? null : this.#last = event => {
-        const press = this.#ports.pressed(event);
-        return this.#inTurn(writes, async () => {
-          if (!(await stay.call(undo, { act: id }, press && { press })).out.undone) throw new Refusal("changed-since", words.notUndone);
-          return true;
-        });
-      };
+      const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
+      return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
     });
   }
   #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
@@ -312,15 +323,11 @@ export class Page {
   #compare(): void {
     const question = this.question.peek(), now = this.now.peek();
     if (!question || !now || this.#confirming) return;
-    const { step } = question, steps = now.fate === "here" ? now.steps : [];
+    const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
-    if (!fresh) { this.question.value = { ...question, gone: true }; return; }
-    const before = new Map([step.item, ...step.along?.items ?? []].map(one => [one.key, one])), after = new Map([fresh.item, ...fresh.along?.items ?? []].map(one => [one.key, one]));
-    const differs: Difference[] = [];
-    for (const [key, one] of after) { const old = before.get(key); if (!old) differs.push({ title: one.title, is: "came" }); else if (this.#newest(old.revision) !== one.revision) differs.push({ title: one.title, is: "changed" }); }
-    for (const [key, one] of before) if (!after.has(key)) differs.push({ title: one.title, is: "went" });
-    this.question.value = differs.length ? { step: fresh, fields: this.news.peek(), differs: [...question.again ? question.differs : [], ...differs], again: true, gone: false } : { ...question, step: fresh, gone: false };
+    const next = compared(question, fresh, revision => this.#newest(revision));
+    this.question.value = { ...next, fields: next.again ? this.news.peek() : question.fields };
   }
 
   forget(spot: string): void { this.#clear(spot); }

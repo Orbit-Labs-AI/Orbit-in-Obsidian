@@ -1,6 +1,6 @@
 import { Refusal, type Gesture } from "../../kernel/index.ts";
 import type { BorrowedReport } from "../borrowed.ts";
-import type { SaveAs } from "./contract.ts";
+import type { SaveAs } from "../../contracts/services.ts";
 
 export function sanitizeSaveName(name: string): string {
   const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/^[. ]+|[. ]+$/g, "");

@@ -17,7 +17,7 @@
 
   @media (hover: none) {
     .orbit-disclosure-head > .orbit-unfolding-action {
-      margin-inline-end: -10px;
+      margin-inline-end: 0;
     }
   }
 

@@ -18,7 +18,8 @@ export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
 const CONTENT_EM = 20, EDGE_PX = 8, STEP_PX = 16;
 const EDGES: readonly Edge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
-type Kept = { readonly dx: number; readonly top: number; readonly width: number; readonly height: number | null };
+/** Without a width or a height where nobody has set one: moving a window doesn't size it. */
+type Kept = { readonly dx: number; readonly top: number; readonly width: number | null; readonly height: number | null };
 
 /** One line above the content: something that holds now. */
 export type News = {
@@ -58,7 +59,7 @@ export function sideBySide(first: Box, wanted: number, room: Box): readonly [Box
 }
 
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
-  && ["dx", "top", "width"].every(name => Number.isFinite((value as Record<string, unknown>)[name]));
+  && ["dx", "top"].every(name => Number.isFinite((value as Record<string, unknown>)[name])) && ["width", "height"].every(name => { const size = (value as Record<string, unknown>)[name]; return size === null || Number.isFinite(size); });
 
 /** The window of a dialog: moved, stretched and remembered on a desktop, the whole page on a phone. */
 export const Dialog = component({
@@ -115,7 +116,7 @@ export const Dialog = component({
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
   const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), ownHeight = state(0), placed = state(false);
-  let moved = Boolean(kept);
+  let moved = Boolean(kept), sized = kept !== null && kept.width !== null;
   const least = () => ({ width: Math.min(LEAST.width, room.peek().width), height: Math.min(LEAST.height, room.peek().height) });
   /** Where it stands while another one stands beside it. */
   const lent = state<Box | null>(null);
@@ -128,19 +129,20 @@ export const Dialog = component({
   const remember = () => {
     moved = true;
     const at = box.peek();
-    host.keep.write(key, { dx: middle(at) - middle(room.peek()), top: at.top - room.peek().top, width: at.width, height: height.peek() } satisfies Kept);
+    host.keep.write(key, { dx: middle(at) - middle(room.peek()), top: at.top - room.peek().top, width: sized ? at.width : null, height: height.peek() } satisfies Kept);
   };
   const real = (): Box => { const at = frame.current!.getBoundingClientRect(); return { left: at.left, top: at.top, width: at.width, height: at.height }; };
   const settle = () => { if (lent.peek()) { box.value = { ...box.peek(), ...lent.peek() }; lent.value = null; } };
   const move = (from: Box, dx: number, dy: number) => { box.value = fit({ ...from, left: from.left + dx, top: from.top + dy }, room.peek(), least(), EDGE_PX); };
-  const pull = (from: Box, edge: Edge, dx: number, dy: number) => { const to = stretch(from, edge, dx, dy, room.peek(), least()); box.value = to; height.value = to.height; };
+  const pull = (from: Box, edge: Edge, dx: number, dy: number) => { const to = stretch(from, edge, dx, dy, room.peek(), least()); if (to.width !== from.width) sized = true; box.value = to; height.value = to.height; };
   /** As large as the window allows, and back again. */
-  let before: readonly [Box, number | null] | null = null;
+  let before: readonly [Box, number | null, boolean] | null = null;
   const grow = () => {
     if (page.peek()) return;
-    if (before) { [box.value, height.value] = before; before = null; } else {
+    if (before) { [box.value, height.value, sized] = before; before = null; } else {
       const { left, top, width: wide, height: high } = room.peek();
-      before = [box.peek(), height.peek()];
+      before = [box.peek(), height.peek(), sized];
+      sized = true;
       box.value = { left: left + wide * 0.05, top: top + high * 0.05, width: wide * 0.9, height: high * 0.9 };
       height.value = high * 0.9;
     }
@@ -167,8 +169,8 @@ export const Dialog = component({
   const gesture = (change: (from: Box, dx: number, dy: number) => void) => () => {
     if (page.peek()) return null;
     settle();
-    const from = real(), before = [box.peek(), height.peek()] as const, wasMoved = moved;
-    return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value] = before; moved = wasMoved; } };
+    const from = real(), before = [box.peek(), height.peek(), sized] as const, wasMoved = moved;
+    return { move: (dx: number, dy: number) => change(from, dx, dy), drop: remember, cancel: () => { [box.value, height.value, sized] = before; moved = wasMoved; } };
   };
   /** An edge is there only while the window is none of a phone, and what it does with it. */
   const edges = EDGES.map(edge => {

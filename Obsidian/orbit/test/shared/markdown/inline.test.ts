@@ -90,3 +90,86 @@ test("plain text visits container children once, without list, quote, heading or
   const tree = parse("> [!info] **News**\n> - [ ] see [[Plan|plan]] ^one\n> - [x] done")
   assert.equal(tree.plainText(tree.roots[0]!), "News\nsee plan\ndone")
 })
+
+test("inline code tags and HTML tag attributes are protected spans without emitting a code part, keeping inner links like Obsidian", () => {
+  const raw =
+    '<code>[@Bob](orbit://a) [[No1]] #no1</code> <CODE class="x">[@Bob2](orbit://b)</CODE> ' +
+    '<code title="</code>">[@Bob3](orbit://c)</code> ' +
+    '<span title="[@Bob4](orbit://d) [[No2]] #no2">[@Live1](orbit://e)</span> ' +
+    "<span title='[@Bob5](orbit://f)' data-x=[@Bob6](orbit://g)>[[Live2]] #live</span>"
+  const tree = parse(raw)
+  const block = tree.roots[0]!
+  const parts = tree.inline(block)
+  assert.deepEqual(parts.filter((p) => p.kind === "code"), [])
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "link").map((p) => p.label),
+    ["@Bob", "@Bob2", "@Bob3", "@Live1"],
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "wikilink").map((p) => p.target),
+    ["No1", "Live2"],
+  )
+  assert.deepEqual(
+    parts.filter((p) => p.kind === "tag").map((p) => p.name),
+    ["no1", "live"],
+  )
+  const masked = (needle: string) => {
+    const at = raw.indexOf(needle)
+    assert.ok(at >= 0, needle)
+    return tree.literals(block).some((s) => s.from <= at && at + needle.length <= s.to)
+  }
+  for (const hidden of ["@Bob", "@Bob2", "@Bob3", "@Bob4", "@Bob5", "@Bob6", "[[No1]]", "[[No2]]"]) {
+    assert.equal(masked(hidden), true, hidden)
+  }
+  assert.equal(masked("@Live1"), false)
+  assert.equal(masked("[[Live2]]"), false)
+
+  const btRaw = "`<code>` [@Open](orbit://o) and <code>`</code> [@Closed](orbit://c) `x`"
+  const btTree = parse(btRaw)
+  const btBlock = btTree.roots[0]!
+  assert.deepEqual(
+    btTree.inline(btBlock).filter((p) => p.kind === "link").map((p) => p.label),
+    ["@Open"],
+  )
+  const closedAt = btRaw.indexOf("[@Closed](orbit://c)")
+  assert.equal(
+    btTree.literals(btBlock).some((s) => s.from <= closedAt && closedAt + 20 <= s.to),
+    true,
+  )
+
+  const preRaw = "say <pre>[@Pre](orbit://p) [[PreWiki]]</pre> and [@After](orbit://a)"
+  const preTree = parse(preRaw)
+  const preBlock = preTree.roots[0]!
+  assert.deepEqual(preTree.inline(preBlock).filter((p) => p.kind === "code"), [])
+  assert.deepEqual(
+    preTree.inline(preBlock).filter((p) => p.kind === "link").map((p) => p.label),
+    ["@Pre", "@After"],
+  )
+  assert.deepEqual(
+    preTree.inline(preBlock).filter((p) => p.kind === "wikilink").map((p) => p.target),
+    ["PreWiki"],
+  )
+  const preAt = preRaw.indexOf("[@Pre](orbit://p)")
+  const afterAt = preRaw.indexOf("[@After](orbit://a)")
+  assert.equal(preTree.literals(preBlock).some((s) => s.from <= preAt && preAt + 17 <= s.to), true)
+  assert.equal(preTree.literals(preBlock).some((s) => s.from <= afterAt && afterAt + 19 <= s.to), false)
+})
+
+test("escaped or backticked HTML tags and comparison operators do not swallow later links", () => {
+  const cases = [
+    "\\<code>[[A]]</code> and [[B]]",
+    "`<code>` [[A]] and `<span title=\"` [[B]]",
+    "a < b && c > d [[A]] and 1<2 [[B]]",
+    "<code>unclosed [[A]]",
+    "x <!-- <code> --> [[A]] and <code><!--</code> [[B]]",
+  ]
+  const linksOf = (s: string) => {
+    const t = parse(s)
+    return t.inline(t.roots[0]!).filter((p) => p.kind === "wikilink").map((p) => p.target)
+  }
+  assert.deepEqual(linksOf(cases[0]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[1]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[2]!), ["A", "B"])
+  assert.deepEqual(linksOf(cases[3]!), ["A"])
+  assert.deepEqual(linksOf(cases[4]!), ["A", "B"])
+})

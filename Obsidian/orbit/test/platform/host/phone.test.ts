@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { phone } from "../../../src/platform/host/disk.ts";
 
-test("a phone only publishes by rename and never claims to have flushed a file", async () => {
+test("a phone only publishes by rename and never claims to have flushed a file", { tags: ["host.atomic-write"] }, async () => {
   const dirs = new Set<string>(), files = new Map<string, string>();
   let refuse = false;
   const disk = phone({

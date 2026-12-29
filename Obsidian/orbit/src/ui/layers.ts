@@ -144,9 +144,23 @@ class Stack {
   }
 
   #cycle(dialog: Layer, back: boolean): boolean {
-    const within = dialog.element, stops = this.both(dialog).flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement, at = stops.indexOf(active as HTMLElement);
-    if (stops.length && at >= 0 && at !== (back ? 0 : stops.length - 1)) return false;
-    (stops.at(back ? -1 : 0) ?? within).focus();
+    const within = dialog.element, layers = this.both(dialog), stops = layers.flatMap(({ element }) => tabbable(element)), active = this.win.document.activeElement as HTMLElement | null;
+    if (!stops.length) { within.focus(); return true; }
+    const at = active ? stops.indexOf(active) : -1;
+    if (at >= 0) {
+      if (at !== (back ? 0 : stops.length - 1)) return false;
+      stops.at(back ? -1 : 0)!.focus();
+      return true;
+    }
+    const holder = active && layers.find(({ element }) => element.contains(active));
+    if (holder && active !== holder.element) {
+      const own = tabbable(holder.element), mask = back ? 2 : 4;
+      if (own.some(stop => (active.compareDocumentPosition(stop) & mask) !== 0)) return false;
+      const next = layers[layers.indexOf(holder) + (back ? -1 : 1)];
+      (next && tabbable(next.element).at(back ? -1 : 0) || stops.at(back ? -1 : 0))!.focus();
+      return true;
+    }
+    stops.at(back ? -1 : 0)!.focus();
     return true;
   }
 
@@ -407,8 +421,8 @@ export function openLayer(ground: Ground, owner: Life, options: LayerOptions): L
   return new Layer(stackOf(ground.host, ground.win.peek()), ground, owner, options);
 }
 
-/** Whether a dialog lies over the views of this window, so that what happens below it is not seen. */
-export const isCovered = (ground: Ground) => stacks.get(ground.host)?.get(ground.win.peek())?.layers.some(layer => layer.kind === "dialog") ?? false;
+/** Whether a dialog, ours or the program's, lies over the views of this window: what happens below it is not seen, and the keyboard does not get there. */
+export const isCovered = ({ host, win }: Ground) => Boolean(host.front(win.peek()).dialog || stacks.get(host)?.get(win.peek())?.layers.some(layer => layer.kind === "dialog"));
 
 /** What of ours stands in front of the views of this window and can be pressed. */
 export const inFront = (ground: Ground): readonly Element[] => stacks.get(ground.host)?.get(ground.win.peek())?.layers.filter(({ kind }) => kind !== "hint" && kind !== "message").map(({ element }) => element) ?? [];

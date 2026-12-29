@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as types from "../../../src/kernel/store/schema.ts";
 
-test("schema reports input mistakes without throwing and returns well formed text", () => {
+test("schema reports input mistakes without throwing and returns well formed text", { tags: ["ops.validate-parameters"] }, () => {
   const title = types.text(6, { en: "Title", zh: "标题" });
   assert.deepEqual(title.check("\ud800"), { ok: true, value: "\ufffd" });
   assert.equal(title.json.description, "Title");

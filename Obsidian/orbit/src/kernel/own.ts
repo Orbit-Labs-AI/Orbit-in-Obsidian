@@ -2,7 +2,7 @@ import type { Act, By, Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
-import { flag, json, key as recordKey, list, maybe, named, one, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
+import { flag, json, key as recordKey, list, maybe, named, one, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
 
@@ -36,14 +36,17 @@ export const switchModule = operation({
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
-export const expired = (at: string, now: number) => now - Date.parse(at) >= 86_400_000;
+export const expired = (at: string | number, now: number) => {
+  const age = now - (typeof at === "string" ? Date.parse(at) : at);
+  return !(age >= 0 && age < 3_600_000);
+};
 const question = recordKey("question"), agreeName = { en: "Approve this plan", zh: "同意此方案" };
 export const questions = collection({ id: "ops.questions", feature: "ops.dispatch", place: "device", key: { key: question },
   fields: { by: json() as Solid<By>, operation: text(200), says: shape({ en: text(20_000), zh: text(20_000) }), plan: json() as Solid<Plan>, at: text(40) } });
 export const agree = operation({ id: "ops.agree", feature: "ops.dispatch", does: "write", name: agreeName, what: agreeName, agent: "never", writes: [],
   input: shape({ question }), says: (_, language) => agreeName[language] });
-const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的更改" };
-export const stopWaiting = operation({ id: "store.stop-waiting", feature: "sync.conflict-card", does: "write", name: stopName, what: stopName, agent: "asks", writes: [],
+const stopName = { en: "Stop waiting for missing changes", zh: "不再等待缺失的修改" };
+export const stopWaiting = operation({ id: "store.stop-waiting", feature: "store.stop-waiting", does: "write", name: stopName, what: stopName, agent: "asks", writes: [],
   input: shape({ of: text(160), key: text(200) }), output: shape({ without: list(text(100), 100_000) }),
   says: (input, language) => `${stopName[language]}: ${input.of}/${input.key}` });
 export const own = contract({
@@ -94,7 +97,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
       async look({ act: id }) {
         const act = await store.log.find(id);
-        if (!act) throw new Refusal("missing", "this act is not here", { act: id });
+        if (!act) throw privateRead();
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
@@ -151,6 +154,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         if (!of) throw new Refusal("unknown", "unknown collection");
         await store.load(of);
         const table = store.table(of), path = input.field ? input.field + (input.member ? "/" + input.member : "") : GONE;
+        if (store.lookUp.fate(of, input.key) === "unknown") throw privateRead();
         const heads = table.heads(input.key, path);
         if (path === GONE && heads.length && ["delete", "keep"].includes(input.take)) return { of, path, value: input.take === "delete" ? true : null };
         const head = input.take === "shown" ? heads[0] : heads.find(h => h.stamp.act === input.take);

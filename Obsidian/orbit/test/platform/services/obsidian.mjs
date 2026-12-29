@@ -205,6 +205,51 @@ async function testSurroundings(host, desktop) {
   if (desktop) assert.equal(result.popoutChecked, true);
 }
 
+async function testOpenAnswer(host, serverBase, desktop) {
+  const refusedBase = await new Promise(resolve => {
+    const gone = http.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = gone.address();
+      gone.close(() => resolve("http://127.0.0.1:" + port));
+    });
+  });
+  const closedUntil = async count => { for (let i = 0; closedAnswers < count && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 10)); return closedAnswers; };
+  closedAnswers = 0;
+  const result = await host.eval(async (base, nowhere) => {
+    const { net } = window.app.plugins.plugins.orbit.services;
+    const open = (url, signal = new AbortController().signal) => net.service.open({ url, most: 1024, why: "e2e-open" }, signal);
+    const pieces = [];
+    for await (const piece of (await open(base + "/grow")).out) pieces.push(new TextDecoder().decode(piece));
+    const noConnection = await open(nowhere).then(() => "answered", error => ({ code: error.code, sent: error.sent ?? null }));
+    const elsewhere = await open(base + "/away").then(() => "answered", error => error.code);
+    const stop = new AbortController();
+    const work = open(base + "/endless", stop.signal).then(async answer => { for await (const _ of answer.out) stop.abort(); });
+    if (!net.service.streams) setTimeout(() => stop.abort(), 200);
+    const stopped = await work.then(() => "ended", error => error.code);
+    return { streams: net.service.streams, pieces, noConnection, elsewhere, stopped, active: net.stats.active };
+  }, serverBase, refusedBase);
+  assert.deepEqual(result, {
+    streams: desktop,
+    pieces: desktop ? ["one", "two"] : ["onetwo"],
+    noConnection: { code: "failed", sent: desktop ? false : null },
+    elsewhere: "failed",
+    stopped: "stopped",
+    active: 0,
+  });
+  assert.equal(await closedUntil(1), 1, "a stopped answer kept its connection");
+  await host.eval(base => {
+    const { net } = window.app.plugins.plugins.orbit.services;
+    window.unloaded = net.service.open({ url: base + "/endless", most: 1024, why: "e2e-unload" }, new AbortController().signal)
+      .then(async answer => { for await (const _ of answer.out) window.heard = true; }).then(() => "ended", error => error.code);
+  }, serverBase);
+  if (desktop) await host.waitFor(() => window.heard, [], { timeout: 5000, label: "the first word" });
+  else await new Promise(resolve => setTimeout(resolve, 200));
+  await disableOrbit(host);
+  assert.equal(await host.eval(() => window.unloaded), "off");
+  assert.equal(await closedUntil(2), 2, "an unloaded plugin kept its connection");
+  await host.eval(() => { delete window.unloaded; delete window.heard; });
+  await enableOrbit(host);
+}
+
 async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
   arrivals.length = 0;
   const result = await host.eval(async base => {
@@ -358,6 +403,7 @@ async function testWorkerInObsidian(host) {
 }
 
 const arrivals = [];
+let closedAnswers = 0;
 const server = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Headers", "*");
@@ -370,6 +416,16 @@ const server = http.createServer((req, res) => {
     arrivals.push({ path: req.url, key: req.headers["x-orbit-model-key"] });
     res.writeHead(req.url === "/away" ? 307 : 200, req.url === "/away" ? { location: `http://localhost:${server.address().port}/elsewhere` } : {});
     res.end();
+    return;
+  }
+  if (req.url === "/grow") {
+    res.write("one");
+    setTimeout(() => res.end("two"), 300);
+    return;
+  }
+  if (req.url === "/endless") {
+    res.on("close", () => { closedAnswers++; });
+    res.write("first");
     return;
   }
   if (req.url === "/ok") {
@@ -427,6 +483,7 @@ try {
     await testFiles(host, device.vault, "desktop");
     await testSurroundings(host, true);
     await testNetSecretsClipboardLeaving(host, serverBase, true);
+    await testOpenAnswer(host, serverBase, true);
     await testWorkerInObsidian(host);
     await testDesktopProcessesAndPrinting(host);
     await host.cdp.send("HeapProfiler.collectGarbage");
@@ -465,6 +522,7 @@ try {
     await testFiles(host, device.vault, "phone");
     await testSurroundings(host, false);
     await testNetSecretsClipboardLeaving(host, serverBase, false);
+    await testOpenAnswer(host, serverBase, false);
     await testWorkerInObsidian(host);
     await disableOrbit(host);
     await enableOrbit(host);

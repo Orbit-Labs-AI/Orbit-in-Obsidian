@@ -9,7 +9,7 @@ import { Life, type End, type Win } from "./life.ts";
 const KEPT = "orbit-ui:";
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
-const BARS = ".mobile-navbar, .mobile-toolbar", FRONT = `.modal, .prompt, .menu, .suggestion-container, .notice, ${BARS}`;
+const BARS = ".mobile-navbar, .mobile-toolbar", DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
 /**
@@ -47,7 +47,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       scope.register(null, null, event => take(event) ? false : undefined);
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
-    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)] }),
+    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");

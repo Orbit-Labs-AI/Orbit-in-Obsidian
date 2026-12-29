@@ -1,5 +1,6 @@
 import { createProject, noPerson, noProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
+import { authorOf } from "../../shared/author.ts";
 import { identities, people } from "../../shared/held.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
@@ -22,7 +23,7 @@ function checkName(tx: Tx, name: string, own?: ProjectKey, again = false) {
   const value = fold(name);
   if (!value) throw new Refusal("invalid", { zh: "请输入项目名称", en: "Give the project a name." });
   let former = false;
-  for (const row of tx.all(projects)) {
+  for (const row of tx.visible.all(projects)) {
     if (row.key === own) continue;
     if (fold(row.name) === value) throw new Refusal("name-taken", createProject.refuses!["name-taken"]!);
     if (!own && !again && row.formerNames.some(old => fold(old) === value)) former = true;
@@ -43,13 +44,14 @@ export default implement(projectModule, context => {
 
   function check(tx: Tx, key: ProjectKey, action: keyof typeof projectRights) {
     const deleted = action === "restore";
-    const row = deleted ? tx.deleted(projects, key) : tx.get(projects, key);
+    const row = deleted ? (tx.visible.deleted(projects, key) ? tx.deleted(projects, key) : undefined) : (tx.visible.get(projects, key) ? tx.get(projects, key) : undefined);
     if (!row) throw missing();
     const rule = projectRights[action], roles = new Set(["member"]);
     if (solo && context.me === tx.by.person) roles.add("maintains");
     if (!row.lead) roles.add("unowned");
     if (tx.by.person === lead(tx, row)) roles.add("leads");
-    if (tx.by.person === who(row.$.made.by.person, row.$.made)) roles.add("made");
+    const maker = authorOf(row.$.made);
+    if (maker && tx.by.person === who(maker.person, row.$.made)) roles.add("made");
     const state = deleted ? "deleted" : row.archived ? "archived" : "live";
     if (!rule.roles.some(role => roles.has(role))) throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
     if (rule.state !== "any" && rule.state !== state) throw new Refusal("unavailable", { zh: "当前状态下不能执行此操作", en: "Not available in this state" });
@@ -90,7 +92,7 @@ export default implement(projectModule, context => {
       return { project };
     },
     restoreProject(tx, { project }) {
-      const gone = tx.fate(projects, project) === "deleted";
+      const gone = tx.visible.fate(projects, project) === "deleted";
       check(tx, project, gone ? "restore" : "unarchive");
       if (gone) tx.restore(projects, project);
       else tx.change(projects, project, { archived: false });
