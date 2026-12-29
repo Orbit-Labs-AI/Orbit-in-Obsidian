@@ -1,4 +1,4 @@
-import { Text, Transaction, type TransactionSpec } from "@codemirror/state";
+import { Text, Transaction, type Extension, type TransactionSpec } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { Life } from "../life.ts";
 import { byOrbit, flattenOneLine } from "./core.ts";
@@ -43,6 +43,7 @@ export interface Shared {
   readonly button?: ButtonHost;
   readonly render?: RenderPreview;
   readonly clock?: FieldClock;
+  readonly pasting?: Extension;
   readonly frame?: (parent: HTMLElement) => FieldFrame | undefined;
   readonly notify?: (message: string, durationMs?: number) => void;
 }
@@ -269,6 +270,7 @@ export abstract class Writer extends Component {
         triggers: this.shared.triggers,
         sends: this.action === "send", asksAgents: this.options.asksAgents === true,
         clock: this.clock,
+        ...(this.shared.pasting ? { pasting: this.shared.pasting } : {}),
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },
     );

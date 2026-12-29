@@ -62,10 +62,10 @@ export class PageView extends View {
     life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
     const tabOf = (partName: string): string => page.parts.find(part => part.name === partName)?.data.tab?.id ?? partName;
     const reveal = derived(() => {
-      void screen.desk.atTurn.value;
-      const name = screen.desk.at.value?.split("/")[0];
+      const name = this.#targetPart();
       if (name && page.parts.some(part => part.name === name)) return tabOf(name);
       const { folded, facts, advanced } = this.arranged.value;
+      if (name && [...facts, ...advanced].includes(name)) return "facts";
       const draftPart = folded.find(part => this.restoredDraft(`add:${part}`));
       return draftPart ? tabOf(draftPart) :
         ([...facts, ...advanced].some(field => this.restoredDraft(field) || this.restoredDraft(`add:${field}`)) ? "facts" : undefined);
@@ -74,6 +74,16 @@ export class PageView extends View {
       void screen.desk.atTurn.value;
       const target = reveal.value;
       if (target) this.#unfolded.value = target;
+    });
+    let openedStep: string | null = null;
+    life.effect(() => {
+      const at = screen.desk.at.value, now = page.now.value;
+      if (!at?.startsWith("step:")) { openedStep = null; return; }
+      if (openedStep === at || page.question.peek() || !now || !("steps" in now)) return;
+      const step = now.steps.find(one => one.id === at.slice(5) && one.words);
+      if (!step) return;
+      openedStep = at;
+      void page.take(step, null, true);
     });
     if (typeof stay.items === "function") {
       life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
@@ -176,6 +186,14 @@ export class PageView extends View {
       if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
       if (this.#begun.peek().has(name) && !base.text) kept.edit();
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
+      life.effect(() => {
+        if (screen.desk.at.value !== name) return;
+        life.frame(() => {
+          if (life.ended || screen.desk.at.peek() !== name) return;
+          (kept.field ?? kept.edit()).focus("end");
+          element.scrollIntoView({ block: "center" });
+        });
+      });
     } });
   }
 
@@ -436,10 +454,16 @@ export class PageView extends View {
       draw: held => this.captureSlip(slot, null, "", true, inner(held), this.asked[name], held),
     });
   }
+  #targetPart() {
+    void this.screen.desk.atTurn.value;
+    return this.screen.desk.at.value?.split("/")[0]?.replace(/^add:/, "");
+  }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
       element.dataset["part"] = name;
-      life.effect(() => { void this.screen.desk.atTurn.value; if (this.screen.desk.at.value?.split("/")[0] === name) element.scrollIntoView({ block: "center" }); });
+      life.effect(() => {
+        if (this.#targetPart() === name) element.scrollIntoView({ block: "center" });
+      });
     } });
   }
   /** What a word of the folded line says about its part. */

@@ -20,7 +20,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 | `workers` | Yes (Blob module worker from `main.js`, cap 4) | Yes (Blob module worker from `main.js`, cap 2) | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
 | `clipboard` | Yes (Electron clipboard + Web Clipboard fallback) | Yes (Web Clipboard when supported by WebView) | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | Yes (Electron save dialog via `borrowed`, atomic write) | Only when the WebView exposes a save file picker; otherwise absent | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
-| `printing` | Yes (hidden Electron PDF render, desktop only) | No | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `printing` | Yes (hidden Electron PDF render) | Obsidian 1.16+ native print sheet (single note HTML, no raw bytes) | PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile. / PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。 |
 | `privateFiles` | Yes (same location as the private log, atomic `.bin` writes, SHA-256 verified) | Yes (over Obsidian `DataAdapter` binary writes or per-person local storage) | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## Signals and guarantees

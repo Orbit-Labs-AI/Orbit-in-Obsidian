@@ -7,11 +7,15 @@
 {"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
 {"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"}}
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
+{"id":"card.set-online","name":{"zh":"允许或停止联网加载链接卡片","en":"Go online for link cards, or stop"},"replaces":["personal/orbit-tweet-card/command/toggle-offline"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
 {"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
 {"id":"comment.create-on-block","name":{"zh":"评论一个段落、表格或图片","en":"Comment on a paragraph, table or picture"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
 {"id":"comment.open","name":{"zh":"在侧边栏中打开评论","en":"Open comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
 {"id":"comment.toggle-margin","name":{"zh":"显示或收起正文旁边的评论","en":"Show or hide comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
+{"id":"compose.move-blocks","name":{"zh":"把所选内容移到另一篇笔记…","en":"Move the selection to another note…"},"when":"a note is open"}
+{"id":"compose.split-note","name":{"zh":"按小标题拆分…","en":"Split at headings…"},"when":"a note is open"}
+{"id":"compose.join-notes","name":{"zh":"合并笔记…","en":"Join notes…"},"when":"a note is open"}
 {"id":"config.open","name":{"zh":"在设置中查找","en":"Find in settings"}}
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
 {"id":"decision.open","name":{"zh":"打开决策","en":"Open decisions"},"replaces":["team/orbit-decisions/command/open-decision"]}
@@ -20,8 +24,10 @@
 {"id":"editor.open-drafts","name":{"zh":"打开未发送草稿","en":"Open unsent drafts"}}
 {"id":"embed.open-here","name":{"zh":"打开光标处的条目","en":"Open the item at the cursor"},"when":"a note is open"}
 {"id":"embed.open-picker","name":{"zh":"插入任务、决策或讨论…","en":"Insert a task, decision or thread…"},"when":"a note is open"}
+{"id":"export.copy-markdown","name":{"zh":"复制为 Markdown","en":"Copy as Markdown"},"when":"a note is open"}
 {"id":"export.open","name":{"zh":"导出这篇笔记","en":"Export this note"},"when":"a note is open","replaces":["personal/orbit-pdf/command/export"]}
 {"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
+{"id":"export.run-markdown","name":{"zh":"将这篇笔记导出为 Markdown","en":"Export this note to Markdown"},"when":"a note is open"}
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
 {"id":"forge.open-connect","name":{"zh":"打开 GitHub 连接窗口","en":"Open GitHub connection"}}
@@ -104,8 +110,7 @@
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"personal/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"team/orbit-sync/command/apply-team-layout","fate":"place","says":{"zh":"设置，团队，团队推荐的布局。","en":"Settings, Team, The team's layout."}}
-{"old":"personal/orbit-tweet-card/command/toggle-offline","fate":"place","says":{"zh":"设置，写作与导出，这台设备会联网加载链接卡片。","en":"Settings, Writing and export, This device goes online to load link cards."}}
-{"old":"team/orbit-tweet-card/command/line-card-menu","fate":"place","says":{"zh":"在卡片上按右键或菜单键。","en":"Right-click the card or press the menu key."}}
+{"id":"card.open-menu","name":{"zh":"打开这一行链接卡片的菜单","en":"Open the menu of this link card"},"when":"the cursor is on a link card","replaces":["team/orbit-tweet-card/command/line-card-menu"]}
 {"old":"team/orbit-projects/command/refresh","fate":"gone","says":{"zh":"项目视图自己更新，视图里有“重新加载”。","en":"The projects view stays fresh; it has Reload inside."}}
 {"old":"team/orbit-identity/command/refresh-identity","fate":"gone","says":{"zh":"身份自己保持最新。","en":"Identity stays fresh by itself."}}
 {"old":"team/orbit-diagrams/command/redraw","fate":"gone","says":{"zh":"主题改变时，示意图自己重绘。","en":"Diagrams redraw by themselves when the theme changes."}}

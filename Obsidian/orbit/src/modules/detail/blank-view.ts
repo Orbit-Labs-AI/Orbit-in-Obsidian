@@ -55,6 +55,7 @@ export class BlankView extends View {
         ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
       });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
+      life.effect(() => { if (screen.desk.at.value === name) life.frame(() => { if (!life.ended) field.focus("end"); }); });
     } });
   }
   protected override rowAction(name: string): ToolbarAction | undefined {

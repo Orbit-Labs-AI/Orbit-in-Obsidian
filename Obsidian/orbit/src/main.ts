@@ -395,6 +395,7 @@ export default class OrbitPlugin extends Plugin {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
+        pasting: shell.pastingExtension,
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },

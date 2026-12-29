@@ -8,6 +8,7 @@ import {
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
 import { comparedWith } from "./diff.ts";
+import type { ReviewDraftOpener } from "./draft-place.ts";
 import { checked, follow, type News } from "./follow.ts";
 import { lookerOf, stateMarkOf } from "./page.ts";
 import type { Names } from "./names.ts";
@@ -32,7 +33,7 @@ const short: Readonly<Record<string, Words>> = { revise: ["已改好", "Revised"
 interface Doing { readonly id: string; readonly icon: string; readonly label: Words; readonly note?: Words; readonly onPress: ((from: From) => unknown) | Opens }
 
 /** One line above a note under review: how it stands for the one who looks, and what he can do about it. */
-export function attachReviewLine(context: Context, ui: Screens, stay: Stay, reads: Reviews, names: Names): () => void {
+export function attachReviewLine(context: Context, ui: Screens, stay: Stay, reads: Reviews, names: Names, opener?: ReviewDraftOpener): () => void {
   if (!ui.noteTop) return () => {};
   const send = sends(stay, ui.pressed), hearing = new Set<(news: News) => void>(), talk = state(0);
   const hear = (tell: (news: News) => void) => { hearing.add(tell); return () => { hearing.delete(tell); }; };
@@ -44,7 +45,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
-    const seen = state(false), narrow = state(false), remarks = state<readonly Remark[]>([]);
+    const seen = state(false), narrow = state(false), remarks = state<readonly Remark[]>([]), anchorEl = state<HTMLElement | null>(null);
     const tell = (key: string, text: Words, more: { readonly tone?: "crit" | "warn"; readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } } = {}) => { toast(ground, { key: `review:${key}`, text, ...more }); };
 
     const undoing = (act: ActId) => async ({ event }: From) => {
@@ -110,15 +111,37 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible" || !stay.may(keepSeen).yes) return;
       if (versionOf(text) === out.currentVersion) await stay.call(keepSeen, { file: out.file, version: out.currentVersion });
     };
+    if (opener) {
+      life.effect(() => {
+        const want = opener.pending.value, out = now.value, el = anchorEl.value;
+        if (!want || !out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return;
+        if (out.review !== want.review || out.path !== path.value || !el?.isConnected) return;
+        const item: Seen = { key: out.review, title: out.title, revision: out.revision };
+        const step = offeredOf({ ...out, review: out.review }, item, lookerOf(context, stay, names), by => stay.may(by).yes).steps.find(one => one.id === want.step && one.words);
+        if (!step) return;
+        let tries = 0;
+        const openWhenClear = () => {
+          if (life.ended || !el.isConnected || opener.pending.peek()?.serial !== want.serial) return;
+          const doc = el.ownerDocument;
+          if (doc.querySelector(".orbit-dialog") && tries < 20) { tries += 1; life.frame(openWhenClear); return; }
+          if (!opener.take(want.serial)) return;
+          const top = el.closest<HTMLElement>(".orbit-note-top") ?? el;
+          const target = top.querySelector<HTMLElement>("button, [role=button]") ?? top;
+          inWords(step)({ at: target, ground, life, event: doc.createEvent("Event") });
+        };
+        life.frame(openWhenClear);
+      });
+    }
     const watch = (element: HTMLElement, own: Life) => {
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };
+      anchorEl.value = top ?? element;
       if (top) {
         own.size(top, ({ width }) => { narrow.value = width < NARROW_PX; top.toggleAttribute("data-orbit-narrow", width < NARROW_PX); });
         own.seen(top, is => { seen.value = is; });
       }
       own.on(element.ownerDocument, "visibilitychange", again);
       own.effect(() => { now.value; seen.value; again(); });
-      own.own(() => { top?.removeAttribute("data-orbit-old-line"); });
+      own.own(() => { if (anchorEl.peek() === (top ?? element)) anchorEl.value = null; top?.removeAttribute("data-orbit-old-line"); });
     };
 
     return (): Child => {

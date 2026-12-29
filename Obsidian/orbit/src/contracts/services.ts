@@ -260,27 +260,27 @@ export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
+export type NativePdfPageSize = "A3" | "A4" | "A5" | "Legal" | "Letter" | "Tabloid";
+export type NativePdfMargins = 0 | 1 | 2;
+
+export interface NativePdfRequest {
+  readonly title: string;
+  readonly pageSize: NativePdfPageSize;
+  readonly landscape: boolean;
+  readonly marginsType: NativePdfMargins;
+  readonly html: string;
+  readonly baseUrl: string;
+}
+
 export interface Printing {
   pdf(html: string, options: Json, signal: AbortSignal): Promise<Uint8Array>;
+  printToPdf?(request: NativePdfRequest, signal: AbortSignal): Promise<void>;
 }
 
 export const printing: Service<Printing> = service<Printing>("printing", {
-  en: "PDF printing is only available on desktop.",
-  zh: "仅桌面端支持 PDF 打印。",
+  en: "PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile.",
+  zh: "PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。",
 }, "named");
-
-/** Where the links of notes lead, by Obsidian's own rules. */
-export interface NoteLinks {
-  /** `link` as it stands in the note `from`, such as `Harbour#Tides`, `Harbour#^k3f9` or `assets/map.png`. Null: there is no such file. `found` is false if the file is there, and the heading or block isn't. */
-  follow(link: string, from: string): { readonly path: string; readonly found: boolean } | null;
-  /** How Obsidian would write a link to this file in the note `from`, by the person's own choice of short names or paths. */
-  write(path: string, from: string): string;
-}
-
-export const noteLinks: Service<NoteLinks> = service<NoteLinks>("host.links", {
-  en: "Links between notes cannot be followed here.",
-  zh: "当前无法查找笔记之间的链接。",
-});
 
 export interface VaultCommit {
   readonly id: string;
