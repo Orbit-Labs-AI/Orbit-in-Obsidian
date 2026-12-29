@@ -1,4 +1,4 @@
-import { act, detailModule, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
+import { act, detailModule, parts as detailParts, relationsTab, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
 import { exportNotes } from "./export.ts";
@@ -187,7 +187,8 @@ export const embedModule = contract({
         on: "every",
         name: { zh: "提到它的笔记", en: "Notes that name it" },
         place: "folded",
-        order: 80,
+        order: 240,
+        tab: relationsTab,
         as: "own",
       },
     }),
