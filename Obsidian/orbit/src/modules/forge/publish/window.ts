@@ -95,7 +95,6 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
   const loading = state<boolean>(true);
   const stepText = state<Words | null>(null);
   const errorText = state<Words | null>(null);
-  const useResume = state<boolean>(true);
 
   let hasTicked = !!input.ticked;
   let serial = 0;
@@ -136,7 +135,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
 
   void refreshPlan();
 
-  const runPublish = async (from: From) => {
+  const runPublish = async (from: From, resume = true) => {
     const plan = planState.peek();
     if (!plan?.account || !plan.repository || plan.stops.length || loading.peek() || stepText.peek()) return;
     if (!replaceOk.peek()) {
@@ -160,7 +159,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         message: messageState.peek() || plan.message,
         sum: plan.sum,
       };
-      if (!useResume.peek() && plan.left) {
+      if (!resume && plan.left) {
         const row = stay.get(attempts, plan.left.attempt);
         if (row) try { await stay.call(settleAttempt, { attempt: plan.left.attempt }, { expect: row.$.revision }); } catch {}
       }
@@ -226,10 +225,10 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         ]);
         if (left) {
           const branch = left.branch ?? "";
-          const resume = async (from: From) => { useResume.value = true; await runPublish(from); };
-          const anew = { label: fill(words.startAnew, { branch }), onPress: async (from: From) => { useResume.value = false; await runPublish(from); } };
+          const continueLast = (from: From) => runPublish(from);
+          const anew = { label: fill(words.startAnew, { branch }), onPress: (from: From) => runPublish(from, false) };
           return banner(branch ? fill(["上次发布在分支 {branch} 中断。", "Last publish stopped on branch {branch}."], { branch }) : words.resume, "ink",
-            left.sameWords ? [{ label: words.resume, onPress: resume }, anew] : [anew]);
+            left.sameWords ? [{ label: words.resume, onPress: continueLast }, anew] : [anew]);
         }
         return into?.changedThere && banner(words.changedThere);
       };
@@ -269,7 +268,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
       return h(SettingSheet, {
         act: confirm && account && h(Button, {
           label: fill(words.publishAs, { repo, login: account.login }), tone: "main", icon: "upload",
-          ...(blocked && { blocked }), onPress: runPublish,
+          ...(blocked && { blocked }), onPress: (from: From) => runPublish(from),
         }),
       },
       status(),
