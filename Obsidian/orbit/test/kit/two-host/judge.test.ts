@@ -293,6 +293,33 @@ for (const [name, [reason, change]] of Object.entries(failedParagraphs)) {
   });
 }
 
+test("paragraphs: live team rights checks pass for a refused promotion and a removed maintainer, and fail when broken", () => {
+  const run = goodParagraphsRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.here.checks = {
+    ...run.here.checks,
+    rights: { adminMaintains: true, adminMaintainers: ["maint"], appointed: true, removedMaintainer: true, adminMaintainersAfter: ["maint"] },
+  };
+  run.mini.checks = {
+    ...run.mini.checks,
+    rights: {
+      joinerPerson: "bob", selfPromoteRefused: true, joinerMaintainsBefore: false, joinerMaintainersBefore: ["maint"],
+      joinerMaintainsAppointed: true, joinerMaintainersAppointed: ["bob", "maint"], joinerMaintainsAfter: false,
+      joinerMaintainersAfter: ["maint"], removedWriteRefused: true,
+    },
+  };
+  const good = judge(run.plan, [run.here, run.mini], run.pair);
+  const goodChecks = new Map(good.checks!.map(check => [check.name, check]));
+  assert.equal(goodChecks.get("rights-join")?.word, "passed");
+  assert.equal(goodChecks.get("rights-removed")?.word, "passed");
+  run.mini.checks!.rights!.removedWriteRefused = false;
+  run.here.checks!.rights!.appointed = false;
+  const bad = judge(run.plan, [run.here, run.mini], run.pair);
+  const badChecks = new Map(bad.checks!.map(check => [check.name, check]));
+  assert.equal(bad.word, "failed");
+  assert.equal(badChecks.get("rights-removed")?.word, "failed");
+});
+
 function goodSameSentenceRun() {
   const plan = makePlan("same-sentence", {
     here: { note: "甲组把第 ccc111 项里程碑改到周三。" },

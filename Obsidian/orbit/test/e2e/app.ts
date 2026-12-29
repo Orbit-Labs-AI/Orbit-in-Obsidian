@@ -189,9 +189,9 @@ export function guideOffSettings(): string {
   return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
 }
 
-async function seedGuideOff(record: string): Promise<string> {
-  const adapter = (globalThis as unknown as { app: { vault: { adapter: { getBasePath?: () => string } } } }).app.vault.adapter;
-  const folder = adapter.getBasePath?.();
+async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
+  const app = (globalThis as unknown as { app: { appId?: string; isMobile?: boolean; vault: { adapter: { getBasePath?: () => string } } } }).app;
+  const folder = mobile ? app.appId : app.vault.adapter.getBasePath?.();
   if (!folder) return "no-folder";
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("orbit:profile", 1);
@@ -205,17 +205,18 @@ async function seedGuideOff(record: string): Promise<string> {
       request.onerror = () => reject(request.error);
       request.onsuccess = () => resolve(request.result);
     });
-    if (existing !== undefined) return "kept";
-    const image = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const locations = Array.isArray(existing) ? existing as Array<{ folder?: unknown; image?: unknown }> : [];
+    const found = locations.find(item => item && item.folder === folder && typeof item.image === "string");
+    const image = found?.image as string | undefined ?? [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction("local", "readwrite");
-      tx.objectStore("local").put([{ folder, image }], "folders/locations");
+      if (!found) tx.objectStore("local").put([...locations, { folder, image }], "folders/locations");
       tx.objectStore("local").put(record, image + "/kernel/device.config.device-settings");
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
       tx.oncomplete = () => resolve();
     });
-    return "seeded";
+    return found ? "kept" : "seeded";
   } finally {
     db.close();
   }
@@ -582,7 +583,7 @@ export class OrbitAppSession {
       const enableOrbit = options.enableOrbit ?? false;
       const pluginTimeout = Math.max(5_000, Math.min(45_000, this.assertWithinDeadline("plugin load")));
       if (enableOrbit) {
-        if (!this.#guide) await host.eval(seedGuideOff, guideOffSettings());
+        if (!this.#guide) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
         const trust = await host.eval(() => {
           const { app } = globalThis as unknown as ObsidianWindowShape;
           return { given: app.plugins.isEnabled(), key: "enable-plugin-" + app.appId };
@@ -673,6 +674,12 @@ export class OrbitAppSession {
       await new Promise(resolvePromise => setTimeout(resolvePromise, defaultPollMs));
     }
     throw new Error("Obsidian did not write " + key + " to its profile");
+  }
+
+  async seedGuideOff(options: { mobile?: boolean } = {}): Promise<void> {
+    if (this.#guide) return;
+    const result = await this.host.eval(seedGuideOffProfile, guideOffSettings(), options.mobile === true);
+    if (result !== "seeded" && result !== "kept") throw new Error("Guide settings were not seeded: " + result);
   }
 
   async crash(): Promise<QuitProof> {
