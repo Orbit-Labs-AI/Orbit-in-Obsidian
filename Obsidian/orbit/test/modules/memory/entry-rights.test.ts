@@ -28,9 +28,9 @@ async function desk(device = new Device(new World(), modules)) {
 
 const place = { at: "file:Plans.md", title: "Printing plan" };
 const north = { text: "Print at North.", details: "**North**\n\nKeep the colour proof.", about: ["Printers/North"],
-  since: "2026-02-01", until: "2027-01-01", sources: [{ ...place, words: "North: proof" }] };
+  since: "2026-02-01", until: "2027-01-01", sources: [{ ...place, words: "North: proof" }] } as const;
 const west = { text: "Bind at West.", details: "**West**\n\nDo not trim.", about: ["Binders/West"],
-  since: "2026-01-01", sources: [{ ...place, words: "West: binding" }] };
+  since: "2026-01-01", sources: [{ ...place, words: "West: binding" }] } as const;
 
 async function pair() {
   const d = await desk();
@@ -97,7 +97,7 @@ test("a merge cannot drop a source added to the second entry after selection", a
   const { call, get, a, b, merge, expect } = await pair();
   const source = { ...place, words: "Bind before Friday" };
   await call(updateEntry, { entry: b, set: { sources: { add: [source] } } }, { expect: expect[1]! });
-  await assert.rejects(call(mergeEntries, merge, { expect }), { code: "stale" });
+  await assert.rejects(call(mergeEntries, merge, { expect }), { code: "changed" });
   assert.equal((await get(a)).text, north.text);
   assert.ok((await get(b)).sources.some(s => s.words === source.words));
 });
@@ -167,7 +167,7 @@ test("a cut while replacing a memory leaves the earlier wording recoverable and 
   const { device, orbit, call, get } = await desk();
   const { out: { entry } } = await call(createEntry, north);
   const first = await get(entry);
-  const change = { entry, text: "Print at East.", since: "2026-05-01" };
+  const change = { entry, text: "Print at East.", since: "2026-05-01" } as const;
   device.fuse.left = 0;
   void orbit.me.call(replaceEntry, change, { expect: first.revision });
   await device.world.run();
