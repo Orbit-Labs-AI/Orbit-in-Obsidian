@@ -97,7 +97,6 @@ export const stays = [
   { kind: "operation", id: "component.drop-draft", gate: "never", zone: "content", rule: "internal", why: "Drops a half-filled form draft on this device; only the component module calls it." },
   { kind: "operation", id: "component.keep-draft", gate: "never", zone: "content", rule: "internal", why: "Keeps a half-filled form draft on this device; only the component module calls it." },
   { kind: "operation", id: "compose.set-work", gate: "never", zone: "content", rule: "internal", why: "Keeps on this device how far a move between notes has come, so that it can go on after a crash." },
-  { kind: "operation", id: "compose.tell-moved", gate: "never", zone: "content", rule: "rights", why: "Comments and tasks of other people follow this record, so only the module that has just written both notes may make it." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
   { kind: "operation", id: "decision.discard-draft", gate: "asks", zone: "work", rule: "irreversible", why: "Discards an unsaved decision draft on this device; permanently purged after 10 seconds." },
   { kind: "operation", id: "decision.import-decisions", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import past decisions and ballots without granting a new vote into the team workspace." },

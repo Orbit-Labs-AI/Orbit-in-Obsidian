@@ -1,5 +1,6 @@
 import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
+import { threadMoves } from "./follow-move.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -109,6 +110,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       anchors: options.anchors ?? watchPoint(anchorsPoint),
       itemRule: kind => itemRule(data => data.kind === kind),
     };
+    const moving = threadMoves(readEnv.anchors, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -168,6 +170,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      followThread: moving.write,
       importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
       importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
       createComment: {
@@ -345,6 +348,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.found": foundComments(context, options.privacy, options.registerReady),
+      "comment.follow-move": moving.follow,
       ...commentRules(context, creditOf, options.currentPrivacy),
       "comment.old-comments": oldComments(context),
       "comment.old-threads": oldThreads(context),

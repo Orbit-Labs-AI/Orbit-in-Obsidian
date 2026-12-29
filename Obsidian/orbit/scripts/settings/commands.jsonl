@@ -11,6 +11,9 @@
 {"id":"comment.create-on-block","name":{"zh":"评论一个段落、表格或图片","en":"Comment on a paragraph, table or picture"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
 {"id":"comment.open","name":{"zh":"在侧边栏中打开评论","en":"Open comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
 {"id":"comment.toggle-margin","name":{"zh":"显示或收起正文旁边的评论","en":"Show or hide comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
+{"id":"compose.move-blocks","name":{"zh":"把所选内容移到另一篇笔记…","en":"Move the selection to another note…"},"when":"a note is open"}
+{"id":"compose.split-note","name":{"zh":"按小标题拆分…","en":"Split at headings…"},"when":"a note is open"}
+{"id":"compose.join-notes","name":{"zh":"合并笔记…","en":"Join notes…"},"when":"a note is open"}
 {"id":"config.open","name":{"zh":"在设置中查找","en":"Find in settings"}}
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
 {"id":"decision.open","name":{"zh":"打开决策","en":"Open decisions"},"replaces":["team/orbit-decisions/command/open-decision"]}

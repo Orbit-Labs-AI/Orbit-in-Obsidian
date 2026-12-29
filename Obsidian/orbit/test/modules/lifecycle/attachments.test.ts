@@ -96,6 +96,7 @@ function makeLinks(initialComplete = true): MutableLinks {
 function makeRealLinksFromVault(vault: VaultDevice["vault"], obsidianResolved: Record<string, Record<string, number>>): NoteLinks {
   const ac = new AbortController();
   const app: LinksAppLike = {
+    fileManager: { generateMarkdownLink: file => `[[${file.path}]]` },
     vault: {
       getFiles: () => [...vault.service.all()].filter(f => !f.folder).map(f => {
         const name = f.path.split("/").pop() ?? f.path;
