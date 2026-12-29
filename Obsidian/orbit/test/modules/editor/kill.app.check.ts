@@ -146,14 +146,20 @@ steps.push(["words that the disk refused go when the field is left, then killed"
 steps.push(["of two edits in the same moment, killed at once, the first is whole and the second is whole or missing", async () => {
   await leave();
   await reply.open();
-  const before = await words(reply) ?? "";
+  const before = await words(reply) ?? "", both = before + " one two";
   await hand.type(" one");
   await hand.type(" two");
+  assert.equal(await words(reply), both, "the words never reached a reply");
+  await hand.until("the first edit is kept", async (first, both) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const { drafts } = (await orbit.me.call(orbit.named("editor.list-drafts"), { module: "comment" })).out;
+    return drafts.some((one: { preview: string }) => one.preview === first || one.preview === both);
+  }, (before + " one").trim(), both.trim());
   await hand.killAndReturn(performance.now(), 0);
   await reply.open();
   const after = await words(reply);
   console.log("    of \" one two\" there is:", JSON.stringify(after?.slice(before.length)));
-  assert.ok([before + " one", before + " one two"].includes(after!), `"${after}" after "${before}"`);
+  assert.ok([before + " one", both].includes(after!), `"${after}" after "${before}"`);
 }]);
 steps.push(["nothing was sent and nothing was stored by itself", nothingSent]);
 /** Obsidian itself may be killed while it writes its settings, and then says so at the next start. */
