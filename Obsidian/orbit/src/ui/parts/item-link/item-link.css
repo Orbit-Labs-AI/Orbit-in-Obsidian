@@ -7,7 +7,7 @@
   }
 
   .orbit-item-link {
-    padding-block: 4px;
+    padding-block: 5px;
     color: var(--orbit-link);
     overflow-wrap: anywhere;
     cursor: pointer;
