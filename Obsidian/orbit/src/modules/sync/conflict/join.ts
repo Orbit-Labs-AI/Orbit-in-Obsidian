@@ -52,8 +52,8 @@ export type CompareHooks = {
 
 export function join(context: Context, ledger: Pick<ConflictLedger, "save">, files: JoiningFiles): JoinConflicts {
   let guard: Guard | undefined, register: FileRegister | undefined;
-  context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
-  context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; });
+  context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
+  context.defer(context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; }));
 
   function permitted(paths: readonly string[], signal: AbortSignal) {
     const rule = guard, generation = rule?.generation;
