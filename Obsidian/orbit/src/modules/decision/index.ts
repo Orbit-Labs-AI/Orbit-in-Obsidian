@@ -4,11 +4,14 @@ import { screens, toast } from "../../ui/index.ts";
 import { listView } from "./list.ts";
 import { page } from "./page.ts";
 import { reads, source } from "./read.ts";
+import { alarms } from "./poll.ts";
+import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
 export default implement(decisionModule, context => ({
+  alarms: alarms(context),
   operations: {
-    ...writes(context.device), ...reads(context),
+    ...writes(context.device, context.workspace.kind === "team"), ...reads(context),
     async openDecisions(_, { by }) {
       const ui = context.use(screens), open = () => ui.open(decisionList);
       if (!by.agent) { await open(); return { shown: "here" }; }
@@ -16,5 +19,5 @@ export default implement(decisionModule, context => ({
       return { shown: "offered" };
     },
   },
-  gives: { "decision.item": page(context), "decision.list": listView, "decision.ties": source },
+  gives: { "decision.item": page(context), "decision.list": listView, "decision.ties": source(context), "decision.waiting": waitingDecisions(context) },
 }));

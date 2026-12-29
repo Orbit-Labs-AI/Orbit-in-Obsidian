@@ -15,6 +15,14 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Team votes
+
+In a team, `decision.create` saves a draft. The owner can name voters and a tie-breaker, set a deadline and quorum, allow write-ins and choose one or several answers. With no list of voters, everyone can vote. Without a named tie-breaker, the owner breaks ties. The majority option requires more than half the ballots for a single winner. Start the vote with `decision.start`.
+
+`decision.get` returns the wording, revision and count. Pass the displayed wording and the revision as `expect` when voting or withdrawing. Someone else voting does not invalidate your ballot. A correction keeps existing votes. Asking anew leaves old answers visible and asks their voters to vote again. Two devices voting for the same person agree on one ballot by the kernel’s order, not by comparing their clocks. Both casts stay in history.
+
+The Inbox offers a single choice directly. A person must confirm a vote, a tie-break or an outcome. An agent cannot act for them. For `decision.conclude`, pass the displayed revision as `review`. Ending early requires quorum. After the deadline the count waits two minutes for other devices. If there are too few votes, the deadline moves by three days, up to three times. A timely ballot that arrives later still counts and can change the result. Members can record objections with `decision.object`. The owner can use `decision.apply` to preview changes to related tasks, then confirm that exact plan.
+
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.

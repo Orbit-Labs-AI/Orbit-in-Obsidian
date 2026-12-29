@@ -1,7 +1,8 @@
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
-import { createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
+import { waiting } from "./inbox.ts";
+import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
-  collection, command, contract, day, digest, each, either, event, flag, give, key, list, long, maybe, moment, one, operation, orNull, patch, shape, text, view, whole, writes,
+  byPerson, signal, collection, command, contract, day, digest, each, either, event, flag, give, key, list, long, maybe, moment, one, operation, orNull, patch, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
@@ -17,13 +18,32 @@ export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点"
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
 const correction = shape({ from: text(40), to: text(40) });
-const outcome = shape({ options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
+const outcome = shape({ tie: maybe(flag()), options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
 
+const person = text<string>(80), review = text<Revision>(100_000, { zh: "确认时看到的决策版本", en: "The decision revision shown for confirmation" });
+const cast = shape({ at: moment(), wording: text(40), options: list(optionId, limits.options), words: maybe(text(limits.option)), labels: list(text(limits.option), limits.options), extension: maybe(shape({ since: moment(), base: moment(), deadline: moment(), count: whole(1, 3) })) });
+export type Cast = Of<typeof cast>;
+export const CASTS_KEPT = 20;
+
+const objection = shape({ words: text(limits.point), answer: text(40) });
+const voteFields = {
+  asked: maybe(moment({ zh: "投票从什么时候开始；没有就是草稿", en: "When the vote began; without it, it is a draft" })),
+  several: flag({ zh: "可以选几个", en: "Several answers allowed" }),
+  own: flag({ zh: "可以写自己的答案", en: "An answer in one's own words is allowed" }),
+  voters: each(person, limits.links, { zh: "谁可以投票；不写就是所有成员", en: "Who may vote; without one every member" }),
+  quorum: maybe(whole(1, 1_000, { zh: "至少几个人投票才算数", en: "How many people have to vote for it to count" })),
+  ballots: byPerson(list(cast, CASTS_KEPT), { zh: "每个人的选票，只有本人能写", en: "The ballot of each person, which only he writes" }),
+  majority: flag({ zh: "单选须获过半数选票", en: "Require more than half of the ballots for a single winner" }),
+  tieBreaker: maybe(person, { zh: "拍板成员，留空由发起人拍板", en: "Who breaks a tie; the owner if left empty" }),
+  applied: maybe(text(40, { zh: "已落实的结果", en: "The outcome that was carried out" })),
+  objections: byPerson(objection, { zh: "成员对结果的异议", en: "Each person's objection to the outcome" }),
+};
 export const decisions = collection({
   id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" },
   key: { key: decision }, shownAs: "question",
   fields: {
+    ...voteFields,
     question: text(limits.question, { zh: "要决定什么", en: "What has to be decided" }),
     options: each(option, limits.options, one => one.id, { zh: "可以选什么", en: "What can be chosen" }),
     points: each(point, limits.points, one => one.id, { zh: "每个选项的优点和缺点", en: "What speaks for and against each option" }),
@@ -39,7 +59,7 @@ export const decisions = collection({
     replaces: each(decision, limits.links, { zh: "取代哪些决策", en: "Decisions that it replaces" }),
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
-  quiet: ["same"],
+  quiet: ["same"], countsFor: { ballots: [], objections: [] },
   replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
 });
 export type Decision = Rec<typeof decisions>;
@@ -50,11 +70,11 @@ export const decisionFields = {
   priority: { zh: "优先级", en: "Priority" }, related: { zh: "相关", en: "Related" }, follows: { zh: "源自决策", en: "Follows from" }, replaces: { zh: "取代", en: "Replaces" }, archived: { zh: "已归档", en: "Archived" },
 } as const satisfies Record<string, Name>;
 
-type Wording = Pick<Decision, "question" | "options" | "same">;
+type Wording = Pick<Decision, "question" | "options" | "same"> & Partial<Pick<Decision, "several" | "own">>;
 export const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
 /** The wording that an answer belongs to: the question and its options, whatever their order. */
-export const wordingOf = ({ question, options }: Pick<Decision, "question" | "options">): string =>
-  digest(JSON.stringify([plain(question), options.map(({ id, words }) => [id, plain(words)]).sort(([a], [b]) => a! < b! ? -1 : 1)]));
+export const wordingOf = ({ question, options, several, own }: Omit<Wording, "same">): string =>
+  digest(JSON.stringify([plain(question), options.map(({ id, words }) => [id, plain(words)]).sort(([a], [b]) => a! < b! ? -1 : 1), ...several ? ["several"] : [], ...own ? ["own"] : []]));
 /** Every wording that means the same as the one that stands, by the corrections that people marked as such. */
 export function sameWordings(row: Wording): ReadonlySet<string> {
   const found = new Set([wordingOf(row)]);
@@ -66,6 +86,8 @@ export const standing = (row: Wording & Pick<Decision, "outcome">): Outcome | nu
   row.outcome && sameWordings(row).has(row.outcome.wording) && row.outcome.options.every(id => row.options.some(one => one.id === id)) ? row.outcome : null;
 
 export const decisionStates = {
+  applied: { zh: "已落实", en: "Carried out" }, draft: { zh: "草稿", en: "Draft" }, counting: { zh: "计票中", en: "Counting" }, tie: { zh: "平票", en: "Tie" },
+  unanswered: { zh: "等待发起人决定", en: "Waiting for the owner" }, incomplete: { zh: "等待完整记录", en: "Waiting for complete records" },
   open: { zh: "待决定", en: "To decide" }, decided: { zh: "已决定", en: "Decided" }, replaced: { zh: "已被取代", en: "Replaced" },
 } as const satisfies Record<string, Name>;
 export type DecisionState = keyof typeof decisionStates;
@@ -83,6 +105,17 @@ const says = (verb: Name) => ({ decisions: which }: Said, language: Language, na
 const saysOf = (verb: Name) => ({ decision }: { readonly decision: string }, language: Language, nameOf: (key: string) => string): string => says(verb)({ decisions: [decision] }, language, nameOf);
 
 export const decisionRefusals = {
+  "not-voting": { zh: "现在不能投票", en: "It isn't open for votes" }, "not-a-voter": { zh: "这次投票没有请你参加", en: "You aren't among the voters" },
+  "one-answer": { zh: "只能选一个", en: "Only one answer is allowed" }, "no-own-words": { zh: "这次投票不能写别的答案", en: "Answers in one's own words aren't allowed here" },
+  "ballots-cast": { zh: "已经有人投票。请说明只是更正，还是换了问题重新投。", en: "People have voted. Say whether this is only a correction, or a new question that everybody answers again." },
+  "too-few": { zh: "投票的人还不够，不能提前结束", en: "Too few have voted to end it early" }, tied: { zh: "平票，由平票拍板人选定", en: "It is a tie; the tie-breaker chooses" },
+  "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
+  "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
+  unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
+  "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
+  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Review it before confirming." },
+  "clock-ahead": { zh: "一张选票的时间过早，请检查设备时间。", en: "A voter's clock is too far ahead. Check the time before closing." },
+  "voting-rules": { zh: "请检查投票人和投票规则。", en: "Check the voters and voting rules." },
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
   "same-option": { zh: "已经有这个选项", en: "This option is there already" },
   decided: { zh: "已经决定了。请先重新打开，再修改。", en: "This decision has been made. Reopen it before making changes." },
@@ -101,11 +134,15 @@ const newOption = shape({
   words: option.fields.words, for: maybe(list(text(limits.point), 20, sides.for)), against: maybe(list(text(limits.point), 20, sides.against)),
 }, { zh: "一个选项，可带优缺点", en: "An option, with what speaks for and against it" });
 
+const rules = {
+  several: maybe(f.several), own: maybe(f.own), majority: maybe(f.majority), quorum: f.quorum, voters: maybe(f.voters), tieBreaker: f.tieBreaker,
+};
 export const createDecision = operation({
   id: "decision.create", feature: "decision.create", does: "write", agent: "may",
   name: { zh: "记录问题", en: "Record a question" },
   what: { zh: "写下一个要决定的问题，可带选项、优缺点、背景和相关条目。只记录问题，不替人决定。", en: "Writes down a question with its options, what speaks for and against them, background and relations. It never decides." },
   input: shape({
+    ...rules,
     question: f.question, options: maybe(list(newOption, limits.options, f.options.says)), background: maybe(text(limits.words, f.background.says)),
     closes: maybe(until, { zh: "日期或时刻；写日期就到那天结束", en: "A day or a moment; a day means its end" }), again: f.again, priority: maybe(f.priority),
     related: maybe(f.related), follows: maybe(f.follows), replaces: maybe(f.replaces),
@@ -128,6 +165,7 @@ export const updateDecision = operation({
   },
   input: shape({
     decision: it,
+    rules: maybe(shape({ ...rules, quorum: maybe(orNull(whole(1, 1_000))), tieBreaker: maybe(orNull(person)) }), { zh: "草稿的投票规则", en: "The voting rules for a draft" }),
     set: maybe(patch(decisions, ["question", "background", "reason", "again", "priority", "related", "follows", "replaces"])),
     closes: maybe(orNull(until), { zh: "日期或时刻；null 去掉截止时间", en: "A day or a moment; null takes the deadline away" }),
     options: maybe(shape({
@@ -140,10 +178,65 @@ export const updateDecision = operation({
     })),
   }),
   output: written,
-  writes: [writes(decisions, { fields: ["question", "options", "points", "same", "background", "reason", "closes", "again", "priority", "related", "follows", "replaces"] })],
+  writes: [writes(decisions, { fields: ["voters", "tieBreaker", "quorum", "several", "own", "majority", "question", "options", "points", "same", "background", "reason", "closes", "again", "priority", "related", "follows", "replaces"] })],
   refuses: refuses("untitled", "same-option", "no-option", "decided", "circle", "archived", "competing"),
   says: saysOf({ zh: "修改决策", en: "Change the decision" }),
   replaces: ["team/orbit-decisions/operation/decision.edit", "team/orbit-decisions/operation/decision.link", "personal/orbit-personal/operation/choice.update"],
+});
+
+const words = { question: maybe(f.question), options: maybe(list(shape({ id: optionId, words: text(limits.option) }), limits.options, { zh: "改写哪些选项", en: "Options with new words" })) };
+export const correctWording = operation({
+  id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  name: { zh: "更正措辞", en: "Correct the wording" },
+  what: { zh: "改正错字或说法，意思不变：已投的票和结果照样算数。只能由人做。", en: "Mends a slip without changing the meaning: votes and outcome go on counting. Only a person does this." },
+  input: shape({ decision: it, wording: seen, ...words }), output: written,
+  writes: [writes(decisions, { fields: ["question", "options", "same"] })],
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option"),
+  says: saysOf({ zh: "更正措辞", en: "Correct the wording" }),
+});
+export const reword = operation({
+  id: "decision.reword", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  name: { zh: "换个问题重新投", en: "Ask anew" },
+  what: { zh: "真正改变问题、选项或答法，所有人重新投票；原来的票保留在历史里。", en: "Really changes the question, the options or how one answers. Everybody votes again; the old votes stay in the history." },
+  input: shape({
+    decision: it, wording: seen, ...words, add: maybe(list(option.fields.words, limits.options)), remove: maybe(list(optionId, limits.options)),
+    several: rules.several, own: rules.own, closes: maybe(orNull(either(day(), moment()))),
+  }),
+  output: written,
+  writes: [writes(decisions, { fields: ["question", "options", "several", "own", "closes", "asked", "points"], only: { outcome: [null] } })],
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "two-options", "past"),
+  says: saysOf({ zh: "换个问题重新投", en: "Ask anew" }),
+});
+export const startVote = operation({
+  id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "asks",
+  name: { zh: "开始投票", en: "Start the vote" }, what: { zh: "把草稿交给大家投票，投票人随即看到。", en: "Opens a draft for votes. The voters see it at once." },
+  input: shape({ decision: it, closes: maybe(orNull(either(day(), moment()))) }), output: written,
+  writes: [writes(decisions, { fields: ["asked", "closes"] })],
+  refuses: refuses("two-options", "past"), says: saysOf({ zh: "开始投票", en: "Start the vote" }),
+});
+export const vote = operation({
+  id: "decision.vote", feature: "decision.vote", does: "write", when: { workspace: "team" }, agent: "never", inNotes: true,
+  name: { zh: "投票", en: "Vote" },
+  what: { zh: "投下自己的一票，或改投。只有本人能投，回答的是当时看到的措辞；之后投的票取代之前的。", en: "Casts one's own ballot, or changes it. It answers the wording that was shown, and a later vote takes the place of the earlier one." },
+  input: shape({ decision: it, wording: seen, options: list(optionId, limits.options, { zh: "选哪些；写自己的答案时可以为空", en: "Which options; empty when the answer is in one's own words" }), words: maybe(text(limits.option, { zh: "自己的答案", en: "An answer in one's own words" })) }),
+  output: written,
+  writes: [writes(decisions, { fields: ["ballots"] })],
+  refuses: refuses("not-voting", "not-a-voter", "reworded", "competing", "one-answer", "no-own-words", "no-option", "nothing-chosen"),
+  says: saysOf({ zh: "投票", en: "Vote" }),
+});
+export const withdraw = operation({
+  id: "decision.withdraw-vote", feature: "decision.withdraw", does: "write", when: { workspace: "team" }, agent: "never", inNotes: true,
+  name: { zh: "撤回选票", en: "Withdraw the vote" }, what: { zh: "投票进行中收回自己的一票。", en: "Takes one's own ballot back while the vote runs." },
+  input: shape({ decision: it, wording: seen }), output: written,
+  writes: [writes(decisions, { fields: ["ballots"] })], refuses: refuses("not-voting"), says: saysOf({ zh: "撤回选票", en: "Withdraw the vote" }),
+});
+export const objectToDecision = operation({
+  id: "decision.object", feature: "decision.discussion", does: "write", agent: "never", when: { workspace: "team" },
+  name: { zh: "提出异议", en: "Raise an objection" },
+  what: { zh: "为看到的结果写下自己的异议。留空撤回。", en: "Record your objection to this outcome. Leave it empty to withdraw it." },
+  input: shape({ decision: it, wording: seen, review, words: text(limits.point, { zh: "异议", en: "Objection" }) }), output: written,
+  writes: [writes(decisions, { fields: ["objections"] })], refuses: refuses("not-voting", "reworded", "changed"),
+  says: saysOf({ zh: "提出异议", en: "Raise an objection" }),
 });
 
 export const conclude = operation({
@@ -151,24 +244,39 @@ export const conclude = operation({
   name: { zh: "作出决定", en: "Decide" },
   what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. Only a person does this." },
   input: shape({
-    decision: it, wording: seen,
+    decision: it, wording: seen, review: maybe(review),
     outcome: maybe(list(optionId, limits.options, { zh: "选定的选项", en: "The options that were chosen" })), words: maybe(text(limits.option, { zh: "选项之外的决定", en: "A decision that is none of the options" })),
     reason: why, again: maybe(orNull(day()), f.again.says),
   }),
   output: written,
-  writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points"] })],
+  writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes"] })],
   refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
 });
 
+export const applyDecision = operation({
+  id: "decision.apply", feature: "decision.apply", does: "write", agent: "never", shown: true, when: { workspace: "team" },
+  name: { zh: "落实结果", en: "Carry it out" },
+  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。先逐项列出，确认后才写入；笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome." },
+  input: shape({
+    decision: it, review,
+    start: maybe(list(key("task"), limits.links)), cancel: maybe(list(key("task"), limits.links)),
+    assign: maybe(list(shape({ task: key("task"), add: list(assignee, limits.links) }), limits.links)), create: maybe(list(text(300), 20)),
+  }),
+  output: written,
+  writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
+  refuses: refuses("unrelated", "decided", "changed", "not-owner", "not-voting"),
+  says: saysOf({ zh: "落实结果", en: "Carry out" }),
+  replaces: ["team/orbit-decisions/operation/decision.apply"],
+});
 export const reopenDecision = operation({
   id: "decision.reopen", feature: "decision.outcome", does: "write", agent: "never",
   name: { zh: "重新决定", en: "Decide again" },
   what: { zh: "只有本人能撤回结果。上次的理由可以修改或清空，历史保留。等它的任务重新等待。", en: "Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again." },
-  input: shape({ decision: it }),
+  input: shape({ decision: it, closes: maybe(orNull(until), f.closes.says) }),
   output: written,
-  writes: [writes(decisions, { fields: ["points"], only: { outcome: [null] } })],
+  writes: [writes(decisions, { fields: ["points", "asked", "closes"], only: { outcome: [null] } })],
   says: saysOf({ zh: "重新决定", en: "Decide again" }),
 });
 
@@ -203,8 +311,17 @@ export const restoreDecision = operation({
 const named = shape({ key: text<Key>(400), title: text(limits.question) }), stamp = shape({ person: orNull(text(80)), agent: orNull(text(80)), at: orNull(moment()) });
 const pointShown = list(shape({ id: text(40), words: text(limits.point) }), limits.points);
 export const optionShown = shape({ id: optionId, words: text(limits.option), for: pointShown, against: pointShown });
+const answerShown = { options: list(optionId, limits.options), words: text(limits.option), at: moment() };
+const ballotShown = shape({ ...answerShown, voter: person, labels: list(text(limits.option), limits.options), reason: maybe(text(40)), late: maybe(shape(answerShown)) });
+export const pollShown = shape({
+  owner: person, voters: list(person, limits.links), tieBreaker: person, several: flag(), own: flag(), quorum: whole(1, 1_000), majority: flag(),
+  ballots: list(ballotShown, 1_000), excluded: list(ballotShown, 1_000), missing: orNull(list(person, limits.links)), revote: list(person, 1_000),
+  extensions: whole(0, 3), tied: list(optionId, limits.options + 1), other: text(limits.option), canVote: flag(),
+  reminder: orNull(one(["start", "vote", "revote", "tie", "decide", "again"])),
+  objections: list(shape({ person, words: text(limits.point) }), 1_000),
+});
 export const decisionShown = shape({
-  decision, revision: text(20_000), wording: seen, question: text(limits.question), state: one(decisionStates), archived: flag(), options: list(optionShown, limits.options),
+  poll: maybe(pollShown), decision, revision: review, wording: seen, question: text(limits.question), state: one(decisionStates), archived: flag(), options: list(optionShown, limits.options),
   background: text(limits.words), reason: text(limits.words), closes: orNull(moment()), again: orNull(day()), due: flag({ zh: "该再看一次了", en: "It is time to look again" }), priority: one(priorities),
   outcome: orNull(shape({ options: list(optionId, limits.options), words: orNull(text(limits.option)), by: stamp })),
   earlier: orNull(shape({ words: list(text(limits.option), limits.options), by: stamp }), { zh: "回答旧措辞的结果，已不算数", en: "An outcome that answered an older wording and no longer counts" }),
@@ -212,7 +329,7 @@ export const decisionShown = shape({
   step: orNull(text(80), { zh: "下一步可以调用的操作", en: "The operation that comes next" }),
 });
 export const decisionRow = shape({
-  key: decision, revision: text<Revision>(20_000), question: text(limits.question), state: one(decisionStates), outcome: list(text(limits.option), limits.options), closes: orNull(moment()), again: orNull(day()), due: flag(),
+  key: decision, revision: review, question: text(limits.question), state: one(decisionStates), outcome: list(text(limits.option), limits.options), closes: orNull(moment()), again: orNull(day()), due: flag(),
   priority: one(priorities), archived: flag(), waiting: whole(0, 100_000, { zh: "有几个任务在等", en: "How many tasks wait for it" }),
 });
 export const getDecision = operation({
@@ -247,6 +364,10 @@ export const concluded = event({ id: "decision.concluded", feature: "decision.ou
 export const deleted = event({ id: "decision.deleted", feature: "decision.delete", name: { zh: "决策已删除", en: "Decision deleted" }, ...of, is: "deleted" });
 export const restored = event({ id: "decision.restored", feature: "decision.delete", name: { zh: "决策已恢复", en: "Decision restored" }, ...of, is: "restored" });
 
+export const applied = event({ id: "decision.applied", feature: "decision.apply", name: { zh: "结果已落实", en: "Outcome carried out" }, of: decisions, is: "changed", fields: ["applied"] });
+export const voteCast = event({ id: "decision.vote-cast", feature: "decision.vote", name: { zh: "有人投票", en: "Vote cast" }, of: decisions, is: "changed", fields: ["ballots"] });
+export const started = event({ id: "decision.started", feature: "decision.start-end", name: { zh: "投票开始", en: "Vote started" }, of: decisions, is: "changed", fields: ["asked"] });
+export const turned = signal<{ readonly decision: DecisionKey; readonly state: DecisionState }>({ id: "decision.turned", feature: "decision.state", name: { zh: "到时间，状态变了", en: "Its time came and the state changed" } });
 const on = itemKind("decision");
 export const decisionItem = on.item({
   name: { zh: "决策", en: "Decision" }, icon: "scale", addLabel: { zh: "补充信息", en: "Add details" },
@@ -302,16 +423,17 @@ export const decisionList = view({ id: "decision.list", feature: "decision.brows
 
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
-  when: { workspace: "solo" }, needs: [detailModule, taskModule],
+  alarms: true, needs: [detailModule, taskModule],
   collections: [decisions], reads: [tasks],
-  operations: { archiveDecision, conclude, createDecision, deleteDecision, getDecision, listDecisions, openDecisions, reopenDecision, restoreDecision, updateDecision },
-  events: [concluded, created, deleted, restored, updated],
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
+    give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
   ],
   labels: { ...decisionFields, ...sides },
   skill: {

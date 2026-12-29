@@ -1,0 +1,292 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, getDecision, objectToDecision, reopenDecision, reword,
+  startVote, turned, updateDecision, vote, withdraw, type DecisionKey,
+} from "../../../src/contracts/decision.ts";
+import { createTask, tasks } from "../../../src/contracts/task.ts";
+import type { Of, Operation, Options } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { only } from "../task/fixture.ts";
+
+class Clock extends World {
+  override run(until = this.now + 25) { return super.run(until); }
+}
+class Team extends Device {
+  override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
+}
+async function desk(settings: Partial<Of<typeof createDecision.input>> = {}) {
+  const world = new Clock(77), hub = new Hub(world);
+  let decision: DecisionKey;
+  const open = async (person: string, device = new Team(world, modules, person)) => {
+    const orbit = await device.open(), { me } = orbit;
+    await world.finish(orbit.part("decision").start());
+    const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+      world.finish(me.call(op, input, { press: orbit.press(), ...options }));
+    const get = async () => (await call(getDecision, { decision })).out;
+    const cast = async (n: number, seen?: Awaited<ReturnType<typeof get>>) => {
+      const shown = seen ?? await get();
+      return call(vote, { decision, wording: shown.wording, options: [shown.options[n]!.id] }, { expect: shown.revision });
+    };
+    const end = async (n?: number, seen?: Awaited<ReturnType<typeof get>>) => {
+      const shown = seen ?? await get();
+      return call(conclude, { decision, wording: shown.wording, review: shown.revision,
+        ...n !== undefined && { outcome: [shown.options[n]!.id], reason: "Faster", again: "2027-12-31" } }, { expect: shown.revision });
+    };
+    return { device, orbit, me, call, get, cast, end };
+  };
+  const a = await open("ann"), b = await open("bob");
+  const meet = async (left = a, right = b) => {
+    for (const { device } of [left, right, left, right]) await world.finish(hub.meet(device, "git"));
+  };
+  decision = (await a.call(createDecision, { question: "Which press?", options: [{ words: "A" }, { words: "B" }],
+    voters: ["ann", "bob"], ...settings })).out.decisions[0]!;
+  await meet();
+  const start = async () => { await a.call(startVote, { decision }); await meet(); };
+  return { a, b, decision, world, meet, open, start };
+}
+
+test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
+  const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });
+  assert.equal((await a.get()).state, "draft");
+  await assert.rejects(b.call(startVote, { decision }), only("not-owner"));
+  await start();
+  const seen = await a.get();
+  await a.cast(0);
+  await assert.rejects(a.end(), only("too-few"));
+  await b.cast(1);
+  await meet();
+  await assert.rejects(a.cast(1, seen), only("changed"));
+  await a.device.close();
+  const again = await open("ann", a.device);
+  const counted = await again.get();
+  assert.deepEqual(counted.poll!.ballots.map(v => [v.voter, v.options]), [["ann", [seen.options[0]!.id]], ["bob", [seen.options[1]!.id]]]);
+  assert.deepEqual(counted.poll!.missing, []);
+  await again.end();
+  assert.equal((await again.get()).state, "counting");
+  await meet(again, b);
+  await world.run(world.now + 120_000);
+  assert.equal((await b.get()).state, "tie");
+  await assert.rejects(again.end(0), only("tied"));
+  await b.end(1);
+  await meet(again, b);
+  const done = await again.get();
+  assert.equal(done.state, "decided");
+  assert.equal(done.outcome!.by.person, "bob");
+  assert.equal(done.reason, "Faster");
+  assert.equal(done.again, "2027-12-31");
+  await again.call(objectToDecision, { decision, wording: done.wording, review: done.revision, words: "B is expensive" }, { expect: done.revision });
+  await meet(again, b);
+  assert.equal((await b.get()).poll!.objections[0]!.person, "ann");
+});
+
+test("a current own entry and seen wording matter, not concurrent votes by others; withdrawal, correction, asking anew and offline re-vote", { tags: ["decision.withdraw","decision.wording","decision.reminders","decision.voters"] }, async () => {
+  const { a, b, decision, meet, start } = await desk();
+  await start();
+  const before = await b.get();
+  await a.cast(0);
+  await meet();
+  await b.cast(0, before);
+  const cast = await b.get();
+  await b.call(withdraw, { decision, wording: cast.wording }, { expect: cast.revision });
+  assert.deepEqual((await b.get()).poll!.missing, ["bob"]);
+  await a.call(correctWording, { decision, wording: before.wording, question: "Which printer?" });
+  await b.cast(1);
+  await meet();
+  const corrected = await a.get();
+  assert.equal(corrected.poll!.ballots.length, 2);
+  await assert.rejects(b.cast(1, cast), only("reworded"));
+  await a.call(reword, { decision, wording: corrected.wording, question: "Which one is nearer?" });
+  await b.cast(0);
+  await meet();
+  const changed = await b.get();
+  assert.equal(changed.poll!.ballots.length, 0);
+  assert.deepEqual(changed.poll!.revote, ["ann", "bob"]);
+  assert.equal(changed.poll!.reminder, "revote");
+  await b.cast(1);
+  assert.deepEqual((await b.get()).poll!.revote, ["ann"]);
+});
+
+test("voters, owners and agents do not inherit each other's rights, including in the undo rule", { tags: ["decision.rights"] }, async () => {
+  const { a, b, decision, world, start } = await desk({ voters: ["ann"] });
+  await start();
+  await assert.rejects(b.cast(0), only("not-a-voter"));
+  await assert.rejects(b.call(updateDecision, { decision, set: { question: "No" } }), only("not-owner"));
+  await assert.rejects(b.call(archiveDecision, { decisions: [decision] }), only("not-owner"));
+  const row = a.me.get(decisions, decision)!, by = { person: "ann", agent: { id: "alphaino" } };
+  const agent = a.orbit.as(by, "agent"), shown = await a.get();
+  for (const field of ["ballots", "outcome", "same", "asked", "closes", "objections"] as const) {
+    assert.equal(mayChangeDecision({ is: "change", before: row, field, other: () => null }, by).yes, false);
+  }
+  await assert.rejects(world.finish(agent.call(vote, { decision, wording: shown.wording, options: [shown.options[0]!.id] }, { expect: shown.revision })), only("person-only"));
+  await assert.rejects(world.finish(agent.call(conclude, { decision, wording: shown.wording, review: shown.revision })), only("person-only"));
+  await assert.rejects(world.finish(agent.call(updateDecision, { decision, closes: "2028-01-01" }, { expect: shown.revision })), only("decided|not-voting"));
+});
+
+test("several choices and own words count once per voter; the owner settles an open answer and can reopen it", { tags: ["decision.own-answer","decision.outcome"] }, async () => {
+  const { a, b, decision, world, meet, start } = await desk({ several: true, own: true });
+  await start();
+  const seen = await a.get();
+  await a.call(vote, { decision, wording: seen.wording, options: seen.options.map(o => o.id) }, { expect: seen.revision });
+  await b.call(vote, { decision, wording: seen.wording, options: [], words: "Third place" }, { expect: (await b.get()).revision });
+  const stale = await a.get();
+  await meet();
+  await assert.rejects(a.end(undefined, stale), only("changed"));
+  await a.end();
+  await world.run(world.now + 120_000);
+  const ended = await a.get();
+  assert.equal(ended.poll!.ballots.length, 2);
+  assert.equal(ended.state, "unanswered");
+  await a.end(0);
+  assert.equal((await a.get()).state, "decided");
+  await a.call(reopenDecision, { decision, closes: "2027-12-31" });
+  assert.equal((await a.get()).state, "open");
+});
+
+test("a timely ballot arriving after a tie was broken changes the answer on both devices, not the stored reason", { tags: ["decision.tie","decision.counted"] }, async () => {
+  const { a, b, world, meet, start, open } = await desk({ voters: [], closes: "2026-12-30T00:00:00.000Z" });
+  await start();
+  const c = await open("cy");
+  await meet(a, c);
+  await a.cast(0);
+  await b.cast(1);
+  await c.cast(1);
+  await meet();
+  const events: string[] = [];
+  a.me.on(turned, x => { events.push(x.state); });
+  a.device.wake();
+  a.device.wake();
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z") + 20);
+  assert.deepEqual(events, ["counting", "tie"]);
+  await a.end(0);
+  await meet(a, c);
+  const result = await a.get();
+  assert.equal(result.outcome!.options[0], result.options[1]!.id);
+  assert.equal(result.outcome!.by.person, null);
+  assert.deepEqual(result.earlier!.words, ["A"]);
+  assert.equal((await c.get()).outcome!.options[0], result.options[1]!.id);
+});
+
+test("a late offline change cannot replace the last ballot in time and the voter can see both", { tags: ["decision.counted"] }, async () => {
+  const { a, b, world, start, meet } = await desk();
+  await start();
+  await b.cast(0);
+  await meet();
+  await a.end();
+  await b.cast(1);
+  await world.run(world.now + 120_000);
+  await meet();
+  const result = await b.get(), ballot = result.poll!.ballots[0]!;
+  assert.deepEqual(ballot.options, [result.options[0]!.id]);
+  assert.deepEqual(ballot.late?.options, [result.options[1]!.id]);
+  assert.deepEqual(result.outcome!.options, ballot.options);
+});
+
+test("an extension seen by an offline voter still counts after enough earlier ballots arrive", { tags: ["decision.more-time","decision.counted"] }, async () => {
+  const { a, b, world, start, meet } = await desk({ closes: "2026-12-30T00:00:00.000Z" });
+  await start();
+  await a.cast(0);
+  await world.run(Date.parse("2026-12-30T00:03:00.000Z"));
+  await b.cast(1);
+  await meet();
+  const merged = await a.get();
+  assert.equal(merged.poll!.extensions, 1);
+  assert.equal(merged.poll!.ballots.length, 2);
+  assert.equal(merged.state, "open");
+  await a.end();
+  await world.run(world.now + 120_000);
+  assert.equal((await a.get()).state, "tie");
+});
+
+test("two devices for one voter agree on one standing cast; after seeing it the voter can change it", { tags: ["decision.vote","decision.conflict"] }, async () => {
+  const { a, start, meet, open } = await desk();
+  await start();
+  const other = await open("ann");
+  await meet(a, other);
+  await a.cast(0);
+  await other.cast(1);
+  await meet(a, other);
+  const merged = await a.get(), ballot = merged.poll!.ballots[0]!;
+  assert.deepEqual(merged.poll!.ballots.map(x => x.voter), ["ann"]);
+  assert.deepEqual((await other.get()).poll!.ballots, [ballot]);
+  assert.ok(ballot.at);
+  const alternate = merged.options.findIndex(o => o.id !== ballot.options[0]);
+  await other.cast(alternate);
+  await meet(a, other);
+  assert.deepEqual((await a.get()).poll!.ballots[0]!.options, [merged.options[alternate]!.id]);
+});
+
+test("a plurality short of a requested strict majority waits for the owner", { tags: ["decision.voters"] }, async () => {
+  const { a, b, decision, world, start, meet, open } = await desk({ voters: [], options: ["A", "B", "C"].map(words => ({ words })) });
+  await a.call(updateDecision, { decision, rules: { majority: true } });
+  await start();
+  const c = await open("cy"), d = await open("di");
+  await meet(a, c);
+  await meet(a, d);
+  await a.cast(0);
+  await b.cast(0);
+  await c.cast(1);
+  await d.cast(2);
+  await meet();
+  await meet(a, c);
+  await meet(a, d);
+  await a.end();
+  await world.run(world.now + 120_000);
+  assert.equal((await a.get()).state, "unanswered");
+  await a.end(1);
+  assert.equal((await a.get()).state, "decided");
+});
+
+test("carrying out an answer needs a reviewed plan; failed task updates roll back the entire act", { tags: ["decision.apply"] }, async () => {
+  const { a, decision, world, start } = await desk();
+  await start();
+  await a.cast(0);
+  await a.end();
+  await world.run(world.now + 120_000);
+  const shown = await a.get();
+  const task = (await a.call(createTask, { title: "Buy paper", related: [decision] })).out.tasks[0]!;
+  const other = (await a.call(createTask, { title: "Unrelated" })).out.tasks[0]!;
+  const expected = { decision, review: shown.revision, start: [task], create: ["Order samples"] };
+  await assert.rejects(a.call(applyDecision, expected), only("plan-changed"));
+  await assert.rejects(a.call(applyDecision, { ...expected, cancel: [other] }, { dry: true }), only("unrelated"));
+  await assert.rejects(a.call(applyDecision, { ...expected, create: ["Order samples", "  "] }, { dry: true }), only("untitled"));
+  assert.equal([...a.me.all(tasks)].length, 2);
+  assert.equal(a.me.get(tasks, task)!.status, "todo");
+  const plan = (await a.call(applyDecision, expected, { dry: true })).plan!;
+  assert.equal(a.me.get(tasks, task)!.status, "todo");
+  assert.equal((await a.get()).state, "decided");
+  await a.call(applyDecision, expected, { plan: plan.seal });
+  assert.equal((await a.get()).state, "applied");
+  assert.equal(a.me.get(tasks, task)!.status, "in-progress");
+  assert.equal([...a.me.all(tasks)].find(t => t.title === "Order samples")?.related[0], decision);
+  const again = await a.get();
+  await assert.rejects(a.call(applyDecision, { ...expected, review: again.revision }, { dry: true }), only("decided"));
+});
+
+test("the owner can record a reason and day after an automatic result but cannot substitute another answer", { tags: ["decision.outcome"] }, async () => {
+  const { a, world, start } = await desk({ closes: "2026-12-30T00:00:00.000Z" });
+  await start();
+  await a.cast(0);
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z"));
+  await assert.rejects(a.end(1), only("decided"));
+  await a.end(0);
+  const done = await a.get();
+  assert.equal(done.reason, "Faster");
+  assert.equal(done.again, "2027-12-31");
+  assert.equal(done.earlier, null);
+});
+
+test("quorum extends three times with a counting interval, then the owner is asked", { tags: ["decision.more-time","decision.counted"] }, async () => {
+  const { a, world, start } = await desk({ closes: "2026-12-30T00:00:00.000Z", quorum: 2 });
+  await start();
+  await a.cast(1);
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z"));
+  assert.equal((await a.get()).poll!.extensions, 1);
+  await world.run(Date.parse("2027-01-08T00:02:00.000Z"));
+  const ended = await a.get();
+  assert.equal(ended.poll!.extensions, 3);
+  assert.equal(ended.poll!.reminder, "decide");
+});
