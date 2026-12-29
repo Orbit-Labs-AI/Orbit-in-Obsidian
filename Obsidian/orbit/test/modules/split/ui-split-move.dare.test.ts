@@ -110,10 +110,12 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     for (const root of ["Orbit-Ob", "orbit-ob", "Orbit", "Collaboration"]) {
       const path = root + "/Tasks.md";
       const d = await desk(t, { [path]: "internal" });
+      const before = d.names();
       for (const run of [d.move, d.copy]) {
         await assert.rejects(run([path]), { code: "not-allowed-here" });
-        assert.deepEqual(d.names(), [path]);
+        assert.deepEqual(d.names(), before);
       }
+      assert.ok(d.vault.rename(path, "Proof/Tasks.md"), "the original store file still exists");
     }
   });
 

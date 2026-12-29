@@ -397,10 +397,16 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     await soloOpen.world.finish(soloOpen.orbit.close());
 
     const edits = changesAfter(soloOpen.dev);
+    let confirmed = false;
     const teamOpen = await openSplit({
-      world, device: soloOpen.dev, person: "ann", workspace: team, privacy: "actual",
+      world, device: soloOpen.dev, person: "ann", workspace: team,
+      privacy: path => pathPrivacy(path, { folder: confirmed ? "Notes" : null, additional: confirmed ? ["Diary"] : [], ignored: false }),
       files: { "Notes/personal.md": "# Personal", "Diary/2026.md": "# Diary", ".split-explorer": "/Diary/2026.md\n" },
     });
+    await world.finish(teamOpen.orbit.still());
+    assert.equal([...teamOpen.orbit.me.all(places)].filter(row => row.file).length, 1);
+    assert.equal(edits(), "");
+    confirmed = true;
     teamOpen.policy();
     await world.run(world.now + 500);
     await world.finish(teamOpen.orbit.still());
