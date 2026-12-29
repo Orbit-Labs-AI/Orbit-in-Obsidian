@@ -47,8 +47,8 @@ export default implement(taskPart, context => {
       if (tx.need(tasks, id).status !== "done") throw new Refusal("invalid", "only finished work can be accepted");
       tx.change(tasks, id, { accepted: tx.by.person });
     } },
-    takeOverTasks: { do(tx, { id, by, at, previous, ...values }) {
-      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", ...((by || at) && { made: { ...(by && { by: { person: by } }), ...(at && { at }) } }), ...(previous && { previous }), values });
+    takeOverTasks: { do(tx, { id, by, at, previous, private: mine = false, ...values }) {
+      const result = tx.takeOver(tasks, id, { from: "team/tasks", place: "Tasks.md", ...((by || at) && { made: { ...(by && { by: { person: by } }), ...(at && { at }) } }), ...(previous && { previous }), values }, undefined, mine);
       return { taken: Number(result === "taken") };
     } },
     findTasks: { do(tx, { words, status, most = 100 }) {
