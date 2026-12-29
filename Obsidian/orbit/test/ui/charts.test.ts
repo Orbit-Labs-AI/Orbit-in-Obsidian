@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { binDateBars, buildCalendar } from "../../src/ui/chart-dates.ts";
 import {
-  binDateBars,
-  buildCalendar,
   estimateTextWidth,
   formatTicks,
   formatValue,
@@ -186,6 +185,24 @@ test("heatScale maps zero to level 0 and positive/negative magnitudes monotonica
   assert.equal(spread.level(500), 4);
   assert.ok(spread.level(5) <= spread.level(21));
   assert.equal(heatScale([-7]).level(-7), 4);
+});
+
+test("weeks start on Monday across New Year; repeated dates replace calendar values but add to bar totals", () => {
+  const dates = ["2026-01-05", "2025-12-31", "2026-01-02", "2025-12-31"];
+  const days = dates.map((date, i) => ({ date, value: i + 1 }));
+  const calendar = buildCalendar([...days, { date: "2026-02-29", value: 8 }]);
+  assert.equal(calendar.invalidCount, 1);
+  assert.deepEqual(calendar.monthStarts, [{ week: 0, month: 11 }, { week: 1, month: 0 }]);
+  assert.deepEqual(calendar.cells.slice(0, 8).map(cell => cell.value), [0, 0, 4, 0, 3, 0, 0, 1]);
+  const bars = days.map(({ date, value }) => ({
+    id: date, label: [date, date] as const, value,
+    parts: [{ id: "a", name: ["甲", "A"] as const, value }],
+  }));
+  const weekly = binDateBars(bars, "week")!;
+  assert.deepEqual(weekly.map(bar => [bar.id, bar.date, bar.value, bar.parts?.[0]?.value]), [
+    ["2026-01-05", "2026-01-05", 1, 1], ["2025-12-29", "2025-12-31", 9, 9],
+  ]);
+  assert.equal(binDateBars([...bars, { ...bars[0]!, date: "2026-02-29" }], "month"), null);
 });
 
 test("buildCalendar aligns Monday-start weeks, preserves null and instead days, and counts invalid dates", () => {
