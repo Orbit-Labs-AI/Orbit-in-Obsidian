@@ -46,7 +46,7 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights ? [of.oldRights] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   name = (id: string) => this.#order.name(id);
@@ -167,6 +167,12 @@ export class Table {
   }
   compare(path: string, a: Head, b: Head): number {
     const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
+    if (a.stamp.old || b.stamp.old) {
+      if (!a.stamp.old || !b.stamp.old) return a.stamp.old ? 1 : -1;
+      const order = this.of.oldRights?.[field];
+      if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || created(a.stamp, b.stamp);
+      if (order === "remove" && member) return Number(b.value === null) - Number(a.value === null);
+    }
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
       || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || created(b.stamp, a.stamp);
@@ -174,12 +180,11 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
-    const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
+    const all = list.map(head => {
+      const stamp = this.#shown(row!, this.#order.stamp(head.stamp));
+      return stamp === head.stamp ? head : { ...head, stamp };
+    });
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
-    for (const [i, head] of all.entries()) {
-      const stamp = this.#shown(row!, head.stamp);
-      if (stamp !== head.stamp) all[i] = { ...head, stamp };
-    }
     return all;
   }
   revision(id: string): Revision {
@@ -234,6 +239,10 @@ export class Table {
         if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
+      if (top.stamp.old && this.of.oldRights?.[field] === "remove" && row.snapshots?.some(s => !s.values[path]?.value)) {
+        open.push({ is: "other-value", field: path, value: top.value as Json, wrote: top.stamp });
+        continue;
+      }
       if (path === field) found[field] = type.apart ? long(top) : top.value;
       else {
         if (!lists.has(field)) lists.set(field, []);

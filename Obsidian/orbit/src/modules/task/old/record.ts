@@ -1,6 +1,6 @@
 import { tasks as collection, type FileKey, type TaskKey } from "../../../contracts/task.ts";
 import type { ProjectKey } from "../../../contracts/project.ts";
-import type { By, Day, OldRecord, Values } from "../../../kernel/index.ts";
+import { digest, type By, type Day, type OldRecord, type Values } from "../../../kernel/index.ts";
 import { fit, timeOf, type Remark } from "../../../shared/old.ts";
 import { rankKey } from "../../../shared/rank.ts";
 import type { OldTasks } from "./events.ts";
@@ -116,8 +116,13 @@ function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remark
     editing: editing[old.permission], editors: people(old.editors, "editors"), archived: old.archived,
   }, (field, how, words) => tell("value", says[how], words, field));
   const made = signed(old.createdBy, old.createdAt, "createdBy"), last = signed(old.updatedBy, old.updatedAt, "updatedBy"), isUnlisted = old.project.trim() !== "" && known.project(old.project) === null;
+  const marks = {
+    rank: digest(JSON.stringify(old.lineOrder ? null : old.rank)), project: digest(old.project),
+    files: digest(JSON.stringify([old.links, old.note])), home: digest(JSON.stringify(home ? [home.as, home.at, home.words] : null)),
+    askedBy: digest(old.owner), assignees: digest(JSON.stringify(old.assignees)), editors: digest(JSON.stringify(old.editors)),
+  };
   return {
     key: taskKey(old.id), later: { passages, repeat, ...(isUnlisted && { project: old.project }) }, ...(old.deletedAt !== undefined && { deletedAt: old.deletedAt }),
-    record: { from: sourceOf[old.edition], place: old.place.path, ...last, ...((made.by || made.at) && { made }), values },
+    record: { from: sourceOf[old.edition], place: old.place.path, marks, ...last, ...((made.by || made.at) && { made }), values },
   };
 }

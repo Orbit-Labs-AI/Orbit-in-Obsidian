@@ -86,6 +86,7 @@ export const tasks = collection({
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
   countsFor: { accepted: ["title", "description", "due"] },
+  oldRights: { askedBy: [], editing: [null, "participants", "asker"], editors: "remove", assignees: "remove" },
   quiet: ["rank"],
   replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
 });

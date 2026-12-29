@@ -1,5 +1,5 @@
 import {
-  json, maybe, one, operation, point, shape, text, writes,
+  json, maybe, named, one, operation, point, shape, text, writes,
   type AnyCollection, type Feature, type Key, type KeyOf, type Of, type OldRecord, type Tx, type Words,
 } from "../kernel/index.ts";
 
@@ -55,9 +55,9 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
 const input = shape({ key: text(200), sum: maybe(text(20)), record: shape({
-  from: text(200), place: text(4096), ...signed, made: maybe(shape(signed)), previous: maybe(text(20)), values: json(),
+  from: text(200), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
 }) });
-const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor"]);
+const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "review", "taken-review"]);
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
@@ -79,7 +79,9 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
         if (deleted) return "already-deleted";
         if (!tx.oldSums(of, key, record.from).length) return "no-predecessor";
       }
-      const result = tx.takeOver(of, key, record, "last-import");
+      let review = false;
+      const result = tx.takeOver(of, key, record, { review: () => { review = true; } });
+      if (review) return deleted ? "deleted-here" : result === "taken" ? "taken-review" : "review";
       return deleted && result === "nothing-new" ? "already-deleted" : result;
     },
   };

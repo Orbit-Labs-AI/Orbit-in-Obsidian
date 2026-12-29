@@ -5,6 +5,7 @@ import { sources } from "./source.ts";
 
 interface Request { edition: "team" | "personal" | "mixed" | "none"; missingFields: readonly string[]; dryRun: boolean }
 const removed = { en: "This was deleted here. Review the later old version before restoring anything.", zh: "此处已删除这条记录，请核对旧版中的后续修改，再决定是否恢复。" };
+const rights = { en: "Review the proposed change of rights. The old record cannot grant access.", zh: "请核对旧记录提出的权限变更。旧记录不能授予权限。" };
 const waiting = { en: "The version before this deletion has not arrived.", zh: "删除前的版本尚未到达。" };
 const count = (kind: string): ImportCount => ({ kind, seen: 0, here: 0, added: 0, deleted: 0, waiting: 0, unread: 0 });
 
@@ -66,7 +67,11 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
           }
           const write = async (old: OldRecord<AnyCollection>) => (await caller.call(operation, { key, record: old }, { dry: dryRun })).out;
           try {
-            let outcome = await write(record), changed = outcome === "taken";
+            let outcome = await write(record), changed = outcome === "taken" || outcome === "taken-review";
+            if (outcome === "review" || outcome === "taken-review") {
+              warnings.add("review");
+              remarks.push({ is: "review", id: key, path: record.place, says: rights, words: canonical(record.values) });
+            }
             if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted") {
               if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, values: null });
               changed ||= outcome === "taken";

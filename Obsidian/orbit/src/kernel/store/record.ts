@@ -14,6 +14,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
+  readonly oldRights?: { readonly [P in keyof F]?: "remove" | readonly (Of<F[P]> | null)[] };
   readonly quiet?: readonly (keyof F & string)[];
   readonly replaces?: readonly string[];
 }

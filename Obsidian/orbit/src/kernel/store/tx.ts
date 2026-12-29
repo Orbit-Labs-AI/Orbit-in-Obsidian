@@ -180,9 +180,9 @@ export class Tx {
     return this.#store.table(of).history(key, from).map(s => s.origin.sum);
   }
 
-  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, predecessor: "named" | "last-import" = "named"): "taken" | "nothing-new" | "deleted-here" {
+  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: { review(): void }): "taken" | "nothing-new" | "deleted-here" {
     const all = this.#store.table(of);
-    const latest = predecessor === "last-import", deleted = all.fate(key) === "deleted";
+    const latest = !!importing, deleted = all.fate(key) === "deleted";
     if (deleted && !latest) return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
     const { previous, values, ...source } = old;
@@ -212,6 +212,20 @@ export class Tx {
       for (const [p, head] of Object.entries(prior.values)) {
         if (!Object.hasOwn(edit.set, p)) edit.set[p] = null;
         if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
+      }
+    }
+    if (importing && values !== null && all.rows.has(key)) {
+      for (const path of Object.keys(edit.set)) {
+        const field = fieldOf(path), mark = source.marks?.[field], rule = of.oldRights?.[field];
+        if (mark && mark === prior?.origin.marks?.[field]) { delete edit.set[path]; continue; }
+        if (!rule) continue;
+        const here = all.heads(key, path)[0], before = here?.value ?? null, next = edit.set[path];
+        if (!path.startsWith(ORDER) && !same(before, next)) importing.review();
+        const narrower = rule === "remove" ? next === null : rule.indexOf(next) > rule.indexOf(before);
+        if (!narrower || !here?.stamp.old || path.startsWith(ORDER)) {
+          delete edit.set[path];
+          if (mark) edit.old = { ...edit.old, marks: { ...edit.old.marks, [field]: prior?.origin.marks?.[field] ?? "" } };
+        }
       }
     }
     const paths = Object.keys(edit.set);

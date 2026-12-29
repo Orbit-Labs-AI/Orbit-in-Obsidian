@@ -174,7 +174,7 @@ test("when both programs edited the same title the choice survives a second read
   assert.deepEqual((await run()).added, []);
   const rival = device.orbit.store.table(rows).rivals(key).find(r => r.field === "title");
   assert.ok(rival);
-  assert.deepEqual([rival.value, device.orbit.me.get(rows, key)!.title].sort(), ["here", "there"]);
+  assert.deepEqual([rival.value, device.orbit.me.get(rows, key)!.title], ["there", "here"]);
   await device.close();
 });
 

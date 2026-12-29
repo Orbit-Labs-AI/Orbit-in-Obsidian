@@ -186,6 +186,80 @@ test("a task from a private page waits even if its log file is shared", { tags: 
   await device.close();
 });
 
+test("new line numbers and late file and person lookups do not rewrite an old task", { tags: ["task.legacy-records"] }, async () => {
+  const { files, host, run, orbit, device } = await setup("accident-cut-file");
+  files.clear();
+  const key = keyOf(uuid(1)), data = old(1, { links: ["Docs/source.md"], project: "Guide" });
+  const emit = (first: boolean, priority = "none") => files.set(taskPath, Buffer.from(pageOf([
+    ...first ? [{ data: old(2) }] : [], { data: { ...data, priority } },
+  ])));
+  host.person = () => null;
+  emit(false);
+  await run();
+  const original = orbit.me.get(tasks, key)!;
+  files.set("Docs/source.md", Buffer.from("Source"));
+  host.person = login => login;
+  emit(true);
+  assert.deepEqual((await run()).added, [keyOf(uuid(2))]);
+  assert.equal(orbit.me.get(tasks, key)!.$.revision, original.$.revision);
+  emit(true, "high");
+  assert.deepEqual((await run()).added, [key]);
+  const after = orbit.me.get(tasks, key)!;
+  assert.equal(after.priority, "high");
+  assert.equal(after.rank, original.rank);
+  assert.equal(after.askedBy, null);
+  assert.deepEqual(after.assignees, []);
+  assert.deepEqual(after.files, []);
+  await device.close();
+});
+
+test("an old page can offer another asker or editor but cannot extend their rights", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, orbit, device, reports } = await setup("accident-cut-file");
+  files.clear();
+  const key = keyOf(uuid(1));
+  const emit = (more: Record<string, unknown>) => files.set(taskPath, Buffer.from(pageOf([{ data: old(1, more) }])));
+  emit({ permission: "participants", editors: ["maya"] });
+  await run();
+  emit({ owner: "mallory", editors: ["maya", "mallory"], assignees: ["linwei", "mallory"], status: "done" });
+  await run();
+  const after = orbit.me.get(tasks, key)!;
+  assert.equal(after.status, "done");
+  assert.equal(after.askedBy, "linwei");
+  assert.equal(after.editing, "participants");
+  assert.deepEqual(after.editors, ["maya"]);
+  assert.deepEqual(after.assignees.map(one => one.person), ["linwei"]);
+  assert.match(reports.at(-1)!.remarks.find(row => row.is === "review" && row.id === key)!.words!, /mallory/);
+  assert.deepEqual((await run()).added, []);
+  emit({ permission: "owner", editors: [] });
+  await run();
+  assert.equal(orbit.me.get(tasks, key)!.editing, "asker");
+  assert.deepEqual(orbit.me.get(tasks, key)!.editors, []);
+  await device.close();
+});
+
+test("concurrent first imports use the narrower old policy and only people named in both", { tags: ["task.legacy-records"] }, async () => {
+  const world = new World(), hub = new Hub(world), key = keyOf(uuid(1));
+  const a = await setup("accident-cut-file", world, "first"), b = await setup("accident-cut-file", world, "second");
+  for (const side of [a, b]) {
+    side.files.clear();
+    const policy = side === a ? { permission: "owner", editors: [] } : { permission: "team", editors: ["maya"], assignees: ["linwei", "maya"] };
+    side.files.set(taskPath, Buffer.from(pageOf([{ data: old(1, policy) }])));
+    await side.run();
+  }
+  for (const { device } of [b, a, b, a]) {
+    await world.finish(hub.meet(device, "sync"));
+    await world.finish(device.orbit.still());
+  }
+  for (const { orbit, device } of [a, b]) {
+    const task = orbit.me.get(tasks, key)!;
+    assert.equal(task.editing, "asker");
+    assert.deepEqual(task.editors, []);
+    assert.deepEqual(task.assignees.map(one => one.person), ["linwei"]);
+    assert.ok(task.$.open.some(one => one.is === "other-value" && one.field === "editing"));
+    await device.close();
+  }
+});
+
 test("a late second maker cannot take the first maker's ID, and a roster label stays one person", { tags: ["task.legacy-records", "transfer.keep-both-tasks"] }, async () => {
   const { run, files, device, orbit, host } = await setup("accident-cut-file");
   const key = keyOf(uuid(1)), sourceId = uuid(60);
