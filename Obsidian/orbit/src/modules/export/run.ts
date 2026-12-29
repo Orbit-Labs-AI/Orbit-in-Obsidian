@@ -1,4 +1,5 @@
 import type {
+  DesktopExportFiles,
   ExportHostAdapter,
   ExportNoteRef,
   PdfPrintOptions,
@@ -15,12 +16,12 @@ import type {
 import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
 import { walkStill } from "./still-walk.ts";
 import { parsePageRange } from "./pdf/layout.ts";
-import { cleanName } from "./pdf/settings.ts";
+import type { ExportPdfModule } from "./pdf/module.ts";
 import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
 
 export type ExportFormat = "pdf" | "docx" | "markdown";
 export type ExportMultiMode = "merge" | "separate";
-export type ExportRefusalCode = "no-printing" | "no-note" | "bad-range" | "unsupported-format" | "cancelled";
+export type ExportRefusalCode = "no-printing" | "no-note" | "bad-range" | "unsupported-format" | "word-in-use" | "cancelled";
 
 export class ExportRefusalError extends Error {
   readonly code: ExportRefusalCode;
@@ -75,26 +76,7 @@ export interface WordInspectionResult {
   readonly stats: WordInspectionStats;
 }
 
-export interface PdfRunTarget {
-  exportToBytes(
-    input: string | ExportNoteRef | readonly (string | ExportNoteRef)[],
-    overrides?: Partial<PdfPrintOptions>,
-    title?: string,
-  ): Promise<Uint8Array>;
-  exportFile(
-    input: string | ExportNoteRef | readonly (string | ExportNoteRef)[],
-    target: string,
-    overrides?: Partial<PdfPrintOptions>,
-    title?: string,
-  ): Promise<{ readonly path: string; readonly size: number }>;
-  exportSeparately(
-    files: readonly ExportNoteRef[],
-    settings: PdfPrintOptions,
-    folder: string,
-    options?: { onProgress?: (index: number, total: number) => void; stopped?: () => boolean },
-  ): Promise<{ count: number; failed: { file: ExportNoteRef; error: unknown }[] }>;
-  readonly settings: PdfPrintOptions;
-}
+type PdfRunTarget = Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
 
 export interface ExportRunDeps {
   readonly adapter: ExportHostAdapter;
@@ -122,6 +104,10 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   "unsupported-format": {
     zh: "暂不支持该导出格式，当前请选择 PDF 或 Word 文档。",
     en: "This export format is not supported yet; choose PDF or Word document.",
+  },
+  "word-in-use": {
+    zh: "文件可能正在 Word 中打开。请关闭文件或换个名称保存。",
+    en: "The file may be open in Word. Close it or choose another name.",
   },
   cancelled: {
     zh: "导出已取消。",
@@ -495,6 +481,37 @@ function resolveInputNotes(
   return out;
 }
 
+async function writeWord(
+  desktop: DesktopExportFiles,
+  target: string,
+  bytes: Uint8Array,
+  deps: ExportRunDeps,
+  interactive: boolean,
+  zh: boolean,
+): Promise<string | null> {
+  const attempt = async (path: string) => {
+    checkAborted(deps.signal, zh);
+    try {
+      await desktop.writeFile(path, bytes);
+      return true;
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code !== "EBUSY" && code !== "EACCES" && code !== "EPERM") throw error;
+      return false;
+    }
+  };
+  if (await attempt(target)) return target;
+  const busy = new ExportRefusalError("word-in-use", REFUSALS["word-in-use"], zh);
+  if (!interactive) throw busy;
+  checkAborted(deps.signal, zh);
+  const name = target.split(/[\\/]/).at(-1)!.replace(/\.docx$/i, "");
+  const next = await desktop.pickSavePath(name + " 2", desktop.dirnamePath(target), "docx", busy.message);
+  if (!next) return null;
+  if (next === target || !await attempt(next)) throw busy;
+  await deps.rememberDir?.(desktop.dirnamePath(next));
+  return next;
+}
+
 export async function runExportOperation(
   input: ExportRunInput,
   deps: ExportRunDeps,
@@ -504,6 +521,7 @@ export async function runExportOperation(
   checkAborted(signal, zh);
 
   const notes = resolveInputNotes(input.files, adapter, zh);
+  const title = input.title ?? (notes.length === 1 ? notes[0]!.basename : notes.length + " notes");
   const multiMode: ExportMultiMode = notes.length > 1 ? (input.multiMode ?? "merge") : "merge";
 
   if (input.format === "markdown") {
@@ -524,7 +542,6 @@ export async function runExportOperation(
     if (!desktop) {
       throw new ExportRefusalError("no-printing", REFUSALS["no-printing"], zh);
     }
-    const title = input.title ?? (notes.length === 1 ? notes[0]!.basename : notes.length + " notes");
     if (multiMode === "separate") {
       const dir = input.destination ?? (await desktop.pickFolder(deps.lastDir || undefined));
       if (!dir) return { written: [], bytes: 0, omissions: [], warnings: [] };
@@ -546,100 +563,59 @@ export async function runExportOperation(
     return { written: [written.path], bytes: written.size, omissions: [], warnings: [] };
   }
 
-  const title = input.title ?? (notes.length === 1 ? notes[0]!.basename : notes.length + " notes");
-  const desktop = await wordAdapter.desktop();
-
-  if (multiMode === "separate") {
-    const writtenPaths: string[] = [];
-    let totalBytes = 0;
-    const allOmissions: (readonly ExportOmission[])[] = [];
-    const allWarnings: WordExportWarning[] = [];
-
-    let folder: string | null = null;
-    const taken = new Set<string>();
-    const keyOf = (name: string) => name.normalize("NFC").toLowerCase();
-
-    if (desktop) {
-      folder = input.destination ?? (await desktop.pickWordFolder(deps.lastDir || undefined));
-      if (!folder) return { written: [], bytes: 0, omissions: [], warnings: [] };
-      folder = desktop.normalizePath(folder);
-      await deps.rememberDir?.(folder);
-      for (const name of await desktop.listDirNames(folder)) taken.add(keyOf(name));
-    }
-
-    for (let i = 0; i < notes.length; i++) {
-      checkAborted(signal, zh);
-      const note = notes[i]!;
-      onProgress?.({ done: i, total: notes.length, current: note.path, stage: "freeze" });
-      const inspected = await inspectNotesForWord([note], adapter, wordAdapter, note.basename);
-      allOmissions.push(inspected.omissions);
-      checkAborted(signal, zh);
-
-      onProgress?.({ done: i, total: notes.length, current: note.path, stage: "render" });
-      const exported = await renderStillToWordBytes(inspected.doc);
-      allWarnings.push(...exported.warnings);
-      checkAborted(signal, zh);
-
-      onProgress?.({ done: i, total: notes.length, current: note.path, stage: "write" });
-      const base = cleanName(note.basename);
-      if (desktop && folder) {
-        let candidate = base + ".docx";
-        for (let n = 2; taken.has(keyOf(candidate)); n++) candidate = base + " " + n + ".docx";
-        const fullPath = desktop.joinPath(folder, candidate);
-        await desktop.writeWordFile(fullPath, exported.bytes);
-        taken.add(keyOf(candidate));
-        writtenPaths.push(fullPath);
-      } else {
-        const savedPath = await wordAdapter.saveWordToVault(base, exported.bytes, input.destination);
-        writtenPaths.push(savedPath);
-      }
-      totalBytes += exported.bytes.byteLength;
-      onProgress?.({ done: i + 1, total: notes.length, current: note.path, stage: "write" });
-    }
-
-    if (desktop && folder && input.openAfter && writtenPaths.length > 0) {
-      desktop.openWordPath(folder);
-    }
-
-    return {
-      written: writtenPaths,
-      bytes: totalBytes,
-      omissions: mergeOmissions(allOmissions),
-      warnings: allWarnings,
-    };
+  const desktop = wordAdapter.isMobile ? null : await adapter.desktop();
+  if (!wordAdapter.isMobile && !desktop) throw new Error("The save dialog is not available.");
+  const separate = multiMode === "separate";
+  let folder;
+  if (desktop && separate) {
+    const dir = input.destination ?? await desktop.pickFolder(deps.lastDir || undefined);
+    if (!dir) return { written: [], bytes: 0, omissions: [], warnings: [] };
+    folder = await desktop.folder(dir);
+    await deps.rememberDir?.(folder.path);
   }
 
-  onProgress?.({ done: 0, total: notes.length, current: notes[0]!.path, stage: "freeze" });
-  const inspected = await inspectNotesForWord(notes, adapter, wordAdapter, title);
-  checkAborted(signal, zh);
+  const written: string[] = [];
+  const omissions: (readonly ExportOmission[])[] = [];
+  const warnings: WordExportWarning[] = [];
+  let bytes = 0;
+  const groups = separate ? notes.map(note => [note]) : [notes];
+  for (const [i, group] of groups.entries()) {
+    const note = group[0]!;
+    const name = separate ? note.basename : title;
+    const progress = (stage: ExportRunProgress["stage"], done = i, current = note.path) => {
+      onProgress?.({ done, total: notes.length, current, stage });
+    };
+    checkAborted(signal, zh);
+    progress("freeze");
+    const inspected = await inspectNotesForWord(group, adapter, wordAdapter, name);
+    omissions.push(inspected.omissions);
+    checkAborted(signal, zh);
 
-  let targetPath: string | null = null;
-  if (desktop) {
-    targetPath = input.destination ?? (await desktop.pickWordSavePath(title, deps.lastDir || undefined));
-    if (!targetPath) {
+    let target: string | null = null;
+    if (desktop && !folder) {
+      target = input.destination ?? await desktop.pickSavePath(name, deps.lastDir || undefined, "docx");
+      if (!target) return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };
+      await deps.rememberDir?.(desktop.dirnamePath(target));
+    }
+    checkAborted(signal, zh);
+    progress("render");
+    const exported = await renderStillToWordBytes(inspected.doc);
+    checkAborted(signal, zh);
+    if (separate) progress("write");
+    else progress("write", notes.length, notes.at(-1)!.path);
+
+    const saved = desktop
+      ? await writeWord(desktop, folder?.reserve(name, "docx") ?? target!, exported.bytes, deps, input.destination === undefined, zh)
+      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination);
+    if (!saved) {
+      if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };
     }
-    await deps.rememberDir?.(desktop.dirnamePath(targetPath));
+    written.push(saved);
+    bytes += exported.bytes.byteLength;
+    warnings.push(...exported.warnings);
+    if (separate) progress("write", i + 1);
   }
-
-  onProgress?.({ done: 0, total: notes.length, current: notes[0]!.path, stage: "render" });
-  const exported = await renderStillToWordBytes(inspected.doc);
-  checkAborted(signal, zh);
-
-  onProgress?.({ done: notes.length, total: notes.length, current: notes.at(-1)!.path, stage: "write" });
-  let savedPath: string;
-  if (desktop && targetPath) {
-    await desktop.writeWordFile(targetPath, exported.bytes);
-    savedPath = targetPath;
-    if (input.openAfter) desktop.openWordPath(savedPath);
-  } else {
-    savedPath = await wordAdapter.saveWordToVault(title, exported.bytes, input.destination);
-  }
-
-  return {
-    written: [savedPath],
-    bytes: exported.bytes.byteLength,
-    omissions: inspected.omissions,
-    warnings: exported.warnings,
-  };
+  if (desktop && input.openAfter && written.length) desktop.openPath(folder?.path ?? written[0]!);
+  return { written, bytes, omissions: separate ? mergeOmissions(omissions) : omissions[0]!, warnings };
 }

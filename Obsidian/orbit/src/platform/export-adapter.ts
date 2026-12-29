@@ -18,6 +18,8 @@ import {
   type Plugin,
 } from "obsidian";
 
+import type { ExportExtension, ExportFolder } from "./export-files.ts";
+
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
 export type PdfMarginPreset = "normal" | "narrow" | "wide" | "none" | "custom";
 export type PdfZoomMode = "manual" | "match";
@@ -97,18 +99,18 @@ export interface PrintWindowHandle {
   close(): void;
 }
 
-export interface PdfDesktopBackend {
-  readonly zlib: PdfZlibCodec;
-  openPrintWindow(options: { width: number; height: number }): Promise<PrintWindowHandle>;
-  pickSavePath(defaultName: string, lastDir?: string): Promise<string | null>;
+export interface DesktopExportFiles {
+  pickSavePath(title: string, lastDir?: string, format?: ExportExtension, reason?: string): Promise<string | null>;
   pickFolder(lastDir?: string): Promise<string | null>;
   openPath(targetPath: string): void;
   writeFile(targetPath: string, bytes: Uint8Array): Promise<void>;
-  listDirNames(dirPath: string): Promise<string[]>;
-  isAbsolutePath(targetPath: string): boolean;
-  normalizePath(targetPath: string): string;
-  joinPath(...parts: string[]): string;
+  folder(targetPath: string): Promise<ExportFolder>;
   dirnamePath(targetPath: string): string;
+}
+
+export interface PdfDesktopBackend extends DesktopExportFiles {
+  readonly zlib: PdfZlibCodec;
+  openPrintWindow(options: { width: number; height: number }): Promise<PrintWindowHandle>;
 }
 
 export interface ExportNoteRef {
@@ -243,7 +245,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
   };
 
   const loadDesktop = async (): Promise<PdfDesktopBackend | null> => {
-    if (!availability().available) return null;
+    if (isMobileHost()) return null;
     if (!desktopPromise) {
       desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion }));
     }

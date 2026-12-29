@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"export.pdf-batch","zh":"批量导出多篇笔记为 PDF","en":"Batch export notes to PDF","what":"Export a folder or multiple selected notes into one combined PDF or one PDF per note using safe file names."},
+  {"id":"export.pdf-batch","zh":"批量导出多篇笔记为 PDF","en":"Batch export notes to PDF","what":"Export a folder or multiple selected notes into one combined PDF or one PDF per note using portable names that also avoid case-only collisions."},
   {"id":"export.pdf-css","zh":"导出文件的附加 CSS 样式","en":"Custom CSS for exported PDFs","what":"Append custom CSS after all other styles and optionally include print styles, affecting only exported files and never the app.","level":"advanced"},
   {"id":"export.pdf-dialog","zh":"带实时预览的 PDF 导出弹窗","en":"PDF export dialog with live preview","what":"Show real rendered pages in the export dialog as options change, with page ranges entered by typing or clicking."},
   {"id":"export.pdf-engine","zh":"按屏幕样式打印 PDF","en":"Print PDFs with live Obsidian styling","what":"Render the note with Obsidian and the active theme in a hidden window, waiting for math, embeds and images before Chromium prints it."},
@@ -20,5 +20,5 @@ export const features = [
   {"id":"export.publish-resume","zh":"发布中断后从断点继续","en":"Resume an interrupted publication","what":"Reuse the already-created branch, file and pull request on the next attempt after a publishing interruption.","level":"advanced"},
   {"id":"export.published-list","zh":"查看已发布笔记并一键重新发布","en":"List published notes and republish changes","what":"Show published notes with their pull request, flag whether each note changed since publication, and offer to publish again."},
   {"id":"export.redact","zh":"发布前脱敏并列出移除内容","en":"Redact private content before publishing","what":"Strip Orbit properties, comments, vault links, local addresses and link-card marks before a note leaves the vault, and show a list of everything removed."},
-  {"id":"export.word","zh":"导出为 Word 文档","en":"Export to Word","what":"Write one or several notes as Word documents on a computer or into the vault on a phone, show the document and what is left out before writing, and name afterwards what Word shows differently."},
+  {"id":"export.word","zh":"导出为 Word 文档","en":"Export to Word","what":"Save Word documents with portable names on a computer or in the vault on a phone. Offer another name for a file in use. Preview omissions before saving and report what Word shows differently."},
 ] as const satisfies readonly Feature<"export">[];

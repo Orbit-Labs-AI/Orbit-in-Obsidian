@@ -1,7 +1,7 @@
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
-import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, cleanName, settingsFrom } from "./settings.ts";
+import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
 
 export interface ExportFileResult {
   readonly path: string;
@@ -115,22 +115,15 @@ export class ExportPdfModule {
   ): Promise<{ count: number; failed: { file: ExportNoteRef; error: unknown }[] }> {
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error("The folder dialog is not available.");
-    const dir = desktop.normalizePath(String(folder ?? ""));
-    if (!desktop.isAbsolutePath(dir)) throw new Error("The folder dialog is not available.");
-    const keyOf = (name: string) => name.normalize("NFC").toLowerCase();
-    const taken = new Set((await desktop.listDirNames(dir)).map(keyOf));
+    const destination = await desktop.folder(folder);
     const failed: { file: ExportNoteRef; error: unknown }[] = [];
     let count = 0;
 
     for (let i = 0; i < files.length && !this.unloaded && !options?.stopped?.(); i++) {
       const file = files[i]!;
       options?.onProgress?.(i + 1, files.length);
-      const base = cleanName(file.basename);
-      let candidate = base + ".pdf";
-      for (let n = 2; taken.has(keyOf(candidate)); n++) candidate = base + " " + n + ".pdf";
       try {
-        await this.exportFile(file, desktop.joinPath(dir, candidate), settings);
-        taken.add(keyOf(candidate));
+        await this.exportFile(file, destination.reserve(file.basename, "pdf"), settings);
         count++;
       } catch (error) {
         console.error("Orbit PDF", error);

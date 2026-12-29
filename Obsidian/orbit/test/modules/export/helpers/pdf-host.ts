@@ -16,6 +16,7 @@ import type {
 import { ExportModule } from "../../../../src/modules/export/module.ts";
 import { ExportSession, type Format } from "../../../../src/modules/export/session.ts";
 import { Life, state, type Host, type Screens } from "../../../../src/ui/index.ts";
+import { exportFolder } from "../../../../src/platform/export-files.ts";
 import { createMockWordAdapter } from "./word-host.ts";
 import { PrintDocument } from "../../../../src/modules/export/pdf/engine.ts";
 import type { ExportPdfModule } from "../../../../src/modules/export/pdf/module.ts";
@@ -74,7 +75,7 @@ export interface MockPdfWorld {
   readonly adapter: ExportHostAdapter;
   readonly exports: ExportModule;
   readonly module: ExportPdfModule;
-  readonly word: ReturnType<typeof createMockWordAdapter>;
+  readonly word: ReturnType<typeof createMockWordAdapter> & { written: Map<string, Uint8Array>; opened: string[] };
   readonly resources: ResourceCounters;
   readonly messages: string[];
   readonly writtenFiles: Map<string, Uint8Array>;
@@ -253,10 +254,10 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
         },
       };
     },
-    async pickSavePath(defaultName: string, lastDir?: string): Promise<string | null> {
+    async pickSavePath(defaultName, lastDir, format = "pdf") {
       asked.save.push(lastDir);
       if (opts.saveDialog) return opts.saveDialog();
-      return "/out/" + defaultName + ".pdf";
+      return "/out/" + defaultName + "." + format;
     },
     async pickFolder(lastDir?: string): Promise<string | null> {
       asked.folder.push(lastDir);
@@ -269,19 +270,12 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     async writeFile(targetPath: string, bytes: Uint8Array): Promise<void> {
       writtenFiles.set(targetPath, new Uint8Array(bytes));
     },
-    async listDirNames(dirPath: string): Promise<string[]> {
-      const prefix = dirPath.endsWith("/") ? dirPath : dirPath + "/";
-      const out: string[] = [];
-      for (const full of writtenFiles.keys()) {
-        if (!full.startsWith(prefix)) continue;
-        const rest = full.slice(prefix.length);
-        if (!rest.includes("/")) out.push(rest);
-      }
-      return out.sort();
+    async folder(dir) {
+      if (!dir.startsWith("/")) throw new Error("The folder dialog is not available.");
+      const prefix = dir.replace(/\/+$/, "") + "/";
+      const names = [...writtenFiles.keys()].filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+      return exportFolder(dir, names, (_, name) => prefix + name);
     },
-    isAbsolutePath: p => p.startsWith("/"),
-    normalizePath: p => p.replace(/\/+/g, "/").replace(/\/$/, "") || "/",
-    joinPath: (...parts) => parts.join("/").replace(/\/+/g, "/"),
     dirnamePath: p => {
       const idx = p.lastIndexOf("/");
       return idx <= 0 ? "/" : p.slice(0, idx);
@@ -392,7 +386,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     isAppDarkTheme: () => false,
   };
 
-  const word = createMockWordAdapter(opts.word);
+  const word = { ...createMockWordAdapter(opts.word), written: writtenFiles, opened: openedPaths };
   const around = {
     win: state(win), report: (error: unknown) => { throw error; },
     clock: { now: () => clock.now(), after: (ms: number, run: () => void) => { const id = clock.setTimeout(run, ms); return () => { clock.clearTimeout(id); }; } },
