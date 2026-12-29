@@ -47,7 +47,7 @@ test("a live entry reads a row now, never a deleted row or an expired or unknown
   assert.equal(me.get(notes, kept)?.title, "first");
 });
 
-test("only a shared answer consults the collection's own guard; before start and after switch-off it reports unavailable", { tags: ["ops.check-access"] }, async () => {
+test("every run consults the collection's own guard; before start and after switch-off it reports unavailable", { tags: ["ops.check-access"] }, async () => {
   const rows = kernel.collection({ id: "local.rows", feature: "local.read", key: { id }, fields: { title: kernel.text(200) } });
   const save = operation({ ...base("save"), id: "local.save", does: "write", agent: "may", says: () => "save", input: given, writes: [kernel.writes(rows, { create: true })] });
   const book = contract({ id: "local", name: words("local"), guards: "shared", collections: [rows], operations: { save } });
@@ -67,10 +67,12 @@ test("only a shared answer consults the collection's own guard; before start and
   const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
   assert.equal(me.get(rows, "mine")?.title, "mine");
   assert.equal(entry.get(own, rows, "mine")?.title, "mine");
-  assert.equal(calls, 0);
+  assert.equal(entry.drew(own), true);
+  await assert.rejects(world.finish(own.call(save, { id: "copy" })), { code: "private" });
+  assert.equal(calls, 1);
   assert.equal(entry.get(run, rows, "mine"), undefined);
   assert.equal(entry.get(run, rows, "ours")?.title, "ours");
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   await world.finish(me.call(switchModule, { module: "local", on: false, for: "person" }, { press: orbit.press() }));
   assert.throws(() => entry.get(run, rows, "ours"), unavailable);
   assert.throws(() => [...orbit.stay(run, run.signal).all(rows)], unavailable);

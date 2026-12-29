@@ -390,7 +390,7 @@ export class Gate {
   }
 
   #private(name: string, id?: string, run?: AgentRun): boolean {
-    const owner = run?.shared ? this.#sharedGuard(name) : undefined;
+    const owner = run ? this.#sharedGuard(name) : undefined;
     if (!id) return false;
     const of = run || name === questions.id ? this.#find(name) : undefined;
     const table = of && this.#store.has(of) ? this.#store.table(of) : undefined;
@@ -409,7 +409,7 @@ export class Gate {
     const { run } = caller;
     if (!run || !run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
     if (run.shared || operation.does === "reach" || operation.does === "write" && key && !changes.length ||
-      changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#private(c.in, c.id, run))) throw privateRun();
+      changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
   }
 
   #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
