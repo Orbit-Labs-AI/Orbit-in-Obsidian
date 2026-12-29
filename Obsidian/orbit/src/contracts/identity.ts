@@ -87,6 +87,8 @@ const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" 
 const label = (of: string, language: "zh" | "en") =>
   language === "zh" ? `设备 ${of.slice(0, 8)}` : `the device ${of.slice(0, 8)}`;
 
+export const personChangeUnavailable = { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" };
+
 export const identityRefusals = {
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
   gone: { zh: "这台设备已经移除，不能恢复；请在那台设备上重新开始，它会得到新的核对码", en: "This device was removed for good. Start it anew over there; it gets a new comparison code" },

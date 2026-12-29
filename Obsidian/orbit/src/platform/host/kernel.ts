@@ -1,4 +1,4 @@
-import { identitySeed, thisDevice, type FirstCard, type ThisDevice as DeviceService } from "../../contracts/identity.ts";
+import { identitySeed, personChangeUnavailable, thisDevice, type FirstCard, type ThisDevice as DeviceService } from "../../contracts/identity.ts";
 import { offer, Refusal, type Clock, type Disk as Files, type Host as KernelHost, type Name } from "../../kernel/index.ts";
 import { logKeys, type ThisDevice } from "./device.ts";
 import type { Local } from "./local.ts";
@@ -40,7 +40,8 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
         },
         async renew(why) {
           check();
-          if (module !== "identity" || (why !== "removed" && why !== "person")) throw new Refusal("forbidden", thisDevice.missing);
+          if (module !== "identity") throw new Refusal("forbidden", thisDevice.missing);
+          if (why !== "removed") throw new Refusal("forbidden", why === "person" ? personChangeUnavailable : thisDevice.missing);
           await device.renew(why).catch(() => {
             throw new Refusal("failed", { en: "Orbit could not restart this device.", zh: "Orbit 无法让这台设备重新开始。" });
           });

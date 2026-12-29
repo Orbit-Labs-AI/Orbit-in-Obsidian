@@ -1,5 +1,6 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { personChangeUnavailable } from "../../contracts/identity.ts";
+import { anonymous, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -121,6 +122,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
+    if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);

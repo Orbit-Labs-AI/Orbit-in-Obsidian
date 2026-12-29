@@ -536,10 +536,9 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
 });
 
 test("the phone host signs on first open and restarts after each renewal with its drafts intact", { tags: ["identity.trust"] }, async t => {
-  const { rows, store } = profile(t);
+  profile(t);
   const adapter = obsidian(), { orbit: instance } = await plugin(t, adapter);
   instance.setup.person = "alice";
-  let lastKey: string | null, other: string;
   try {
     await instance.onload();
     await instance.ready;
@@ -555,63 +554,79 @@ test("the phone host signs on first open and restarts after each renewal with it
     };
     let current = await here();
     assert.equal(current.person, "alice");
-    lastKey = current.key;
-    for (const before of ["me", "me", "other", "other"] as const) {
+    for (let round = 0; round < 2; round++) {
       const { orbit } = instance.running!;
       const previous = current;
-      if (current.person === "alice") lastKey = current.key;
       await orbit.host.local.write("draft/note", current.person);
       const closing = new Promise<void>(resolve => orbit.me.signal.addEventListener("abort", () => resolve(), { once: true }));
-      await orbit.me.call(renewDevice, { before }, { press: orbit.press() });
+      await orbit.me.call(renewDevice, { before: "me" }, { press: orbit.press() });
       await closing;
       await instance.ready;
       current = await here();
       assert.notEqual(current.code, previous.code);
       assert.notEqual(current.device, previous.device);
       assert.notEqual(current.key, previous.key);
-      assert.equal(current.person === previous.person, before === "me");
-      assert.equal(await instance.running!.orbit.host.local.read("draft/note"), before === "me" ? previous.person : undefined);
+      assert.equal(current.person, previous.person);
+      assert.equal(await instance.running!.orbit.host.local.read("draft/note"), previous.person);
       assert.equal(notices.length, 1);
-      assert.match(notices.shift()!, before === "me" ? /new comparison code/ : /new author and comparison code/);
+      assert.match(notices.shift()!, /new comparison code/);
     }
-    other = current.person;
-    await instance.running!.orbit.host.local.write("draft/note", other);
   } finally { await instance.close(); }
-  const cuts: Map<string, unknown>[] = [], vault = adapter.snapshot(), put = store.put;
-  const record = t.mock.method(store, "put", (value: unknown, key: string) => {
-    const returning = key.endsWith("/person") && value === "alice";
-    if (returning) cuts.push(structuredClone(rows));
-    put(value, key);
-    if (returning) cuts.push(structuredClone(rows));
-  });
+});
+
+test("a phone accepts a first name but refuses a second without moving its area, key or drafts", { tags: ["identity.trust"] }, async t => {
+  const { rows, store } = profile(t);
+  const adapter = obsidian(), { orbit: unnamed } = await plugin(t, adapter);
+  let key: string | null;
+  try {
+    await unnamed.onload();
+    await unnamed.ready;
+    const { orbit } = unnamed.running!;
+    key = (await orbit.me.call(getIdentity, {})).out.key;
+    assert.ok(key);
+    await orbit.host.local.write("draft/note", "Alice’s draft");
+  } finally { await unnamed.close(); }
+  const { orbit: first } = await plugin(t, adapter);
+  first.setup.person = "alice";
+  try {
+    await first.onload();
+    await first.ready;
+    const { orbit } = first.running!;
+    const { out } = await orbit.me.call(getIdentity, {});
+    assert.equal(out.person, "alice");
+    assert.equal(out.key, key);
+    assert.equal(await orbit.host.local.read("draft/note"), "Alice’s draft");
+  } finally { await first.close(); }
+  const keys = [...rows.keys()];
+  const writes = t.mock.method(store, "put");
+  const { Shell } = await import("../../../src/ui/shell/shell.ts");
+  t.mock.method(Shell.prototype, "say", () => {});
+  const errors = t.mock.method(console, "error", () => {});
+  const { orbit: second } = await plugin(t, adapter);
+  second.setup.person = "bob";
+  try {
+    await second.onload();
+    await second.ready;
+    assert.ok(!second.running);
+    assert.equal(errors.mock.calls.length, 1);
+    assert.match(String(errors.mock.calls[0]!.arguments[0]), /can’t switch people/);
+  } finally {
+    errors.mock.restore();
+    writes.mock.restore();
+    await second.close();
+  }
+  assert.deepEqual(writes.mock.calls.map(call => call.arguments[1]).filter(key => !key.startsWith("folders/")), []);
+  assert.deepEqual([...rows.keys()], keys);
   const { orbit: back } = await plugin(t, adapter);
-  back.setup.person = "alice";
   try {
     await back.onload();
     await back.ready;
     const { orbit } = back.running!;
     const { out } = await orbit.me.call(getIdentity, {});
     assert.equal(out.person, "alice");
-    assert.equal(await orbit.host.local.read("person"), "alice");
-    assert.ok(out.key && out.key !== lastKey);
-    assert.equal(await orbit.host.local.read("draft/note"), "alice");
+    assert.equal(out.key, key);
+    assert.equal(await orbit.host.local.read("draft/note"), "Alice’s draft");
   } finally { await back.close(); }
-  record.mock.restore();
-  assert.equal(cuts.length, 2);
-  for (const [i, cut] of cuts.entries()) {
-    rows.clear();
-    for (const [key, value] of cut) rows.set(key, value);
-    const { orbit: restored } = await plugin(t, obsidian(...structuredClone(vault)));
-    try {
-      await restored.onload();
-      await restored.ready;
-      const { orbit } = restored.running!;
-      const { out } = await orbit.me.call(getIdentity, {});
-      assert.equal(out.person, i === 0 ? other : "alice");
-      assert.ok(out.key && out.key !== lastKey);
-      assert.equal(await orbit.host.local.read("draft/note"), out.person);
-    } finally { await restored.close(); }
-  }
 });
 
 test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {

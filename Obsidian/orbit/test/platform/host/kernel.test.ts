@@ -94,6 +94,11 @@ test("only identity and delivery can sign for themselves, not for the log or bey
     }
   }
   await assert.rejects(send.renew("person"), { code: "forbidden" });
+  await assert.rejects(mine.renew("person"), {
+    code: "forbidden",
+    says: { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" },
+  });
+  assert.equal(mine.key, host.device.key);
   await assert.rejects(mine.renew("copied"), { code: "forbidden" });
   await assert.rejects(mine.renew("team"), { code: "forbidden" });
   const stop = new AbortController(), scoped = delivery.use(thisDevice, orbit.as({ person: "me" }, "window", stop.signal));
@@ -123,7 +128,7 @@ test("only identity and delivery can sign for themselves, not for the log or bey
   await assert.rejects(mine.renew("person"), { code: "over" });
 });
 
-test("two profiles over one folder have distinct people, signed cards and comparison codes; both renewal choices retire the old address", { tags: ["identity.devices", "identity.trust"] }, async t => {
+test("two profiles over one folder have distinct people, signed cards and comparison codes; each renewal retires the old address for the same person", { tags: ["identity.devices", "identity.trust"] }, async t => {
   const { computerHost } = await vault(t);
   const [mac, pad] = await Promise.all([computerHost(), computerHost()]);
   const open = async (base: Host, name: string) => {
@@ -147,20 +152,20 @@ test("two profiles over one folder have distinct people, signed cards and compar
   let two = await open(pad, "iPad");
   assert.notEqual(one.out.person, two.out.person);
   assert.notEqual(one.out.code, two.out.code);
-  for (const before of ["me", "other"] as const) {
+  for (let round = 0; round < 2; round++) {
     await one.orbit.caughtUp();
     await one.orbit.still();
     const peer = (await one.orbit.me.call(listDevices, {})).out.find(row => row.source === two.out.key);
     assert.deepEqual([peer?.code, peer?.form, peer?.is], [two.out.code, "tablet", "waiting"]);
     const prior = two.out;
-    await two.orbit.me.call(renewDevice, { before }, { press: two.orbit.press() });
+    await two.orbit.me.call(renewDevice, { before: "me" }, { press: two.orbit.press() });
     await two.orbit.still();
     await two.orbit.close();
     two = await open(pad, "iPad");
     assert.notEqual(two.out.key, prior.key);
     assert.notEqual(two.out.device, prior.device);
     assert.notEqual(two.out.code, prior.code);
-    assert.equal(two.out.person === prior.person, before === "me");
+    assert.equal(two.out.person, prior.person);
   }
   assert.deepEqual(one.orbit.problems.map(problem => problem.where), []);
 });
