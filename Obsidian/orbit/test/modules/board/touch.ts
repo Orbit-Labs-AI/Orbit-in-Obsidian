@@ -6,7 +6,7 @@ const row = line + " .orbit-list-words";
 const menu = '.orbit-toolbar[aria-orientation="vertical"]';
 const today = '.orbit-page button[role="radio"]:has([data-words="Today"])';
 const list = '.orbit-page button[role="radio"]:has([data-words="List"])';
-const showDone = ".orbit-page-foot .orbit-button";
+const foot = ".orbit-page-foot .orbit-button";
 
 /** The view radio stands inline when the page has room for it, and in the More menu when the page folds it. */
 async function switchView(hand: Touch, id: "today" | "list", radio: string, label: string) {
@@ -16,6 +16,17 @@ async function switchView(hand: Touch, id: "today" | "list", radio: string, labe
   }
   await hand.tap(".orbit-page-more button");
   await hand.action(`[data-line="page.view.${id}"]`, label, selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", radio);
+}
+
+/** A tablet shows the finished foot in place; a phone keeps it in the More menu. */
+async function showFinished(hand: Touch, label: string) {
+  if (await hand.run(selector => Boolean(document.querySelector(selector)?.getClientRects().length), foot)) {
+    await hand.target(label, foot);
+    return;
+  }
+  await hand.tap(".orbit-page-more button");
+  await hand.target(label, '[data-line="board.extra"]');
+  await hand.dismiss(".orbit-menu");
 }
 
 export const board: TouchStep = ["a tap opens a task, a long press opens only its menu, and a swipe scrolls the list", async hand => {
@@ -37,10 +48,10 @@ export const board: TouchStep = ["a tap opens a task, a long press opens only it
   const result = await hand.run(() => ({ selection: getSelection()?.toString(), opened: !!document.querySelector(".orbit-dialog") }));
   await hand.dismiss(menu);
   await switchView(hand, "list", list, "switch to List");
-  await hand.target("board show finished button on List", showDone);
+  await showFinished(hand, "board show finished button on List");
   await switchView(hand, "today", today, "switch back to Today");
   await switchView(hand, "list", list, "switch to List again");
-  await hand.target("board show finished button after Today to List", showDone);
+  await showFinished(hand, "board show finished button after Today to List");
   await hand.until("the list fills more than one screen", () => {
     const body = document.querySelector(".orbit-page-body")!;
     return body.scrollHeight > body.clientHeight;
