@@ -59,17 +59,34 @@ export async function ensureTeamGuard(call: GuardCall, options: { folder?: strin
       else beginError = begun.error;
     }
   }
-  const after = await call<GuardStatusValue>("guard.status", {}, false);
+  let after = await call<GuardStatusValue>("guard.status", {}, false);
   if (!after.ok) throw new Error("guard.status failed: " + after.error);
   if (!after.value?.setup) {
     return { found, configured: true, method: found ? "begin-team" : "already-configured", canBegin };
   }
+  if (found) {
+    for (let i = 0; i < 10 && after.ok && after.value?.setup; i++) {
+      await new Promise<void>(resolve => setTimeout(resolve, 100));
+      after = await call<GuardStatusValue>("guard.status", {}, false);
+    }
+    if (!after.ok) throw new Error("guard.status failed: " + after.error);
+    if (!after.value?.setup) {
+      return { found, configured: true, method: "begin-team", canBegin };
+    }
+  }
   const setup = after.value.setup;
   const resolved = await call(setup.operation, setup.input, true);
-  const verify = await call<GuardStatusValue>("guard.status", {}, false);
+  let verify = await call<GuardStatusValue>("guard.status", {}, false);
   if (!verify.ok) throw new Error("guard.status failed: " + verify.error);
+  if (verify.value?.setup && (found || resolved.ok)) {
+    for (let i = 0; i < 10 && verify.ok && verify.value?.setup; i++) {
+      await new Promise<void>(resolve => setTimeout(resolve, 100));
+      verify = await call<GuardStatusValue>("guard.status", {}, false);
+    }
+    if (!verify.ok) throw new Error("guard.status failed: " + verify.error);
+  }
   if (!verify.value?.setup) {
-    return { found, configured: true, method: found ? "begin-team+config-update" : "config-update", canBegin };
+    return { found, configured: true, method: found ? (resolved.ok ? "begin-team+config-update" : "begin-team") : "config-update", canBegin };
   }
   if (!resolved.ok) {
     const parts: string[] = [];
