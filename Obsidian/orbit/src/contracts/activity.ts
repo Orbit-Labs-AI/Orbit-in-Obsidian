@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, day, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, setting, shape, text, view, way, whole, writes,
+  collection, command, contract, day, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of } from "../kernel/index.ts";
 import { places } from "./access.ts";
@@ -145,27 +145,12 @@ export const activityMain = view({
   replaces: ["team/orbit-notify/view/orbit-notify-bulletin", "personal/orbit-notify/view/orbit-notify-activity"],
 });
 
-export const openOnStart = setting({
-  id: "activity.open-on-start", feature: "activity.startup", for: "device", level: "advanced", agent: "may", at: "notify/tuning", order: 40, type: flag(), normal: false,
-  name: { zh: "启动时打开新动态", en: "Open new activity on start" },
-  what: { zh: "在这台设备启动同步后，有上次查看之后的新变化时打开动态页。", en: "Opens Activity on this device after startup sync when there is something new since your last visit." },
-  says: {
-    on: { zh: "这台设备启动后有新动态时，{打开动态页}。", en: "When this device starts with new activity, {open Activity}." },
-    off: { zh: "这台设备启动时，{不自动打开动态页}。", en: "When this device starts, {don’t open Activity automatically}." },
-  },
-  words: [
-    { zh: "动态 启动 自动打开 新动态", en: "activity startup auto open new activity" },
-    { zh: "打开软件就看最近变化", en: "open recent changes on launch" },
-  ],
-});
-
 export const activityModule = contract({
   id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },
   /** Notes change while nobody has opened Activity. */
   alarms: true, uses: [files, vaultHistory],
   collections: [here, noteDays, taskChanges],
   operations: { importTeam: taskChangeWriter.team, importSolo: taskChangeWriter.solo, listActivity, markSeen, noteChanged, openActivity, takeOver },
-  settings: [openOnStart],
   /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
   reads: [comments, conflicts, decisions, moves, places, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],

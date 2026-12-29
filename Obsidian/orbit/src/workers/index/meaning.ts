@@ -7,7 +7,7 @@ import type { VectorKind, VectorStore } from "./vector-store.ts";
 export interface Near { readonly nearness: number; readonly spans: readonly Span[] }
 /** Notes go by their path; no path begins like this. */
 export const itemId = (key: string) => "\0" + key;
-interface Doc { readonly kind: VectorKind; readonly pieces: readonly Piece[]; readonly sequence: number; readonly makes: boolean; left: number }
+interface Doc { readonly kind: VectorKind; readonly pieces: readonly Piece[]; readonly sequence: number; readonly makes: boolean; readonly counts: boolean; left: number }
 interface Home {
   readonly store: VectorStore;
   /** The title and the text of a note or an item, as long as they are held. */
@@ -24,7 +24,7 @@ export class Meaning {
   readonly #home: Home;
   readonly #docs = new Map<string, Doc>();
   readonly #holders = new Map<string, Set<string>>();
-  readonly #fresh = new Map<string, { readonly kind: VectorKind; readonly makes: boolean }>();
+  readonly #fresh = new Map<string, { readonly kind: VectorKind; readonly makes: boolean; readonly counts: boolean }>();
   readonly #unknown = new Set<string>();
   readonly #hungry = new Set<string>();
   readonly #known = new Set<string>();
@@ -49,7 +49,7 @@ export class Meaning {
   get isLookingUp() { return this.#busy > 0 || this.#unknown.size > 0; }
   get ready() {
     let ready = 0;
-    if (!this.#isUnlike) for (const doc of this.#docs.values()) if (doc.kind === "notes" && !doc.left) ready++;
+    if (!this.#isUnlike) for (const doc of this.#docs.values()) if (doc.kind === "notes" && doc.counts && !doc.left) ready++;
     return ready;
   }
 
@@ -77,7 +77,7 @@ export class Meaning {
     this.#unkept = true;
   }
 
-  switch({ home, by, forget }: Extract<ToIndex, { do: "meaning" }>, ids: Iterable<string>) {
+  switch({ home, by, forget }: Extract<ToIndex, { do: "meaning" }>, ids: Iterable<string>, counted: (id: string) => boolean = () => true) {
     if (by && by.fingerprint === this.#by?.fingerprint && by.most === this.#by.most) return;
     this.#round++;
     this.#by = by;
@@ -88,15 +88,15 @@ export class Meaning {
     for (const all of [this.#docs, this.#holders, this.#fresh, this.#unknown, this.#hungry, this.#known, this.#underWay, this.#refused]) all.clear();
     if (by) {
       this.#soon(() => this.#home.store.open(home, by.fingerprint), () => undefined);
-      for (const id of ids) this.offer(id, "notes", true);
+      for (const id of ids) this.offer(id, "notes", true, counted(id));
     } else if (forget) this.#soon(() => this.#home.store.forget(home), () => undefined);
   }
 
   /** There is a new or changed text; it is cut when nobody waits for an answer. */
-  offer(id: string, kind: VectorKind, makes: boolean) {
+  offer(id: string, kind: VectorKind, makes: boolean, counts = true) {
     if (!this.#by) return;
     this.drop(id);
-    this.#fresh.set(id, { kind, makes });
+    this.#fresh.set(id, { kind, makes, counts });
   }
 
   drop(id: string) {
@@ -118,11 +118,11 @@ export class Meaning {
     this.#index?.replace({ sourceId: id, sequence: doc.sequence, revision: String(doc.sequence), path: id },
       doc.pieces.map(({ from, to }, at) => ({ passageId: String(at), address: `${from}:${to}` })));
   }
-  #cut(id: string, { kind, makes }: { readonly kind: VectorKind; readonly makes: boolean }) {
+  #cut(id: string, { kind, makes, counts }: { readonly kind: VectorKind; readonly makes: boolean; readonly counts: boolean }) {
     const text = this.#home.read(id);
     if (!text) return;
     const pieces = [...piecesOf(text.title, text.sheet, this.#by!.most)].map(({ digest, from, to }) => ({ digest, from, to }));
-    const doc: Doc = { kind, makes, pieces, sequence: ++this.#sequence, left: pieces.length };
+    const doc: Doc = { kind, makes, counts, pieces, sequence: ++this.#sequence, left: pieces.length };
     this.#docs.set(id, doc);
     this.#changed = true;
     this.#register(id, doc);

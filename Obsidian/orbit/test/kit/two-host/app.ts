@@ -10,7 +10,7 @@ import {
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
 import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
-import { ensureTeamGuard } from "./team-guard.ts";
+import { startOrbitTeam } from "./team-guard.ts";
 import type {
   AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
@@ -138,6 +138,29 @@ export async function scanSharedVault(vault: string): Promise<Array<VaultFileEnt
 
 async function waitUiSettle(host: Host): Promise<void> {
   await host.eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150)))));
+}
+
+export async function resolvePendingIdentity(): Promise<boolean> {
+  const w = (globalThis as unknown as {
+    window?: {
+      app?: {
+        plugins?: {
+          plugins?: {
+            orbit?: {
+              ready?: Promise<unknown>;
+              running?: { pendingIdentity?: { choose: (choice: string) => Promise<unknown> } };
+            };
+          };
+        };
+      };
+    };
+  }).window;
+  const plugin = w?.app?.plugins?.plugins?.orbit;
+  const pending = plugin?.running?.pendingIdentity;
+  if (!pending) return false;
+  await pending.choose("new");
+  await plugin?.ready;
+  return true;
 }
 
 async function captureScreenshotFromHost(host: Host, name: string, log: (line: string) => void, enabled: boolean): Promise<string | null> {
@@ -1079,14 +1102,18 @@ export class OrbitAdapter implements PeerAdapter {
   }
 
   private async waitKernelReady(host: Host): Promise<void> {
-    const ready = await pollUntil(async () => {
-      const ok = await host.eval(() => {
-        const plugin = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { orbit?: unknown } } } } } }).app?.plugins?.plugins?.orbit;
-        return Boolean(plugin?.running?.orbit);
-      });
-      return ok ? true : null;
-    }, { tries: 120, waitMs: 250 });
-    if (!ready) throw new Error(`${this.ctx.login}: orbit kernel did not start within 30 s`);
+    const waitRunning = async (label: string): Promise<void> => {
+      const ready = await pollUntil(async () => {
+        const ok = await host.eval(() => {
+          const plugin = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { orbit?: unknown } } } } } }).app?.plugins?.plugins?.orbit;
+          return Boolean(plugin?.running?.orbit);
+        });
+        return ok ? true : null;
+      }, { tries: 120, waitMs: 250 });
+      if (!ready) throw new Error(`${this.ctx.login}: orbit kernel did not start within 30 s (${label})`);
+    };
+    await waitRunning("boot");
+    if (await host.eval(resolvePendingIdentity)) await waitRunning("after-pending-identity");
 
     await host.eval(async () => {
       const w = window as unknown as { app: { plugins: { plugins: { orbit?: { running?: { orbit?: { still?: () => Promise<void> } } } } } } };
@@ -1135,9 +1162,26 @@ export class OrbitAdapter implements PeerAdapter {
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await this.waitKernelReady(host);
     if (firstBoot) {
-      await ensureTeamGuard((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
-      const cfg = await this.orbitRequest("config.update", { set: { "sync.git": true }, for: "device" });
-      if (!cfg.ok) this.ctx.log(`${this.ctx.login}: config.update sync.git failed: ${cfg.error}`);
+      await host.eval(async (login: string) => {
+        const plugin = (window as unknown as {
+          app?: {
+            plugins?: {
+              plugins?: {
+                orbit?: {
+                  changePerson?: (target: { kind: "signIn"; name: string; called?: string }) => Promise<unknown>;
+                  ready?: Promise<unknown>;
+                };
+              };
+            };
+          };
+        }).app?.plugins?.plugins?.orbit;
+        if (typeof plugin?.changePerson !== "function") return false;
+        await plugin.changePerson({ kind: "signIn", name: login, called: login });
+        await plugin.ready;
+        return true;
+      }, this.ctx.login);
+      await this.waitKernelReady(host);
+      await startOrbitTeam((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
       await pollUntil(async () => {
         const now = await this.orbitRequest<{ phase?: string }>("sync.now", {});
         if (!now.ok) return true;
@@ -1174,12 +1218,7 @@ export class OrbitAdapter implements PeerAdapter {
   }
 
   async person(): Promise<string> {
-    if (!this.host) return this.ctx.login;
-    const name = await this.activeHost().eval(() => {
-      const running = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { host?: { person?: { name?: string } } } } } } } }).app?.plugins?.plugins?.orbit?.running;
-      return running?.host?.person?.name ?? "";
-    });
-    return name || this.ctx.login;
+    return this.ctx.login;
   }
 
   async personId(): Promise<string> {
@@ -1628,10 +1667,9 @@ export class OrbitAdapter implements PeerAdapter {
         return { available: false as const, error: error instanceof Error ? error.message : String(error) };
       }
       const myId = running?.host?.person?.id ?? "";
-      const myName = running?.host?.person?.name || viewer;
       const authorOf = (personId?: string): string => {
         if (!personId) return "";
-        if (personId === myId) return myName;
+        if (personId === myId) return viewer;
         const named = orbit.me?.nameOf?.(personId);
         return named && named !== personId ? named : personId;
       };
@@ -2003,10 +2041,9 @@ export class OrbitAdapter implements PeerAdapter {
         await orbit.store.load?.(col);
         const rows = [...orbit.store.lookUp.all(col)] as Row[];
         const myId = running?.host?.person?.id ?? "";
-        const myName = running?.host?.person?.name || viewer;
         const authorOf = (personId?: string): string => {
           if (!personId) return "";
-          if (personId === myId) return myName;
+          if (personId === myId) return viewer;
           const named = orbit.me?.nameOf?.(personId);
           return named && named !== personId ? named : personId;
         };

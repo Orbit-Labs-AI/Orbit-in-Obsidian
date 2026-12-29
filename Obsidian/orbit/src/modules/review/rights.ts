@@ -15,7 +15,6 @@ export interface Held {
 }
 
 const newest = <T extends { readonly at: string }>(all: readonly T[]): T | null => all.reduce<T | null>((last, one) => !last || one.at > last.at ? one : last, null);
-const oldPerson = (id: string): string | null => { const trimmed = id.trim(); return trimmed && trimmed === id && trimmed !== "unknown" && trimmed !== "me" ? trimmed : null; };
 
 export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: Who, solo: boolean): Held {
   const requests = new Map<string, ReviewRequest>(), decisions = new Map<string, ReviewDecision>(), empty = new Map<string, ReviewDecision>(), asked = new Set<string>();
@@ -23,17 +22,21 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
   for (const row of rows) {
     for (const one of row.requests) {
       const stamp = look.wrote(reviews, row.review, "requests", one.id), author = authorOf(stamp);
-      const person = stamp ? (stamp.old ? oldPerson(one.by) ?? (one.by === "" ? "" : null) : who(one.by, stamp)) : null;
+      if (!solo && stamp?.old && one.by === "" && (one.kind === "submit" || one.kind === "revise")) {
+        requests.set(one.id, one);
+        continue;
+      }
+      const person = stamp && who(one.by, stamp);
       const valid = solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person);
       if (valid) requests.set(one.id, solo ? one : { ...one, by: person! });
     }
     for (const one of row.decisions) {
       const stamp = look.wrote(reviews, row.review, "decisions", one.id), author = authorOf(stamp);
-      const person = stamp ? (stamp.old ? oldPerson(one.by) : who(one.by, stamp)) : null, his = !author?.agent && (solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person));
+      const person = stamp && who(one.by, stamp), his = !author?.agent && (solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person));
       const key = solo ? one.id : `${person ?? ""}\0${one.id}`;
       if (his) { decisions.set(key, solo ? one : { ...one, by: person! }); seenIds.add(one.id); } else empty.set(one.id, one);
     }
-    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp ? (stamp.old ? oldPerson(one) : who(one, stamp)) : null; if (person) asked.add(person); }
+    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
   }
   const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
   const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>

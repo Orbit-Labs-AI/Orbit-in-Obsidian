@@ -35,7 +35,7 @@ function clip(spans: readonly Span[], length: number): Span[] {
   for (const span of spans) {
     const from = Math.max(0, Math.min(length, span.from));
     const to = Math.max(from, Math.min(length, span.to));
-    if (to > from) out.push({ from, to });
+    if (to >= from) out.push({ from, to });
   }
   out.sort((a, b) => a.from - b.from || a.to - b.to);
   return out;
