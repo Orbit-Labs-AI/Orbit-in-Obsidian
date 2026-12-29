@@ -269,7 +269,7 @@ test("10,000 records yield to a person's edit while the import is still running"
   host.progress = row => { seen = row.seen; };
   host.pause = async () => {
     turns++;
-    assert.ok(seen - previous <= 32, "more than one write batch before a pause: " + (seen - previous));
+    assert.ok(seen - previous <= 10, "more than one write batch before a pause: " + (seen - previous));
     previous = seen;
     peak = Math.max(peak, process.memoryUsage().heapUsed);
     if (!edited && seen >= editAt) {
