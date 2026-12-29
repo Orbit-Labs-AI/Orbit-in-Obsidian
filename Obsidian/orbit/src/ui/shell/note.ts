@@ -38,7 +38,10 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
     if (before?.path !== file.path || before.selected !== selected) now.value = { path: file.path, selected };
   };
   const come = (next: WorkspaceLeaf | null) => {
-    if (next?.view instanceof FileView && next.view.file && !beside(next)) leaf = next;
+    if (next?.view instanceof FileView && next.view.file && !beside(next)) {
+      if (leaf !== next) drawn = null;
+      leaf = next;
+    }
     look();
   };
   /** Obsidian knows the active leaf at once and tells of it a moment later. */
@@ -66,7 +69,7 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
     },
-    async show(path, span) {
+    async show(path, span, current) {
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return;
       const place = showing(path) ?? workspace.getLeaf(false);
@@ -74,7 +77,7 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       await workspace.revealLeaf(place);
       workspace.setActiveLeaf(place, { focus: true });
       const { view } = place;
-      if (!span || !(view instanceof MarkdownView)) return;
+      if (!span || !(view instanceof MarkdownView) || view.file?.path !== path || current && !current(view.getViewData())) return;
       if (inSource(view)) {
         const from = view.editor.offsetToPos(span.from), to = view.editor.offsetToPos(span.to);
         view.editor.setSelection(from, to);

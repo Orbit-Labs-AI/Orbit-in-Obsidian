@@ -5,8 +5,8 @@ import { FileText } from "../../shared/markdown/text.ts";
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 
 /** Words that Obsidian or a plugin adds to a drawn note, and those of an embedded one. */
-const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-assistive-mml, .mod-header, .mod-footer";
-const WORDLESS = "img, video, audio, iframe, canvas, svg, mjx-container, .internal-embed, hr";
+const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-container, mjx-assistive-mml, .mod-header, .mod-footer";
+const WORDLESS = "img, video, audio, iframe, canvas, svg, .internal-embed, hr";
 
 /** Obsidian tells which lines a drawn section shows only while it draws, so the way to ask again is kept with each. */
 export class Sections {
@@ -28,6 +28,7 @@ export class Sections {
     const { text } = new FileText(now), ends: Span[] = [];
     let tree: MarkdownTree | null = null, lines: readonly number[] = [];
     for (const element of this.#sectionsIn(range)) {
+      if ([...element.querySelectorAll("mjx-container")].some(formula => range.intersectsNode(formula))) return null;
       const context = this.#asked.get(element)!, info = context.getSectionInfo(element);
       if (!info || context.sourcePath !== path || new FileText(info.text).text !== text) return null;
       if (!tree) {

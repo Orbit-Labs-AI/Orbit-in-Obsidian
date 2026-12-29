@@ -204,5 +204,110 @@ async function run(): Promise<void> {
     await session.close();
   }
 }
-await run();
+async function recovery(): Promise<void> {
+  const body = "# Harbour\n\nThe fee is 40 crowns.\n\nEnergy: $E = mc^2$ today.\n\n$$\na^2+b^2=c^2\n$$\n";
+  const session = await openOrbitApp({ name: "comment-recovery", deadlineMs: 160_000, seedFiles: { [NOTE]: body } });
+  const close = async () => { await key(session, "Escape"); await until(session, "closed", now => !now.open); };
+  const failures: string[] = [];
+  try {
+    await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
+    await openNote(session);
+    await selectWords(session, ["The fee"]);
+    await command(session);
+    await until(session, "empty passage draft", now => now.ready && now.passages.length === 1);
+    await close();
+    const selections = () => session.host.eval(() => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const rows = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.selections");
+      return [...orbit.me.all(rows)].length;
+    });
+    for (const end = Date.now() + 3_000; Date.now() < end && await selections(); ) await sleep(50);
+    assert.equal(await selections(), 0, "closing without writing leaves no row");
+    await mode(session, "preview");
+    for (const display of [false, true]) {
+      await session.host.eval(async (block: boolean) => {
+        const root = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view.previewMode.containerEl as HTMLElement;
+        const selector = block ? "mjx-container[display=true]" : "mjx-container:not([display=true])";
+        for (const end = Date.now() + 5_000; !root.querySelector(selector) && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
+        const range = document.createRange();
+        range.selectNodeContents(root.querySelector(selector)!);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      }, display);
+      await command(session);
+      const box = await until(session, "formula", now => now.open && !!now.text);
+      if (!/isn’t certain|不能确定/.test(box.text)) failures.push((display ? "display" : "inline") + " formula: " + box.text);
+      await picture(session, display ? "display" : "inline");
+      await close();
+    }
+    await drag(session, "The fee", "crowns");
+    await session.host.eval(async () => {
+      const { workspace } = (globalThis as any).app, original = workspace.getLeavesOfType("markdown")[0];
+      const next = workspace.getLeaf("split");
+      await next.setViewState(original.getViewState(), { focus: true });
+      workspace.setActiveLeaf(next, { focus: true });
+    });
+    await command(session);
+    const split = await until(session, "second pane", now => now.ready);
+    assert.equal(split.passages.length, 0, "the other pane has no selection");
+    await close();
+    await session.host.eval(() => {
+      const { workspace } = (globalThis as any).app;
+      workspace.activeLeaf.detach();
+      workspace.setActiveLeaf(workspace.getLeavesOfType("markdown")[0], { focus: true });
+    });
+    await mode(session, "source");
+    await selectWords(session, ["40 crowns"]);
+    await command(session);
+    await until(session, "a passage in a note that will become private", now => now.ready && now.passages.length === 1);
+    await session.host.type("Before the team");
+    await send(session);
+    await until(session, "sent", now => now.entries === 1);
+    await close();
+
+    await session.host.eval(async () => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const parts = ["comment", orbit.me.me, "new", "selection:lost123456"];
+      await orbit.me.call(orbit.named("editor.set-draft"), { draft: JSON.stringify(parts), parts, module: "comment", preview: "Unsent words", text: "Unsent words", sending: "unsent1" });
+      const { editor } = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view;
+      editor.setCursor({ line: 0, ch: 0 });
+    });
+    await command(session);
+    const page = await until(session, "note with threads", now => now.text.includes("Before the team"));
+    if (!page.text.includes("Unsent words")) failures.push("lost selection hides the draft");
+    else {
+      await press(session, ["Unsent words"]);
+      await until(session, "draft without a selection is editable", now => now.ready && now.text.includes("Unsent words"));
+      await session.host.type(" edited");
+      await picture(session, "lost");
+      await press(session, AGAIN);
+      await until(session, "choose again", now => !now.open);
+      await selectWords(session, ["The fee"]);
+      await press(session, TAKE);
+      await until(session, "same draft, new selection", now => now.ready && now.text.includes("Unsent words edited") && now.passages[0]?.text === "The fee");
+      await send(session);
+      await until(session, "edited draft sent on the new passage", now => now.entries === 1 && now.passages[0]?.text === "The fee");
+    }
+    await close();
+    await session.host.eval(() => { localStorage.setItem("language", "zh"); });
+    await session.quit();
+    await mkdir(join(session.vault, "Collaboration", "team"), { recursive: true });
+    await session.launch({ enableOrbit: true });
+    await openNote(session);
+    assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await command(session);
+    await until(session, "private note still lists old threads", now => now.text.includes("Before the team"));
+    await press(session, ["Before the team"]);
+    await until(session, "old thread", now => now.entries === 1 && now.passages.length === 1);
+    await picture(session, "private");
+    const privatePage = await seen(session);
+    if (!/私密笔记|Private notes/.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
+    assert.deepEqual(failures, []);
+  } finally {
+    await session.close();
+  }
+}
+if (process.argv.includes("--recovery")) await recovery();
+else await run();
 console.log("comment passages: ok");

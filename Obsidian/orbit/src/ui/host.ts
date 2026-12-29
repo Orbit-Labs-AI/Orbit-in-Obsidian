@@ -60,7 +60,7 @@ export interface Notes {
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */
-  show(path: string, span?: { readonly from: number; readonly to: number }): Promise<void>;
+  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
 }
 
 /** What a module gets that opens layers itself, without a view of its own. */

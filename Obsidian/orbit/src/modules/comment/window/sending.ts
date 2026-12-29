@@ -42,13 +42,15 @@ export const startOnPassages = (stay: Stay, selection: SelectionKey, started: (t
   send: carry(stay, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
 });
 
-export interface Unsent { readonly row: SelectionRow; readonly preview: string }
+export interface Unsent { readonly selection: SelectionKey; readonly row?: SelectionRow; readonly preview: string }
 
 /** What this person has begun on passages of a note and not sent. */
 export const unsentOn = (stay: Pick<Stay, "all" | "get" | "me">, on: Key, same: (one: Key, other: Key) => boolean): readonly Unsent[] =>
   [...stay.all(drafts)].flatMap(({ parts: [module, person, kind, id], preview }) => {
-    const row = module === "comment" && person === stay.me && kind === "new" && preview.trim() ? stay.get(selections, id as SelectionKey) : undefined;
-    return row?.file && same(row.file, on) ? [{ row, preview }] : [];
+    if (module !== "comment" || person !== stay.me || kind !== "new" || !id?.startsWith("selection:") || !preview.trim()) return [];
+    const selection = id as SelectionKey, row = stay.get(selections, selection);
+    if (!row) return on.startsWith("file:") ? [{ selection, preview }] : [];
+    return row.$.made.by?.person === stay.me && row.file && same(row.file, on) ? [{ selection, row, preview }] : [];
   });
 
 export const replyIn = (stay: Stay, thread: ThreadKey): Writes => ({

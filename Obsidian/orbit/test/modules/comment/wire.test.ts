@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   commentModule,
+  commentPassages,
+  setSelection,
   commentOf,
   commentRefusals,
   comments,
@@ -46,7 +48,7 @@ import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
-import { anchorStand } from "./anchor-stand.ts";
+import { anchorStand, read, watched } from "./anchor-stand.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -88,6 +90,56 @@ test("selected words become a selection that is fixed as the command runs, sever
   } finally {
     await h.dispose();
   }
+});
+
+test("a live draft keeps its passage through other selections and a missing passage can be chosen again only for one's own draft", { tags: ["comment.drafts"] }, async () => {
+  const h = await createHarness({ seed: 32, withAnchors: true });
+  try {
+    await h.open();
+    const { me } = h.device.orbit, input = { file: "file:note000001" as const, reads: [read("fee")] };
+    const first = (await h.world.finish(me.call(setSelection, input))).out.selection;
+    const missing = "selection:lost123456";
+    for (const selection of [first, missing] as const) {
+      const parts = [...draftOf(me.me, { new: selection })];
+      await h.world.finish(me.call(setDraft, { draft: JSON.stringify(parts), module: "comment", parts, preview: "Half", text: "Half" }));
+    }
+    for (let i = 0; i < 200; i++) await h.world.finish(me.call(setSelection, input));
+    await h.world.run();
+    assert.equal(me.get(selections, first)?.reads[0]?.words, "fee");
+    assert.ok([...me.all(selections)].length <= 200);
+    const other = h.device.orbit.as({ person: "someone-else" }, "window");
+    await assert.rejects(h.world.finish(other.call(setSelection, { ...input, selection: missing })), { code: "no-passage" });
+    assert.equal((await h.world.finish(me.call(setSelection, { ...input, selection: missing }))).out.selection, missing);
+  } finally { await h.dispose(); }
+});
+
+test("a marks reader stops immediately and follows anchor across a restart", { tags: ["comment.marks"] }, async () => {
+  const h = await createHarness({ seed: 33, withAnchors: true });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const orbit = h.device.orbit, { me } = orbit, stay = orbit.stay(me, new AbortController().signal);
+    const { file } = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out;
+    await h.world.finish(me.call(createComment, { on: { passages: [{ at: file, since: "v1", span: { from: 2, to: 5 } }] }, text: "First" }));
+    const api = await h.world.finish(new Promise<import("../../../src/contracts/comment.ts").CommentPassages>(resolve => {
+      stay.items(commentPassages, items => { if (items[0]?.code) resolve(items[0].code); });
+    }));
+    let late = 0;
+    api.watch(file, () => { late++; })();
+    await h.world.run();
+    assert.equal(late, 0);
+    const stop = api.watch(file, () => {});
+    await h.world.run();
+    assert.equal(watched.get(file)?.size, 1);
+    for (const on of [false, true]) {
+      await h.world.finish(me.call(switchModule, { module: "anchor", on, for: "device" }, { press: orbit.press() }));
+      await h.world.run();
+      assert.equal(watched.get(file)?.size, Number(on));
+    }
+    stop();
+    assert.equal(watched.get(file)?.size, 0);
+  } finally { await h.dispose(); }
 });
 
 test("commentModule is registered in src/modules/index.ts", () => {

@@ -1,13 +1,13 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
-import { commentRefusals, commentWindowDialog, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
+import { commentRefusals, commentWindowDialog, forgetSelection, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { fields } from "../../contracts/editor.ts";
+import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
-import { watchPassages } from "./passages.ts";
+import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
@@ -45,18 +45,23 @@ function latest<Code>(context: Context, point: Point<Record<string, never>, Code
 
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
+  const readers = new Set<() => void>();
   const registerTick = state(0);
   const register = latest(context, fileRegister, code => {
     stopWatch?.();
     stopWatch = code?.watch(() => { registerTick.value += 1; });
     registerTick.value += 1;
-  }), anchors = latest(context, anchorsPoint, () => { registerTick.value += 1; });
+  }), anchors = latest(context, anchorsPoint, () => {
+    registerTick.value += 1;
+    for (const restart of readers) restart();
+  });
   const anchorsNow = async (): Promise<Anchors | undefined> => { await anchors.ready; return anchors.now; };
 
   const stopMeaning = () => { meant = null; asking?.close(); asking = null; };
   context.defer(() => {
     stopWatch?.();
     stopWatch = undefined;
+    readers.clear();
     moduleStay = undefined;
     stopMeaning();
   });
@@ -99,26 +104,50 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const passages: CommentPassages = {
     watch(file, show) {
-      let stop: (() => void) | undefined, ended = false;
-      void anchorsNow().then(async engine => {
-        if (!engine || ended) return show([]);
-        stop = watchPassages(context, engine, same, file, show);
-        const text = context.has(screens) ? await textOf(file) : null;
-        if (text !== null && !ended) engine.see(file, text);
-      });
-      return () => { ended = true; stop?.(); };
+      let stop: (() => void) | undefined, turn = 0;
+      const restart = () => {
+        stop?.();
+        const mine = ++turn;
+        void anchorsNow().then(async engine => {
+          if (mine !== turn || context.signal.aborted) return;
+          if (!engine) return show([]);
+          const text = context.has(screens) ? await textOf(file) : null;
+          if (mine !== turn || context.signal.aborted) return;
+          if (text !== null) engine.see(file, text);
+          stop = watchPassages(context, engine, same, file, show);
+        });
+      };
+      readers.add(restart);
+      restart();
+      return () => { readers.delete(restart); turn++; stop?.(); };
     },
   };
+
+  const release = (selection: SelectionKey) => {
+    if (meant && "selection" in meant && meant.selection === selection) return;
+    const row = context.get(selections, selection);
+    if (row && !draftSelections(context, context.me).has(selection)) {
+      void getStay(getScreens()).call(forgetSelection, { selection }, { expect: row.$.revision });
+    }
+  };
+  context.live(selections, { where: row => row.$.made.by?.person === context.me }, (rows, _, run) => {
+    if (rows.length <= DRAFTS_KEPT) return;
+    const writing = draftSelections(context, context.me);
+    const unused = rows.find(row => !writing.has(row.selection));
+    if (unused) void run.call(forgetSelection, { selection: unused.selection }, { expect: unused.$.revision });
+  });
 
   /** What was selected becomes what the person said it was for; otherwise a comment of its own, or the draft that he has begun on just this passage. */
   const placed = async (on: FileKey, reads: readonly Evidence[], stay: Stay, wanted: Meant | null): Promise<WindowInput> => {
     const keep = async (all: readonly Evidence[], selection?: SelectionKey) =>
       (await stay.call(setSelection, { file: on, reads: all.slice(0, mostPassages), ...selection ? { selection } : {} })).out.selection;
     if (wanted && "thread" in wanted) return { on: wanted.on, thread: wanted.thread, selection: await keep(reads), ...wanted.anchor ? { anchor: wanted.anchor } : {} };
-    const before = wanted && stay.get(selections, wanted.selection);
-    if (before) return { on: wanted.on, selection: await keep([...before.reads, ...reads.filter(read => !before.reads.some(one => alike(one, read)))], wanted.selection) };
-    const begun = unsentOn(stay, on, same).find(({ row }) => row.reads.length === reads.length && row.reads.every((read, at) => alike(read, reads[at]!)));
-    return { on, selection: begun?.row.selection ?? await keep(reads) };
+    if (wanted) {
+      const previous = stay.get(selections, wanted.selection)?.reads ?? [];
+      return { on: wanted.on, selection: await keep([...previous, ...reads.filter(read => !previous.some(one => alike(one, read)))], wanted.selection) };
+    }
+    const begun = unsentOn(stay, on, same).find(({ row }) => row?.reads.length === reads.length && row.reads.every((read, at) => alike(read, reads[at]!)));
+    return { on, selection: begun?.selection ?? await keep(reads) };
   };
 
   const pane = commentWindow({
@@ -126,7 +155,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
       const picked = ui.notes.picked(), on = await keyFor(current.path, ui), wanted = meant && asking?.open && same(meant.on, on) ? meant : null;
-      if (!picked) { stopMeaning(); return { on, selected: false }; }
+      if (!picked || await privacy(on) !== "shared") { stopMeaning(); return { on, selected: false }; }
       const engine = await anchorsNow();
       if (!engine || !picked.spans.length) return { on, selected: true };
       const { version } = engine.see(on, picked.text);
@@ -140,12 +169,13 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     },
   });
 
-  const show = async (on: Key, span: { readonly from: number; readonly to: number } | null) => {
+  const show = async (on: Key, span: Evidence["span"], version?: string | null) => {
     const path = about(on)?.path;
     if (path === undefined) throw new Refusal("no-note", nameOf(words.noteUnknown));
-    await getScreens().notes.show(path, span ?? undefined);
+    await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version);
   };
   const choose = async (next: Meant) => {
+    if (await privacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
     await show(next.on, null);
     stopMeaning();
     meant = next;
@@ -169,7 +199,18 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       passages,
       choose,
       show,
-      textOf,
+      shared: on => { void registerTick.value; return privacy(on) === "shared"; },
+      release,
+      versionOf: async file => {
+        const text = await textOf(file);
+        return text === null ? null : anchors.now?.versionOf(text) ?? null;
+      },
+      snapshot: async file => {
+        const [engine, text] = await Promise.all([anchorsNow(), textOf(file)]);
+        if (!engine || text === null) return null;
+        const { version } = engine.see(file, text);
+        return { version, locate: (read: Evidence) => engine.locate(file, version, read) };
+      },
     })(screen, stay);
   };
 

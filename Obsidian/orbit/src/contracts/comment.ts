@@ -81,7 +81,6 @@ export const selections = collection({
   name: { zh: "尚未发出的评论所选的原文", en: "Passages of comments that aren’t sent yet" },
   key: { selection: key("selection") },
   place: "device",
-  most: 200,
   fields: { file: maybe(key("file")), reads: list(evidence, mostPassages) },
 });
 
@@ -214,6 +213,19 @@ export const setSelection = operation({
   refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"] },
 });
 
+export const forgetSelection = operation({
+  id: "comment.forget-selection",
+  feature: "comment.drafts",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "放下未使用的选区", en: "Release an unused selection" },
+  what: { zh: "只移除本机上没有草稿的选区。", en: "Remove a selection on this device only if no draft uses it." },
+  input: shape({ selection: key("selection") }),
+  writes: [writes(selections, { delete: true })],
+  refuses: { "person-only": commentRefusals["person-only"] },
+});
+
 export const resolveThread = operation({
   id: "comment.resolve",
   feature: "comment.resolve",
@@ -313,7 +325,7 @@ export const commentModule = contract({
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
   reads: [passages],
-  operations: { addPassage, createComment, openThread, openNew, reopenThread, replyTo, resolveThread, setSelection },
+  operations: { addPassage, createComment, forgetSelection, openThread, openNew, reopenThread, replyTo, resolveThread, setSelection },
   points: [commentPassages],
   gives: [
     command(openNew, {

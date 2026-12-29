@@ -63,7 +63,7 @@ test("only the person who made a selection may change it and it always has words
   const { one, world } = await start();
   const wanted = { file: NOTE, reads: [read("fee")] };
   const { selection } = (await one.call(setSelection, wanted)).out;
-  const other = one.device.orbit.as({ person: "someone-else" });
+  const other = one.device.orbit.as({ person: "someone-else" }, "window");
   await assert.rejects(world.finish(other.call(setSelection, { ...wanted, selection, reads: [read("other")] })), refused("no-passage"));
   await assert.rejects(one.call(setSelection, { file: NOTE, reads: [] }), refused("no-passage"));
   await assert.rejects(one.call(setSelection, { selection, file: NOTE, reads: [] }), refused("no-passage"));

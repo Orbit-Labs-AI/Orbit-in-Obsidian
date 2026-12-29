@@ -34,6 +34,8 @@ export const words = {
   separate: ["另开一段讨论", "Start another thread"],
   select: ["在笔记里选中原文，再点“就是这处”。", "Select the passage in the note, then press “It’s this one”."],
   nothing: ["还没有选中文字", "Nothing is selected yet"],
+  choose: both(passage.choose),
+  private: both(commentRefusals.private),
   dropped: both(commentRefusals["no-passage"]),
   changed: both(passage.changed),
   aroundChanged: both(passage["around-changed"]),

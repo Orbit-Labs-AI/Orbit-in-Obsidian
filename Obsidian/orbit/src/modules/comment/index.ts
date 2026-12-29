@@ -1,11 +1,12 @@
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, mostPassages, namesFit, openNew, openThread, reopenThread, replyTo, resolveThread, selections, setSelection, threadOf, threads,
+  addPassage, commentModule, commentRefusals, comments, createComment, forgetSelection, mostPassages, namesFit, openNew, openThread, reopenThread, replyTo, resolveThread, selections, setSelection, threadOf, threads,
   type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
+import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import { implement, Refusal, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
-import { chosenIn } from "./passages.ts";
+import { chosenIn, draftSelections } from "./passages.ts";
 import { isDurableKey, sameSending, unsettled } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
@@ -18,7 +19,7 @@ export interface CommentWindow {
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
 }
 
-export type TargetPrivacy = "shared" | "private" | "unknown";
+
 export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
 
 export interface CommentOptions {
@@ -237,11 +238,16 @@ export function createCommentModule(options: CommentOptions = {}) {
       setSelection(tx, { selection, file, reads }) {
         if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
         const row = selection ? tx.get(selections, selection) : undefined;
-        if (!reads.length || selection && (!row || !chosenIn(row, tx.by))) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        if (!reads.length || row && !chosenIn(row, tx.by) || selection && !row && !draftSelections(tx, tx.by.person).has(selection)) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         if (row?.file && !same(row.file, file)) throw new Refusal("other-note", commentRefusals["other-note"]);
-        if (!row) return { selection: tx.create(selections, { file, reads }) };
+        if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
         tx.change(selections, row.selection, { reads });
         return { selection: row.selection };
+      },
+      forgetSelection(tx, { selection }) {
+        if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
+        const row = tx.get(selections, selection);
+        if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
       resolveThread: onSharedThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: true });
