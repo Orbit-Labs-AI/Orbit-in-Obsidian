@@ -302,6 +302,13 @@
     box-shadow: none !important;
     cursor: pointer !important;
   }
+  .orbit-composer button.mod-cta[data-sign] {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: var(--orbit-target);
+    padding: 0 !important;
+  }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled):is(:hover, :active) {
     background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink, var(--text-normal))) !important;
   }

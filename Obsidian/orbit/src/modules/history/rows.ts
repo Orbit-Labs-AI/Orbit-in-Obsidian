@@ -1,7 +1,7 @@
 import type { SourceId, VersionInfo, VersionMark } from "../../contracts/history.ts";
-import { localDay } from "../../shared/day.ts";
+import { isDay, localDay } from "../../shared/day.ts";
 import { FileText } from "../../shared/markdown/text.ts";
-import type { Words } from "../../ui/index.ts";
+import { dayWords, type Words } from "../../ui/index.ts";
 
 export type TimeRange = "all" | "24h" | "7d" | "30d";
 export type CompareMode = "previous" | "now";
@@ -334,7 +334,13 @@ export function dayLabelOf(dayKey: string, nowMs: number): Words {
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   const yesterdayKey = `${yesterday.getFullYear()}-${pad2(yesterday.getMonth() + 1)}-${pad2(yesterday.getDate())}`;
   if (dayKey === yesterdayKey) return ["昨天", "Yesterday"];
-  return [dayKey, dayKey];
+  return isDay(dayKey) ? dayWords(dayKey, todayKey) : [dayKey, dayKey];
+}
+
+/** The rows stand below their day, so only the clock is said. */
+export function clockOf(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "" : `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
 }
 
 export function buildDayGroups(

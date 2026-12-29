@@ -28,7 +28,7 @@ export type EditField = "due" | "start" | "estimate" | "priority" | "project" | 
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type Guest = Contributed<LayoutData, Draw>
-export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay"> & { readonly notes?: Pick<Screens["notes"], "show"> }
+export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay" | "noticeSurface"> & { readonly notes?: Pick<Screens["notes"], "show"> }
 export type BoardInput = { readonly start?: string; readonly view?: BoardView; readonly person?: string }
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips

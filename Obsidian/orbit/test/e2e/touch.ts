@@ -47,30 +47,6 @@ export async function ensureVisualProbe(hand: Hand, app: WalkSession) {
   }
 }
 
-interface KnownTouchGeometry {
-  readonly finding: string;
-  readonly code: Finding["code"];
-  readonly target: string;
-  readonly related?: string;
-}
-
-const KNOWN_TOUCH_GEOMETRY: readonly KnownTouchGeometry[] = [
-  { finding: "ui-130", code: "control-overlap", target: "h2.orbit-dialog-title", related: "div.orbit-dialog-controls" },
-  { finding: "ui-130", code: "control-overlap", target: "div.orbit-dialog-controls", related: "h2.orbit-dialog-title" },
-  { finding: "ui-131", code: "target-too-small", target: "div.orbit-list-cell>span.orbit-editable-word" },
-  { finding: "ui-131", code: "target-too-small", target: "span.orbit-list-fact>span.orbit-editable-word" },
-  { finding: "ui-131", code: "control-overlap", target: "orbit-path-step", related: "span.orbit-editable-word" },
-  { finding: "ui-131", code: "control-overlap", target: "span.orbit-editable-word", related: "orbit-path-step" },
-
-];
-
-export function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
-  return KNOWN_TOUCH_GEOMETRY.some(rule =>
-    rule.code === hit.code
-    && hit.target.includes(rule.target)
-    && (!rule.related || Boolean(hit.related?.includes(rule.related))));
-}
-
 function room() {
   const css = getComputedStyle(document.body);
   const px = (side: string) => parseFloat(css.getPropertyValue("--safe-area-inset-" + side)) || 0;
@@ -219,7 +195,6 @@ export class Touch extends Hand {
     this.#geometryMs += result.ms;
     let added = false;
     for (const hit of result.findings) {
-      if (isKnownTouchGeometry(hit)) continue;
       const key = `${this.#width}x${this.#height}|${hit.code}|${hit.target}|${hit.related ?? ""}`;
       if (this.#geometrySeen.has(key)) continue;
       this.#geometrySeen.add(key);

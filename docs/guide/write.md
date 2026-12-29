@@ -2,7 +2,7 @@
 
 English | [简体中文](write.zh-CN.md)
 
-Task descriptions, comment boxes and decision fields use Obsidian's own editor, so writing there works much like writing in a note. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
+Wherever you write sentences, from task descriptions and comments to review notes, questions for an agent, memories, issues and forms inside a note, Orbit uses Obsidian's own editor, so writing there works much like writing in a note. Names, numbers, paths and searches stay plain fields. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
 
 ## Insert something with /
 

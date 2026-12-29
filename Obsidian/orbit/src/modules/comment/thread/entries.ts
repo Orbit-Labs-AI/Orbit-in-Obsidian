@@ -50,11 +50,11 @@ export function createThreadEntries(
   });
 
   const actsOn = (on: CommentKey): ThreadEntryAction[] =>
-    [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
+    [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, quiet, run }) => ({
       id,
       icon,
       label: both(name),
-      stays: true,
+      ...!quiet && { stays: true },
       onPress: async ({ event }) => { await env.attempt(() => run(env.pressed(event))); },
     }));
 
@@ -66,11 +66,11 @@ export function createThreadEntries(
   const beneath = (row: Comment): Child => [
     unasked(row),
     ...others.value.flatMap(({ id, code }) =>
-      code
+      code?.draw
         ? h(Native, {
             key: id,
             mount: (element: HTMLElement, sub: Life) =>
-              inlay(code.draw, element, sub, stay, { host, input: { on: row.comment } satisfies BelowComment, pressed: event => env.pressed(event) }),
+              inlay(code.draw!, element, sub, stay, { host, input: { on: row.comment } satisfies BelowComment, pressed: event => env.pressed(event) }),
           })
         : [],
     ),
@@ -82,9 +82,12 @@ export function createThreadEntries(
     quotes: ReadonlyMap<string, string>,
     jump: (anchor: AnchorKey) => () => void,
   ): ThreadEntry => {
+    const given = actsOn(row.comment), own = parts.flatMap(part => part.acts?.(row) ?? []);
     const actions: ThreadEntryAction[] = [
-      ...actsOn(row.comment),
-      ...parts.flatMap(part => part.acts?.(row) ?? []),
+      ...given.filter(one => one.stays),
+      ...own.filter(one => !one.danger),
+      ...given.filter(one => !one.stays),
+      ...own.filter(one => one.danger),
     ];
     let body = null;
     for (const part of parts) {

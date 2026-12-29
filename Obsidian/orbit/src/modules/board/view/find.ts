@@ -35,6 +35,9 @@ function conditions(board: Board) {
   ]
 }
 
+/** What presses stands beside the views; every other count is a quick condition in the filter. */
+const PRESSING: ReadonlySet<string> = new Set(["overdue", "accept", "waiting", "agents"])
+
 type Counted = { readonly id: string; readonly count: number; readonly on: boolean }
 /** While somebody types in the search, the line stands still: what stood there stays, in its order and with room for its number. Only what is chosen meanwhile joins it, so that no filter works unseen. */
 function standing(board: Board) {
@@ -55,7 +58,7 @@ export function narrowing(board: Board): () => Child {
     const told = new Set(board.chips().filter(([, chip]) => board.isOn(chip)).flatMap(([, chip]) => Object.keys(chip.filters)))
     for (const field of fieldsOfPlace(board.at.value)) told.add(field)
     const effects = Object.entries(filters).filter(([field]) => !told.has(field)).map(([field, filter]) => h(FilterChip, { key: field, label: filterWords(board, field, filter), onRemove: () => board.filter(field, undefined) }))
-    const numbers = stand([...all].map(([id, chip]) => ({ id, count: counts[id] ?? 0, on: board.isOn(chip) })).filter(({ count, on }) => count > 0 || on)).flatMap(([id, digits]) => {
+    const numbers = stand([...all].map(([id, chip]) => ({ id, count: counts[id] ?? 0, on: board.isOn(chip) })).filter(({ id, count, on }) => on || count > 0 && PRESSING.has(id))).flatMap(([id, digits]) => {
       const chip = all.get(id)
       return chip ? [h(Toggle, { key: id, label: pair(chip.name), count: counts[id] ?? 0, digits, tone: chip.tone === "crit" ? "crit" : undefined, on: derived(() => board.isOn(chip)), press: () => board.press(chip) })] : []
     })
