@@ -1,4 +1,4 @@
-import { switchModule } from "../../kernel/index.ts";
+import { Refusal, switchModule } from "../../kernel/index.ts";
 import type {
   Group,
   Lines,
@@ -490,7 +490,10 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
         if (stop) stops.push(stop);
       };
       if (part.code) listen(part.code);
-      else void part.load().then(listen).catch(error => host.report(error));
+      else void part.load().then(listen).catch(error => {
+        if (error instanceof Refusal && error.reason === "off" && (!connected || stay.signal.aborted)) return;
+        host.report(error);
+      });
       return { ...part, data: { ...part.data, warns: () => !!warning, tells: () => warning ?? { zh: "", en: "" } } };
     });
     rebuild();

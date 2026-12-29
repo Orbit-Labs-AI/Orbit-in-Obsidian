@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import {
@@ -406,6 +407,27 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   }, "⌘", "me-1");
   assert.match(otherPerson[0], /^Ada刚改成了：/);
   assert.match(otherPerson[1], /^Ada just changed this to: /);
+});
+
+test("disconnect while Maintenance starts is quiet; a real loading fault still reaches the host", { tags: ["system.health-indicator"] }, async () => {
+  for (const leave of [true, false]) {
+    const fault = leave ? new Refusal("off", "the callback is over") : new Error("missing handler");
+    const seen: unknown[] = [];
+    const pending = Promise.withResolvers<NonNullable<SettingsPartItem["code"]>>();
+    const part: SettingsPartItem = {
+      id: "system.state", module: "system", data: { id: "system.state", at: "maintenance", order: 1, warnsWhenWaiting: true },
+      code: undefined, load: () => pending.promise,
+    };
+    const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const stop = connectSettingsTab({ host: { ...fakeHost(), report(error) { seen.push(error); } }, stay, tab: {
+      device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+    } });
+    if (leave) stop();
+    pending.reject(fault);
+    await new Promise<void>(done => queueMicrotask(done));
+    if (!leave) stop();
+    assert.deepEqual(seen, leave ? [] : [fault]);
+  }
 });
 
 test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
