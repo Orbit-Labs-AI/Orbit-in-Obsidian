@@ -8,7 +8,7 @@ export const PX = 96 / 25.4;
 export const PRINTED_LINE_PX = 1;
 
 export const MATH_SEL = "span.math, div.math, mjx-container";
-export const PENDING = 'span.math:not(.is-loaded),div.math:not(.is-loaded),.internal-embed:not(.is-loaded),pre:not(.frontmatter)>code[class*="language-"]:not(.is-loaded)';
+export const PENDING = 'span.math:not(.is-loaded),div.math:not(.is-loaded),.internal-embed:not(.is-loaded),pre:not(.frontmatter)>code[class*="language-"]:not(.is-loaded),.orbit-loading-state';
 
 export const ICONS: Readonly<Record<string, string>> = Object.freeze({
   text: "text",

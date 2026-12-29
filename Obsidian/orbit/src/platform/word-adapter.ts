@@ -1,13 +1,8 @@
 import { Component, MarkdownRenderer, Platform, TFile, type App, type Plugin } from "obsidian";
 
+import { titleIn } from "../shared/diagram/svg.ts";
 import { exportFolder } from "./export-files.ts";
-
-export interface RenderedDiagramImage {
-  readonly svg: string;
-  readonly png?: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-}
+import { svgElementToPngBytes } from "./services/image-copy.ts";
 
 export interface DrawnPicture {
   readonly png: Uint8Array;
@@ -15,12 +10,18 @@ export interface DrawnPicture {
   readonly height: number;
 }
 
+export interface DrawnDiagram extends DrawnPicture {
+  /** The title that stands in the picture, or nothing. */
+  readonly title: string;
+}
+
 export interface WordHostAdapter {
   readonly isMobile: boolean;
   readBinaryAsset(assetPath: string): Promise<Uint8Array | null>;
   rasterizeSvg?(svg: string, width: number, height: number): Promise<Uint8Array | null>;
   pictureToPng?(bytes: Uint8Array, type: string): Promise<DrawnPicture | null>;
-  renderMermaid?(source: string, sourcePath: string): Promise<RenderedDiagramImage | null>;
+  /** A block of a note as the picture that stands in the note, on white paper; null where the note shows none. */
+  drawDiagram?(language: string, source: string, sourcePath: string): Promise<DrawnDiagram | null>;
   saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string>;
 }
 
@@ -85,49 +86,26 @@ function rasterPictureToPng(bytes: Uint8Array, type: string): Promise<DrawnPictu
   }));
 }
 
-async function renderMermaidInObsidian(app: App, source: string, sourcePath: string): Promise<RenderedDiagramImage | null> {
-  if (typeof document === "undefined" || !document.body) return null;
-  const host = document.createElement("div");
-  host.style.cssText = "position:fixed;left:-10000px;top:0;width:720px;visibility:hidden;pointer-events:none;";
-  document.body.appendChild(host);
-  const comp = new Component();
-  comp.load();
+const PATIENCE = 40;
+
+async function drawDiagramInObsidian(app: App, language: string, source: string, sourcePath: string): Promise<DrawnDiagram | null> {
+  const paper = document.createElement("div"), life = new Component();
+  paper.className = "orbit-diagrams-paper";
+  document.body.append(paper);
+  life.load();
   try {
-    const fence = "```mermaid\n" + source + "\n```";
-    await MarkdownRenderer.render(app, fence, host, sourcePath, comp);
-    let svgEl: SVGSVGElement | null = null;
-    for (let i = 0; i < 40; i++) {
-      svgEl = host.querySelector("svg");
-      if (svgEl && svgEl.getBoundingClientRect().width > 0) break;
-      await new Promise<void>(resolve => setTimeout(resolve, 50));
-    }
-    if (!svgEl) return null;
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    const rect = svgEl.getBoundingClientRect();
-    const dimension = (key: "width" | "height", fallback: number) => {
-      if (rect[key] > 10) return Math.round(rect[key]);
-      const declared = Number.parseFloat(clone.getAttribute(key) ?? "");
-      const value = declared > 0 ? declared : clone.viewBox.baseVal[key];
-      return value > 0 ? Math.round(value) : fallback;
-    };
-    const width = dimension("width", 480);
-    const height = dimension("height", 260);
-    if (!clone.getAttribute("width")) clone.setAttribute("width", String(width));
-    if (!clone.getAttribute("height")) clone.setAttribute("height", String(height));
-    const finalSvg = new XMLSerializer().serializeToString(clone);
-    const png = await rasterizeSvgInBrowser(finalSvg, width, height);
-    return {
-      svg: finalSvg,
-      ...(png ? { png } : {}),
-      width,
-      height,
-    };
-  } catch {
-    return null;
+    await MarkdownRenderer.render(app, "```" + language + "\n" + source + "\n```", paper, sourcePath, life);
+    const found = () => paper.querySelector<SVGSVGElement>("svg.pele, .mermaid > svg");
+    const isComing = () => !found() && !paper.querySelector(".pele-error") && paper.querySelector(".mermaid, code.language-mermaid, .block-language-heatmap");
+    for (let turn = 0; turn < PATIENCE && isComing(); turn++) await new Promise(done => setTimeout(done, 50));
+    const svg = found();
+    if (!svg) return null;
+    const { width, height } = svg.getBoundingClientRect();
+    const png = await svgElementToPngBytes(svg, { padding: 0, background: "#ffffff" });
+    return { png, title: titleIn(svg), width: Math.round(width), height: Math.round(height) };
   } finally {
-    comp.unload();
-    host.remove();
+    life.unload();
+    paper.remove();
   }
 }
 
@@ -150,9 +128,7 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
 
     pictureToPng: rasterPictureToPng,
 
-    renderMermaid(source: string, sourcePath: string): Promise<RenderedDiagramImage | null> {
-      return renderMermaidInObsidian(app, source, sourcePath);
-    },
+    drawDiagram: (language, source, sourcePath) => drawDiagramInObsidian(app, language, source, sourcePath),
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
       const dir = folderPath?.replace(/\/+$/, "") || "/";

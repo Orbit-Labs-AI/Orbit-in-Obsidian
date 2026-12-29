@@ -129,7 +129,7 @@
     display: grid;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
-    block-size: 1.6em;
+    block-size: var(--orbit-lead);
     inset-block-start: var(--orbit-stem);
   }
 
@@ -242,7 +242,7 @@
   @media (hover: none) {
     .orbit-stem-fold {
       block-size: 44px;
-      inset-block-start: calc(var(--orbit-stem) + (1.6em - 44px) / 2);
+      inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 44px) / 2);
     }
   }
 }
