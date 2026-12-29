@@ -1,5 +1,5 @@
 import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
-import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
@@ -60,6 +60,12 @@ export const reasonOf = (error: unknown): Name => {
 };
 export const shownOf = (now: ItemNow | null): Shown | null => now && "item" in now ? now : null;
 const SHOWN_AFTER_MS = 2_000, DRAWN_AFTER_MS = 300;
+function revisionTipMatches(revision: Revision, id: ActId): boolean {
+  try {
+    const parsed = JSON.parse(revision) as unknown;
+    return Array.isArray(parsed) && parsed.length === 4 && parsed[3] === digest(id);
+  } catch { return false; }
+}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function namesOfChanges(data: ItemData, was: Shown, now: Shown): string[] {
@@ -104,10 +110,10 @@ export class Page {
   readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
+  readonly #ownTexts = new Map<string, string>();
   readonly #waiting = new Set<() => void>();
   readonly #texts = new Set<Writing>();
   mayLeave = false;
-  #writing: string[] = [];
   #queue: Promise<unknown> = Promise.resolve();
   #last: Undoing | null = null;
   #settled: Shown | null = null;
@@ -183,7 +189,11 @@ export class Page {
   async save(name: string, text: string, base: Text): Promise<Saved> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
     try {
-      await this.#do(write({ key: this.key, title: this.title, revision: base.revision }, text), [name]);
+      await this.#do(() => {
+        const revision = this.#newest(base.revision);
+        const was = revision === base.revision ? base.text : (this.#ownTexts.get(`${name}:${revision}`) ?? base.text);
+        return write({ key: this.key, title: this.title, revision, was }, text);
+      }, [name], undefined, { writtenTexts: { [name]: text } });
       const now = this.text(name);
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
@@ -294,7 +304,7 @@ export class Page {
     this.#clear(step.id);
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
-      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, actKey);
+      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, { actKey });
       if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
@@ -311,33 +321,59 @@ export class Page {
     this.#clear(spot);
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
-      await this.#do(act, writes, event, actKey);
+      await this.#do(act, writes, event, { actKey });
       return true;
     } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(act: Act, writes: readonly string[], event?: unknown, actKey?: string): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, { actKey, writtenTexts }: { actKey?: string | undefined; writtenTexts?: Readonly<Record<string, string>> } = {}): Promise<Undoing | null> {
+    let committed: ActId | undefined;
     return this.#inTurn(writes, async () => {
+      const act = typeof make === "function" ? make() : make;
       const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event, actKey ? { key: actKey } : undefined);
+      committed = id;
       return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
+    }, (before, after) => {
+      if (committed) this.#confirmLocal(before, after, committed, writes, writtenTexts);
     });
   }
-  #inTurn<T>(writes: readonly string[], write: () => Promise<T>): Promise<T> {
+  #inTurn<T>(writes: readonly string[], write: () => Promise<T>, afterSettle?: (before: Shown | null, after: Shown | null) => void): Promise<T> {
     const work = this.#queue.then(async () => {
-      const before = this.#settled?.item.revision;
-      this.#writing = [...writes];
-      try {
-        const done = await write();
-        if (!done || !writes.length) return done;
-        let late = false;
-        const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
-        while (!late && !this.#left && (this.#settled?.item.revision === before || !this.#isSettled())) await this.#next();
-        stop();
-        return done;
-      } finally { this.#writing = []; }
+      const before = this.#settled;
+      const done = await write();
+      if (!done || !writes.length) return done;
+      let late = false;
+      const stop = this.#ports.wait(SHOWN_AFTER_MS, () => { late = true; this.#wake(); });
+      while (!late && !this.#left && (this.#settled?.item.revision === before?.item.revision || !this.#isSettled())) await this.#next();
+      stop();
+      if (!late && !this.#left) afterSettle?.(before, this.#settled);
+      return done;
     });
     this.#queue = work.catch(() => {});
     return work;
+  }
+  #confirmLocal(was: Shown | null, next: Shown | null, id: ActId, writes: readonly string[], writtenTexts?: Readonly<Record<string, string>>): void {
+    if (!was || !next || was.item.revision === next.item.revision) return;
+    if (!revisionTipMatches(next.item.revision, id)) return;
+    const row = this.#home && this.stay.get(this.#home.of, this.key);
+    if (row && (row.$.revision !== next.item.revision || row.$.last.act !== id)) return;
+    const own = new Set(writes), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
+    if (foreign.length || !disputesThatChanged(was, next).every(field => own.has(field))) return;
+    if (writtenTexts) {
+      for (const [name, expected] of Object.entries(writtenTexts)) {
+        const isTitle = this.data.fields[name]?.in === "title";
+        const actual = isTitle ? next.item.title : next.texts[name]?.text;
+        if (actual !== (isTitle ? expected.trim() : expected)) return;
+      }
+    }
+    this.#newer.set(was.item.revision, next.item.revision);
+    for (const [name, field] of Object.entries(this.data.fields)) {
+      if (field.in !== "text") continue;
+      const text = writtenTexts && Object.hasOwn(writtenTexts, name)
+        ? writtenTexts[name]
+        : this.#ownTexts.get(`${name}:${was.item.revision}`) ?? was.texts[name]?.text;
+      if (text !== undefined) this.#ownTexts.set(`${name}:${next.item.revision}`, text);
+    }
   }
 
   #newest(revision: Revision): Revision {
@@ -354,12 +390,8 @@ export class Page {
   }
   #show(now: ItemNow): void {
     this.now.value = now;
-    const was = this.#settled, next = this.#isSettled() ? shownOf(now) : null;
+    const next = this.#isSettled() ? shownOf(now) : null;
     if (next) this.#settled = next;
-    if (was && next) {
-      const own = new Set(this.#writing), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
-      if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) this.#newer.set(was.item.revision, next.item.revision);
-    }
     this.#findRivals(now).catch(error => { this.#ports.report(error); });
     this.#follow();
     this.#wake();
