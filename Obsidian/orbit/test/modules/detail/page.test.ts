@@ -154,9 +154,9 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     await press("2 more facts");
     await press("Me");
-    await press("Somebody not known yet");
+    await press("Bob Chen");
     await until(chosen, key!, "bob");
-    await press("Somebody not known yet");
+    await press("Bob Chen");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Me");
     await screen.key("Enter");
