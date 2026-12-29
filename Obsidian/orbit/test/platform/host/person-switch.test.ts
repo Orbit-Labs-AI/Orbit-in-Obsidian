@@ -74,6 +74,7 @@ function memoryProfile(t: TestContext, seed = new Map<string, unknown>(), onComm
   };
   let written: string[] = [];
   const store = {
+    transaction: { commit() {} },
     getAll: (k: string) => request(rows.has(k) ? [structuredClone(rows.get(k))] : []),
     put: (value: unknown, k: string) => { rows.set(k, structuredClone(value)); written.push(k); },
     delete: (k: string) => { rows.delete(k); written.push("-" + k); },

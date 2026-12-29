@@ -503,6 +503,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     offref(ref: () => void) { opened.delete(ref); },
     onLayoutReady(ready: () => void) { ready(); },
     leftRibbon: { removeRibbonAction() {} },
+    getActiveFile() { return null; },
     getActiveViewOfType() { return null; },
     getMostRecentLeaf() { return null; },
     getLeavesOfType() { return []; },
