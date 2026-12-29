@@ -106,7 +106,7 @@ BUNDLED NPM PACKAGES
       Copyright (c) 2015-present Jason Miller
     License text: See LICENSE TEXT: MIT below.
 
-12. yaml@2.9.1
+13. yaml@2.9.1
     License: ISC
     Source: https://github.com/eemeli/yaml
     Copyright:
