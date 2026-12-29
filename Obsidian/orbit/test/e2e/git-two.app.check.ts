@@ -138,10 +138,23 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
   await read(ann, "Stay.md", "Ben kept writing.\n");
   await read(ben, "Stay.md", "Ben kept writing.\n");
   await read(ann, "Both.md", "Ann’s version.\n");
-  await read(ben, "Both.md", "Ben’s version.\n");
+  await read(ben, "Both.md", "Ann’s version.\n");
   assert.equal(await git(server, "show", "main:Both.md"), "Ann’s version.");
-  assert.equal((await call(ben, "sync.status", { file: "Both.md" })).file.at, "held-back");
-  said("after reconnecting, both versions survived, the edit won over deletion and the other note arrived");
+  const waiting = await call(ben, "sync.list-conflicts", {});
+  assert.deepEqual(waiting.entries.map((entry: any) => [entry.path, entry.kind, entry.state]).sort(),
+    [["Both.md", "text", "open"], ["Stay.md", "deleted", "open"]]);
+  assert.equal((await call(ben, "sync.status", { file: "Both.md" })).file.at, "elsewhere");
+  const both = waiting.entries.find((entry: any) => entry.path === "Both.md");
+  const seen = await call(ben, "sync.read-conflict", { conflict: both.conflict });
+  assert.deepEqual([seen.issue.first.words, seen.issue.second.words], ["Ann’s version.\n", "Ben’s version.\n"]);
+  assert.ok(seen.allowed.includes("second"));
+  assert.equal((await call(ben, "sync.resolve-conflict", { conflict: both.conflict, review: seen.review, take: "second" })).state, "chosen");
+  await read(ben, "Both.md", "Ben’s version.\n");
+  await sync(ben);
+  await sync(ann);
+  await read(ann, "Both.md", "Ben’s version.\n");
+  assert.equal(await git(server, "show", "main:Both.md"), "Ben’s version.");
+  said("after reconnecting, both versions survived in the conflict, the edit won over deletion and the other note arrived");
 }
 
 async function until<T>(what: string, look: () => Promise<T | false | undefined>): Promise<T> {
