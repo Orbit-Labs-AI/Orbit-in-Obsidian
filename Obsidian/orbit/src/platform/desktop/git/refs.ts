@@ -37,7 +37,7 @@ export function watchRefs(gitDir: string, commonDir: string, storage: string, si
   return close;
 }
 
-export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean; excludes?: string | undefined } = {}, view?: string): Promise<string[]> {
+export async function ignored(git: GitProcess, paths: readonly string[], options: { signal?: AbortSignal; noIndex?: boolean; excludes?: string | undefined; ignoreCase?: boolean | undefined } = {}, view?: string): Promise<string[]> {
   git.check(options.signal);
   if (!paths.length) return [];
   const blocked = new Set<string>(), folders = new Set<string>();
@@ -64,6 +64,7 @@ export async function ignored(git: GitProcess, paths: readonly string[], options
     const input = check.map(path => "./" + path + "\0").join("");
     let output;
     const config = options.excludes ? ["-c", "core.excludesFile=" + options.excludes] : [];
+    if (options.ignoreCase) config.push("-c", "core.ignoreCase=true");
     try { output = await git.read([...config, ...view ? ["-C", view] : [], "check-ignore", ...(options.noIndex ? ["--no-index"] : []), "--verbose", "--non-matching", "-z", "--stdin"],
       { signal: options.signal, input, ok: [0, 1], ...view && { env: { GIT_WORK_TREE: view } } }); }
     catch (error) {

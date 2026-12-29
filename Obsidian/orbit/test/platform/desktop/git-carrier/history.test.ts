@@ -105,6 +105,25 @@ test("a checkout after incoming bytes are prepared invalidates the landing", { t
   assert.equal(await a.read("Plan.md"), "one\n");
 });
 
+test("Git case folding and conflicting parent spellings apply before creating objects", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { ".gitignore": "*.secret\n", "Docs/plan.md": "old" });
+  const side = await s.folder("A");
+  await s.at(side.root, "config", "core.ignorecase", "true");
+  const a = await s.open("A");
+  await a.now();
+  await a.write("PRIVATE.SECRET", "ignored");
+  await writeFile(join(s.seed, "Docs", "other.md"), "peer");
+  await s.at(s.seed, "add", "Docs/other.md");
+  await s.at(s.seed, "commit", "-qm", "peer");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  await fs.rename(join(a.root, "Docs"), join(a.root, "docs"));
+  await a.write("docs/local.md", "local");
+  await a.now();
+  assert.equal(await s.there("PRIVATE.SECRET"), null);
+  assert.equal(await s.there("docs/local.md"), null);
+  assert.equal(await s.there("Docs/plan.md"), "old");
+});
+
 test("a warning from Git leaves ignore coverage unknown even for a tracked name", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
   const s = await shared(t), side = await s.folder("A");
   const seen: (boolean | null)[] = [];

@@ -13,6 +13,7 @@ interface Parts {
   readonly remote: NonNullable<Settings["remote"]>;
   readonly author: NonNullable<Settings["author"]>;
   readonly excludes: string | undefined;
+  readonly ignoreCase: boolean | undefined;
   readonly folder: Folder;
   readonly copy: WorkingCopy;
   readonly guard: Guard;
@@ -249,17 +250,21 @@ export class Exchange {
   async #plan(signal: AbortSignal) {
     this.#settle();
     const { folder } = this.#is;
-    const names = new Map<string, string>();
+    const names = new Map<string, string | null>();
     if (this.#open.size) for (const paths of [folder.files.keys(), this.#there.keys()]) for (const path of paths) {
-      const key = path.normalize("NFC").toLowerCase(), other = names.get(key);
-      if (other && path !== other) {
-        if (this.#open.has(other)) this.held.set(other, "name");
-        if (this.#open.has(path)) this.held.set(path, "name");
-      } else names.set(key, path);
+      for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+        const key = path.slice(0, end).normalize("NFC").toLowerCase(), spelling = path.slice(0, end + 1);
+        const other = names.get(key);
+        if (other === spelling) break;
+        names.set(key, other === undefined ? spelling : null);
+      }
     }
     for (const path of this.#open) {
       const prior = this.held.get(path);
-      if (prior === "restored" || prior === "clash" || prior === "name") continue;
+      if (prior === "restored" || prior === "clash") continue;
+      let end = path.length;
+      while (end > 0 && names.get(path.slice(0, end).normalize("NFC").toLowerCase()) !== null) end = path.lastIndexOf("/", end - 1);
+      if (end > 0 || folder.blocked.has(path)) { this.held.set(path, "name"); continue; }
       this.held.delete(path);
       const why = neverMoves(path) ?? (this.#links.has(path) ? "type-off" :
         (folder.files.get(path)?.bytes ?? 0) > most ? "too-large" :
@@ -273,13 +278,13 @@ export class Exchange {
   }
 
   async #inspect(signal: AbortSignal) {
-    const { repo, folder, guard, excludes } = this.#is;
+    const { repo, folder, guard, excludes, ignoreCase } = this.#is;
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
     const paths = [...candidates].filter(path => !neverMoves(path));
     if (!paths.length) return;
-    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes }, this.#rules).catch(error => {
+    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, this.#rules).catch(error => {
       if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
       throw error;
     });
@@ -399,9 +404,9 @@ export class Exchange {
   }
 
   async #approved(paths: string[], signal: AbortSignal) {
-    const { folder, repo, excludes } = this.#is;
+    const { folder, repo, excludes, ignoreCase } = this.#is;
     const [rules, converted] = await Promise.all([
-      repo.ignored(paths, { signal, noIndex: true, excludes }), repo.converted(paths, signal),
+      repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }), repo.converted(paths, signal),
     ]);
     const ignored = new Set(rules);
     let ready = true;

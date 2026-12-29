@@ -77,13 +77,13 @@ export class WorkingCopy {
     if (signs) throw new Trouble("signs");
     if (hooks.length) throw new Trouble("hooks");
     if (crlf) throw new Trouble("conversion");
-    const key = hash([locations, branch, remote, head, settings.excludes, (await lstat(dot)).isFile() && await readFile(dot, "utf8")]);
+    const key = hash([locations, branch, remote, head, settings.excludes, settings.ignoreCase, (await lstat(dot)).isFile() && await readFile(dot, "utf8")]);
     this.#branch = branch;
     this.#mark = await this.#signature();
     if (this.#key && this.#key !== key) return this.stop("moved");
     this.#key = key;
     this.head = head;
-    return { remote, author, excludes: settings.excludes };
+    return { remote, author, excludes: settings.excludes, ignoreCase: settings.ignoreCase };
   }
 
   async bind(follow: boolean, signal: AbortSignal) {

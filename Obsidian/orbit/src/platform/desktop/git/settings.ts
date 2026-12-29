@@ -11,6 +11,7 @@ export interface Settings {
   readonly signs: boolean;
   readonly crlf?: true;
   readonly excludes?: string;
+  readonly ignoreCase?: true;
   readonly hooks: readonly { readonly name: string; readonly file: string | null }[];
 }
 
@@ -30,7 +31,7 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
 }
 
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal): Promise<Settings> {
-  const keys = /^(user\.(name|email)|core\.(hookspath|autocrlf|excludesfile)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
+  const keys = /^(user\.(name|email)|core\.(hookspath|autocrlf|excludesfile|ignorecase)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([
     config(git, keys, signal), config(git, keys, signal, gitDir),
     git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] }),
@@ -49,6 +50,7 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
   const fetch = name && values.get("remote." + name + ".url");
   const user = values.get("user.name"), email = values.get("user.email"), excludes = values.get("core.excludesfile");
   return {
+    ...(yes(values.get("core.ignorecase")) && { ignoreCase: true }),
     ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
     author: user && email ? { name: user, email } : null,
