@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { signal } from "@preact/signals";
 import { h } from "../../src/ui/component.ts";
-import { Draft, type Keep } from "../../src/ui/draft.ts";
+import type { DraftKey, DraftRecord, EditorDraftPort } from "../../src/contracts/editor.ts";
+import { Draft } from "../../src/ui/draft.ts";
+import { DeviceWords, keepWords } from "../../src/ui/unsent.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { Button } from "../../src/ui/parts/button/button.ts";
 import { openDialog, type Form } from "../../src/ui/parts/dialog/matter.ts";
@@ -13,19 +15,31 @@ import { fakeClock, fakeKeep } from "./fakes.ts";
 
 const turn = () => new Promise<void>(resolve => queueMicrotask(resolve));
 
-function slowDevice() {
-  const durable = fakeKeep(), writes: string[] = [];
-  const waiting: Array<() => void> = [];
-  const keep = {
-    read: durable.read,
-    write(key: string, value: unknown) {
-      const copy = structuredClone(value);
-      writes.push(JSON.stringify(copy));
-      return new Promise<boolean>(resolve => waiting.push(() => resolve(durable.write(key, copy))));
+const dialogKey: DraftKey = ["ui", "dialog", "account:home"];
+const listKey: DraftKey = ["config", "shared.folders", "alice"];
+
+async function slowDevice(key: DraftKey = dialogKey) {
+  const durable = new Map<string, DraftRecord>(), writes: string[] = [], waiting: Array<() => void> = [];
+  const port: EditorDraftPort = {
+    list: async () => [...durable.values()],
+    get: async id => durable.get(JSON.stringify(id)),
+    put(record, options) {
+      assert.equal(options?.replace, false);
+      writes.push(JSON.stringify(record));
+      return new Promise<void>(resolve => waiting.push(() => {
+        durable.set(JSON.stringify(record.key), structuredClone(record));
+        resolve();
+      }));
     },
+    async delete(id) { durable.delete(JSON.stringify(id)); },
+  };
+  const device = async () => {
+    const unsent = new DeviceWords(port, fakeClock());
+    await unsent.ready;
+    return { unsent, keep: keepWords({ unsent, keep: fakeKeep() }, key, { dialog: key === dialogKey }) };
   };
   return {
-    keep: keep as unknown as Keep, durable, writes, waiting,
+    ...await device(), durable, writes, waiting, restart: async () => (await device()).keep,
     async answer() {
       const next = waiting.shift();
       assert.ok(next, "a write has reached the device");
@@ -59,7 +73,7 @@ function editor(env: ReturnType<typeof domHost>) {
 
 describe("what survives the end of a field", () => {
   it("the first key is on its way without a timer; after an answer only the latest edit follows", async () => {
-    const clock = fakeClock(), disk = slowDevice(), start = { body: "" };
+    const clock = fakeClock(), disk = await slowDevice(), start = { body: "" };
     const draft = new Draft("decision:option", start, disk.keep, clock);
     draft.fields.body.value = "一";
     assert.equal(disk.writes.length, 1);
@@ -68,10 +82,10 @@ describe("what survives the end of a field", () => {
     clock.pass(1000);
     assert.equal(disk.waiting.length, 1);
     await disk.answer();
-    assert.equal(new Draft("decision:option", start, disk.durable, fakeClock()).values.peek().body, "一");
+    assert.equal(new Draft("decision:option", start, await disk.restart(), fakeClock()).values.peek().body, "一");
     assert.equal(disk.waiting.length, 1);
     await disk.answer();
-    assert.equal(new Draft("decision:option", start, disk.durable, fakeClock()).values.peek().body, "一条建议");
+    assert.equal(new Draft("decision:option", start, await disk.restart(), fakeClock()).values.peek().body, "一条建议");
     assert.equal(disk.writes.length, 2);
   });
 
@@ -89,22 +103,22 @@ describe("what survives the end of a field", () => {
   });
 
   it("a Chinese composition is a durable draft, not a change to publish, even if the field's owner disappears", async () => {
-    const keep = fakeKeep(), clock = fakeClock(), owner = {}, sent: string[] = [];
-    const open = () => Writer.open(signal("原文"), { may: () => true, left() {}, save: text => { sent.push(text); } }, keep, clock);
-    const writer = open();
+    const disk = await slowDevice(listKey), clock = fakeClock(), owner = {}, sent: string[] = [];
+    const open = (keep: typeof disk.keep) => Writer.open(signal("原文"), { may: () => true, left() {}, save: text => { sent.push(text); } }, keep, clock);
+    const writer = open(disk.keep);
     writer.compose(owner);
     writer.type("原文草gao", 0, owner);
-    await turn();
-    assert.equal(open().words.peek(), "原文草gao");
+    await disk.answer();
+    assert.equal(open(await disk.restart()).words.peek(), "原文草gao");
     writer.close(owner);
     await turn();
     clock.pass(1000);
     assert.deepEqual(sent, []);
-    assert.equal(open().words.peek(), "原文草gao");
+    assert.equal(open(await disk.restart()).words.peek(), "原文草gao");
   });
 
   it("closing a new list entry before disk acknowledgement never tells the person it was kept", async t => {
-    const env = windowOf(t), disk = slowDevice(), entry = signal(""), added: string[] = [];
+    const env = windowOf(t), disk = await slowDevice(listKey), entry = signal(""), added: string[] = [];
     const place = env.dom.document.createElement("div");
     env.dom.document.body.appendChild(place);
     const field = mount(env.host, place, () => h(SettingListEditor, {
@@ -119,6 +133,8 @@ describe("what survives the end of a field", () => {
     await turn();
     assert.equal(disk.waiting.length, 1);
     assert.equal(disk.durable.size, 0);
+    assert.equal(disk.keep.receipt?.state.peek(), "waiting");
+    assert.equal((await disk.restart()).read("draft:plain"), null);
     const saysKept = /\bis kept\b|\bhas been saved\b|\bsaved on this device\b/i;
     assert.doesNotMatch(env.dom.document.body.textContent ?? "", saysKept);
     env.win.dispatchEvent(new env.win.Event("pagehide"));
@@ -129,6 +145,7 @@ describe("what survives the end of a field", () => {
     assert.doesNotMatch(env.dom.document.body.textContent ?? "", saysKept);
     await disk.answer();
     assert.equal(disk.durable.size, 1);
+    assert.equal(disk.keep.receipt?.state.peek(), "kept");
   });
 
   it("a pending save cannot erase the newer words typed after the window is reopened", async () => {
@@ -182,8 +199,8 @@ describe("what survives the end of a field", () => {
   });
 
   it("if the owner goes before the device answers, the last edit is still written after the first", async t => {
-    const env = windowOf(t), disk = slowDevice();
-    Object.assign(env.host, { keep: disk.keep });
+    const env = windowOf(t), disk = await slowDevice();
+    Object.assign(env.host, { unsent: disk.unsent });
     const { form, owner } = editor(env);
     form.fields.title.value = "before";
     form.fields.title.value = "after";
@@ -191,7 +208,7 @@ describe("what survives the end of a field", () => {
     assert.equal(disk.waiting.length, 1);
     await disk.answer();
     await disk.answer();
-    const restored = new Draft("account:home", { title: "", token: "" }, disk.durable, fakeClock());
+    const restored = new Draft("account:home", { title: "", token: "" }, await disk.restart(), fakeClock());
     assert.equal(restored.values.peek().title, "after");
   });
 });
