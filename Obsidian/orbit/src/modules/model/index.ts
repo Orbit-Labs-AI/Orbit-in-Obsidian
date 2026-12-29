@@ -14,7 +14,7 @@ import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
 
-const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
+const catalogueOff = blockedBy("catalogue-off", "暂时无法读取模型目录，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
 const undeclared = (role: SupplyRole) => !role.accounts && !role.used;
 

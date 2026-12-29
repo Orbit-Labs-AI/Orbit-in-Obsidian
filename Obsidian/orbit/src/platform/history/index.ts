@@ -64,6 +64,9 @@ function lazyDesktopGit(root: string, options: { readonly gitPath?: string; read
         }
         instance = created;
         return created;
+      }).catch(() => {
+        loaded = null;
+        return unavailableGit("unreadable");
       });
     }
     const source = await loaded;

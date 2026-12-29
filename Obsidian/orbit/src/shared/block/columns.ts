@@ -15,11 +15,6 @@ export function numberIn(cell: string): number | null {
   const hit = /^[^\d.+-]{0,4}([-+]?(?:\d+\.?\d*|\.\d+))[^\d]{0,8}$/u.exec(text);
   return hit ? Number(hit[1]) : null;
 }
-const isBlank = (cell: string): boolean => /^\s*[-–—/]?\s*$/.test(cell);
-export function isNumbers({ rows }: CellTable, at: number): boolean {
-  const cells = rows.map(row => row[at] ?? "").filter(cell => !isBlank(cell));
-  return cells.length > 0 && cells.every(cell => numberIn(cell) !== null);
-}
 export const isDays = ({ rows }: CellTable, at: number): boolean => rows.length > 0 && rows.every(row => within(row[at] ?? "", {}) !== null);
 
 /** The column that says when. A period holds only if exactly one does; otherwise the line is refused with these words. */
@@ -30,7 +25,7 @@ export function timeColumn(table: CellTable, wanted?: string): { readonly at: nu
   const names = all.map(at => columns[at]);
   if (names.length) return { says: words(
     `This table has ${names.length} columns with days: ${names.join(", ")}. A period would have to guess which one counts.`,
-    `这个表有 ${names.length} 列日期：${names.join("、")}，没法确定时间按哪一列算。`,
+    `这个表有 ${names.length} 列日期：${names.join("、")}，无法确定时间按哪一列算。`,
   ) };
   return { says: words(
     `A period needs a column in which every row has its day or month with the year, such as 2026-12-06${wanted === undefined ? "" : `; “${wanted}” has other text`}.`,

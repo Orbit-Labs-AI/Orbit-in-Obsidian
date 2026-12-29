@@ -191,6 +191,7 @@ function folderListValid(value: unknown): value is string[] {
 export function evaluateInstallPreflight(
   snapshot: VaultPreflightSnapshot,
   options: InstallPreflightOptions,
+  productName: string,
 ): InstallPreflightReport {
   const issues: InstallPreflightIssue[] = [];
   const targetEdition = options.targetEdition ?? "orbit";
@@ -263,7 +264,7 @@ export function evaluateInstallPreflight(
               path: "Orbit/store.json",
               says: {
                 zh: "Orbit/store.json 使用了更新的存储格式版本，当前安装程序无法修改。",
-                en: "Orbit/store.json uses a newer store schema or layout that this installer cannot modify.",
+                en: "Orbit/store.json uses a newer store format or layout that this installer cannot modify.",
               },
             });
           } else if (schema === 1 && store === "orbit-personal" && layout === 1) {
@@ -375,7 +376,7 @@ export function evaluateInstallPreflight(
         code: "invalid-scan-scope",
         path: "Orbit/data/scope.json",
         says: {
-          zh: "排除文件夹总数超过 100 个上限。",
+          zh: "排除文件夹总数超过 100 个限额。",
           en: "Combined excluded folders exceed the limit of 100.",
         },
       });
@@ -407,24 +408,24 @@ export function evaluateInstallPreflight(
           code: "mixed-edition",
           path: base,
           says: {
-            zh: `此仓库安装了团队版插件 ${plugin.id}，不能与个人版混装。`,
+            zh: `这个仓库安装了旧团队插件 ${plugin.id}，不能与旧个人插件混装。`,
             en: `This vault contains Team edition plugin ${plugin.id}, which cannot be mixed with Personal edition.`,
           },
         });
       }
       if (plugin.id === "orbit-identity" && plugin.hasProgram) {
         const parsed = plugin.manifestText ? parseJson(plugin.manifestText) : { ok: false as const };
-        const isOldPersonal = parsed.ok && isRecord(parsed.value) && parsed.value.name === "Orbit in Obsidian Personal";
+        const isOldPersonal = parsed.ok && isRecord(parsed.value) && parsed.value.name === `${productName} Personal`;
         issues.push({
           code: "mixed-edition",
           path: base,
           says: isOldPersonal
             ? {
-                zh: "此仓库包含旧版 0.0.1 个人插件，请先升级至 0.0.9 并启动一次 Obsidian。",
+                zh: "这个仓库包含旧版 0.0.1 个人插件，请先升级至 0.0.9 并启动一次 Obsidian。",
                 en: "This vault holds legacy Personal 0.0.1; upgrade to 0.0.9 and start Obsidian once before installing.",
               }
             : {
-                zh: "此仓库安装了团队版插件 orbit-identity，不能与个人版混装。",
+                zh: "这个仓库安装了旧团队插件 orbit-identity，不能与旧个人插件混装。",
                 en: "This vault contains Team edition plugin orbit-identity, which cannot be mixed with Personal edition.",
               },
         });
@@ -439,7 +440,7 @@ export function evaluateInstallPreflight(
           code: "mixed-edition",
           path: `${snapshot.configDirName}/community-plugins.json`,
           says: {
-            zh: `此仓库仍启用着旧版插件 ${id}，请先停用或按单插件接管流程迁移。`,
+            zh: `这个仓库仍启用着旧版插件 ${id}，请先停用或按单插件接管流程迁移。`,
             en: `This vault has legacy Orbit plugin ${id} enabled; use the single-plugin takeover instead of running both.`,
           },
         });
@@ -489,7 +490,7 @@ export function evaluateInstallPreflight(
           issues.push({
             code: "missing-build-file",
             path: `${id}/manifest.json`,
-            says: { zh: `${id}/manifest.json 不包含匹配的插件构建标识。`, en: `${id}/manifest.json does not hold a matching build of ${id}.` },
+            says: { zh: `${id}/manifest.json 不包含匹配的插件构建编号。`, en: `${id}/manifest.json does not hold a matching build of ${id}.` },
           });
         }
       }
