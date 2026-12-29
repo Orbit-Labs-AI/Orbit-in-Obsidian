@@ -87,7 +87,7 @@ const steps: [string, () => Promise<void>][] = [
     await last("failed: model");
     providers.refuse(429);
     await ask("and now?");
-    await last("failed: limit");
+    await last("failed: provider");
     assert.equal(await entries(), 3);
     await free();
     await hand.picture("2-broken");
