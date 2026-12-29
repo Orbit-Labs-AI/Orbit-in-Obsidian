@@ -8,7 +8,7 @@ const [which = "ask"] = process.argv.slice(2), shots = process.env["ORBIT_SHOTS_
 const session = await openOrbitApp({ name: `note-${which}`, deadlineMs: 120_000, seedFiles: {
   [NOTE]: "# Harbour fees\n\nTwelve boats lie here.\n\n\n\nThe harbour closes at ten.\n", "Notes/Tide.md": "# Tide\n",
 } });
-await installWith(session.pluginDir, resolve(import.meta.dirname, which === "line" || which === "asked" ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
+await installWith(session.pluginDir, resolve(import.meta.dirname, ["line", "asked", "big"].includes(which) ? "note.modules.ts" : "../agent/stand-in.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/note-${which}-`);
 
 const COMMAND = process.platform === "darwin" ? 4 : 2, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
