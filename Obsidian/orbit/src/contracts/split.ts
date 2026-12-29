@@ -145,6 +145,8 @@ export interface SplitHostAdapter {
   readonly filesPluginEnabled: boolean;
   readonly hookHealth: readonly HookHealth[];
   noteMeta(path: string): NoteMeta | null;
+  readLegacyRules?(): Promise<string | null>;
+  watchLegacyRules?(changed: () => void): () => void;
   iconicDecoration?(path: string, isFolder: boolean): ItemDecoration | null;
   subscribeIconic?(listener: (paths: readonly string[] | "all") => void): () => void;
   openFile?(path: string): Promise<void> | void;
@@ -233,7 +235,10 @@ export const vaultRules = collection({
   feature: "split.section-rules",
   name: { zh: "仓库分区规则", en: "Vault file section rules" },
   key: { key: one(["default"]) },
-  fields: { patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500) },
+  fields: {
+    patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500),
+    legacy: maybe(shape({ source: text(100), patterns: list(globRuleShape, 10_000) })),
+  },
   replaces: ["team/orbit-split-explorer/record/.split-explorer", "personal/orbit-split-explorer/record/.split-explorer"],
 });
 
@@ -684,6 +689,15 @@ export const updatePane = operation({
   writes: [writes(panes, { create: true, fields: ["panes"] }), writes(deviceState, { create: true, fields: ["localHidden"] })],
   refuses: { "last-catch-all": { zh: "至少保留一个可见人工栏接收未分配的文件夹与文件。", en: "One visible Human pane must remain the catch-all pane." } },
   says: ({ action, pane }, lang) => lang === "zh" ? `更新分栏配置（${action}${pane ? `：${pane}` : ""}）` : `Update split panes (${action}${pane ? `: ${pane}` : ""})`,
+});
+
+export const importRules = operation({
+  id: "split.import-rules", feature: "split.section-rules", does: "write", agent: "asks",
+  name: { zh: "读取旧版分区规则", en: "Read legacy section rules" },
+  what: { zh: "只更新旧版文件中的规则。", en: "Replace only the rules read from .split-explorer." },
+  input: shape({ patterns: list(globRuleShape, 10_000) }), output: shape({}),
+  writes: [writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] })],
+  says: () => "Read .split-explorer",
 });
 
 export const updateRules = operation({
@@ -1142,6 +1156,7 @@ export const viewSplit = view({
 export const splitModule = contract({
   id: "split",
   guards: true,
+  alarms: true,
   name: { zh: "分栏视图", en: "Split view" },
   what: {
     zh: "把文件分栏列出，人和 Agent 的分开。",
@@ -1155,6 +1170,7 @@ export const splitModule = contract({
     createSnapshot,
     expandAll,
     focusMemberFolder,
+    importRules,
     inspectPath,
     listHistory,
     listPanes,

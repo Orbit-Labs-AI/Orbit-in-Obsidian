@@ -1,4 +1,4 @@
-import { TFile, TFolder, type App } from "obsidian";
+import { TFile, TFolder, type App, type Events } from "obsidian";
 import type { HookHealth, ItemDecoration, NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
 interface InternalPluginsApp extends App {
@@ -64,6 +64,14 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     },
     get hookHealth() {
       return probeHooks(extApp, options.desktop);
+    },
+    async readLegacyRules() {
+      const { adapter } = app.vault;
+      return await adapter.exists(".split-explorer") ? adapter.read(".split-explorer") : null;
+    },
+    watchLegacyRules(changed) {
+      const ref = (app.vault as Events).on("raw", path => { if (path === ".split-explorer") changed(); });
+      return () => app.vault.offref(ref);
     },
     noteMeta(path: string): NoteMeta | null {
       const file = app.vault.getAbstractFileByPath(path);

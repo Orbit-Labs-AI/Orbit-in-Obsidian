@@ -37,6 +37,7 @@ export class SplitEngine {
   readonly #files: Files | undefined;
   readonly #host: SplitHostAdapter | undefined;
   readonly #providers = new Set<ItemDecorationProvider>();
+  pendingLegacy?: readonly GlobRule[] | undefined;
   #rulesSignature = "";
   #version = 0;
   #defaultMoveScope: "vault" | "device" = "vault";
@@ -157,6 +158,7 @@ export class SplitEngine {
   readVaultRules(look: Look) {
     return look.get(vaultRules, "default") ?? {
       key: "default" as const,
+      legacy: undefined,
       patterns: [] as readonly GlobRule[],
       hiddenExceptions: [] as readonly string[],
     };
@@ -191,6 +193,7 @@ export class SplitEngine {
       const parsed = lineToGlobRule(line);
       if (parsed.ok) settingDevicePatterns.push(parsed.rule);
     }
+    const vaultPatterns = [...(this.pendingLegacy ?? vRules.legacy?.patterns ?? []), ...vRules.patterns];
     const mergedDevicePatterns = [...settingDevicePatterns, ...dRules.patterns];
     const prop = this.sectionProperty();
     const sig = JSON.stringify([
@@ -198,7 +201,7 @@ export class SplitEngine {
       this.context.setting(settingHiddenSection),
       this.context.setting(settingHiddenExtensions),
       vaultPlaces,
-      vRules.patterns,
+      vaultPatterns,
       dRules.places,
       mergedDevicePatterns,
     ]);
@@ -213,7 +216,7 @@ export class SplitEngine {
     this.classifier.setState({
       vaultPlaces,
       devicePlaces: dRules.places,
-      vaultPatterns: vRules.patterns,
+      vaultPatterns,
       devicePatterns: mergedDevicePatterns,
     });
     this.#version += 1;

@@ -47,8 +47,7 @@ test("regex patterns are explicitly rejected everywhere in rules", { tags: ["spl
   assert.equal(validateGlobRules([{ pattern: "re:/foo/", target: "agent", negated: false, foldersOnly: false }]).ok, false);
   const taken = takeoverLegacyRules("/Agents\nre:/(a+)+$/\n*.log\n");
   assert.deepEqual(taken.skippedRegex, ["re:/(a+)+$/"]);
-  assert.equal(taken.places["Agents"]?.section, "agent");
-  assert.equal(taken.patterns.length, 1);
+  assert.deepEqual(taken.patterns.map(r => r.pattern), ["/Agents", "*.log"]);
 });
 
 test("differential parity with dev.23 including overruled exact line at takeover", { tags: ["split.section-rules", "split.sections"] }, () => {
@@ -72,7 +71,7 @@ test("differential parity with dev.23 including overruled exact line at takeover
 
   const legacyParsed = legacyRules.parseRules(ruleText.split("\n"));
   const taken = takeoverLegacyRules(ruleText);
-  assert.ok(taken.omittedOverruled.includes("Drafts"), "exact /Drafts overruled by later !Dra* must be omitted at takeover");
+  assert.deepEqual(taken.patterns.slice(0, 2).map(r => r.pattern), ["/Drafts", "Dra*"]);
 
   const classifier = new Classifier({
     sectionProperty: "workspace",
@@ -83,7 +82,7 @@ test("differential parity with dev.23 including overruled exact line at takeover
     isDisplayable: () => true,
   });
   classifier.setState({
-    vaultPlaces: taken.places,
+    vaultPlaces: {},
     devicePlaces: {},
     vaultPatterns: taken.patterns,
     devicePatterns: [],
@@ -185,4 +184,37 @@ test("Agent log and Agent note kind classification follows Types, tags, kind rul
   assert.equal(classifier.kindOf("Notes/tagged-audit.md", false), "audit");
   assert.equal(classifier.kindOf("LogsFolder/entry.md", false), "record", "inherits kind from parent folder");
   assert.equal(ruleSection(parseRules(["/A", "!/A"]), { path: "A", name: "A", folder: true }), "human");
+});
+
+test("6,000 ordered dev.23 rule sets preserve both sections and kinds through inheritance", { tags: ["split.section-rules"] }, () => {
+  type Item = { path: string; name: string; folder: boolean };
+  const old = createRequire(import.meta.url)("../../../../orbit-core/split-explorer/rules.js");
+  let seed = 77123;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const pick = (items: string[]) => items[Math.floor(random() * items.length)]!;
+  const atoms = ["/Notes", "/Notes/", "Notes", "Notes/", "/Notes/x", "/Notes/x/a.md", "/Notes/*",
+    "*.md", "AGENTS.md", "x/", "/Research", "/Research/**", "Logs", "/Notes/x/"];
+  const cases = ["Notes", "Notes/a.md", "Notes/x", "Notes/x/a.md", "Notes/x/AGENTS.md",
+    "Research", "Research/Logs", "Research/Logs/a.md", "x", "b.pdf"];
+  const chain = (path: string, hit: (item: Item) => string | null | undefined, fallback: string | null) => {
+    const names = path.split("/");
+    for (let n = names.length; n; n--) {
+      const value = hit({ path: names.slice(0, n).join("/"), name: names[n - 1]!, folder: n < names.length || !path.includes(".") });
+      if (value !== undefined) return value;
+    }
+    return fallback;
+  };
+  const c = new Classifier({ sectionProperty: "", isStoreRoot: () => false, isDisplayable: () => true });
+  for (let i = 0; i < 6000; i++) {
+    const lines = Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
+      (random() < .35 ? pick(["record: ", "audit: "]) : "") + (random() < .4 ? "!" : "") + pick(atoms));
+    const taken = takeoverLegacyRules(lines.join("\n"));
+    c.setState({ vaultPlaces: {}, devicePlaces: {}, vaultPatterns: taken.patterns, devicePatterns: [] });
+    const sections = old.parseRules(lines), kinds = old.parseKindRules(lines);
+    for (const path of cases) {
+      const why = lines.join(" | ") + " at " + path, folder = !path.includes(".");
+      assert.equal(c.sectionOf(path, folder), chain(path, it => old.ruleSection(sections, it) ?? undefined, "human"), why);
+      assert.equal(c.kindOf(path, folder), chain(path, it => old.ruleKind(kinds, it), null), why);
+    }
+  }
 });

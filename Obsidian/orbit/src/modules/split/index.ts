@@ -1,10 +1,10 @@
 import {
-  applyVaultSnapshot, deviceRules, deviceState, dialogHistory, hookDegradedSignal, markKind, panes, places,
+  applyVaultSnapshot, deviceRules, deviceState, dialogHistory, hookDegradedSignal, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, viewAgent,
   type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { files, filesChanged, implement, key, Refusal, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
@@ -22,7 +22,7 @@ function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   }
 }
 
-export default implement(splitModule, context => {
+export default implement(splitModule, async context => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host);
@@ -61,24 +61,29 @@ export default implement(splitModule, context => {
   watchChanged(deviceRules, "rules");
   watchChanged(deviceState, "unified");
 
+  const readLegacy = async () => {
+    const file = LEGACY_VAULT_RULES_FILE;
+    const text = host?.readLegacyRules ? await host.readLegacyRules()
+      : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
+    return text === null ? null : takeoverLegacyRules(text).patterns;
+  };
+  const refreshRules = () => context.work.once("legacy", "soon", async caller => {
+    const patterns = await readLegacy() ?? [];
+    engine.pendingLegacy = undefined;
+    if (context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(patterns))) {
+      await caller.call(importRules, { patterns });
+    }
+  });
+  if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
+  const initial = await readLegacy();
+  if (initial && context.get(vaultRules, "default")?.legacy?.source !== digest(JSON.stringify(initial))) {
+    engine.pendingLegacy = initial;
+  }
+
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
       engine.classifier.forgetPath(file.path);
-      if (file.path === LEGACY_VAULT_RULES_FILE && file.is !== "deleted" && vaultFiles) {
-        try {
-          const text = await vaultFiles.read(LEGACY_VAULT_RULES_FILE);
-          const taken = takeoverLegacyRules(text);
-          await caller.call(splitModule.operations.updateRules, {
-            scope: "vault",
-            patterns: taken.patterns,
-          });
-          const agentPaths = Object.entries(taken.places).filter(([, e]) => e.section === "agent").map(([p]) => p);
-          const humanPaths = Object.entries(taken.places).filter(([, e]) => e.section === "human").map(([p]) => p);
-          if (agentPaths.length) await caller.call(splitModule.operations.switchSection, { paths: agentPaths, section: "agent", scope: "vault" });
-          if (humanPaths.length) await caller.call(splitModule.operations.switchSection, { paths: humanPaths, section: "human", scope: "vault" });
-        } catch {
-        }
-      }
+      if (file.path === LEGACY_VAULT_RULES_FILE) refreshRules();
     }
 
     for (const moved of change.moved) {
@@ -123,6 +128,12 @@ export default implement(splitModule, context => {
   });
 
   return {
+    async alarms(caller) {
+      if (engine.pendingLegacy) {
+        await caller.call(importRules, { patterns: [...engine.pendingLegacy] });
+        engine.pendingLegacy = undefined;
+      }
+    },
     guard: {
       may(asked) {
         if (asked.operation === markKind) {
@@ -269,6 +280,17 @@ export default implement(splitModule, context => {
         }
         void eye;
         return { folder: current, collapsedOthers: siblings.size };
+      },
+
+      importRules(tx, { patterns }) {
+        if (patterns.some(r => engine.isPrivate(r.pattern.replace(/^\/+/, "")))) {
+          throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
+        }
+        const legacy = { source: digest(JSON.stringify(patterns)), patterns };
+        if (tx.get(vaultRules, "default")) tx.change(vaultRules, "default", { legacy });
+        else tx.create(vaultRules, { patterns: [], hiddenExceptions: [], legacy }, { key: "default" });
+        engine.markDirty();
+        return {};
       },
 
       inspectPath({ path }, eye) {

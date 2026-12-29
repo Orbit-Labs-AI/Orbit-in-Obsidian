@@ -428,3 +428,33 @@ test("panes made offline and after a restart keep their names and folders on bot
       ["Music:C", "Projects:B", "Reading:A"]);
   }
 });
+
+test("legacy startup, edits and deletion replace only legacy rules and never rewrite the file", { tags: ["split.section-rules"] }, async () => {
+  const { world, orbit, mem, emitFilesChanged } = await openSplit({ files: {
+    ".split-explorer": "/Drafts\nrecord: Notes/\nrecord: !/Notes/plan.md\n",
+    "Notes/plan.md": "", "Notes/log.md": "", "Drafts/idea.md": "",
+  } });
+  const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
+  const reread = async (text?: string) => {
+    if (text === undefined) mem.map.delete(".split-explorer");
+    else mem.set(".split-explorer", text);
+    emitFilesChanged({ moved: [], files: [{ path: ".split-explorer", is: text === undefined ? "deleted" : "changed", origin: { is: "carrier" } }] });
+    await world.run(world.now + 300);
+    assert.equal(mem.map.get(".split-explorer"), text);
+  };
+  await world.finish(orbit.still());
+  assert.equal((await inspect("Drafts/idea.md")).section, "agent");
+  await world.finish(orbit.settled);
+  assert.deepEqual(orbit.problems.map(p => p.where), []);
+  assert.equal((await inspect("Notes/log.md")).kind, "record");
+  assert.equal((await inspect("Notes/plan.md")).kind, null);
+  await world.finish(orbit.me.call(switchSection, { paths: ["Mine"], section: "agent" }));
+  await reread("/Notes\naudit: /Notes/plan.md\n");
+  assert.equal((await inspect("Drafts/idea.md")).section, "human");
+  assert.equal((await inspect("Notes/log.md")).kind, null);
+  assert.equal((await inspect("Notes/plan.md")).kind, "audit");
+  await reread();
+  assert.equal((await inspect("Notes/plan.md")).section, "human");
+  assert.equal((await inspect("Notes/plan.md")).kind, null);
+  assert.equal((await inspect("Mine/me.md")).section, "agent");
+});

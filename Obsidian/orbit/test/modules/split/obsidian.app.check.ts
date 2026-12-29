@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
@@ -62,7 +62,7 @@ const ready = () => hand.until(
   "orbit kernel and split view registered",
   () => {
     const app = (window as any).app;
-    return Boolean(app?.plugins?.plugins?.orbit?.running && app?.viewRegistry?.viewByType?.["orbit-split.view"]);
+    return Boolean(app?.plugins?.plugins?.orbit?.running);
   },
 );
 
@@ -120,7 +120,28 @@ async function captureMatrix(prefix: string): Promise<void> {
   }
 }
 
-if (scenario === "core") {
+if (scenario === "ground") {
+  step("Obsidian reads the dot file at startup and follows outside edits without writing it", async () => {
+    const file = join(session.vault, ".split-explorer");
+    const expect = (path: string, section: string, kind: string | null) =>
+      hand.until(path + " " + section + " " + kind, async (path, section, kind) => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out } = await orbit.me.call(orbit.named("split.inspect-path"), { path });
+        return out.section === section && out.kind === kind;
+      }, path, section, kind);
+    await expect("Drafts/legacy-agent.md", "agent", null);
+    assert.equal(await readFile(file, "utf8"), seedFiles[".split-explorer"]);
+    const edited = "/Notes\nrecord: /Notes\nrecord: !/Notes/plan.md\n";
+    await writeFile(file, edited);
+    await expect("Drafts/legacy-agent.md", "human", null);
+    await expect("Notes/plan.md", "agent", null);
+    await expect("Notes/2026-12-28-brief.md", "agent", "record");
+    assert.equal(await readFile(file, "utf8"), edited);
+    await writeFile(file, "");
+    await expect("Notes/2026-12-28-brief.md", "human", null);
+    assert.equal(await readFile(file, "utf8"), "");
+  });
+} else if (scenario === "core") {
   step("opens split view with real vault files, filters, collapses a pane via Disclosure, and scopes folder", async () => {
     await openSplitView(false);
     const info = await hand.run(() => ({

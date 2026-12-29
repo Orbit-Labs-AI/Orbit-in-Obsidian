@@ -1,4 +1,4 @@
-import type { AgentItemKind, FileSection, FolderEntry, GlobRule } from "../../contracts/split.ts";
+import type { AgentItemKind, FileSection, GlobRule } from "../../contracts/split.ts";
 import { compileGlob, isRegexPattern, matchGlob, type CompiledGlob } from "./glob.ts";
 
 export const KIND_LINE = /^(record|audit):\s*(.*)$/i;
@@ -149,7 +149,7 @@ export function globRuleToLine(rule: GlobRule): string {
   return body;
 }
 
-export function lineToGlobRule(rawLine: string): { readonly ok: true; readonly rule: GlobRule; readonly isLiteral: boolean; readonly literalPath: string | null } | { readonly ok: false; readonly reason: "empty" | "regex-unsupported" } {
+export function lineToGlobRule(rawLine: string): { readonly ok: true; readonly rule: GlobRule } | { readonly ok: false; readonly reason: "empty" | "regex-unsupported" } {
   const trimmed = rawLine.trim();
   if (!trimmed || trimmed[0] === "#" || CONFLICT_MARKER.test(trimmed)) return { ok: false, reason: "empty" };
   const kindMatch = KIND_LINE.exec(trimmed);
@@ -164,15 +164,12 @@ export function lineToGlobRule(rawLine: string): { readonly ok: true; readonly r
   if (!cleanPat || isRegexPattern(cleanPat)) return { ok: false, reason: "regex-unsupported" };
   const anchored = cleanPat.includes("/");
   const normalizedPat = anchored ? cleanPat.replace(/^\/+/, "") : cleanPat;
-  const isLiteral = anchored && !/[*?]/.test(normalizedPat);
   const target: GlobRule["target"] = kindMatch
     ? (negated ? "clear-kind" : (kindMatch[1]!.toLowerCase() as AgentItemKind))
     : (negated ? "human" : "agent");
   return {
     ok: true,
     rule: { pattern: anchored ? `/${normalizedPat}` : normalizedPat, target, negated, foldersOnly },
-    isLiteral,
-    literalPath: isLiteral ? normalizedPat : null,
   };
 }
 
@@ -274,28 +271,6 @@ export function newestFirst<T>(items: readonly T[], isFolder: (item: T) => boole
     slots.forEach((slot, i) => { result[slot] = sorted[i]!; });
   }
   return result;
-}
-
-export function parseSwitcherGroups(text: string): FolderEntry[][] {
-  const groups: FolderEntry[][] = [];
-  let current: FolderEntry[] = [];
-  for (const raw of String(text ?? "").split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line) {
-      if (current.length) {
-        groups.push(current);
-        current = [];
-      }
-      continue;
-    }
-    if (line[0] === "#") continue;
-    const eq = line.lastIndexOf("=");
-    const folder = (eq < 0 ? line : line.slice(0, eq)).trim().replace(/^\/+|\/+$/g, "");
-    const rawIcon = eq < 0 ? "" : line.slice(eq + 1).trim().replace(/^lucide-/i, "").toLowerCase();
-    if (folder) current.push({ path: folder, icon: /^[a-z0-9-]+$/.test(rawIcon) ? rawIcon : "folder" });
-  }
-  if (current.length) groups.push(current);
-  return groups;
 }
 
 export function renameInGlobRules(rules: readonly GlobRule[], oldPath: string, newPath: string): readonly GlobRule[] | null {
