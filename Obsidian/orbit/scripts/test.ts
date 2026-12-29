@@ -189,7 +189,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
     options: {
-      changed: { type: "boolean" }, base: { type: "string" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
+      changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
       times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true },
     },
@@ -200,9 +200,13 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   if (values.changed) {
     const selection = selectTests(dir, changes(values.base!));
     files = selection.tests;
-    if (selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
+    if (!values.list && selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
   } else {
     files = namedTests(dir, positionals);
+  }
+  if (values.list) {
+    for (const file of files) console.log(file);
+    process.exit(0);
   }
   if (!files.length) {
     console.log("No Orbit tests affected.");
