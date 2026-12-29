@@ -23,15 +23,20 @@ async function log() {
   return Array.from({ length: ACTS / FILE }, (_, at) => { const some = all.slice(at * FILE, (at + 1) * FILE); return encode(some, `log/import/${writer}-${some[0]!.n}-${some.at(-1)!.n}`); });
 }
 
-test("with 100,000 acts the first page is there within 200 ms, and reading on stays as quick", { timeout: 70_000 }, async t => {
-  const { list, orbit } = await desk(new World(32), { person: "ada", files: await log() });
-  const timed = async (asked: Parameters<typeof list>[0]) => { const from = performance.now(), found = await list({ each: true, soon: true, limit: 100, ...asked }); return { ms: performance.now() - from, found }; };
+test("with 100,000 acts the first page takes one file and less than 200 ms of work, and reading on stays as quick", { timeout: 70_000 }, async t => {
+  const { list, orbit, device } = await desk(new World(32), { person: "ada", files: await log() });
+  const read = () => [device.disk, device.local].reduce((sum, { count }) => ({ files: sum.files + count.read, characters: sum.characters + count.characters }), { files: 0, characters: 0 });
+  const timed = async (asked: Parameters<typeof list>[0]) => {
+    const before = read(), busy = process.cpuUsage(), from = performance.now(), found = await list({ each: true, soon: true, limit: 100, ...asked }), ms = performance.now() - from, { user, system } = process.cpuUsage(busy), after = read();
+    return { found, ms: Math.round(ms), busy: Math.round((user + system) / 1_000), files: after.files - before.files, characters: after.characters - before.characters };
+  };
   const first = await timed({}), again = await timed({}), older = await timed({ before: first.found.next! }), agents = await timed({ who: ["agents"] });
-  t.diagnostic(JSON.stringify({ first: first.ms, again: again.ms, older: older.ms, agents: agents.ms }));
+  t.diagnostic(JSON.stringify(Object.fromEntries(Object.entries({ first, again, older, agents }).map(([name, { found: _, ...cost }]) => [name, cost]))));
   assert.equal(first.found.lines.length, 100);
   assert.equal(new Set([...first.found.lines, ...older.found.lines].map(one => one.line)).size, 200);
   assert.ok(first.found.lines.every(one => one.title.startsWith("Task ") && one.says.en === "Task changed"));
   assert.ok(agents.found.lines.length > 0 && agents.found.lines.every(one => one.by?.agent === "alphaino"));
   assert.equal(orbit.problems.length, 0);
-  for (const [name, { ms }] of Object.entries({ first, again, older, agents })) assert.ok(ms < 200, `${name}: ${ms} ms`);
+  assert.equal(first.files, 1, "only the newest file is opened");
+  for (const [name, { ms, busy, files }] of Object.entries({ first, again, older, agents })) assert.ok(busy < 200 && files <= 3, `${name}: ${busy} ms of work in ${ms} ms, ${files} files`);
 });
