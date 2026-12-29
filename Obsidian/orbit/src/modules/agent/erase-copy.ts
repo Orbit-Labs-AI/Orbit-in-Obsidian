@@ -51,10 +51,9 @@ function answerMatches(
 }
 
 export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
-  const findMatches = (targets: readonly EraseRecordTarget[]) => {
+  const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests = new Set<RequestKey>()) => {
     const { exact, derivedRequests } = collectKeys(targets);
     if (!exact.size) return { requestRows: [] as RequestRow[], answerRows: [] as KeptAnswer[] };
-    const matchedRequests = new Set<RequestKey>();
     const requestRows: RequestRow[] = [];
     for (const row of context.all(requests)) {
       if (requestMatches(row, exact, derivedRequests)) {
@@ -76,51 +75,35 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
     },
     async scrub(targets, signal) {
       signal.throwIfAborted();
+      const matched = new Set<RequestKey>();
       let scrubbed = 0;
-      const chunk = 500;
+      const purge = async <Row extends RequestRow | KeptAnswer>(
+        rows: readonly Row[],
+        remove: (batch: readonly Row[]) => Promise<number>,
+      ) => {
+        for (let start = 0; start < rows.length; start += 500) {
+          signal.throwIfAborted();
+          scrubbed += await remove(rows.slice(start, start + 500));
+        }
+      };
       for (let tries = 0; tries < 3; tries++) {
         signal.throwIfAborted();
-        const { requestRows } = findMatches(targets);
-        if (!requestRows.length) break;
-        let retry = false;
-        for (let i = 0; i < requestRows.length; i += chunk) {
-          signal.throwIfAborted();
-          const slice = requestRows.slice(i, i + chunk);
-          try {
+        const { requestRows, answerRows } = findMatches(targets, matched);
+        try {
+          await purge(answerRows, async rows => {
             const { out } = await context.work.run({ lane: "now", from: context.own }, caller =>
-              caller.call(purgeRequests, { requests: slice.map(r => r.request) }, { expect: slice.map(r => r.$.revision) }));
-            scrubbed += out.removed;
-          } catch (error) {
-            if (error instanceof Refusal && (error.code === "changed" || error.code === "stale") && tries < 2) {
-              retry = true;
-              break;
-            }
-            throw error;
-          }
-        }
-        if (!retry) break;
-      }
-      for (let tries = 0; tries < 3; tries++) {
-        signal.throwIfAborted();
-        const { answerRows } = findMatches(targets);
-        if (!answerRows.length) break;
-        let retry = false;
-        for (let i = 0; i < answerRows.length; i += chunk) {
-          signal.throwIfAborted();
-          const slice = answerRows.slice(i, i + chunk);
-          try {
+              caller.call(purgeAnswers, { answers: rows.map(row => row.request) }, { expect: rows.map(row => row.$.revision) }));
+            return out.removed;
+          });
+          await purge(requestRows, async rows => {
             const { out } = await context.work.run({ lane: "now", from: context.own }, caller =>
-              caller.call(purgeAnswers, { answers: slice.map(r => r.request) }, { expect: slice.map(r => r.$.revision) }));
-            scrubbed += out.removed;
-          } catch (error) {
-            if (error instanceof Refusal && (error.code === "changed" || error.code === "stale") && tries < 2) {
-              retry = true;
-              break;
-            }
-            throw error;
-          }
+              caller.call(purgeRequests, { requests: rows.map(row => row.request) }, { expect: rows.map(row => row.$.revision) }));
+            return out.removed;
+          });
+          break;
+        } catch (error) {
+          if (!(error instanceof Refusal) || (error.code !== "changed" && error.code !== "stale") || tries === 2) throw error;
         }
-        if (!retry) break;
       }
       return { scrubbed };
     },

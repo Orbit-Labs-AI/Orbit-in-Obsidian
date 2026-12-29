@@ -256,7 +256,13 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
   await world.finish(me.call(createRequest, { ask: keepAsk, until: keepUntil }, { plan: keepPlan.plan!.seal, press: orbit.press() }));
   await world.run();
 
-  strictEqual([...me.all(answers)].length, 2);
+  const indirect = makeAsk("request:only-via-request", keepChat.out.chat, secretPhrase);
+  const approval = await world.finish(me.call(createRequest, { ask: indirect, until: targetUntil }, { dry: true }));
+  await world.finish(me.call(createRequest, { ask: indirect, until: targetUntil }, { plan: approval.plan!.seal, press: orbit.press() }));
+  await world.run();
+  strictEqual([...me.all(answers)].length, 3);
+  const indirectRun = me.get(requests, indirect.request)?.run;
+  ok(indirectRun);
 
   const targetRun = "run:erase-target" as Key<"run">;
   const keepRun = "run:erase-keep" as Key<"run">;
@@ -328,11 +334,12 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
 
   const targets: EraseRecordTarget[] = [
     { in: chats.id, id: targetChatKey },
+    { in: runs.id, id: indirectRun },
     ...deps.map(d => ({ in: d.of, id: d.key })),
   ];
 
   const preCount = await countLocalCopies(storeCtx, targets);
-  strictEqual(preCount, 8);
+  strictEqual(preCount, 10);
 
   const aborted = new AbortController();
   aborted.abort(new DOMException("Cancelled", "AbortError"));
@@ -340,7 +347,8 @@ test("eraseLocalCopies resolves chat dependents, scrubs all device collections a
   strictEqual([...me.all(drafts)].length, 3);
 
   const outcome = await world.finish(eraseLocalCopies(storeCtx, targets, new AbortController().signal));
-  strictEqual(outcome.scrubbedCopies, 8);
+  strictEqual(me.get(answers, indirect.request)?.request, undefined);
+  strictEqual(outcome.scrubbedCopies, 10);
   strictEqual(outcome.purgedVersions, 1);
 
   strictEqual([...me.all(drafts)].map(r => r.key).join(","), "comment:unrelated-text");
