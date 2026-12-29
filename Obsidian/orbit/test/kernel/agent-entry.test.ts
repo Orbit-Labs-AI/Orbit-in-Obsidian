@@ -381,6 +381,42 @@ test("the agent's follower on the owner's second device still asks and produces 
   for (const { me } of [first, second]) assert.deepEqual([...me.all(notes)].map(row => row.title).sort(), ["banner", "go"]);
 });
 
+for (const source of ["drawing", "click", "operation"]) test("a view outlives its opening " + source + " until the screen closes", { tags: ["ops.dispatch"] }, async () => {
+  const open = operation({ ...base("open"), id: "panel.open", does: "reach", agent: "may", input: given, says: () => "open" });
+  const of = contract({ id: "panel", name: words("panel"), operations: { open },
+    gives: [{ id: "panel.page", to: kernel.views, item: { name: words("page"), icon: "x" } }] });
+  const screen = new AbortController(), sizes: number[] = [];
+  let page!: kernel.Stay, opener!: kernel.Caller;
+  const panel = drive(of, () => ({
+    operations: { open: { run: (_: unknown, from: kernel.Caller) => show(from) } },
+    views: { "panel.page": (_: unknown, stay: kernel.Stay) => {
+      page = stay;
+      stay.live(notes, {}, rows => sizes.push(rows.length));
+    } },
+  }));
+  const { orbit, world, me } = await start([panel]);
+  function show(from: kernel.Caller) {
+    opener = from;
+    return orbit.show("panel.page", {}, screen.signal, source === "drawing" ? undefined : from);
+  }
+  if (source === "drawing") {
+    const stop = me.live(notes, {}, (_, __, from) => { void show(from); });
+    await world.run(world.now + 100);
+    stop();
+  } else if (source === "click") {
+    const parent = new AbortController();
+    await world.finish(show(orbit.stay(me, parent.signal)));
+    parent.abort();
+  } else await world.finish(me.call(open, { id: "page" }));
+  await world.run(world.now + 180_000);
+  assert.equal(opener.signal.aborted, true);
+  await world.finish(me.call(add, { title: "outside" }));
+  await world.finish(page.call(add, { title: "inside" }));
+  assert.deepEqual(sizes, [0, 1, 2]);
+  screen.abort();
+  await assert.rejects(world.finish(page.call(add, { title: "too late" })), over);
+});
+
 for (const way of ["rights", "answer", "read", "items", "show"]) test("the automatic step limit survives " + way, { tags: ["ops.dispatch"] }, async () => {
   const ping = kernel.signal<string>("chain.ping"), list = kernel.point<string>("chain.items");
   const titles = operation({ ...base("titles"), id: "chain.titles", does: "read", agent: "may", input: kernel.shape({}), output: kernel.text(100) });
