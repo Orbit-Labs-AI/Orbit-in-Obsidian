@@ -32,6 +32,8 @@ export function packBytes(source: string) {
   return packed.toString("ascii");
 }
 
+const containsBOM = /\uFEFF|\\u(?:feff|\{0*feff\})/i;
+
 function valuePosition(node: ts.Node) {
   const parent = node.parent;
   if (!parent) return false;
@@ -114,7 +116,9 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   const entries = new Map<string, Entry>(), edits: Use[] = [];
   let deferred = false;
   function record(pos: number, end: number, value: unknown, place: Place) {
-    const width = Buffer.byteLength(source.slice(pos, end)) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
+    const raw = source.slice(pos, end);
+    if (containsBOM.test(raw)) return;
+    const width = Buffer.byteLength(raw) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
     if (width <= 2) return;
     const key = JSON.stringify(value);
     let entry = entries.get(key);
@@ -138,7 +142,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       let strict = false;
       for (const statement of tree.statements) {
         if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
-        if (statement.expression.text === "use strict") strict = true;
+        if (statement.expression.text === "use strict" && !containsBOM.test(source.slice(statement.pos, statement.end))) strict = true;
         prologue = statement.end;
       }
       function fields(node: ts.ObjectLiteralExpression) {

@@ -35,11 +35,6 @@
     user-select: none;
   }
 
-  .orbit-menu-line[data-blocked] {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
   .orbit-menu-sign,
   .orbit-menu-beside {
     flex: none;
