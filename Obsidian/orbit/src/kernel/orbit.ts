@@ -1091,6 +1091,9 @@ export class Orbit {
           erasedTargets: () => this.store.erasedTargets(),
           erase: (input, fromSpeaker, stop) => {
             const turn = fromSpeaker ? this.#callers.get(fromSpeaker) : undefined;
+            if (input.scope === "shared" && (turn?.via !== "window" || turn.by.agent || turn.by.person !== this.person ||
+              turn.pressed?.owner !== part.id || turn.pressed.operation !== "store.erase" || turn.signal.aborted || !turn.pressed.take()))
+              throw new Refusal("person-only", "a personal confirmation is required");
             const request = turn ? this.#gate.reachRequest(turn) : undefined;
             return this.store.erase({ ...input, ...(request && { req: request.req, sum: request.sum }) }, stop ?? signal);
           },

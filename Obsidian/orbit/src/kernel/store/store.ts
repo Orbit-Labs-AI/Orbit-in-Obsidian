@@ -191,19 +191,14 @@ export class Store {
   readonly #erasedAt = new Map<ActId, string>();
   readonly #deferred = new Map<ActId, [Act, boolean]>();
   readonly #sharedFiles = new Set<string>();
-  readonly #sharedMarkers = new Map<ActId, [Act, boolean]>();
+  readonly #neededForErase = new Set<string>();
   readonly #sharedMasks = new Map<ActId, [Act, boolean]>();
   readonly #approved = new WeakSet<Act>();
 
   shareErase(rights: EraseRights, signal: AbortSignal): () => void {
     this.log.rights = rights;
     signal.addEventListener("abort", () => { if (this.log.rights === rights) this.log.rights = undefined; }, { once: true });
-    const retry = () => {
-      if (signal.aborted || !this.#sharedFiles.size && !this.#sharedMarkers.size) return;
-      for (const name of this.#sharedFiles) this.#paths.add(name);
-      this.#sharedFiles.clear();
-      void this.look("log/");
-    };
+    const retry = () => { if (!signal.aborted) this.#retryShared(); };
     retry();
     return retry;
   }
@@ -222,18 +217,33 @@ export class Store {
     return this.validRedaction(original, candidate, { targets, eraseActs });
   }
 
-  async #reviewShared(): Promise<void> {
+  #retryShared(): void {
+    const [first] = this.#sharedFiles;
+    if (!first) return;
+    for (const name of this.#sharedFiles) this.#paths.add(name);
+    this.#sharedFiles.clear();
+    this.#neededForErase.clear();
+    void this.look(first);
+  }
+
+  async #reviewShared(markers: readonly [Act, boolean, string][]): Promise<void> {
     const rights = this.log.rights;
-    if (!rights || !this.#sharedMarkers.size) return;
-    const valid = await reviewShared(this.log, [...this.#sharedMarkers.values()].map(([act]) => act), rights);
-    if (rights !== this.log.rights || this.#stop.aborted) return;
-    for (const act of valid) {
-      const [, past] = this.#sharedMarkers.get(act.act)!;
-      this.#sharedMarkers.delete(act.act);
+    if (!markers.length) return;
+    const valid = rights && await reviewShared(this.log, markers.map(([act]) => act), rights);
+    if (this.#stop.aborted) return;
+    for (const [act, past, file] of markers) {
+      if (this.knows(act.act)) continue;
+      if (rights !== this.log.rights || !valid?.has(act)) {
+        this.#sharedFiles.add(file);
+        for (const change of act.do) this.#neededForErase.add(targetKey(change));
+        continue;
+      }
+      if (act.do.some(c => this.privateRecord(c.id) || c.seen.some(id => this.privateAct(id)))) continue;
       this.#approved.add(act);
       this.#receive(act, past, false);
     }
   }
+
   isErased(collection: string, id: string): boolean { return this.#order.erased.has(collection + "/" + id); }
   erasedTargets(): ReadonlySet<string> { return new Set(this.#order.erased.keys()); }
   validRedaction(original: Act, candidate: Act, rule: Rule): boolean {
@@ -690,17 +700,18 @@ export class Store {
       const first = !this.#began, paths = !this.ready || this.#scan ? undefined : [...this.#paths], verify = this.#audit;
       this.#scan = this.#audit = false;
       this.#paths.clear();
+      const markers: [Act, boolean, string][] = [];
       for await (const [name, acts] of this.log.look(paths, verify)) {
         const mine = name.startsWith("private/");
         for (const act of acts) try {
+          if (!mine && !act.erase && this.#neededForErase.size && act.do.some(c => this.#neededForErase.has(targetKey(c)))) this.#retryShared();
           if (!mine && (act.erase || act.redacted)) {
             if (!this.log.signed.has(act) || !this.log.rights) {
               this.#sharedFiles.add(name);
               continue;
             }
             if (act.erase && !this.knows(act.act)) {
-              if (sharedMarker(act, this.log.rights) && !act.do.some(c => this.privateRecord(c.id) || c.seen.some(id => this.privateAct(id))))
-                this.#sharedMarkers.set(act.act, [act, first && !this.origin(act)]);
+              if (sharedMarker(act, this.log.rights)) markers.push([act, first && !this.origin(act), name]);
               continue;
             }
           }
@@ -711,7 +722,7 @@ export class Store {
         } catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
         await this.#work.breathe();
       }
-      await this.#reviewShared();
+      await this.#reviewShared(markers);
       for (const [id, [marker, past]] of this.#deferred) if (marker.erase && this.#readAct(marker, true)) {
         this.#deferred.delete(id);
         this.#receive(marker, past, true);

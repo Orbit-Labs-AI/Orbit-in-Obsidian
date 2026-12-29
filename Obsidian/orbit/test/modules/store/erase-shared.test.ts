@@ -34,6 +34,12 @@ test("the author's shared erase wins on a peer and a cold rebuild; an unsigned t
   equal(peer.title(id), undefined);
   equal((await peer.store.log.find(decode(whole)[0]!.act))?.words, undefined);
   equal(peer.title(id + "-sibling"), "still here");
+  const delayed = await open("eve");
+  await delayed.receive([marker]);
+  equal(delayed.store.isErased("task.tasks", id), false);
+  await delayed.receive([masked]);
+  ok(delayed.store.isErased("task.tasks", id));
+  equal(delayed.title(id + "-sibling"), "still here");
   const cold = await open("dee", { disk: author.disk.fork() });
   ok(cold.store.isErased("task.tasks", id));
   equal(cold.title(id + "-sibling"), "still here");
