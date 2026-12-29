@@ -3,12 +3,13 @@ import {
   settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
 } from "../kernel/index.ts";
 import { deleteThread, restoreThread } from "./comment.ts";
-import { archiveDecision, deleteDecision, restoreDecision } from "./decision.ts";
+import { archiveDecision, deleteDecision, restoreDecision, updateDecision } from "./decision.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
+import { archiveProject, deleteProject, restoreProject, updateProject } from "./project.ts";
 import { pathRules, reference } from "./reference.ts";
-import { archiveTask, deleteTask, restoreTask } from "./task.ts";
+import { archiveTask, deleteTask, restoreTask, updateTask } from "./task.ts";
 
 export const limits = { roots: 500, files: 5_000, records: 5_000, page: 200 } as const;
 
@@ -122,14 +123,14 @@ export const archiveNote = operation({
   id: "lifecycle.archive", feature: "lifecycle.archive", does: "write", agent: "asks", uses: [files], name: away.options.archive,
   what: { en: "Moves files and folders to the archive together with the records that the preview named, as one act that ops.undo takes back. An archive folder of the same name is joined, a name that is taken gets the date, and links of other notes stay as they are. Pass the stamp of the preview, and its revisions as expect.", zh: "把文件和文件夹连同预览列出的关联内容移到归档，作为一次操作，可用 ops.undo 一起撤回。归档中已有同名文件夹时并入，名称被占用时加上日期，其他笔记里的链接不变。带上预览的 stamp，并把 expect 作为版本传入。" },
   input: shape({ ...confirmed, to: maybe(text(1000, { en: "A folder inside the archive; without it the former folders are kept", zh: "归档中的某个文件夹；不写则保留原来的目录" })) }),
-  output: tickets, with: [ensureFile, archiveTask, archiveDecision], writes: lasting, refuses: { outdated },
+  output: tickets, with: [ensureFile, archiveTask, archiveDecision, archiveProject], writes: lasting, refuses: { outdated },
   says: (input, language) => language === "zh" ? `归档${named(input, language)}及选中的关联内容` : `Archive ${named(input, language)} and the selected records`,
   replaces: ["team/orbit-identity/operation/document.archive", "personal/orbit-personal/operation/document.archive", "personal/orbit-personal/operation/lifecycle.archive"],
 });
 export const deleteNote = operation({
   id: "lifecycle.delete", feature: "lifecycle.delete", does: "write", agent: "asks", uses: [files], name: away.options.delete,
   what: { en: "Moves files and folders to the trash that Obsidian is set to, together with the records that the preview named. Pass its stamp, and its revisions as expect.", zh: "按 Obsidian 的回收站设置删除文件和文件夹，连同预览列出的关联内容。带上预览的 stamp，并把 expect 作为版本传入。" },
-  input: shape(confirmed), output: tickets, with: [ensureFile, deleteTask, deleteDecision, deleteThread], writes: lasting, refuses: { outdated },
+  input: shape(confirmed), output: tickets, with: [ensureFile, deleteTask, deleteDecision, deleteProject, deleteThread], writes: lasting, refuses: { outdated },
   says: (input, language) => language === "zh" ? `删除${named(input, language)}及选中的关联内容` : `Delete ${named(input, language)} and the selected records`,
   replaces: ["team/orbit-identity/operation/document.delete", "personal/orbit-personal/operation/document.delete", "team/orbit-identity/operation/lifecycle.collect", "personal/orbit-personal/operation/lifecycle.collect"],
 });
@@ -206,7 +207,7 @@ export const noteCopies = operation({
 export const restoreNote = operation({
   id: "lifecycle.restore", feature: "lifecycle.restore", does: "write", agent: "asks", uses: [files], name: actions.options.restore,
   what: { en: "Brings archived or deleted files back to where they were, with the records that went with them. Preview with lifecycle.impact and action restore.", zh: "把归档或删除的文件放回原处，连同当时随行的关联内容。先用 lifecycle.impact 以 restore 预览。" },
-  input: shape(confirmed), output: tickets, with: [ensureFile, restoreTask, restoreDecision, restoreThread],
+  input: shape(confirmed), output: tickets, with: [ensureFile, restoreTask, restoreDecision, restoreProject, restoreThread],
   writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back"] })], refuses: { outdated },
   says: (input, language) => language === "zh" ? `恢复${named(input, language)}及随行的关联内容` : `Restore ${named(input, language)} and what went along`,
   replaces: ["team/orbit-identity/operation/document.restore", "personal/orbit-personal/operation/document.restore", "personal/orbit-personal/operation/lifecycle.restore"],
@@ -285,7 +286,7 @@ export const settle = operation({
   input: shape({
     stamp, items: list(shape({ id, choice, to: maybe(text(1000, { en: "The other note, for attach", zh: "attach 时的另一篇笔记" })) }), limits.page),
   }),
-  output: shape({ settled: whole(0, limits.page) }), with: [ensureFile, archiveTask, deleteTask, archiveDecision, deleteDecision, deleteThread],
+  output: shape({ settled: whole(0, limits.page) }), with: [ensureFile, archiveTask, deleteTask, updateTask, archiveDecision, deleteDecision, updateDecision, archiveProject, deleteProject, updateProject, deleteThread],
   writes: [writes(kept, { create: true, fields: ["files"] })], refuses: { outdated },
   says: ({ items }, language) => language === "zh" ? `处理 ${items.length} 个失去笔记的条目` : `Decide about ${items.length} ${items.length === 1 ? "item" : "items"} without a note`,
   replaces: ["team/orbit-identity/operation/lifecycle.settle"],

@@ -6,6 +6,7 @@ import { datedDecisions } from "./dated.ts";
 import { listView } from "./list.ts";
 import { page } from "./page.ts";
 import { reads, source } from "./read.ts";
+import { decisionReferences } from "./reference.ts";
 import { writes } from "./write.ts";
 
 export default implement(decisionModule, context => ({
@@ -18,5 +19,5 @@ export default implement(decisionModule, context => ({
       return { shown: "offered" };
     },
   },
-  gives: { "decision.counted": countedDecisions, "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.ties": source },
+  gives: { "decision.counted": countedDecisions, "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.reference": decisionReferences(context), "decision.ties": source },
 }));

@@ -1,5 +1,6 @@
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { reference } from "./reference.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
@@ -321,6 +322,7 @@ export const decisionModule = contract({
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
   ],
   labels: { ...decisionFields, ...sides },

@@ -12,6 +12,7 @@ import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
 import { allowDelete, destinations, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { commentReferences } from "./reference.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -69,7 +70,7 @@ export function createCommentModule(options: CommentOptions = {}) {
 
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
-    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
+    const { check, checkUndo, onThread, onThreadSync, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -287,13 +288,13 @@ export function createCommentModule(options: CommentOptions = {}) {
       }),
       deleteComment: changeComment(false),
       restoreComment: changeComment(true),
-      deleteThread: onThread<Of<typeof deleteThread.input>>((tx, { thread }, current) => {
+      deleteThread: onThreadSync<Of<typeof deleteThread.input>>((tx, { thread }, current) => {
         const { visible, deleted } = readThread(tx, thread);
         allowDelete(checkDeleteThreadRight(current, visible, tx.by, creditOf(tx.by)));
         const ids = [...visible, ...deleted].map(row => row.comment);
         tx.change(threads, thread, { covered: { [context.device]: ids }, last: current.last });
       }),
-      restoreThread: onThread<Of<typeof restoreThread.input>>((tx, { thread }, current) => {
+      restoreThread: onThreadSync<Of<typeof restoreThread.input>>((tx, { thread }, current) => {
         const devices = Object.keys(current.covered);
         if (!devices.length) throw new Refusal("stale", commentRefusals["thread-not-deleted"]);
         tx.change(threads, thread, { covered: Object.fromEntries(devices.map(id => [id, null])) });
@@ -301,6 +302,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.counted": countedComments,
+      "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": (screen, stay) => {

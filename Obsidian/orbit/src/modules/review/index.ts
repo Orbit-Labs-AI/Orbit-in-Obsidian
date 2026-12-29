@@ -6,6 +6,7 @@ import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { operations } from "./ops.ts";
 import { page } from "./page.ts";
+import { reviewReferences } from "./reference.ts";
 import { waitingReviews } from "./waiting.ts";
 
 export default implement(reviewModule, context => {
@@ -31,6 +32,7 @@ export default implement(reviewModule, context => {
     gives: {
       "review.counted": countedReviews,
       "review.item": page(context, getRegister),
+      "review.reference": reviewReferences(),
       "review.waiting": waitingReviews(context, getRegister),
     },
   };

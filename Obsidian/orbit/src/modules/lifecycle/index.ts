@@ -3,7 +3,7 @@ import { ensureFile, fileRegister, type FileRegister } from "../../contracts/doc
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
 
-const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
+const expected = ["task", "comment", "decision", "review", "project", "message", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
 
 async function proof(vault: Files, path: string) {

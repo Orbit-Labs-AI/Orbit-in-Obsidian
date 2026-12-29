@@ -75,5 +75,25 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
     },
   });
 
-  return { check, checkUndo, onThread, verify };
+  const onThreadSync = <I extends { readonly thread: ThreadKey }, O = void>(
+    work: (tx: Tx, input: I, row: Thread) => O,
+    onMissing?: (tx: Tx, input: I) => void,
+    includeHidden = false,
+  ) => ({
+    checkUndo,
+    do(tx: Tx, input: I): O {
+      const live = includeHidden ? tx.get(threads, input.thread) : visibleThread(tx, input.thread);
+      if (!live) {
+        onMissing?.(tx, input);
+        throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
+      }
+      const on = destinationOf(live);
+      const resolved = current ? current(on) : privacy?.(on, tx.visible as Eye);
+      const scope = typeof resolved === "string" ? resolved : "unknown";
+      if (scope === "unknown" || !matchesScope(scope, live)) refused();
+      return work(tx, input, live);
+    },
+  });
+
+  return { check, checkUndo, onThread, onThreadSync, verify };
 }

@@ -65,7 +65,7 @@ function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed:
   return { ready, get now() { return now; }, get known() { return known || context.signal.aborted; } };
 }
 
-export const wireCommentModule = (context: Context, caller: Speaker) => {
+export const wireCommentModule = async (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
   const readers = new Set<() => void>();
   const registerTick = state(0);
@@ -255,6 +255,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
+  await register.ready;
   return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on) { await register.ready; return about(on)?.name ?? null; } })(context, caller);
 };
 

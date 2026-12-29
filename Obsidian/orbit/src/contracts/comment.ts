@@ -5,6 +5,7 @@ import type { Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
+import { reference } from "./reference.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -494,6 +495,7 @@ export const commentModule = contract({
       ],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
   ],
