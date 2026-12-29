@@ -121,16 +121,16 @@ export const PAGES: readonly Page[] = [
           "sync.",
           "obsidian-sync."
         ],
-        "zh": "设备之间的同步",
-        "en": "sync between your devices"
+        "zh": "这台设备怎样与其他设备保持一致",
+        "en": "how this device stays in step with your others"
       },
       {
         "of": [
-          "guard.private-folder",
+          "guard.",
           "sync.state"
         ],
-        "zh": "私有文件",
-        "en": "private files"
+        "zh": "哪些文件保持私有、何时确认删除",
+        "en": "which files stay private and when to confirm deletions"
       }
     ],
     "tells": "sync.method",
@@ -163,14 +163,6 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "这台设备上 Git 的检查间隔、分支和程序",
         "en": "how often Git looks on this device, its branch and program"
-      },
-      {
-        "of": [
-          "guard.deletion-limit",
-          "sync.state"
-        ],
-        "zh": "删除前的确认",
-        "en": "asking before many files are deleted"
       }
     ]
   },
