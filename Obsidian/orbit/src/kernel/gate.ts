@@ -166,6 +166,7 @@ export class Gate {
   readonly #enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>;
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
+  readonly #owners = new Map<string, Home>();
   readonly #guards: Home[] = [];
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
@@ -187,6 +188,7 @@ export class Gate {
   }
 
   add(home: Home, contract: Contract): void {
+    for (const collection of contract.collections ?? []) this.#owners.set(collection.id, home);
     for (const [id, setting] of options(contract)) if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + id);
     for (const operation of Object.values(contract.operations ?? {})) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
@@ -626,6 +628,7 @@ export class Gate {
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string }, collection = this.#find(of);
       if (!collection) throw privateRead();
+      if (resolving) await this.#owners.get(of)?.start();
       await this.#openRules([{ in: of }]);
       if (!this.sees(by, collection, key)) throw privateRead();
     }
@@ -655,6 +658,9 @@ export class Gate {
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
     const undoing = reversing?.act;
+    if (undoing?.op === resolveConflict.id) {
+      for (const owner of new Set(undoing.do.map(change => this.#owners.get(change.in)))) await owner?.start();
+    }
     if (undoing) await this.#openRules(undoing.do);
     if (undoing) for (const c of undoing.do) {
       observe(c.in, c.id);
