@@ -29,7 +29,5 @@ export type DrawAlong = (around: Around, chat: Live<ChatKey | null>, model: Live
 
 /** An answer as the page shows it, or the text that was kept of one. */
 export interface Answered { readonly turn: TurnKey; readonly request: RequestKey | null; readonly words: string }
-/** `sources.ts`: what an answer rests on, folded in one line. */
-export type DrawSources = (around: Around, answer: Answered) => () => Child;
 /** `use.ts`: copy, put into the note, as a comment, as a new note. */
 export type UsesOf = (around: Around, answer: Answered) => readonly ThreadEntryAction[];

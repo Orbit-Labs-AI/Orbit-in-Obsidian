@@ -188,6 +188,12 @@ export const requestsView = point<Record<never, never>, { readonly draw: Draw }>
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
 
+/** Stands below an answer wherever it was written, in a chat, a thread or a note: what it rests on, what the agent would remember of it. `screen.input` is `AnswerShown`. */
+export interface AnswerShown { readonly request: RequestKey }
+export const belowAnswer = point<{ readonly order: number }, { readonly draw: Draw }>({
+  id: "agent.below-answer", feature: "agent.progress", name: { zh: "回答下方的内容", en: "What stands below an answer" }, eager: true,
+});
+
 export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
@@ -196,7 +202,7 @@ export const agentModule = contract({
   reads: [comments],
   uses: [agentEntry],
   operations: { createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, desk, drivers, requestsView],
+  points: [answering, belowAnswer, desk, drivers, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

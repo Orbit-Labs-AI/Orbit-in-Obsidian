@@ -2,7 +2,7 @@ import {
   collection, command, contract, digest, flag, give, key, list, long, maybe, one, operation, orNull, setting, shape, text, view, way, whole, writes,
   type Contract, type Key, type Name, type Of, type Rec,
 } from "../kernel/index.ts";
-import { BUILT_IN, drivers, refusals, requests } from "./agent.ts";
+import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { contextLimits } from "./context.ts";
 import { noteMarks } from "./editor.ts";
 import { asked, type RequestKey } from "./mention.ts";
@@ -86,8 +86,11 @@ export const openChat = operation({
 export const openNew = operation({
   id: "alphaino.open-new", feature: "alphaino.chat", does: "read", agent: "may",
   name: { zh: "就这里问 AlphainO", en: "Ask AlphainO about this" },
-  what: { zh: "打开一段新对话：选中了文字就关于它，否则关于这篇笔记；不写路径就是空白的新对话。提问之前不写入记录。", en: "Opens a new chat on what is selected, else on the note; without a path it is about nothing. No record is written before the first question." },
-  input: shape({ path: maybe(text(1_000, { zh: "哪篇笔记", en: "Which note" })) }), output: shown,
+  what: { zh: "打开一段新对话：选中了文字就关于它，否则关于这篇笔记，也可以直接给出内容和写好的问题。问题只放进输入框，由本人看过再发送；已有的草稿保留在前面。", en: "Opens a new chat on what is selected, else on the note, or on what is given, with a question already written if wanted. The question only stands in the field: the person reads and sends it, and a draft that is there stays before it." },
+  input: shape({
+    path: maybe(text(1_000, { zh: "哪篇笔记", en: "Which note" })), about: maybe(about),
+    words: maybe(text(20_000, { zh: "写好的问题，等本人发送", en: "The question as it is written, for the person to send" })),
+  }), output: shown,
   example: { input: { path: "Projects/Delta.md" } },
 });
 
@@ -291,7 +294,7 @@ export const toBuild = {
       way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
     ],
   },
-  below: { operations: { getSources } },
+  below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
   passage: { gives: [give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } })] },
   program: { settings: [answerLength, instructions] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;
