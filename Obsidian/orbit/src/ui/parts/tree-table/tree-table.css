@@ -154,8 +154,10 @@
     }
 
     .orbit-tree-table-fold {
+      position: relative;
       align-items: start;
       padding-block-start: calc((var(--orbit-lead) - 14px) / 2);
+      margin-block-end: calc(var(--orbit-lead) - var(--orbit-target));
     }
 
     .orbit-tree-table-words,
