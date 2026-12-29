@@ -236,6 +236,28 @@ test("a rights change on the sync panel of a maintainer lists the crossings with
   strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
 });
 
+test("a role that drops before the next picture neither reads the crossings nor shows a failed call", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { team: true, carrier: "git" });
+  orbit.setRole("maintainer");
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const ended: string[] = [];
+  base.on(operationEnded, ({ op, result }) => { if (op === listCrossings.id) ended.push(result); });
+  await page(screen, base);
+  await settle(world, dom);
+  const before = ended.length;
+  orbit.rightsChanged();
+  await world.run();
+  orbit.setRole(null);
+  await settle(world, dom);
+  deepStrictEqual(ended.slice(before), [], "nothing was read after the role dropped");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+});
+
 test("a crossing that the access module records is listed on the open panel of a maintainer, without a failed call", { tags: ["sync.panel"] }, async t => {
   let port: Going | undefined;
   const of = contract({ id: "auditor", name: { zh: "检查", en: "Check" } });
