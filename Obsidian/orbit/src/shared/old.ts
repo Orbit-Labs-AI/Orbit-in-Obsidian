@@ -29,6 +29,7 @@ export async function inTurns<T>(work: Generator<void, T>, pause: () => Promise<
   return step.value;
 }
 
+export const oldTeamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 export const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();

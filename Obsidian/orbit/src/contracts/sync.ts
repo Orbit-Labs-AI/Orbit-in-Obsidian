@@ -190,6 +190,7 @@ export const syncSettle = operation({
 const paused = shape({ since: moment(), until: orNull(moment()), long: flag() });
 const holds = list(shape({ ...batch.fields, token: ticket, interrupted: flag() }), 128);
 
+export const settingsUnavailable = "unavailable";
 export interface SyncDevice {
   inspect(): Promise<string | null>;
   preserve(version: string): Promise<void>;

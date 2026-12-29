@@ -1,4 +1,6 @@
 import { deepStrictEqual, doesNotMatch, ok, rejects, strictEqual } from "node:assert/strict";
+import { legacyVault } from "../../../src/platform/services/transfer.ts";
+import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
@@ -44,7 +46,8 @@ class Road implements Transport {
     return true;
   }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
-  use() {}
+  enabled = false;
+  use(enabled: boolean) { this.enabled = enabled; }
   nudge() {}
   suspended = false;
   rounds = 0;
@@ -53,11 +56,11 @@ class Road implements Transport {
   async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id)), "me");
+async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
   device.setup = () => ({
-    person: "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
-    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : []],
+    person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
+    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
   });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -276,7 +279,7 @@ test("an indefinite pause warns after a day; a timed pause lifts on its alarm wi
 test("unreadable device settings stay off, and only the saved version of those bytes can be acknowledged", { tags: ["sync.damaged-device-choice"] }, async t => {
   const kept: string[] = [];
   let version = "broken";
-  const { call } = await open(t, { old: {
+  const { call, road } = await open(t, { old: {
     async inspect() { return version; },
     async preserve(seen) { if (seen !== version) throw new Error("changed"); kept.push(seen); },
   } });
@@ -289,7 +292,47 @@ test("unreadable device settings stay off, and only the saved version of those b
   version = "broken";
   await call(chooseDevice, { enabled: true });
   deepStrictEqual(kept, ["broken"]);
+  strictEqual(road.enabled, true);
   deepStrictEqual((await call(syncStatus, {})).by, ["git"]);
+});
+
+test("device recovery can retry an unavailable file once it is repaired, without acknowledging unreadable bytes", { tags: ["sync.damaged-device-choice"] }, async t => {
+  let version: string | null = "unavailable";
+  const { road, call } = await open(t, { old: {
+    async inspect() { return version; },
+    async preserve() { throw new Error("Cannot acknowledge unreadable or repaired files"); },
+  } });
+  await rejects(call(chooseDevice, { enabled: true }));
+  strictEqual(road.enabled, false);
+  version = null;
+  await call(chooseDevice, { enabled: true });
+  strictEqual(road.enabled, true);
+  strictEqual((await call(syncStatus, {})).damaged, undefined);
+});
+
+test("a team import reads only old guard files and releases its hold after trial and live runs", { tags: ["transfer.import-records", "sync.holds", "guard.maintainer-signatures"] }, async t => {
+  const files = new Map([
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Collaboration/team/members.json", JSON.stringify({ members: [{ id: "ada" }] })],
+    [".git/orbit-sync/signers-pin.json", "broken pin"],
+    ["Tools/obsidian/allowed_signers", "broken signers"],
+    ["Tools/obsidian/collaboration-plugins.json", "[]"],
+    ["Tools/obsidian/team-plugins.json", "[]"],
+    ["Tools/obsidian/other.json", "unrelated"],
+  ]);
+  const read = new Set<string>();
+  const previous = { vault: { configDir: ".obsidian", getFiles: () => [...files.keys()].map(path => ({ path })), adapter: {
+    stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
+    read: async (path: string) => { read.add(path); return files.get(path); }, exists: async (path: string) => files.has(path),
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const { world, orbit, road, call } = await open(t, { team: true, previous });
+  for (const trial of [true, false]) {
+    read.clear();
+    await world.finish(orbit.me.call(start, { trial }, { press: orbit.press() }));
+    deepStrictEqual([...read].sort(), [...files.keys()].filter(path => !path.endsWith("other.json")).sort());
+    strictEqual(road.suspended, false);
+    strictEqual((await call(syncStatus, {})).holds, undefined);
+  }
 });
 
 test("editing names a section and distinguishes another device from a colleague", { tags: ["sync.presence-editing"] }, () => {

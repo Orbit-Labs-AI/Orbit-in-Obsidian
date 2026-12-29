@@ -1,7 +1,7 @@
 import { obsidianSync } from "../../contracts/obsidian-sync.ts";
 import { surroundings } from "../../contracts/services.ts";
 import {
-  decisions, endHold, gitCarries, recordChoice, recordHold, stops, syncDevice, syncHold, syncPause, syncRelease,
+  decisions, endHold, gitCarries, recordChoice, recordHold, settingsUnavailable, stops, syncDevice, syncHold, syncPause, syncRelease,
   transport, type Transport,
 } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Context, type Name, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -12,11 +12,11 @@ const paused = { zh: "本机已暂停同步。", en: "Sync is paused on this dev
 const damaged = { zh: "无法读取本机的同步设置，Git 同步已关闭。", en: "Git sync is off because this device’s settings could not be read." };
 const changed = () => new Refusal("outdated", { zh: "同步状态已变化，请重新检查。", en: "The sync state changed. Check again." });
 
-export async function controls(context: Context, tell: () => void) {
+export async function controls(context: Context, tell: () => void, carrier: () => Transport) {
   const road = context.has(transport) ? context.use(transport) : null;
   const native = context.has(obsidianSync) ? context.use(obsidianSync) : null;
   const device = context.has(syncDevice) ? context.use(syncDevice) : null;
-  const broken = await device?.inspect();
+  let broken = await device?.inspect();
   const active = new Set<string>(), reserved = new Set<string>();
   const invalid = () => {
     if (broken && context.get(decisions, "git")?.version !== broken) return true;
@@ -97,7 +97,7 @@ export async function controls(context: Context, tell: () => void) {
     tx.onSaved(() => active.delete(token));
   }
 
-  async function settle(carrier: () => Transport, signal: AbortSignal) {
+  async function settle(signal: AbortSignal) {
     const no = (says: Name) => ({ settled: false, says });
     const state = snapshot();
     if (state.damaged) return no(damaged);
@@ -163,9 +163,19 @@ export async function controls(context: Context, tell: () => void) {
       chooseDevice: {
         async run({ enabled }: { enabled: boolean }, turn: Speaker) {
           if (!invalid()) throw changed();
-          if (broken) await device!.preserve(broken);
+          const version = broken && await device!.inspect();
+          if (version === settingsUnavailable) throw new Refusal("unavailable", {
+            zh: "仍然无法读取旧设置。请修复 orbit-sync/device.json 后重试。", en: "The old settings are still unreadable. Repair orbit-sync/device.json, then try again.",
+          });
+          if (version && version !== broken) {
+            if (broken === settingsUnavailable) broken = version;
+            throw changed();
+          }
+          if (version) await device!.preserve(version);
           await turn.call(updateSettings, { for: "device", set: { [gitCarries.id]: enabled } });
-          if (broken) await context.own.call(recordChoice, { version: broken }, { signal: turn.signal });
+          if (version) await context.own.call(recordChoice, { version }, { signal: turn.signal });
+          broken = version;
+          if (road) carrier();
           tell();
           return { enabled };
         },
