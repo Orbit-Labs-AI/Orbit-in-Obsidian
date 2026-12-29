@@ -138,9 +138,10 @@ export const viewsLines = (board: Board): Line[] => {
 
 export const viewBeside = (board: Board): Words | undefined => {
   const { opened } = board
-  if (opened.today.value || opened.changed.value) return undefined
+  if (opened.today.value) return undefined
   const row = opened.saved.value
   if (!row) return undefined
+  if (opened.changed.value) for (const path of changedBetween(viewOf(row), board.view.value)) if (path !== "search") return undefined
   return board.alone ? words.asSaved : "shared" in row && row.shared ? words.sharedShort : words.onlyMeShort
 }
 
