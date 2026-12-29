@@ -34,7 +34,7 @@
 
 ## 回答
 
-只有 [`answers.ts`](answers.ts) 会写入 Agent 的回答。程序从扩展点 `agent.answering` 取得它：`begin(handoff, packet)` 给出草稿，`say(text)` 在回答变长时替换全文，`return draft.finish()` 发布回答。`begin` 只接受交给 `run` 的那个 handoff 本身，不接受副本：回答的作者、位置和权限都来自它背后经本人确认的请求。`packet` 和之后的 `draft.read(packet)` 只能给回答加上用过私密内容的标记。`follow(request, show)` 把正在变长的文字交给页面，`undoing(request, caller)` 给出收回已写入回答的途径，没有时为 `null`。
+只有 [`answers.ts`](answers.ts) 会写入 Agent 的回答。程序从扩展点 `agent.answering` 取得它：`begin(handoff, packet)` 给出草稿，`say(text)` 在回答变长时替换全文，`return draft.finish()` 发布回答。回复异地请求时，`draft.finish(stillShared)` 在发布时和实际写入时再次核对来源。只要有一项不再共享或无法读取，回答就留在本机。`begin` 只接受交给 `run` 的那个 handoff 本身，不接受副本：回答的作者、位置和权限都来自它背后经本人确认的请求。`packet` 和之后的 `draft.read(packet)` 只能给回答加上用过私密内容的标记。`follow(request, show)` 把正在变长的文字交给页面，`undoing(request, caller)` 给出收回已写入回答的途径，没有时为 `null`。
 
 - 键是 `<request>/reply`，作者是 Agent，并带有模型和这次运行。写入之前和出错之后，都会向内核或文档模型询问这个键的结果。因此崩溃之后回答要么有一份，要么没有；这个键下别人写的文字也不会被当作回答。在笔记中，本人的每次点击都有自己的键，由当时显示的内容得出。如果回答用到了私密内容而暂未写入，把它插入笔记须由本人确认，这次编辑记在本人名下。
 - 在评论中提问，就在那段讨论里回答；对条目提问，就在条目的评论里回答。在笔记中，回答写在原文下方，撤销一次即可收回，而且只有原文仍与提问时相同才会写入。要替换原文的回答总是等本人决定。
