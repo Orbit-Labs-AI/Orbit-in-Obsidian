@@ -14,6 +14,7 @@ const send = (method: string, params: object) => session.host.cdp!.send(method, 
 const said = (words: string) => hand.until(words, shows, words);
 const gone = (words: string) => hand.until(`no ${words}`, (words: string) => !document.body.innerText.includes(words), words);
 const standIn = (what: "say" | "finish", ...input: string[]) => hand.run((what: string, input: string[]) => (window as any).standIn[what](...input), what, input);
+const inDialog = (words: string) => hand.until(`${words}, in sight on the page`, (words: string) => !!document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(words), words);
 const entries = () => hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length);
 const ask = async (words: string, button: string) => {
   await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
@@ -64,10 +65,7 @@ const askOnTask = async (item: string, answer: AnswerPlace) => {
   const [ask] = asks({ key: `walk-${++count}`, asker: me, words: "@{AlphainO} How many boats pay?", names: [], to: [{ agent: { person: me, agent: "alphaino" }, wish: null }], answer,
     about: [{ on: { to: "place", place: file + block.at }, seen: read.version, words: LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
   await hand.run(async (request: unknown) => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request"), desk = orbit.part("agent").of.points.find((one: any) => one.id === "agent.desk");
-    const stop = orbit.me.items(desk, ([here]: any[]) => { here?.code?.hold(request); });
-    await new Promise(done => setTimeout(done, 100));
-    stop();
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request");
     const { plan } = await orbit.me.call(by, request, { dry: true });
     await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
   }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
@@ -118,7 +116,12 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
     await hand.clickOn('[role="dialog"] [data-entry]:nth-of-type(2)').catch(() => {});
+    const undo = await hand.run(() => { const { left, top, width, height } = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...undo });
+    await new Promise(done => setTimeout(done, 900));
     await hand.picture("3-answered");
+    const cut = await hand.run(() => { const said = [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-unfolding-action-words')].find(one => one.textContent === "Undo the answer")!; const { left, top, height } = said.getBoundingClientRect(); return { clip: getComputedStyle(said).clipPath, seen: said.contains(document.elementFromPoint(left + 14, top + height / 2)) }; });
+    assert.deepEqual(cut, { clip: "inset(0px)", seen: true }, "the words of Undo stand there whole");
     await hand.press("undo", "Undo the answer");
     await hand.until("the answer is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot"));
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot")), false);
@@ -146,7 +149,26 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.includes("Throw it away"))!.scrollIntoView({ block: "center" }));
     await hand.press("drop", "Throw it away");
     await gone("What was written so far");
-    await said("AlphainO · Stopped");
+    await said("The answer was thrown away");
+    await looks("6-dropped");
+  }],
+  ["what was written until Stop can be posted, and Undo stands beside it at once", async () => {
+    await ask("and by day?", "Reply");
+    await said("AlphainO · Working");
+    await standIn("say", "Half as much, because");
+    await said("Half as much");
+    await hand.press("stop", "Stop");
+    await said("Post partial reply");
+    await hand.press("post", "Post partial reply");
+    await said("Stopped; the unfinished answer was added");
+    assert.equal(await entries(), 3);
+    await hand.until("Undo beside the answer", () => !!document.querySelector('[role="dialog"] [data-entry] .orbit-thread-entry-actions button .orbit-unfolding-action-words') && [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.textContent!.trim() === "Undo the answer"));
+    await looks("6-partial-placed");
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); });
+    await hand.key("Enter", "Enter", 13);
+    await said("The answer was taken back");
+    await hand.until("only the questions stand there", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
+    await hand.picture("6-partial-undone");
   }],
 ], restart: [
   ["after Obsidian was closed in the middle, the thread says that nothing was written", async () => {
@@ -200,33 +222,62 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await askOnTask(task, "instead");
     await standIn("say", "Nine of twelve boats pay.");
     await standIn("finish");
-    await said("AlphainO · Waits for you");
+    await said("Waits for your decision");
+    await said("What stands there now");
+    await inDialog(LINE);
     await said("Replace the passage");
     assert.ok((await note()).includes(LINE));
     await hand.picture("10-decide");
   }],
-  ["when the passage has changed since, the press writes nothing, says so and shows what stands there now; the next press replaces that", async () => {
+  ["when the passage has changed since, the press writes nothing and what stands there now is in sight; only after a look at it can it be replaced", async () => {
     await edit("nine of them pay", "ten of them pay");
     await hand.press("replace", "Replace the passage");
     await said("The passage or the answer has changed since you looked");
-    await said("What stands there now");
+    await inDialog("and ten of them pay.");
+    await said("Review replacement");
+    assert.equal(await hand.run(shows, "Replace the passage"), false);
     assert.ok((await note()).includes("ten of them pay"));
-    await hand.press("now", "What stands there now");
-    await said("and ten of them pay.");
     await looks("11-decide-changed");
-    await hand.press("replace", "Replace the passage");
-    await said("AlphainO · Answered");
+  }],
+  ["the first press after the page was closed and the passage changed again replaces nothing either", async () => {
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
+    await edit("ten of them pay", "the last has not paid");
+    await call("detail.open", { item: task });
+    await inDialog("and the last has not paid.");
+    await hand.press("review", "Review replacement");
+    await said("Replace what stands there now");
+    assert.ok((await note()).includes("the last has not paid"));
+    await looks("12-decide-reviewed");
+    await edit("the last has not paid", "two have not paid");
+    await hand.press("replace", "Replace what stands there now");
+    await inDialog("and two have not paid.");
+    await said("Review replacement");
+    assert.ok((await note()).includes("two have not paid"));
+  }],
+  ["what a person has just looked at is replaced by one press, and Undo stands there without another look", async () => {
+    await hand.press("review", "Review replacement");
+    await hand.press("replace", "Replace what stands there now");
     await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nNine of twelve boats pay.");
+    await said("AlphainO · Answered");
+    await said("Undo the answer");
+    await looks("13-decide-replaced");
+    await hand.press("undo", "Undo the answer");
+    await said("The answer was taken back");
+    await reads("the passage is back", text => text.includes("and two have not paid."));
   }],
   ["one press on Throw it away leaves the note as it is", async () => {
-    await edit("Nine of twelve boats pay.", LINE);
+    await edit("Twelve boats lie in the harbour, and two have not paid.", LINE);
     await askOnTask(task, "instead");
     await standIn("say", "None pays.");
     await standIn("finish");
-    await said("AlphainO · Waits for you");
+    await said("Waits for your decision");
     await hand.press("drop", "Throw it away");
-    await gone("Waits for you");
+    await gone("Waits for your decision");
+    await said("The answer was thrown away");
+    assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
     assert.ok((await note()).includes(LINE));
+    await looks("14-decide-dropped");
   }],
 ] };
 await walk(session, hand, `what is seen of a request, ${part}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), parts[part!]!);

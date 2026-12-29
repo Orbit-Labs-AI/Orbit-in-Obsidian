@@ -200,8 +200,9 @@ function windowOf(
     return focus;
   };
   const others = watch<readonly Item<unknown, BelowCode>[]>(show => stay.items(below, show), []), acts = state<ReadonlyMap<string, ReadonlyMap<Key, readonly CommentAct[]>>>(new Map());
+  const inSight = derived(() => said.value.flatMap(({ thread, comment }) => thread === shown.value ? [comment] : []).join(" "));
   life.effect(() => {
-    const stops = others.value.flatMap(({ id, code }) => code?.acts ? [code.acts(stay, found => { acts.value = new Map(acts.peek()).set(id, found); })] : []);
+    const comments = inSight.value.split(" ").filter(Boolean) as CommentKey[], stops = others.value.flatMap(({ id, code }) => code?.acts ? [code.acts(stay, comments, found => { acts.value = new Map(acts.peek()).set(id, found); })] : []);
     return () => { for (const stop of stops) stop(); };
   });
   const actsOn = (on: CommentKey): ThreadEntryAction[] => [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
