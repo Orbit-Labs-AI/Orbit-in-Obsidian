@@ -678,11 +678,11 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           h(Button, { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) }));
 
         const showListOnly = isNarrow && mobileView.value === "list";
-        const versions = [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null];
+        const versionRows = [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null];
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
-          news: [headerTools, path && !error.value && h(ActionRow, { label: WORDS.compareLabel }, controls)],
+          news: [headerTools, !!path && !error.value && h(ActionRow, { label: WORDS.compareLabel }, controls)],
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
@@ -693,7 +693,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
               sourceDisclosure,
               loading.value && !all.length
                 ? h(LoadingState, { key: "initial-loading", label: WORDS.title })
-                : showListOnly ? versions : isNarrow ? renderDetail() : h(LogBeside, { list: renderDetail(), opened: versions }),
+                : showListOnly ? versionRows : isNarrow ? renderDetail() : h(LogBeside, { list: renderDetail(), opened: versionRows }),
             ]);
       };
     });
