@@ -1,6 +1,7 @@
 import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
+import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, trim } from "./admission.ts";
@@ -74,11 +75,11 @@ export class Runs {
     return terms;
   }
 
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, permit?: Permit): Speaker {
-    const { sends } = this.#only().data;
-    return this.#context.use(agentEntry).open({
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, permit?: Permit): Reader {
+    const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, bounds: ({ operation }) => (!permit || permit.valid()) && (operation.does === "read" || operation === sends) ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
+    return { ...run, get: (of, key) => entry.get(run, of, key) };
   }
 
   #only(): Item<DriverData, Driver> {

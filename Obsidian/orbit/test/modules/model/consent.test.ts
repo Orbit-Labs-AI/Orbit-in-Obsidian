@@ -1,6 +1,6 @@
 import { match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { termsOf, withheld } from "../../../src/modules/model/consent.ts";
+import { readOf, termsOf, withheld } from "../../../src/modules/model/consent.ts";
 import { selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
 import { catalogue, facts, opus, own, work } from "./pi.ts";
 
@@ -144,4 +144,14 @@ test("changed and unreadable usage messages give plain next steps in both langua
   strictEqual(absent?.why, "usage-off");
   match(absent!.says.en, /this version/i);
   match(absent!.says.zh, /这个版本/);
+});
+
+test("whoever agreed before and is asked again reads what has changed since", { tags: ["model.disclosure"] }, () => {
+  const had = terms(), given = [{ ...yes()[0]!, read: readOf(had) }], asks = (now: typeof had, before = given) => withheld(now, before)!.says.en;
+  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price is another one/);
+  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /has another key/);
+  match(asks({ ...had, notice: "other", disclosure: { zh: "新", en: "New" } }), /the wording has changed/);
+  match(asks({ ...had, notice: "other", destination: "https://example.org/v1" }), /text now goes to example\.org/);
+  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, the price, the key or the wording is another one/);
+  match(asks(had, [{ ...given[0]!, notice: "" }]), /You have to agree first/);
 });

@@ -1,7 +1,7 @@
 import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, LastBody, ModelAnswer, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
-import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Terms } from "../../contracts/model.ts";
-import { net } from "../../contracts/services.ts";
+import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
+import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason } from "../../shared/model/exchange.ts";
@@ -42,16 +42,34 @@ const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模�
 const notFor = ({ by }: Look, refuses: typeof reserveRequest.refuses | typeof settleRequest.refuses): void => {
   if (by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
 };
+/** What a request rests on has changed since it was read. */
+const again = ended("changed");
 const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.stringify([request, exchange]))}` as const;
 
 const unsentOfAnother = (row: Pick<Rec<typeof exchanges>, "counted" | "pending">, session?: string) =>
   session !== undefined && !row.counted && !!row.pending && row.pending !== session;
 
-export function usedIn(look: Look, now: number, session?: string): number {
-  const month = localDay(now).slice(0, 7);
-  let used = 0;
-  for (const row of look.all(exchanges)) if (row.day.startsWith(month) && !unsentOfAnother(row, session)) used += row.cost;
-  return used;
+export const monthOf = (now: number): string => localDay(now).slice(0, 7);
+const sentIn = (look: Look, now: number, session?: string) => [...look.all(exchanges)].filter(row => row.day.startsWith(monthOf(now)) && !unsentOfAnother(row, session));
+export const usedIn = (look: Look, now: number, session?: string): number => sentIn(look, now, session).reduce((sum, { cost }) => sum + cost, 0);
+
+type Use = Omit<Spent, "name" | "label">;
+/** The dearest first. A request that never left has used nothing and isn't among them. */
+export function spentIn(look: Look, now: number, session?: string): readonly Use[] {
+  const all = new Map<string, Use>();
+  for (const { account, model, counted, cost, written, ...row } of sentIn(look, now, session)) {
+    const read = row.read + row.reread + row.cacheWrite, key = JSON.stringify([model, account]);
+    if (counted && !read && !written) continue;
+    const had = all.get(key) ?? { model, account, requests: 0, read: 0, written: 0, cost: 0, atMost: 0 };
+    all.set(key, { model, account, requests: had.requests + 1, read: had.read + read, written: had.written + written, cost: had.cost + cost, atMost: had.atMost + (counted ? 0 : 1) });
+  }
+  return [...all.values()].sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model));
+}
+/** Whether the provider turned the newest question of an account away for want of credit or allowance. */
+export function isUsedUp(look: Look, account: string): boolean {
+  let last: Rec<typeof exchanges> | undefined;
+  for (const row of look.all(exchanges)) if (row.account === account && (row.$?.made.n ?? 0) >= (last?.$?.made.n ?? 0)) last = row;
+  return last?.refused === "used-up";
 }
 function leftOf(look: Look, request: string, { answer }: Terms, session?: string): number {
   if (answer === null) return Infinity;
@@ -96,8 +114,19 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
   const find = async (wanted: Wanted & { readonly seal?: string }, signal: AbortSignal) => {
     const all = await known();
     if (signal.aborted) throw ended("stopped");
-    return allowed(stands(context, all, wanted));
+    return { all, ...allowed(stands(context, all, wanted)) };
   };
+  /** The most that this request may write and cost, as things stand in `look`. */
+  const permit = (look: Look, all: Known, { request, bytes, asked, ...wanted }: Omit<Of<typeof reserveRequest.input>, "exchange">) => {
+    const { refuses } = reserveRequest, { terms, plan: { handle } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
+    const longest = Math.min(asked, leftOf(look, request, terms, session), handle.maxTokens!);
+    if (longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
+    const read = Math.min(bytes, handle.contextWindow ?? Infinity), cost = Math.ceil(read * dearest.read + longest * dearest.written);
+    if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
+    return { terms, read, longest, cost };
+  };
+  /** Everything as it stands at this moment, except for what one exchange has reserved for itself. */
+  const without = (own: string): Look => ({ ...context, all: of => of === exchanges ? [...context.all(exchanges)].filter(({ key }) => key !== own) as never : context.all(of) });
 
   const door: ModelDoor = {
     async terms({ model, level }: ModelWanted, signal) {
@@ -107,7 +136,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
     async open({ request, seal, model, level, signal, reply }): Promise<ModelAnswer> {
       if (draining > 0) throw ended("stopped");
       const until = AbortSignal.any([signal, context.signal]);
-      const { terms, plan } = await find({ model, level, seal }, until), { handle, payer } = plan;
+      const { all, terms, plan } = await find({ model, level, seal }, until), { handle, payer } = plan;
       if (draining > 0) throw ended("stopped");
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
       const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[handle.api as keyof typeof formats]!;
@@ -116,8 +145,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts = new Set<Promise<void>>();
       let closed = false, closing: Promise<void> | undefined;
 
-      const count = (exchange: string, used: Count) => {
-        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used }); }).catch(() => undefined);
+      const count = (exchange: string, used: Count, refused?: "used-up") => {
+        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used, ...(refused && { refused }) }); }).catch(() => undefined);
         counts.add(done);
         void done.finally(() => counts.delete(done));
         return done;
@@ -147,28 +176,36 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
               cut = context.live(consents, { where: one => one.account === terms.account && one.model === terms.model }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               });
-              if (![...context.all(consents)].some(one => one.account === terms.account && one.model === terms.model && one.notice === terms.notice)) {
-                throw ended("consent");
-              }
-              live.throwIfAborted();
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
               await context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
                 live.throwIfAborted();
                 await caller.call(settleRequest, { request, exchange: exchangeId, sending: true, used: null });
               });
-              let text: string | null = null;
-              for (let turn = 0; text === null && turn < TURNS; turn++) text = (await last())();
-              live.throwIfAborted();
-              const final = text !== null && utf8.encode(text).byteLength <= bytes && outgoing(format, text, handle.modelId);
-              if (!final) throw ended("changed");
-              left = true;
-              const answer = await web.open({
-                url: terms.destination + format.query, method: "POST", body: final.within(longest), most: MOST_ANSWER_BYTES, why: reserveRequest.id,
-                headers: { "content-type": "application/json", accept: "text/event-stream", ...headers, ...signIn },
-              }, live).catch((error: unknown) => {
-                left = (error as { readonly sent?: unknown }).sent !== false;
-                throw ended(left ? "broken" : error instanceof Refusal && error.code === "off" ? "net-off" : web.online ? "unreachable" : "offline");
-              });
+              const others = without(keyOf(request, exchangeId));
+              /** Nothing is waited for between this decision and the network, so it looks at everything itself: a notification could come too late. */
+              const decide = (words: Awaited<ReturnType<LastBody>>): string => {
+                const { longest: most } = permit(others, all, { ...wanted, request, bytes, asked: longest }), text = words();
+                if (text === null) throw again;
+                const final = utf8.encode(text).byteLength <= bytes && outgoing(format, text, handle.modelId);
+                if (!final) throw ended("changed");
+                left = true;
+                return final.within(most);
+              };
+              let answer: NetAnswer | undefined;
+              for (let turn = 1; !answer; turn++) {
+                const words = await last();
+                let kept: unknown;
+                answer = await web.open({
+                  url: terms.destination + format.query, method: "POST", most: MOST_ANSWER_BYTES, why: reserveRequest.id,
+                  headers: { "content-type": "application/json", accept: "text/event-stream", ...headers, ...signIn },
+                  body: () => { try { return decide(words); } catch (error) { throw kept = error; } },
+                }, live).catch((error: unknown) => {
+                  if (kept === again && turn < TURNS) return undefined;
+                  if (kept) throw kept;
+                  left &&= (error as { readonly sent?: unknown }).sent !== false;
+                  throw ended(left ? "broken" : error instanceof Refusal && error.code === "off" ? "net-off" : web.online ? "unreachable" : "offline");
+                });
+              }
               const type = answer.headers["content-type"] ?? "", refused = refusedWith[answer.status];
               if (refused) {
                 left = false;
@@ -183,8 +220,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
             }
           }, scope);
         } catch (error) {
-          if (reserved && !left) await count(exchangeId, null);
           const said = error instanceof Refusal ? error.code : "broken";
+          if (reserved && !left) await count(exchangeId, null, said === "used-up" ? "used-up" : undefined);
           const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
         } finally {
@@ -237,24 +274,20 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
   return {
     door,
     used: (look: Look) => usedIn(look, context.now(), session),
+    spent: (look: Look) => ({ month: monthOf(context.now()), lines: spentIn(look, context.now(), session) }),
     keyed: (given: Keys) => { keys = given; },
     reserve: {
       look: known,
-      do(tx: Tx, { request, exchange, bytes, asked, ...wanted }: Of<typeof reserveRequest.input>, all: Known) {
-        const { refuses } = reserveRequest;
+      do(tx: Tx, { exchange, ...asks }: Of<typeof reserveRequest.input>, all: Known) {
+        const { refuses } = reserveRequest, { request } = asks, key = keyOf(request, exchange);
         notFor(tx, refuses);
-        const { terms, plan: { handle } } = allowed(stands(tx, all, wanted)), { account, model, dearest, month } = terms;
-        const key = keyOf(request, exchange);
         if (tx.get(exchanges, key)) throw new Refusal("stopped", refuses.stopped);
-        const longest = Math.min(asked, leftOf(tx, request, terms, session), handle.maxTokens!);
-        if (longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
-        const read = Math.min(bytes, handle.contextWindow ?? Infinity), cost = Math.ceil(read * dearest.read + longest * dearest.written);
-        if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
+        const { terms: { account, model }, read, longest, cost } = permit(tx, all, asks);
         tx.create(exchanges, { request, account, day: localDay(context.now()), model, read, reread: 0, cacheWrite: 0, written: longest, cost, counted: false, pending: session }, { key });
         return { longest };
       },
     },
-    settle(tx: Tx, { request, exchange, row: target, sending, used }: Of<typeof settleRequest.input>): void {
+    settle(tx: Tx, { request, exchange, row: target, sending, used, refused }: Of<typeof settleRequest.input>): void {
       notFor(tx, settleRequest.refuses);
       if (sending) {
         const key = request && exchange ? keyOf(request, exchange) : undefined, found = key ? tx.get(exchanges, key) : undefined;
@@ -273,7 +306,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       }
       if (used && (used.written < 1 || used.read + used.reread + used.cacheWrite < 1 || (found.cost > 0 && used.cost === null))) return;
       const { cost, ...tokens } = used ?? { read: 0, reread: 0, cacheWrite: 0, written: 0, cost: 0 };
-      tx.change(exchanges, key, { ...tokens, cost: cost ?? found.cost, counted: true, pending: null });
+      tx.change(exchanges, key, { ...tokens, cost: cost ?? found.cost, counted: true, pending: null, ...(refused && { refused }) });
     },
   };
 }

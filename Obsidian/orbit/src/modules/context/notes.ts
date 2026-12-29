@@ -13,6 +13,8 @@ export interface Picked {
   readonly words: string | null;
 }
 
+export const titleOf = (path: string): string => path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
+
 interface CutBlock {
   readonly at: string;
   readonly key: string | null;
@@ -131,7 +133,7 @@ export class Note {
     this.#file = file;
     this.#tree = parse(text);
     this.#version = version;
-    this.#title = path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
+    this.#title = titleOf(path);
     this.#private = privateNote;
     this.#cut = cut;
   }

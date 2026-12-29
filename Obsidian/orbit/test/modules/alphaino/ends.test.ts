@@ -117,7 +117,7 @@ test("an answer that is cut at its longest length is kept, not published, and th
 
 test("each refusal of the door ends the request with a reason that is true", { tags: ["model.why-not", "agent.progress"] }, async () => {
   const said: Record<string, unknown> = {}, wanted: Record<Parameters<Sent["no"]>[0] & string, Why> = {
-    "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model", changed: "changed", consent: "unavailable", "key-refused": "unavailable",
+    "month-limit": "limit", "used-up": "provider", "answer-full": "cut", refused: "model", broken: "model", unreachable: "model", offline: "model", changed: "changed", consent: "changed", "no-account": "changed", "no-key": "changed", "key-refused": "unavailable",
   } as never;
   const lab = await new Lab().open();
   for (const [i, why] of Object.keys(wanted).entries()) {

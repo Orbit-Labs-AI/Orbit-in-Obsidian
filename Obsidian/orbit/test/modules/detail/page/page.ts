@@ -36,10 +36,10 @@ export async function start() {
   const asked = new URLSearchParams(location.search), around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), host: Host = around.host, team = asked.get("team") !== null;
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16");
   let orbit!: Orbit;
-  const writing = standIn as unknown as FieldsService;
+  const writing = ((life: Parameters<typeof standIn>[0]) => standIn(life, host.home)) as unknown as FieldsService;
   orbit = await Orbit.open(kernel(), modules, {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, note: state(null), open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
   });
   await orbit.caughtUp();
   const { me } = orbit;
@@ -48,7 +48,7 @@ export async function start() {
   const bench = {
     orbit, me, all: () => [...me.all(tasks)].map(row => row.key), make, project, wear, host, kept, room, errors: around.errors, waiting: around.waiting, speak: around.speak, tasks,
     open: (item: string, among?: string[], at?: string) => me.call(openItem, { item, ...(among && { among }), ...(at && { at }) } as never).then(done => done.out), openNew: (values = {}) => me.call(openNew, { by: createTask.id, with: values } as never).then(done => done.out),
-    change: (key: TaskKey, set: object) => me.call(updateTask, { tasks: [key], set } as never).then(() => null), submit: (key: TaskKey) => me.call(submitTask, { tasks: [key] }).then(() => null), get: (key: TaskKey) => { const row = me.get(tasks, key); return row && { title: row.title, status: row.status, due: row.due, tags: row.tags, priority: row.priority, parent: row.parent, assignees: row.assignees, acceptor: row.acceptor }; },
+    change: (key: TaskKey, set: object) => me.call(updateTask, { tasks: [key], set } as never).then(() => null), submit: (key: TaskKey) => me.call(submitTask, { tasks: [key] }).then(() => null), get: (key: TaskKey) => { const row = me.get(tasks, key); return row && { title: row.title, status: row.status, due: row.due, estimate: row.estimate, tags: row.tags, priority: row.priority, parent: row.parent, assignees: row.assignees, acceptor: row.acceptor }; },
   };
   Object.assign(window, { detail: bench });
   return bench;

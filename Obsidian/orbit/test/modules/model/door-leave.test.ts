@@ -121,7 +121,7 @@ test("quitting via leaving charges nothing for an unsent question and keeps sent
 
 test("direct close and switching the model module off refund unsent reservations before the sending mark and keep sent ones", { tags: ["model.cost-limit", "model.usage"] }, async t => {
   for (const mode of ["close", "stop+close", "model-off"] as const) {
-    const preMarkCutoff = mode === "model-off" ? 0.99 : 3.5;
+    const preMarkCutoff = mode === "model-off" ? 0.99 : 2.5;
     let sawSweptPreMark = 0, sawSent = 0;
     for (const delay of DELAYS) {
       const it = await open(t, { month: 1 }), ac = new AbortController(), a = await it.begun("request:first", ac.signal);

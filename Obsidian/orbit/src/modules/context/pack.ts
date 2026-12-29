@@ -1,16 +1,18 @@
+import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Takes,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes,
 } from "../../contracts/context.ts";
+import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Key, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Key, type Operation } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
-import { recordOf, revisionNow, taskHeader } from "./format.ts";
-import { Note, type Picked } from "./notes.ts";
+import { passageText, recordOf, revisionNow, taskHeader } from "./format.ts";
+import { Note, titleOf, type Picked } from "./notes.ts";
 
 const reason = (error: unknown): OmissionReason => {
   if (!(error instanceof Refusal)) throw error;
@@ -32,9 +34,12 @@ const different = (seen: string | null, revision: string) => !!seen && seen !== 
 const denied = () => new Refusal("not-allowed", "Not allowed");
 type Classify = (key: Key, path?: string) => Promise<boolean>;
 
-export interface Moments { of(path: string): unknown }
-/** What can be asked at once about what was read: what a note is at this moment, and how often rights have changed. */
-export interface Sights { notes(): Promise<Moments>; rights(): number }
+export interface Moments {
+  /** Says at once what a note is at this moment. */
+  of(path: string): unknown;
+  /** Lets the module anchor look at the note just as this reader gets it, with what isn't saved yet. */
+  show(file: FileKey, path: string, as: Reader): Promise<void>;
+}
 type Checks = (() => boolean)[];
 const TURNS = 20;
 const current = new WeakMap<ContextPacket, Checks>();
@@ -49,19 +54,27 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify, sights: Sights, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, classify, sights, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, classify: Classify, notesNow: () => Promise<Moments>, takes?: Takes];
+async function compose(checks: Checks, ...[context, as, ask, limit, classify, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
   const packet = new Packet(ask, limit), isTaken = takes();
   const holds = <T>(now: () => T, was: T): void => { checks.push(() => now() === was); };
-  const call: Speaker["call"] = (operation, input, options) => {
+  const mayStays = <I>(operation: Operation<I, any, any>, input: I): void => {
     const may = () => as.may(operation, input).yes;
     holds(may, may());
+  };
+  const call: Reader["call"] = (operation, input, options) => {
+    mayStays(operation, input);
     return as.call(operation, input, options);
   };
-  holds(sights.rights, sights.rights());
+  /** Whether each of these is marked as private; one that can't be seen has no answer. */
+  const marks = async (keys: readonly (FileKey | TaskKey | ProjectKey)[]): Promise<readonly (boolean | null)[]> => {
+    const { out } = await call(recordPrivacy, { keys });
+    keys.forEach((key, i) => holds(() => recordOf(as, key)?.$.private ?? null, out[i]!));
+    return out;
+  };
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
@@ -70,37 +83,83 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
-    const { out } = await call(recordPrivacy, { keys: [key] });
-    if (out[0] == null) throw new Refusal("missing", "Not found");
-    return out[0] || await classify(key, path);
+    const [mark] = await marks([key]);
+    if (mark == null) throw new Refusal("missing", "Not found");
+    return mark || await classify(key, path);
+  }
+
+  async function open(file: FileKey): Promise<{ readonly path: string; readonly hidden: boolean }> {
+    if (!context.isOn(documentModule)) throw denied();
+    const { out } = await call(getFile, { file });
+    if (out.is !== "here") throw new Refusal("missing", "Not found");
+    const hidden = await privacy(out.key, out.path);
+    if (hidden && !own) throw denied();
+    return { path: out.path, hidden };
+  }
+
+  async function stays(path: string): Promise<Moments> {
+    const moments = await notesNow();
+    holds(() => moments.of(path), moments.of(path));
+    return moments;
   }
 
   async function note(pick: Picked, file: FileKey) {
     const cached = notes.get(file);
     if (cached) return cached.add(packet, pick);
-    if (!context.isOn(documentModule)) throw denied();
-    const { out } = await call(getFile, { file });
-    if (out.is !== "here") throw new Refusal("missing", "Not found");
-    const privateNote = await privacy(out.key, out.path);
-    if (privateNote && !own) throw denied();
-    if (!/\.md$/i.test(out.path)) {
-      const name = out.path.split("/").at(-1)!;
+    const { path, hidden } = await open(file);
+    if (!/\.md$/i.test(path)) {
+      const name = path.split("/").at(-1)!;
       const type = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "no extension";
-      packet.omit("note", pick.address, "unsupported", "not a note: " + (type.length <= 100 && type || "other"), pick.seen, privateNote ? null : name);
+      packet.omit("note", pick.address, "unsupported", "not a note: " + (type.length <= 100 && type || "other"), pick.seen, hidden ? null : name);
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    const moments = await sights.notes();
-    holds(() => moments.of(out.path), moments.of(out.path));
-    const value = await Note.read(call, file, out.path, privateNote);
+    await stays(path);
+    const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
     value.add(packet, pick);
+  }
+
+  /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
+  async function passagesOf({ anchors }: Discussion, why: InclusionReason) {
+    const opened = new Map<FileKey, { readonly path: string; readonly hidden: boolean }>(), found = new Map<AnchorKey, { readonly row: PassageRow; readonly file: FileKey }>();
+    for (const anchor of anchors) {
+      const row = as.get(passages, anchor), file = row?.file;
+      holds(() => as.get(passages, anchor)?.$.revision, row?.$.revision);
+      try {
+        if (!file) throw new Refusal("missing", "Not found");
+        if (!opened.has(file)) {
+          const at = await open(file), moments = await stays(at.path);
+          mayStays(getBlocks, { file });
+          await moments.show(file, at.path, as);
+          opened.set(file, at);
+        }
+        found.set(anchor, { row, file });
+      } catch (error) {
+        packet.omit("passage", anchor, reason(error));
+      }
+    }
+    if (!found.size) return;
+    try {
+      const { out } = await call(getPassage, { anchors: [...found.keys()] });
+      for (const { anchor, was, now } of out.passages) {
+        const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
+        if (!words || !quoteOf(words)) continue;
+        const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
+        packet.add({
+          address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,
+          revision: digest(text), changed: now.is !== "here" || now.words === "changed",
+        }, [text]);
+      }
+    } catch (error) {
+      for (const anchor of found.keys()) packet.omit("passage", anchor, reason(error));
+    }
   }
 
   async function project(pick: Picked, project: ProjectKey) {
     if (!context.isOn(projectModule)) throw denied();
     const { out } = await call(getProject, { project });
-    holds(() => recordOf(context, project)?.$.revision as string | undefined, out.revision);
+    holds(() => recordOf(as, project)?.$.revision as string | undefined, out.revision);
     const hidden = await privacy(project);
     if (hidden && !own) throw denied();
     const team = context.workspace.kind === "team";
@@ -119,15 +178,11 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
     const { address, seen, why } = pick;
     if (row.key !== address && done.has(row.key)) return;
     done.add(row.key);
-    holds(() => revisionNow(context, row), row.revision);
+    holds(() => revisionNow(as, row), row.revision);
     let hidden = row.private || await classify(row.key);
     for (const line of row.lines) hidden ||= line.private || await classify(line.key);
     if (row.on?.startsWith("task:")) hidden ||= await privacy(row.on as TaskKey);
-    if (row.on?.startsWith("file:")) {
-      const { out } = await call(getFile, { file: row.on as FileKey });
-      if (out.is !== "here") throw new Refusal("missing", "Not found");
-      hidden ||= await privacy(out.key, out.path);
-    }
+    if (row.on?.startsWith("file:")) hidden = (await open(row.on as FileKey)).hidden || hidden;
     if (hidden && !own) throw denied();
     if (!row.lines.length) throw new Refusal("missing", "Not found");
     const lines = row.lines.filter(isTaken);
@@ -146,6 +201,8 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
       group: 0,
       parts: [{ order: index, text: (index === focusIndex ? "[focus] " : "") + lines[index]!.text }],
     }));
+    const at = packet.end;
+    await passagesOf(row, why);
     packet.addGroups(
       [{
         citation: {
@@ -157,24 +214,24 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
       { kind: "thread", address: row.key, seen },
       missing => `${missing} ${missing === 1 ? "reply" : "replies"} missing`,
       batches.length,
+      at,
     );
-    if (row.anchored) packet.omit("passage", row.key, "unavailable", "anchor lookup unavailable");
-    else if (row.on && why !== "around") parents.push(related(row.on, "parent"));
+    if (row.on && why !== "around") parents.push(related(row.on, "parent"));
   }
 
   async function links(profile: TaskProfile) {
-    const rows: { key: Key; text: string }[] = [];
+    const rows: { key: Key; title?: string; text: string }[] = [];
     for (const part of ["related", "subtasks", "dependents"] as const) {
-      for (const r of profile[part].rows) rows.push({ key: r.key as Key, text: `${part}: ${r.title} (${r.key})` });
+      for (const { key, title } of profile[part].rows) rows.push({ key: key as Key, title, text: `${part}: ${title} (${key})` });
     }
     for (const r of profile.waiting.rows) {
-      if (r.on === "prerequisite") rows.push({ key: r.key, text: `Prerequisite: ${r.title} (${r.key})` });
+      if (r.on === "prerequisite") rows.push({ key: r.key, title: r.title, text: `Prerequisite: ${r.title} (${r.key})` });
       else if (r.on === "start") rows.push({ key: r.through ?? profile.task, text: "Starts: " + r.day });
       else if (r.on === "circle") for (const key of r.tasks) rows.push({ key, text: "Cycle: " + key });
     }
     const keys = [...new Set(rows.flatMap(r => r.key.startsWith("task:") ? [r.key as TaskKey] : []))];
-    const flags = keys.length ? (await call(recordPrivacy, { keys })).out : [];
-    for (const part of ["related", "subtasks", "dependents"] as const) for (const { key, title } of profile[part].rows) if (key.startsWith("task:")) holds(() => context.get(tasks, key as TaskKey)?.title, title);
+    const flags = keys.length ? await marks(keys) : [];
+    for (const { key, title } of rows) if (title !== undefined && key.startsWith("task:")) holds(() => as.get(tasks, key as TaskKey)?.title, title);
     const text: string[] = [];
     for (const { key, text: line } of rows) {
       const index = keys.indexOf(key as TaskKey);
@@ -189,7 +246,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
   async function task(pick: Picked, task: TaskKey) {
     if (!context.isOn(taskModule)) throw denied();
     const { out } = await call(getTask, { task });
-    holds(() => recordOf(context, task)?.$.revision as string | undefined, out.revision);
+    holds(() => recordOf(as, task)?.$.revision as string | undefined, out.revision);
     const fields = out.fields;
     if (!fields) throw new Refusal("missing", "Not found");
     const hidden = fields.private || await classify(task);

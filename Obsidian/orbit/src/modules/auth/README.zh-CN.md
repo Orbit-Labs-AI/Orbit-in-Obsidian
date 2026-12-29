@@ -24,6 +24,10 @@ const { account, state, blocked } = await entry.connect({ provider, label, key }
 
 调用被拒绝，说明什么都没有建立。只要有返回，账号就已经存在，`blocked` 说明它有什么问题。`replace({ account, key }, …)` 为账号换一个密钥。每次调用都需要本人单独点按一次。换选服务商时请清空输入框。明显属于别家服务商的密钥，在发送任何内容之前就会被拒绝。
 
+只有 [dialogs.ts](dialogs.ts) 里的 `auth.connect` 和 `auth.new-key` 两个弹窗接收密钥。密钥只在打开的弹窗的一个输入框里。除 `not-kept` 以外，每次得到回答后都会清空；改选服务商或关闭弹窗时也会清空。弹窗只显示 Orbit 自己写的句子；遇到不明的错误，上报时不带原文。`auth.rename` 和 `auth.remove` 不接触密钥。
+
+填写新密钥以后的检查以填写者本人的名义进行。这时关掉弹窗，检查也会继续。
+
 ## 用密钥发送
 
 只有模块 `model` 能通过它对 `auth.key-users` 的贡献拿到 `Keys`。`use({ account, revision, address }, send, signal)` 带着登录用的请求头调用 `send`。账号、密钥或状态有变化，或者地址不在服务商自己的主机上，都会被拒绝。`send` 得到的信号在账号变化时立即结束，所以请在 `send` 里读完整个回应。

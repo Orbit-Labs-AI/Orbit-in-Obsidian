@@ -10,7 +10,7 @@ export type Fate = Written | { readonly is: "never" | "unclear" | "gone" };
 export interface Way {
   readonly allows: readonly Operation[];
   became(run: Speaker): Promise<Fate>;
-  put(run: Speaker, press?: Gesture): Promise<Written>;
+  put(run: Speaker, press?: Gesture): Promise<Fate>;
 }
 
 function threadWay<I, O extends { readonly comment: CommentKey } | { readonly undone: number }>(operation: Operation<I, O>, input: I, key: string, seal?: string): Way {
@@ -25,7 +25,7 @@ function threadWay<I, O extends { readonly comment: CommentKey } | { readonly un
       if (!("comment" in out)) return { is: "written", answer: null };
       return { is: "written", answer: out.comment, ...act && { undo: async (caller: Speaker) => {
         const { plan, would } = await caller.call(undo, { act }, { key: key + "/undo", dry: true });
-        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销", en: "The comment changed and cannot be taken back" });
+        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销。", en: "The comment changed and cannot be taken back." });
         return { act, plan: plan.seal };
       } } };
     },
@@ -39,5 +39,5 @@ export function wayTo(request: RequestKey, { to, text, press, inverse }: Pick<Ke
   if (!to) return null;
   if (isNote(to)) return noteWay(to, text, press ? `${key}/${press}` : key);
   if (to.how === "reply") return threadWay(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
-  return threadWay(createComment, { on: to.on, text, comment }, key);
+  return threadWay(createComment, { on: "at" in to.on ? { passages: [to.on] } : to.on, text, comment }, key);
 }

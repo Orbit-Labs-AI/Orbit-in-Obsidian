@@ -7,6 +7,13 @@ export interface MatchRange {
   readonly end: number;
 }
 
+export interface FieldScore {
+  readonly score: number;
+  readonly reason: MatchReason;
+  readonly utf16Spans?: readonly (readonly [number, number])[];
+  readonly cpIndices?: readonly number[];
+}
+
 export interface MatchEntry<T = unknown> {
   readonly id: string;
   readonly name: string;

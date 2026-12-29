@@ -1,8 +1,9 @@
-import { commentModule } from "../../../contracts/comment.ts";
+import { anchorModule } from "../../../contracts/anchor.ts";
+import { commentModule, commentRefusals } from "../../../contracts/comment.ts";
 import { Refusal, type Name } from "../../../kernel/index.ts";
 import type { Words } from "../../../ui/index.ts";
 
-const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule;
+const both = ({ zh, en }: Name): Words => [zh, en], { labels } = commentModule, passage = anchorModule.labels;
 
 export const words = {
   placeholder: both(labels.placeholder),
@@ -23,7 +24,30 @@ export const words = {
   resolved: ["已解决的讨论", "Resolved threads"],
   isResolved: ["这段讨论已解决，回复会重新打开它。", "This thread is resolved; a reply opens it again."],
   unseen: ["标为已解决时，最后的回复还没有读到。", "It was resolved before the last reply had been read."],
-  selected: ["现在只能评论整篇笔记，选中的文字不会随评论记下。", "For now a comment is about the whole note; the words you selected are not kept with it."],
+  selected: ["不能确定选中的文字在笔记里的位置，所以没有记下。可以在编辑视图里重新选择，或评论整篇笔记。", "Where the selected words stand in the note isn’t certain, so they were not kept. Select them again in the editor, or comment on the whole note."],
+  passages: ["关于“{name}”中的原文", "On passages of {name}"],
+  unsent: ["还没有发出的评论", "Comments not sent yet"],
+  pointed: ["评论会指向上面的原文。", "The comment will point at what stands above."],
+  another: ["补充另一处原文", "Add another passage"],
+  chosen: ["刚选中：“{words}”", "Just selected: “{words}”"],
+  addHere: ["加进这段讨论", "Add it to this thread"],
+  thisOne: both(passage["this-one"]),
+  separate: ["另开一段讨论", "Start another thread"],
+  select: ["在笔记里选中原文，再点“就是这处”。", "Select the passage in the note, then press “It’s this one”."],
+  nothing: ["还没有选中文字", "Nothing is selected yet"],
+  choose: both(passage.choose),
+  unknown: both(commentRefusals.private),
+  privatePassage: both(commentRefusals.privatePassage),
+  privateHere: ["这段讨论和你的私密笔记保存在一起。", "This discussion is kept with your private notes."],
+  privateStart: ["新讨论会和你的私密笔记保存在一起。", "New discussions are kept with your private notes."],
+  formerlyShared: ["这段讨论早于笔记转为私密，仍在仓库的公共记录里，只能阅读。新讨论会和你的私密笔记保存在一起。", "This discussion began before the note was private. It stays in the vault's common records and can only be read. New discussions are kept with your private notes."],
+  formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This discussion is still private and is now read-only. New discussions go in the shared log."],
+  startPrivate: ["新建私密讨论", "Start a private discussion"],
+  startShared: ["新建共享讨论", "Start a shared discussion"],
+  dropped: both(commentRefusals["no-passage"]),
+  looking: both(passage.looking),
+  noteUnknown: both(passage.unknown),
+  whileWriting: both(passage["while-writing"]),
   whole: ["评论整篇笔记", "Comment on the whole note"],
   failed: ["没有完成：{reason}", "Not done: {reason}"],
   absent: ["这段讨论还没有到这台设备", "This thread is not on this device yet"],
@@ -37,19 +61,18 @@ export const words = {
   restore: ["恢复", "Restore"],
   restoreThread: ["恢复整段讨论", "Restore thread"],
   undo: ["撤销", "Undo"],
-  keep: ["保留", "Keep"],
-  deleteAnyway: ["仍然删除", "Delete anyway"],
   gone: both(labels.gone),
   onItsWay: both(labels["on-its-way"]),
   deleteSays: both(labels["delete-says"]),
+  deletedBeforeReply: both(labels["deleted-before-reply"]),
   deletedSection: both(labels.deleted),
-  deletedCommentToast: ["评论已删除。所有设备上都会隐藏；文字仍留在记录文件和 Git 历史中。", "Comment deleted. Hidden on all devices; its words stay in the files of the log and in Git’s history."],
-  deletedThreadToast: ["讨论已删除。所有设备上都会隐藏；文字仍留在记录文件和 Git 历史中。", "Thread deleted. Hidden on all devices; its words stay in the files of the log and in Git’s history."],
+  deletedCommentToast: ["评论已删除。" + labels["delete-says"].zh, "Comment deleted. " + labels["delete-says"].en],
+  deletedThreadToast: ["讨论已删除。" + labels["delete-says"].zh, "Thread deleted. " + labels["delete-says"].en],
+  nothingToUndo: ["无需撤销，内容已重新显示。", "Already visible. There’s nothing to undo."],
+  undoUnavailable: ["笔记已变为私密或已移动，未恢复。", "The note became private or moved; nothing was restored."],
   confirmDeleteThread: ["删除这段讨论和 {n} 条评论？", "Delete this thread and its {n} comments?"],
   confirmDeleteOneThread: ["删除这段讨论和 1 条评论？", "Delete this thread and its 1 comment?"],
   confirmDeleteEmptyThread: ["删除这段讨论？", "Delete this thread?"],
-  threadDeletedUnseen: ["在另一台设备删除这段讨论时，还没看到之后的回复。", "This thread was deleted elsewhere before a new reply arrived."],
-  commentDeletedUnseen: ["在另一台设备删除这条评论时，还没看到之后的修改。", "This comment was deleted elsewhere before a change arrived."],
   changedMeanwhile: ["刚才有新内容到达，请先查看再决定是否删除。", "Something new arrived; review it before deleting."],
   restoredComment: ["评论已恢复", "Comment restored"],
   restoredThread: ["讨论已恢复", "Thread restored"],
@@ -63,6 +86,8 @@ export const words = {
   checking: ["正在确认 Agent 有没有收到请求。", "Checking whether the agent has the request."],
   askNow: ["现在请求", "Ask now"],
   discard: ["放弃", "Discard"],
+  you: ["你", "You"],
+  tooLarge: ["这段讨论太长，无法一次删除。没有删除任何内容。", "This thread is too large to delete in one step. Nothing was deleted."],
   somebody: ["作者未知", "Author unknown"],
 } satisfies Record<string, Words>;
 

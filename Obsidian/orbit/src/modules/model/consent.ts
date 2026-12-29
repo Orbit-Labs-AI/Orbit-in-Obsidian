@@ -1,8 +1,11 @@
-import type { Blocked, Terms } from "../../contracts/model.ts";
-import { digest, type Words } from "../../kernel/index.ts";
+import type { Blocked, consents, Terms } from "../../contracts/model.ts";
+import { digest, type Of, type Words } from "../../kernel/index.ts";
 import { blockedBy, dearestOf, type Plan } from "./selection.ts";
 
-export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string }
+type Read = NonNullable<Of<typeof consents.fields.read>>;
+export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string; readonly read?: Read | null }
+
+export const readOf = ({ destination, accountLabel: label, price, dearest, disclosure }: Terms): Read => ({ destination, label, price, dearest, disclosure });
 
 const cares: Readonly<Record<string, Words>> = {
   google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
@@ -34,11 +37,24 @@ export function termsOf(plan: Plan, month: Terms["month"]): Terms {
   };
 }
 
+/** A yes that was given for other terms: what has changed since. */
+function askedAgain(terms: Terms, read: Read | null | undefined): Words {
+  const now = readOf(terms), same = (part: keyof Read) => JSON.stringify(now[part]) === JSON.stringify(read?.[part]);
+  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, the price, the key or the wording is another one"]
+    : !same("destination") ? [`内容改为发到 ${terms.destination.replace("https://", "")}`, `text now goes to ${terms.destination.replace("https://", "")}`]
+    : !same("price") || !same("dearest") ? ["价格变了", "the price is another one"]
+    : !same("label") ? [`付费的账号改名为“${terms.accountLabel}”`, `the account that pays is now called “${terms.accountLabel}”`]
+    : !same("disclosure") ? ["说明的文字变了，内容会怎样处理写得更清楚", "the wording has changed and says more clearly what happens to your text"]
+    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” has another key, or a detail of its price has changed`];
+  return { zh: `你以前同意过，但在那之后${zh}，所以需要你再看一遍。`, en: `You agreed before, but since then ${en}, so please read it again.` };
+}
+
 export function withheld(terms: Terms, consents: readonly Consent[], seal?: string, usageProblem: "failed" | "absent" = "failed"): Blocked | null {
   if (seal !== undefined && seal !== terms.seal) return blockedBy("changed",
     "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请先查看新的条件，再重新开始。",
     "Model, account, key, price or limits changed since you looked, so nothing was sent. Review the new terms and start again.");
-  if (!consents.some(({ account, model, notice }) => account === terms.account && model === terms.model && notice === terms.notice)) return blockedBy("consent",
+  const given = consents.filter(({ account, model, notice }) => account === terms.account && model === terms.model && notice);
+  if (!given.some(({ notice }) => notice === terms.notice)) return given[0] ? { why: "consent", says: askedAgain(terms, given[0].read) } : blockedBy("consent",
     `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
   if (limit === 0) return null;

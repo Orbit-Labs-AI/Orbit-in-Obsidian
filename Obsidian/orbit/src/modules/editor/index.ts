@@ -1,5 +1,4 @@
 import {
-  DRAFTS_KEPT,
   deleteDraft,
   drafts,
   editorHost,
@@ -11,6 +10,7 @@ import {
   type ContributedNoteMarks,
   type ContributedNotePanels,
   type ContributedTrigger,
+  type DraftKey,
   type EditorClockPort,
   type EditorMountedHost,
   type NoteMarksCode,
@@ -21,8 +21,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
-import { writtenAt } from "../../shared/author.ts";
-import { createKernelDraftPort, draftPartsOf } from "./drafts.ts";
+import { createKernelDraftPort, draftAt, oldestClosed } from "./drafts.ts";
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
   entries: Iterable<T>,
@@ -56,7 +55,8 @@ export default implement(editorModule, context => {
   const actor = () => ({ id: context.me, name: context.nameOf(context.me) });
 
   let mounted: EditorMountedHost | undefined;
-  const store = createKernelDraftPort(context, key => mounted?.isOpen(key) ?? false);
+  const isOpen = (key: DraftKey) => mounted?.isOpen(key) ?? false;
+  const store = createKernelDraftPort(context, isOpen);
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
       store,
@@ -108,8 +108,13 @@ export default implement(editorModule, context => {
   const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
   const stopNotePanels = context.items(notePanels, syncNotePanelItems);
 
-  context.hear(leaving, async () => {
-    await mounted?.flush();
+  context.hear(leaving, async ({ until }, from) => {
+    try {
+      await mounted?.flush();
+    } catch (error) {
+      if (from.signal.aborted || context.now() >= Date.parse(until)) throw error;
+      await mounted?.flush();
+    }
   });
 
   context.defer(() => {
@@ -132,45 +137,24 @@ export default implement(editorModule, context => {
     operations: {
       setDraft(tx, input) {
         const existing = tx.get(drafts, input.draft);
-        const parts = input.parts ? [...input.parts] : existing?.parts.length ? [...existing.parts] : [input.module, input.draft];
-        const at = input.at ?? new Date(context.now()).toISOString();
-        const picks = input.picks ? [...input.picks] : existing?.picks ? [...existing.picks] : [];
-        const lapsed = input.lapsed ? [...input.lapsed] : existing?.lapsed ? [...existing.lapsed] : undefined;
-        const base = input.base === undefined ? existing?.base ?? null : input.base;
-        const sending = input.sending === undefined ? existing?.sending ?? null : input.sending;
-        const question = input.question === undefined ? existing?.question ?? null : input.question;
-        if (existing) {
-          tx.change(drafts, input.draft, {
-            module: input.module,
-            parts,
-            preview: input.preview,
-            text: input.text,
-            picks,
-            lapsed: lapsed?.length ? lapsed : null,
-            base,
-            sending,
-            question,
-            at,
-          });
-        } else {
-          if ([...tx.all(drafts)].length >= DRAFTS_KEPT) throw new Refusal("full", setDraft.refuses.full);
-          tx.create(
-            drafts,
-            {
-              module: input.module,
-              parts,
-              preview: input.preview,
-              text: input.text,
-              picks,
-              ...(lapsed?.length ? { lapsed } : {}),
-              base,
-              sending,
-              question,
-              at,
-            },
-            { key: input.draft },
-          );
-        }
+        const oldest = existing ? undefined : oldestClosed(tx, isOpen);
+        if (oldest?.key !== input.replace) throw new Refusal("full", setDraft.refuses.full);
+        const lapsed = input.lapsed ?? existing?.lapsed;
+        const values = {
+          module: input.module,
+          parts: input.parts ?? (existing?.parts.length ? existing.parts : [input.module, input.draft]),
+          preview: input.preview,
+          text: input.text,
+          picks: input.picks ?? existing?.picks ?? [],
+          lapsed: lapsed?.length ? lapsed : null,
+          base: input.base === undefined ? existing?.base ?? null : input.base,
+          sending: input.sending === undefined ? existing?.sending ?? null : input.sending,
+          question: input.question === undefined ? existing?.question ?? null : input.question,
+          at: input.at ?? (existing && !existing.at ? null : new Date(context.now()).toISOString()),
+        };
+        if (existing) tx.change(drafts, input.draft, values);
+        else tx.create(drafts, values, { key: input.draft });
+        if (oldest) tx.do(deleteDraft, { draft: oldest.key });
       },
       deleteDraft(tx, { draft }) {
         const existing = tx.get(drafts, draft);
@@ -181,19 +165,16 @@ export default implement(editorModule, context => {
         const limit = input.limit ?? 200;
         const rows = [...eye.all(drafts)]
           .filter(row => !input.module || row.module === input.module)
-          .sort((a, b) => {
-            const atA = a.at ?? writtenAt(a.$.last) ?? "";
-            const atB = b.at ?? writtenAt(b.$.last) ?? "";
-            return atB.localeCompare(atA) || a.key.localeCompare(b.key);
-          })
+          .map(row => ({ row, updatedAt: draftAt(eye, row) }))
+          .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.row.key.localeCompare(b.row.key))
           .slice(0, limit);
         return {
-          drafts: rows.map(row => ({
+          drafts: rows.map(({ row, updatedAt }) => ({
             key: row.key,
             module: row.module,
             preview: row.preview,
             length: row.text.length,
-            updatedAt: row.at ?? writtenAt(row.$.last) ?? "",
+            ...(updatedAt ? { updatedAt } : {}),
             sending: row.sending ?? null,
           })),
         };

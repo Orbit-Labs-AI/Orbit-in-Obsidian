@@ -129,4 +129,41 @@ export const actions: readonly Proof[] = [
     await screen.rest(300);
     assert.deepEqual(await moves(screen, () => screen.move(at)), []);
   } },
+  { name: "in an ActionRow, a main or danger button at the end stays within the right edge and a quiet one keeps a full gap on tight rows", async run({ screen }) {
+    const measured = await screen.run(() => {
+      const { createElement: e, ActionRow, Button } = orbit;
+      orbit.stand("row-main", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["保存", "Save"], tone: "main", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-danger", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["删除", "Delete"], tone: "danger", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-tight", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["重新打开", "Reopen"], onPress: () => {} }),
+      }, e(Button, { label: ["返回全部讨论列表", "Back to all threads"], onPress: () => {} })), "width:400px;padding:20px");
+      const tightRoot = document.querySelector<HTMLElement>("#row-tight")!;
+      const tightLeft = tightRoot.querySelector(".orbit-action-row > .orbit-button")!.getBoundingClientRect().width;
+      const tightEnd = tightRoot.querySelector(".orbit-action-row-end > .orbit-button")!.getBoundingClientRect().width;
+      tightRoot.style.width = `${Math.ceil(tightLeft + tightEnd + 12 - 20 + 40)}px`;
+      const check = (id: string) => {
+        const row = document.querySelector(`#${id} .orbit-action-row`)!.getBoundingClientRect();
+        const left = document.querySelector(`#${id} .orbit-action-row > .orbit-button`)!.getBoundingClientRect();
+        const end = document.querySelector(`#${id} .orbit-action-row-end > .orbit-button`)!.getBoundingClientRect();
+        return {
+          overRight: Math.round(end.right - row.right),
+          gap: Math.round(end.left - left.right),
+          sameLine: Math.abs(left.top - end.top) < 4,
+        };
+      };
+      return { main: check("row-main"), danger: check("row-danger"), tight: check("row-tight") };
+    });
+    assert.equal(measured.main.overRight, 0, JSON.stringify(measured.main));
+    assert.equal(measured.danger.overRight, 0, JSON.stringify(measured.danger));
+    assert.equal(measured.tight.sameLine, true, JSON.stringify(measured.tight));
+    assert.ok(measured.tight.gap >= 11, `tight quiet gap: ${JSON.stringify(measured.tight)}`);
+    assert.equal(measured.tight.overRight, 10, `quiet end button hangs its 10px padding: ${JSON.stringify(measured.tight)}`);
+  } },
 ];

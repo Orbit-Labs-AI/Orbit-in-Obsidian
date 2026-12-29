@@ -257,7 +257,10 @@ export class OrbitComposer extends Writer implements Composer {
     });
   }
 
-  protected sent(): void {}
+  protected sent(): void {
+    const win = this.el.ownerDocument.defaultView;
+    if (win) this.el.dispatchEvent(new win.Event("orbit-sent", { bubbles: true }));
+  }
 
   override onunload(): void {
     this.#question?.back();

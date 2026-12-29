@@ -1,4 +1,5 @@
-import { commentModule } from "../../../src/contracts/comment.ts";
+import { anchorModule, anchors, type Anchors } from "../../../src/contracts/anchor.ts";
+import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import {
   contextModule, contextPacket, packer, privacy, type Packer,
   type Ask, type PrivacyClassifier, type Visibility,
@@ -6,7 +7,7 @@ import {
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
-import { documentModule, ensureFile, files, type FileKey } from "../../../src/contracts/document.ts";
+import { ensureFile, files, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { asks, type Handle } from "../../../src/contracts/mention.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
@@ -17,11 +18,13 @@ import {
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
-import { VaultFiles } from "../document/harness.ts";
+import { documentEntry, sharedRegister, VaultFiles } from "../document/harness.ts";
 
 export async function openHarness(options: {
   readonly person?: string;
   readonly workspace?: "solo" | "team";
+  /** In a team: it is known that the notes are shared. Otherwise none gets a key. */
+  readonly shared?: boolean;
   readonly classify?: (target: Key, path?: string) => Visibility;
   readonly guard?: Guard;
   readonly extra?: Module[];
@@ -66,14 +69,16 @@ export async function openHarness(options: {
     });
   }
 
+  let engine: Anchors | undefined;
   const allModules: Module[] = [
+    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+    options.shared ? sharedRegister : documentEntry,
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
     { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
-    { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
+    { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", anchors: () => engine }) }) },
     { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
     ...extra, ...options.extra ?? [],
   ];
@@ -94,6 +99,14 @@ export async function openHarness(options: {
 
   const call = <I, O>(op: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
     world.finish(orbit.me.call(op, input, callOptions));
+  orbit.me.items(anchors, ([one]) => { engine = one?.code; });
+  await world.run();
+  /** Marks these words of a note as it stands in the editor, and comments on them. */
+  const commentOn = async (file: FileKey, words: readonly string[], text: string) => {
+    const { path } = orbit.me.get(registeredFiles, file)!, body = notes.panes(path)[0]?.text ?? notes.files.get(path)!, { version: since } = engine!.see(file, body);
+    const passages = words.map(one => { const from = body.indexOf(one); return { at: file, since, span: { from, to: from + one.length } }; });
+    return (await call(createComment, { on: { passages }, text })).out;
+  };
   const addNote = async (path: string, text: string) => {
     notes.files.set(path, text);
     vault.seed(path, text);
@@ -107,7 +120,7 @@ export async function openHarness(options: {
     });
   }));
   const pack = async (ask: Ask, limit = 8_000, speaker = bot) => {
-    const result = await world.finish(code.pack(speaker, ask, limit));
+    const result = await world.finish(code.pack(orbit.stay(speaker, orbit.me.signal), ask, limit));
     contextPacket.check(result, "packet");
     return result;
   };
@@ -116,7 +129,7 @@ export async function openHarness(options: {
     vault.edit(path, body);
   };
   const version = async (file: FileKey) => (await call(getBlocks, { file, budget: 200 })).out.version;
-  return { world, device, orbit, vault, notes, edit, version, call, pack, bot, addNote, close: () => device.close() };
+  return { world, device, orbit, vault, notes, edit, version, call, pack, isCurrent: code.isCurrent, bot, addNote, commentOn, close: () => device.close() };
 }
 
 export function makeAsk(

@@ -1,24 +1,26 @@
 import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
-  answerRefusals, answers, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
+  answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type AnswerSource, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
-import { comments, threadOf, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import { comments, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
+import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
-import { fileOf, hasMoved, isNote, isStill, isWhole, passageAt, withPrior, wordsOf } from "./note.ts";
+import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
 import { wayTo, type Fate, type Undo, type Way } from "./ways.ts";
 
 type Kept = Of<typeof keepAnswer.input>["as"];
 type Seen = Of<typeof viewAnswer.output>;
 type Show = Parameters<Answering["follow"]>[1];
+type Confirmation = Of<typeof confirmAnswer.input> & { readonly from: Speaker; readonly row: KeptAnswer };
 interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
 
 const TRIES = 3;
-const EMPTY = { text: "", inverse: null, to: null, why: null, says: null, press: null } as const;
+const EMPTY = { text: "", sources: [], inverse: null, to: null, why: null, says: null, press: null } as const;
 const IN_DOUBT: ReadonlySet<string> = new Set(["failed", "not-saved", "uncertain", "conflict"]);
 const refusal = (code: keyof typeof answerRefusals): Refusal => new Refusal(code, answerRefusals[code]);
 const pending = ({ state, why }: Pick<KeptAnswer, "state" | "why">): boolean => state === "writing" || state === "undoing" || state === "kept" && why === "unclear";
@@ -33,7 +35,8 @@ interface Growing {
   readonly outer: Speaker;
   text: string;
   drew: boolean;
-  to: Placement;
+  readonly sources: Set<AnswerSource>;
+  to: Placement | null;
   reading?: Promise<void | { error: unknown }>;
   finishing?: Promise<Why | null>;
 }
@@ -82,7 +85,24 @@ export class Answers implements Answering {
   begin(handoff: Handoff, packet?: ContextPacket): Draft {
     const { request, signal } = handoff, outer = this.#runs.outerOf(handoff);
     if (!outer || this.#drafts.has(request) || !this.#isLive(handoff)) throw cannot("over");
-    const to = this.#placementOf(handoff.ask), draft: Growing = { handoff, outer, text: "", drew: !!packet && privateIn(packet), to };
+    const to = this.#placementOf(handoff.ask), draft: Growing = { handoff, outer, text: "", sources: new Set(), drew: false, to };
+    const read = (packet: ContextPacket) => {
+      draft.drew ||= privateIn(packet);
+      const threads = new Set<ThreadKey>();
+      for (const { address } of packet.sources) {
+        if (address.startsWith("thread:")) threads.add(address as ThreadKey);
+        else if (address.startsWith("comment:")) {
+          const parent = visibleComment(this.#context, address as CommentKey)?.thread;
+          if (parent) threads.add(parent);
+        } else if (!address.startsWith("task:")) continue;
+        draft.sources.add(address as AnswerSource);
+      }
+      if (threads.size) for (const comment of this.#context.all(comments)) {
+        if (comment.thread && threads.has(comment.thread)) draft.sources.add(comment.comment);
+      }
+      for (const thread of threads) draft.sources.add(thread);
+    };
+    if (packet) read(packet);
     this.#drafts.set(request, draft);
     if (isNote(to) && !isWhole(to)) {
       draft.reading = this.#passage(to).then(found => {
@@ -97,7 +117,7 @@ export class Answers implements Answering {
     }).catch(error => this.#report(error));
     return {
       get text() { return draft.text; },
-      read: packet => { draft.drew ||= privateIn(packet); },
+      read,
       say: whole => { if (!draft.finishing && !signal.aborted) this.#tell(request, draft.text = whole); },
       finish: () => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft),
     };
@@ -109,10 +129,13 @@ export class Answers implements Answering {
     this.#show(show, this.#drafts.get(request)?.text ?? null);
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
   }
-  async undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null> {
+  async undoing(request: RequestKey, caller: Speaker, when?: "press"): Promise<TakeBack | null> {
     const row = await this.#ready(request), undo = this.#undos.get(request);
     if (!undo || row?.state !== "placed") return null;
-    try { await undo.prepare(caller); } catch (error) { if (error instanceof Refusal) return null; throw error; }
+    if (!when) try { await undo.prepare(caller); } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      if (!canRetryUndo(error.code)) return null;
+    }
     return async press => {
       const live = this.#undos.get(request), current = this.#context.get(answers, request);
       if (!live || current?.state !== "placed" || current.$.revision !== row.$.revision) throw refusal("no-answer");
@@ -132,17 +155,20 @@ export class Answers implements Answering {
     return !signal.aborted && row?.run === run && (publishing ? row.state === "publishing" : isActive(row.state));
   }
 
-  #placementOf({ about, answer }: Ask): Placement {
+  #placementOf({ about, answer }: Ask): Placement | null {
     const [{ on, seen, words }] = about, isNote = answer !== "reply", unread = { was: on.to === "place" ? words : null, version: null, parts: [] };
     switch (on.to) {
       case "place": return isNote ? { how: answer, place: on.place, since: seen, ...unread } : { how: "comment", on: { at: on.place, since: seen ?? "" } };
       case "file": return isNote ? { how: answer, place: on.file, since: null, ...unread } : { how: "comment", on: { item: on.file } };
       case "item": {
         const { item } = on;
-        if (item.startsWith("thread:")) return { how: "reply", thread: item as ThreadKey, after: null };
+        if (item.startsWith("thread:")) {
+          const row = visibleThread(this.#context, item as ThreadKey);
+          return row ? { how: "reply", thread: row.thread, after: null } : null;
+        }
         if (!item.startsWith("comment:")) return { how: "comment", on: { item } };
-        const after = item as CommentKey, around = about.flatMap(({ on }) => on.to === "item" && on.item.startsWith("thread:") ? [on.item as ThreadKey] : []);
-        return { how: "reply", thread: this.#context.get(comments, after)?.thread ?? around[0] ?? threadOf(after), after };
+        const row = visibleComment(this.#context, item as CommentKey);
+        return row?.thread ? { how: "reply", thread: row.thread, after: row.comment } : null;
       }
       case "tool": throw cannot("unavailable");
     }
@@ -150,11 +176,11 @@ export class Answers implements Answering {
   #passage(to: NotePlacement): ReturnType<typeof passageAt> {
     return this.#context.work.run({ lane: "now" }, caller => passageAt(caller, to));
   }
-  #keptOf({ outer, text, to, drew }: Growing, more: Partial<Kept>): Kept {
+  #keptOf({ outer, text, to, drew, sources }: Growing, more: Partial<Kept>): Kept {
     const { agent } = outer.by;
     if (!agent) throw cannot("unavailable");
     return {
-      text, whole: true, state: "writing", why: null, to, says: null, press: null, answer: null, session: this.#runs.session,
+      text, sources: [...sources], whole: true, state: "writing", why: null, to, says: null, press: null, answer: null, session: this.#runs.session,
       agent: { id: agent.id, model: agent.model ?? null, session: agent.session ?? null }, drew: drew || this.#context.use(agentEntry).drew(outer), ...more,
     };
   }
@@ -192,15 +218,24 @@ export class Answers implements Answering {
     }
   }
 
+  #gone(to: Kept["to"]): boolean {
+    return !to || to.how === "reply" && (!visibleThread(this.#context, to.thread) || !!to.after && visibleComment(this.#context, to.after)?.thread !== to.thread);
+  }
+  #removed(sources: Kept["sources"]): boolean {
+    return !!sources?.some(key => key.startsWith("thread:") ? !visibleThread(this.#context, key as ThreadKey)
+      : key.startsWith("comment:") ? !visibleComment(this.#context, key as CommentKey) : !this.#context.get(tasks, key as TaskKey));
+  }
+
   async #fresh(kept: Kept): Promise<Kept> {
     const { to } = kept, wait = (why: KeptWhy): Kept => ({ ...kept, state: "kept", why });
+    if (this.#gone(to)) return wait("gone");
+    if (this.#removed(kept.sources)) return wait("removed");
     if (!isNote(to)) return kept;
     const now = await this.#passage(to);
     if (typeof now === "string") return wait(now);
     if (!isWhole(to) && !isStill(to, now)) return wait("changed");
     if (now.over !== null) return wait("unsure");
-    const target = { ...to, version: now.version, parts: now.parts };
-    const fresh = { ...kept, to: await this.#context.work.run({ lane: "now" }, from => withPrior(from, target, kept.text)) };
+    const fresh = { ...kept, to: { ...to, version: now.version, parts: now.parts } };
     return to.how === "instead" ? { ...fresh, state: "kept", why: "asks" } : fresh;
   }
 
@@ -230,7 +265,7 @@ export class Answers implements Answering {
   }
   proves(request: RequestKey, answer: Key | null): boolean { return this.#recording.get(request) === answer; }
 
-  async #settle(request: RequestKey, row: Kept, turn?: Turn): Promise<Key | null> {
+  async #settle(request: RequestKey, row: Kept, turn?: Turn, checked?: Confirmation): Promise<Key | null> {
     if (this.#writing.has(request)) throw refusal(row.state === "undoing" ? "being-undone" : "being-written");
     this.#writing.add(request);
     const way = wayTo(request, row), undo = row.state === "undoing";
@@ -243,7 +278,11 @@ export class Answers implements Answering {
           if (!way) throw refusal("no-place");
           const run = undo ? turn.from : this.#as(row.agent, way, turn);
           if (!undo && !row.press && row.drew && !await this.#private(run, row.to)) throw new Refusal("private", keptWhys.private);
-          fate = await way.put(run, turn.press);
+          if (!undo && this.#gone(row.to)) fate = { is: "gone" };
+          else if (!undo && !row.press && this.#removed(row.sources)) {
+            failure = new Refusal("removed", keptWhys.removed);
+            fate = { is: "never" };
+          } else fate = await way.put(run, turn.press);
         } catch (error) {
           if (error instanceof Refusal) failure = error;
           else this.#report(error);
@@ -258,6 +297,13 @@ export class Answers implements Answering {
           if (!(error instanceof Refusal)) this.#report(error);
           fate = { is: sure ? "never" : "unclear" };
         }
+      }
+      if (fate.is === "unclear" && checked && isNote(row.to)) {
+        const { seen } = await checkNote(checked.from, checked.row);
+        if (seen !== checked.seen || this.#context.get(answers, request)?.$.revision !== checked.row.$.revision) throw refusal("moved");
+        this.#undos.delete(request);
+        const file = fileOf(row.to.place);
+        fate = checked.present !== undo ? { is: "written", answer: file.startsWith("file:") ? file as Key : null } : { is: "never" };
       }
       if (fate.is === "unclear") {
         if (row.why !== "unclear" || row.state === "kept") await this.#keep(request, { ...row, state: undo ? "undoing" : "writing", why: "unclear" });
@@ -279,7 +325,7 @@ export class Answers implements Answering {
         return answer;
       } else {
         const moved = isNote(row.to) && hasMoved(failure);
-        const why = !turn ? row.session === this.#runs.session ? "stopped" : "interrupted" : moved ? "changed" : row.drew && failure?.code === "private" ? "private" : "refused";
+        const why = checked ? "checked" : failure?.code === "removed" ? "removed" : !turn ? row.session === this.#runs.session ? "stopped" : "interrupted" : moved ? "changed" : row.drew && failure?.code === "private" ? "private" : "refused";
         await this.#keep(request, { ...row, state: "kept", why, press: null, says: why === "refused" && failure ? failure.says : null });
         if (turn) throw refusal(moved ? "moved" : "unplaced");
       }
@@ -299,8 +345,8 @@ export class Answers implements Answering {
     if (row && pending(row) && !this.#writing.has(request) && !this.#drafts.has(request)) await this.#settle(request, this.#plain(row));
     return this.#context.get(answers, request);
   }
-  #plain({ text, whole, state, why, to, says, press, answer, agent, session, drew, inverse }: KeptAnswer): Kept {
-    return { inverse: inverse ?? null, text, whole, state, why: why ?? null, to: to ?? null, says: says ?? null, press: press ?? null, answer: answer ?? null, agent, session, drew };
+  #plain({ text, whole, state, why, to, says, press, answer, agent, session, drew, inverse, sources }: KeptAnswer): Kept {
+    return { inverse: inverse ?? null, sources: sources ?? [], text, whole, state, why: why ?? null, to: isNote(to) ? noteTarget(to) : to ?? null, says: says ?? null, press: press ?? null, answer: answer ?? null, agent, session, drew };
   }
 
   #kept(request: RequestKey, row = this.#context.get(answers, request)): KeptAnswer {
@@ -312,12 +358,15 @@ export class Answers implements Answering {
   }
   async #seen(row: KeptAnswer): Promise<{ readonly seen: Seen; readonly to: Placement | null }> {
     const { text, whole, press = null, drew, to = null } = row, found = isNote(to) ? await this.#passage(to) : null, now = typeof found === "string" ? null : found;
-    const place = isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
-    const lost = !isNote(to) ? null : typeof found === "string" ? found : now && now.over !== null && isStill(to, now) ? "unsure" : null;
+    const target = this.#gone(to) ? null : isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
+    const place = isNote(target) ? await this.#context.work.run({ lane: "now" }, caller => previewNote(caller, target, text)) : target;
+    const suffix = isNote(place) ? place.closing ?? "" : "";
+    const removed = this.#removed(row.sources ?? undefined);
+    const lost = this.#gone(to) ? "gone" : typeof found === "string" ? found : !place ? "unsafe" : removed ? "removed" : suffix ? "close" : isNote(to) && now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
-      text, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: null, drew }) : row.says ?? null, how: to?.how ?? null,
+      text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: lost === "unsafe" || lost === "close" ? keptWhys[lost] : null, drew }) : row.says ?? null, how: to?.how ?? null,
       was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
-      seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([row.$.revision, text, place, press])) : null,
+      seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([row.$.revision, text, place, press, removed])) : null,
     } };
   }
 
@@ -325,14 +374,21 @@ export class Answers implements Answering {
     keepAnswer: (tx: Tx, { request }: Of<typeof keepAnswer.input>): void => {
       const as = this.#recording.get(request);
       if (!as || typeof as !== "object") throw refusal("not-allowed");
-      const prior = tx.get(answers, request);
-      if (prior?.state === "dropped" || prior?.state === "undone" || prior?.state === "placed" && as.state !== "undoing") throw refusal("no-answer");
-      if (prior) tx.change(answers, request, as);
+      const current = tx.get(answers, request);
+      if (current?.state === "dropped" || current?.state === "undone" || current?.state === "placed" && as.state !== "undoing") throw refusal("no-answer");
+      if (current) tx.change(answers, request, as);
       else tx.create(answers, as, { key: request });
+    },
+    confirmAnswer: {
+      run: async (input: Of<typeof confirmAnswer.input>, from: Speaker): Promise<void> => {
+        const row = await this.#ready(input.request);
+        if (!row || row.why !== "unclear" || !isNote(row.to)) throw refusal("no-answer");
+        await this.#settle(input.request, this.#plain(row), undefined, { ...input, row, from });
+      },
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
       this.#kept(request, tx.get(answers, request));
-      tx.change(answers, request, { text: "", to: null, why: null, says: null, press: null, state: "dropped" });
+      tx.change(answers, request, { text: "", sources: [], to: null, why: null, says: null, press: null, state: "dropped" });
     },
     viewAnswer: async ({ request }: Of<typeof viewAnswer.input>): Promise<Seen> => {
       const row = this.#context.get(answers, request);
@@ -345,8 +401,7 @@ export class Answers implements Answering {
         const before = this.#kept(request, await this.#ready(request)), { to, seen: now } = await this.#seen(before);
         if (now.seen === null) throw refusal("no-place");
         if (now.seen !== seen || this.#kept(request).$.revision !== before.$.revision) throw refusal("moved");
-        const target = isNote(to) ? await this.#context.work.run({ lane: "now" }, from => withPrior(from, to, before.text)) : to;
-        const kept: Kept = { ...this.#plain(before), to: target, state: "writing", why: null, says: null, press: seen, session: this.#runs.session };
+        const kept: Kept = { ...this.#plain(before), to, state: "writing", why: null, says: null, press: seen, session: this.#runs.session };
         return { answer: await this.#settle(request, kept, { signal: turn.signal, isLive: () => !turn.signal.aborted, from: turn, expect: before.$.revision }) };
       },
     },

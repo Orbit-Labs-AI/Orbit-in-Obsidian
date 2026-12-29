@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
-import { commentModule, commentOf, comments, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
@@ -94,6 +94,19 @@ test("a reply on a task asks about its thread and the task too, so that what is 
   assert.deepEqual(bench.program.runs[0]!.ask.about.map(({ on }) => on), [{ to: "item", item: commentOf("r") }, { to: "item", item: bench.thread }, { to: "item", item: task }]);
 });
 
+test("a stale reply box does not offer a hidden discussion or its task to an agent", { tags: ["mention.ask"] }, async () => {
+  const bench = await new Window().open(), me = bench.orbit.me;
+  await bench.write("Question", []);
+  const thread = bench.thread!, reply = replyIn(me, thread, bench.asks), offers: string[] = [];
+  const terms = bench.program.terms;
+  bench.program.terms = async (...args) => { offers.push(args[0].ask.words); return terms(...args); };
+  await bench.soon(me.call(deleteThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));
+  const sent = await bench.soon(reply.send("@AlphainO check", { key: "gone", picks: [await bench.pick("@AlphainO")], lapsed: [], base: undefined, action: "send", question: "none" }));
+  assert.ok("failed" in sent);
+  assert.deepEqual(offers, []);
+  await bench.device.close();
+});
+
 test("a pasted name, an old form and a name that was taken out of the request ask nobody", { tags: ["mention.names", "mention.recipients"] }, async () => {
   const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), out = { ...pick, value: JSON.stringify({ ...JSON.parse(pick.value), ask: false }) };
   const link = `[@AlphainO](${linkTo({ to: "agent", person: bench.orbit.me.me, agent: BUILT_IN })})`;
@@ -155,6 +168,37 @@ test("without a real press the words go out, nobody is asked, and one press on A
   const out = await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   assert.ok("asked" in out && out.asked.length === 1, JSON.stringify(out));
   assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+});
+
+test("Ask now cannot send or display a pending request from a deleted comment or thread until restored", { tags: ["mention.unasked"] }, async () => {
+  for (const whole of [false, true]) {
+    const bench = await new Window().open(), pick = await bench.pick("@AlphainO");
+    bench.presses = false;
+    assert.ok("done" in await bench.write("@AlphainO private cargo?", [pick]));
+    const me = bench.orbit.me, comment = commentOf("k1"), thread = bench.thread!;
+    const revision = () => me.get(threads, thread)!.$.revision;
+    if (whole) await bench.soon(me.call(deleteThread, { thread }, { expect: revision() }));
+    else await bench.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision()] }));
+    const again = () => bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
+    assert.equal((await bench.soon(bench.asker.unfinished())).length, 0);
+    const { host, life, win, dispose } = domHost(), box = win.document.createElement("div");
+    const pending = unaskedIn(bench.orbit.stay(me, life.signal), life, state<Asker | null>(bench.asker), () => bench.orbit.press());
+    mount(host, box, () => pending.under(comment));
+    await bench.pass();
+    assert.equal(box.textContent, "");
+    assert.ok("stopped" in await again());
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [0, 1]);
+    if (whole) await bench.soon(me.call(restoreThread, { thread }, { expect: revision() }));
+    else await bench.soon(me.call(restoreComment, { comment }, { expect: bench.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+    assert.equal((await bench.soon(bench.asker.unfinished())).length, 1);
+    await bench.pass();
+    await new Promise(done => setImmediate(done));
+    assert.match(box.textContent!, /not asked yet|还没有请求/);
+    dispose();
+    assert.ok("asked" in await again());
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+    await bench.device.close();
+  }
 });
 
 test("under a posted comment stand both facts, that it is posted and why the agent wasn't asked, and the reason follows each further try", { tags: ["mention.unasked", "model.why-not"] }, async () => {

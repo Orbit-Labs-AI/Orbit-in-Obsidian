@@ -124,6 +124,7 @@ export class Asking implements Omit<Asker, "line"> {
       const live = () => { const one = this.#leaving.has(key) ? undefined : this.#stored(key); return one && one.asks[0].asker === this.#around.me() ? { one, is: standing(one, this.#around) } : null; };
       let at = live();
       if (at && (at.is === "draft" || at.is === "finished")) at = await this.#clear(key) ? null : live();
+      if (at?.is === "hidden") continue;
       if (at && at.is !== "draft" && at.is !== "finished") found.push({ sending: at.one, open: at.is === "committed" ? this.#open(at.one) : [], why: this.#hindrance.get(key) ?? null });
     }
     return found;
@@ -145,6 +146,7 @@ export class Asking implements Omit<Asker, "line"> {
   #standing(sending: Sending): Stopped | "draft" | "committed" | "finished" {
     if (this.#around.me() !== sending.asks[0].asker) return { stopped: "other-person" };
     const is = standing(sending, this.#around);
+    if (is === "hidden") return { stopped: "changed" };
     return is === "unsure" ? { stopped: is } : is;
   }
 
@@ -174,6 +176,7 @@ export class Asking implements Omit<Asker, "line"> {
 
   #hindered(sending: Sending, ask: Ask, terms: Terms): string | null {
     const around = this.#around, made = sending.source === null ? "here" : around.made(sending.source), had = this.#stored(sending.key);
+    if (made === "hidden") return "changed";
     if (made !== "here") return made === "never" ? "not-sent" : made;
     if (!had || canonical(had) !== canonical(sending)) return "not-stored";
     if (around.me() !== ask.asker) return "other-person";
