@@ -3,7 +3,7 @@ import { registeredFiles, registerChanged } from "../../contracts/document.ts";
 import { pageChanged } from "../../contracts/services.ts";
 import { createTask, tasks, type FileKey, type taskModule } from "../../contracts/task.ts";
 import { makeNoteTask, updateCheckbox, type listCheckboxes } from "../../contracts/task-notes.ts";
-import { filesChanged, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
+import { filesChanged, rereading, type Eye, type Implementation, type Of, type Rec, type Speaker } from "../../kernel/index.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
@@ -40,7 +40,9 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
   context.hear(pageChanged, ({ path }) => forget(work.register?.keyOf(path, context)));
   context.hear(filesChanged, ({ files }) => { for (const { path } of files) forget(work.register?.keyOf(path, context)); });
   context.hear(registerChanged, ({ keys }) => { for (const file of keys) forget(file); });
-  context.rights(() => { generation++; cache.clear(); weight = 0; });
+  const forgetAll = () => { generation++; cache.clear(); weight = 0; };
+  context.rights(forgetAll);
+  context.hear(rereading, forgetAll);
 
   async function rows(file: FileKey, turn: Turn, marked?: boolean, fresh = false) {
     const share = !turn.by.agent && turn.by.person === context.me && turn.may(getBlocks, { file }).yes;

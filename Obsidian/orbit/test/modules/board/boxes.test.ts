@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
 import { effect } from "@preact/signals"
-import { boardModule, type BoardView } from "../../../src/contracts/board.ts"
+import { boardModule, refreshBoard, type BoardView } from "../../../src/contracts/board.ts"
 import { ensureFile, type FileKey } from "../../../src/contracts/document.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { createTask, tasks } from "../../../src/contracts/task.ts"
@@ -124,5 +124,19 @@ test("what was changed elsewhere is read again, and only that", tagged, async ()
   await world.finish(reading.changed(["B.md"]))
   await world.finish(orbit.still())
   deepStrictEqual([titles().sort(), pages.origins.length - before], [["One", "Three", "Two"], 1])
+  await close()
+})
+
+test("Refresh reads the notes anew, also one that was changed without a word", { tags: ["board.checkboxes", "board.refresh"] }, async () => {
+  const { one, me, pages, reading, titles, next, close } = await look({ "Plan.md": "- [ ] Buy seeds\n" }, { layout: "list", checkboxes: "all" })
+  await next()
+  pages.files.set("Plan.md", "- [ ] Buy seeds\n- [ ] Water\n")
+  reading.begin()
+  await next()
+  deepStrictEqual(titles(), ["Buy seeds"], "nobody has told that the note was changed")
+  await one.finish(me.call(refreshBoard, {}))
+  strictEqual(reading.far.value, null, "the list begins again")
+  await next()
+  deepStrictEqual(titles(), ["Buy seeds", "Water"])
   await close()
 })
