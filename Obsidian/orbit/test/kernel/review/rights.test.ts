@@ -327,7 +327,7 @@ test("choosing a rival needs both the right to leave the finished state and the 
 
 test("R14 a rule that answers later is no yes", async () => {
   const of = contract({ id: "access", name: words("access"), guards: true });
-  const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ may: (async () => ({ yes: false, code: "forbidden", says: words("denied") })) as any })) }) }]);
+  const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ guard: { sees: () => true, may: (async () => ({ yes: false, code: "forbidden", says: words("denied") })) as any } })) }) }]);
   assert.notEqual(await settle(world, me.call(add, { title: "x" })), "done");
 });
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { net, notes, type Notes } from "./contracts/platform.ts";
-import type { Clock, Disk, Host, Module, Setup } from "../../../src/kernel/index.ts";
+import type { Clock, Disk, Host, Module, Screen, Setup } from "../../../src/kernel/index.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 
 export function seeded(seed: number): () => number {
@@ -152,6 +152,8 @@ export class MemoryDisk implements Disk {
     return disk;
   }
 }
+
+export const screenFor = (input: unknown, signal: AbortSignal): Screen => ({ el: {} as HTMLElement, signal, input, title() {}, close() {}, pressed: () => undefined });
 
 export class Device {
   readonly world: World;

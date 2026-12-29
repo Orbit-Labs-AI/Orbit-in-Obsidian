@@ -231,7 +231,7 @@ test("a repeated request cannot recreate a deleted task after a fresh disk-only 
   const one = await open();
   const request = { title: "work" }, options = { key: "ticket" };
   const first = await one.me.call(createTask, request, options);
-  await one.me.call(deleteTask, { id: first.out.id });
+  await one.me.call(deleteTask, { id: first.out.id }, { expect: one.me.get(tasks, first.out.id)!.$.revision });
   await one.close();
   const fresh = await open();
   const again = await fresh.me.call(createTask, request, options);

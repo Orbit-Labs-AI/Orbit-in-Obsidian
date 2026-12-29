@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import * as kernel from "../../src/kernel/index.ts";
 import { accept, add, added, base, deskModule, drive, erase, fetchTitle, given, hang, id, notes, rename, send, settle, split, stamp, start, title, trash, words } from "./review/desk.ts";
 import { Hub } from "../kit/world/carriers.ts";
-import { Device, World } from "../kit/world/world.ts";
+import { Device, screenFor, World } from "../kit/world/world.ts";
 
 const { agentEntry, contract, operation, switchModule, undo } = kernel;
 const agent = { id: "assistant", session: "first", model: "local" };
@@ -855,13 +855,14 @@ test("the agent's follower on the owner's second device still asks and produces 
 
 for (const source of ["drawing", "click", "operation"]) test("a view outlives its opening " + source + " until the screen closes", { tags: ["ops.dispatch"] }, async () => {
   const open = operation({ ...base("open"), id: "panel.open", does: "reach", agent: "may", input: given, says: () => "open" });
+  const panelPage = kernel.view({ id: "panel.page", feature: "panel.page", name: words("page"), icon: "x", place: "main" });
   const of = contract({ id: "panel", name: words("panel"), operations: { open },
-    gives: [{ id: "panel.page", to: kernel.views, item: { name: words("page"), icon: "x" } }] });
+    gives: [panelPage] });
   const screen = new AbortController(), sizes: number[] = [];
   let page!: kernel.Stay, opener!: kernel.Caller;
   const panel = drive(of, () => ({
     operations: { open: { run: (_: unknown, from: kernel.Caller) => show(from) } },
-    views: { "panel.page": (_: unknown, stay: kernel.Stay) => {
+    gives: { "panel.page": (_: unknown, stay: kernel.Stay) => {
       page = stay;
       stay.live(notes, {}, rows => sizes.push(rows.length));
     } },
@@ -869,7 +870,7 @@ for (const source of ["drawing", "click", "operation"]) test("a view outlives it
   const { orbit, world, me } = await start([panel]);
   function show(from: kernel.Caller) {
     opener = from;
-    return orbit.show("panel.page", {}, screen.signal, source === "drawing" ? undefined : from);
+    return orbit.show(panelPage, screenFor({}, screen.signal), source === "drawing" ? undefined : from);
   }
   if (source === "drawing") {
     const stop = me.live(notes, {}, (_, __, from) => { void show(from); });
@@ -889,26 +890,22 @@ for (const source of ["drawing", "click", "operation"]) test("a view outlives it
   await assert.rejects(world.finish(page.call(add, { title: "too late" })), over);
 });
 
-for (const way of ["rights", "answer", "read", "items", "show"]) test("the automatic step limit survives " + way, { tags: ["ops.dispatch"] }, async () => {
-  const ping = kernel.signal<string>("chain.ping"), list = kernel.point<string>("chain.items");
+for (const way of ["rights", "answer", "read", "show"]) test("the automatic step limit survives " + way, { tags: ["ops.dispatch"] }, async () => {
+  const ping = kernel.signal<string>("chain.ping"), second = kernel.view({ id: "chain.second", feature: "chain.second", name: words("second"), icon: "x", place: "main" });
   const titles = operation({ ...base("titles"), id: "chain.titles", does: "read", agent: "may", input: kernel.shape({}), output: kernel.text(100) });
   const guard = drive(contract({ id: "access", name: words("access"), guards: true, reads: [notes] }), () => ({ guard: { may: allow, sees: () => true } }));
   const of = contract({ id: "chain", name: words("chain"), reads: [notes], operations: { titles },
-    gives: [{ id: "chain.second", to: kernel.views, item: { name: words("second"), icon: "x" } }] });
+    gives: [second] });
   const end = new AbortController();
   let steps = 0;
   const more = async (caller: kernel.Caller) => { await caller.call(add, { title: "more" }); };
   const chain = drive(of, ctx => {
     const emit = () => { if (++steps < 100) ctx.emit(ping, "more"); };
-    ctx.hear(ping, async (_, caller) => {
-      if (way === "items") ctx.give(list, String(steps));
-      await more(caller);
-    });
+    ctx.hear(ping, async (_, caller) => { await more(caller); });
     if (way === "rights") ctx.rights(emit);
-    else if (way === "items") ctx.items(list, emit);
-    else if (way === "show") ctx.live(notes, {}, () => { if (++steps < 100) void orbit.show("chain.second", {}, end.signal).catch(error => errors.push(error.code)); });
+    else if (way === "show") ctx.live(notes, {}, () => { if (++steps < 100) void orbit.show(second, screenFor({}, end.signal)).catch(error => errors.push(error.code)); });
     else ctx.answer(titles, {}, () => { if (way === "answer") emit(); });
-    return { views: { "chain.second": (_: unknown, stay: kernel.Stay) => more(stay) }, operations: {
+    return { gives: { "chain.second": (_: unknown, stay: kernel.Stay) => more(stay) }, operations: {
       titles: async (_: unknown, eye: kernel.Eye) => {
         const count = String([...eye.all(notes)].length);
         if (way === "read") emit();

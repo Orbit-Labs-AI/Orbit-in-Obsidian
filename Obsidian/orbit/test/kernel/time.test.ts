@@ -1,12 +1,12 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { postComment } from "../kit/world/contracts/comments.ts";
-import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
+import { changeTask, createTask, taskBoard, tasks } from "../kit/world/contracts/tasks.ts";
 import { contract, implement, type Module } from "../../src/kernel/index.ts";
 import { Work } from "../../src/kernel/work.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
-import { Device, World } from "../kit/world/world.ts";
+import { Device, screenFor, World } from "../kit/world/world.ts";
 
 const HOUR = 3_600_000;
 
@@ -22,7 +22,7 @@ test("a quiet hour costs nothing: no wake-up, no file, no timer", async () => {
 });
 
 test("an alarm rings at its moment, right after three days of sleep, once, and not when its part is gone", async () => {
-  const rang: number[] = [], alarm = contract({ id: "alarm", words: { en: "Alarm", zh: "提醒" }, gives: [], collections: [] });
+  const rang: number[] = [], alarm = contract({ id: "alarm", name: { en: "Alarm", zh: "提醒" }, gives: [], collections: [] });
   let set!: (moment: number) => void;
   const part: Module = { of: alarm, load: async () => ({ default: implement(alarm, context => { set = moment => context.work.at(new Date(moment).toISOString(), "one", () => { rang.push(moment); }); return {}; }) }) };
   const world = new World(2), mac = new Device(world, [part]), orbit = await mac.open();
@@ -72,7 +72,7 @@ test("a storm of changes is one look and one picture", async () => {
   await world.finish(mac.orbit.still());
   ok(mac.disk.count.rename <= 6, `${mac.disk.count.rename} files for 500 acts of one moment`);
   const pictures: number[] = [], end = new AbortController();
-  void mini.orbit.show("tasks.board", { show: (rows: unknown[]) => pictures.push(rows.length) }, end.signal);
+  void mini.orbit.show(taskBoard, screenFor({ show: (rows: unknown[]) => pictures.push(rows.length) }, end.signal));
   await world.run();
   const lists = mini.disk.count.list;
   for (let i = 0; i < 300; i++) mini.disk.tell();

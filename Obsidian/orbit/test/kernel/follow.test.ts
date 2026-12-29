@@ -1,15 +1,15 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { commentToTask, comments, postComment, solveComment } from "../kit/world/contracts/comments.ts";
-import { changeTask, completed, createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { contract, fact, implement, switchModule, type Follow, type Handlers, type Module } from "../../src/kernel/index.ts";
+import { changeTask, completed, created, createTask, tasks } from "../kit/world/contracts/tasks.ts";
+import { contract, event, implement, switchModule, type Follow, type Handlers, type Module } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub, type Kind } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 
 type Hear = NonNullable<Handlers["follows"]>[string];
 const listener = (id: string, follow: Follow<any>, hear: Hear, more = {}): Module => {
-  const of = contract({ id, words: { en: id, zh: id }, follows: { hear: follow }, ...more });
+  const of = contract({ id, name: { en: id, zh: id }, follows: { hear: follow }, ...more });
   return { of, load: async () => ({ default: implement(of, () => ({ follows: { hear } })) }) };
 };
 
@@ -17,7 +17,7 @@ test("what has to follow an act happens once, wherever the program ends in betwe
   let steps = 0;
   for (const cut of ["killed", "power"] as const) for (let at = 0, over = false; !over; at++) {
     const world = new World(at + 1), rang: string[] = [];
-    const mac = new Device(world, [...modules, listener("bell", { fact: completed, from: "everywhere" }, ({ act }) => { rang.push(act.act); }), listener("rule", { fact: completed, from: "here" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
+    const mac = new Device(world, [...modules, listener("bell", { event: completed, runs: "everywhere", feature: "task.edit" }, ({ act }) => { rang.push(act.act); }), listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
     await mac.open();
     const { out: { id } } = await world.finish(mac.orbit.me.call(postComment, { on: "page:x", text: "Do it" }));
     const { out: { task } } = await world.finish(mac.orbit.me.call(commentToTask, { id }));
@@ -45,7 +45,7 @@ test("what has to follow an act happens once, wherever the program ends in betwe
 
 test("after a restart nobody acts before all files are read, in whatever order the disk names them", { tags: ["store.collection-readiness"] }, async () => {
   for (let seed = 1; seed <= 40; seed++) {
-    const world = new World(seed), mac = new Device(world, [...modules, listener("rule", { fact: completed, from: "here" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
+    const world = new World(seed), mac = new Device(world, [...modules, listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
     await mac.open();
     await world.finish((async () => {
       const { me } = mac.orbit, { out: { id } } = await me.call(createTask, { title: "First" });
@@ -65,7 +65,7 @@ test("after a restart nobody acts before all files are read, in whatever order t
 
 test("a device that lost its memory is a new one: it knows everything again and repeats nothing", async () => {
   const world = new World(25), rang: string[] = [];
-  const mac = new Device(world, [...modules, listener("bell", { fact: completed, from: "everywhere" }, () => { rang.push("bell"); }), listener("rule", { fact: completed, from: "here" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
+  const mac = new Device(world, [...modules, listener("bell", { event: completed, runs: "everywhere", feature: "task.edit" }, () => { rang.push("bell"); }), listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
   await mac.open();
   const { out: { id } } = await world.finish(mac.orbit.me.call(createTask, { title: "First" }));
   await world.finish(mac.orbit.me.call(changeTask, { id, status: "done" }));
@@ -87,7 +87,7 @@ test("a device that lost its memory is a new one: it knows everything again and 
 test("a rule runs on the device where the act was made, a bell rings on every device, and old acts ring nowhere", async () => {
   for (const kind of ["git", "sync", "cloud"] as Kind[]) {
     const world = new World(21), hub = new Hub(world), rang: string[] = [];
-    const device = (name: string): Device => new Device(world, [...modules, listener("bell", { fact: completed, from: "everywhere" }, () => { rang.push(name); }), listener("rule", { fact: completed, from: "here" }, async ({ id }, speaker) => { await speaker.call(createTask, { title: `After ${id}` }); })], "ada");
+    const device = (name: string): Device => new Device(world, [...modules, listener("bell", { event: completed, runs: "everywhere", feature: "task.edit" }, () => { rang.push(name); }), listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async ({ id }, speaker) => { await speaker.call(createTask, { title: `After ${id}` }); })], "ada");
     const [mac, mini] = [device("mac"), device("mini")] as const;
     await mac.open(); await mini.open();
     const { out: { id } } = await world.finish(mac.orbit.me.call(createTask, { title: "First" }));
@@ -107,8 +107,8 @@ test("a rule runs on the device where the act was made, a bell rings on every de
 });
 
 test("a part catches up with everything it missed, if it asks for the past", async () => {
-  const world = new World(22), index = new Set<string>(), made = fact(tasks, change => change.made);
-  const mac = new Device(world, [...modules, listener("index", { fact: made, from: "everywhere", past: true }, ({ id }) => { index.add(id); })]);
+  const world = new World(22), index = new Set<string>();
+  const mac = new Device(world, [...modules, listener("index", { event: created, runs: "everywhere", feature: "task.create", past: true }, ({ id }) => { index.add(id); })]);
   await mac.open();
   const add = async (count: number): Promise<void> => { for (let i = 0; i < count; i++) await world.finish(mac.orbit.me.call(createTask, { title: `T${i}` })); };
   await add(5);
@@ -141,7 +141,7 @@ test("completing unrelated tasks produces no empty replies or extra files", asyn
 test("a follower on Ann's device credits Ann, not Bob who sent the news", async () => {
   const world = new World(), hub = new Hub(world), bob = new Device(world, modules, "bob");
   let reply: string | undefined;
-  const ann = new Device(world, [...modules, listener("react", { fact: completed, from: "everywhere" }, async (_, caller) => {
+  const ann = new Device(world, [...modules, listener("react", { event: completed, runs: "everywhere", feature: "task.edit" }, async (_, caller) => {
     reply = (await caller.call(postComment, { on: "bob", text: "read" })).act;
   })], "ann");
   await bob.open();
@@ -156,7 +156,8 @@ test("a follower on Ann's device credits Ann, not Bob who sent the news", async 
 });
 
 test("a chain of automatic acts ends by itself, on one device and between two", async () => {
-  const flip: Follow<typeof comments> = { fact: fact(comments, change => "solved" in change.set), from: "everywhere" };
+  const solved = event({ id: "comments.solved", feature: "comment.solve", name: { en: "Resolved", zh: "已解决" }, of: comments, is: "changed", fields: ["solved"] });
+  const flip: Follow<typeof comments> = { event: solved, runs: "everywhere", feature: "comment.solve" };
   const world = new World(23), hub = new Hub(world);
   const toggler = (id: string, solved: boolean): Module => listener(id, flip, async (happened, speaker) => { if (happened.set.solved !== solved) await speaker.call(solveComment, { id: happened.id, solved }); });
   const one = new Device(world, [...modules, toggler("yes", true), toggler("no", false)]);
@@ -180,7 +181,7 @@ test("a chain of automatic acts ends by itself, on one device and between two", 
 
 test("a follower that fails is tried again later, then named, and never stops the ones behind it", async () => {
   const world = new World(24), tried: string[] = [];
-  const mac = new Device(world, [...modules, listener("weak", { fact: fact(tasks, change => change.made), from: "here" }, ({ set }) => { tried.push(set.title!); if (set.title === "Bad" || tried.length < 3) throw new Error("not now"); })]);
+  const mac = new Device(world, [...modules, listener("weak", { event: created, runs: "once", feature: "task.create" }, ({ set }) => { tried.push(set.title!); if (set.title === "Bad" || tried.length < 3) throw new Error("not now"); })]);
   await mac.open();
   for (const title of ["Good", "Bad", "Later"]) await world.finish(mac.orbit.me.call(createTask, { title }));
   await world.finish(mac.orbit.still());

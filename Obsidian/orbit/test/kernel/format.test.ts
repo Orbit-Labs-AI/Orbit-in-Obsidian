@@ -3,11 +3,12 @@ import { encode } from "./store/adapter.ts";
 import { test } from "node:test";
 import { comments, postComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, one, operation, shape, text, type Collection, type Module } from "../../src/kernel/index.ts";
+import { collection, contract, implement, one, operation, shape, text, writes, type Collection, type Module } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { keysOf, newKeys } from "../kit/world/platform/keys.ts";
 import { carrier, Hub } from "../kit/world/carriers.ts";
 import { Device, Fuse, World } from "../kit/world/world.ts";
+import { called } from "../kit/world/contracts/called.ts";
 
 const copy = (from: Device, to: Device): void => { for (const name of from.disk.names("log")) to.disk.put(name, from.disk.peek(name)!); };
 
@@ -94,8 +95,8 @@ test("an older Orbit leaves what it does not know, says so, and reads it after i
   const base = { id: "things", key: { id: text(40) }, feature: "things.add" } as const;
   const first = collection({ ...base, fields: { title: text(20) } }), second = collection({ ...base, fields: { title: text(20), state } });
   const build = (of: Collection<any>, values: (name: string) => object): { part: Module; add: ReturnType<typeof operation> } => {
-    const add = operation({ name: "things.add", does: "write", words: { en: "Add", zh: "加" }, input: shape({ name: text(20) }) }), part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [of], operations: { add } });
-    return { add: add as any, part: { of: part, load: async () => ({ default: implement(part, () => ({ operations: { add: { do: (tx, { name }) => { tx.create(of, values(name) as any); } } } })) }) } };
+    const add = operation({ id: "things.add", does: "write", agent: "may", feature: "things.add", ...called("Add", "加"), writes: [writes(of, { create: true })], input: shape({ name: text(20) }) }), part = contract({ id: "things", name: { en: "Things", zh: "东西" }, collections: [of], operations: { add } });
+    return { add: add as any, part: { of: part, load: async () => ({ default: implement(part, () => ({ operations: { add: (tx, { name }) => { tx.create(of, values(name) as any); } } })) }) } };
   };
   const [before, after] = [build(first, name => ({ title: name })), build(second, name => ({ title: name, state: "closed" }))] as const;
   const world = new World(4), old = new Device(world, [before.part]), young = new Device(world, [after.part]);

@@ -2,13 +2,14 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
-import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, taskBoard, tasks } from "../kit/world/contracts/tasks.ts";
+import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
 import { Hub } from "../kit/world/carriers.ts";
-import { Device, World } from "../kit/world/world.ts";
+import { Device, screenFor, World } from "../kit/world/world.ts";
+import { called } from "../kit/world/contracts/called.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
 const start = async (seed: number, more: readonly Module[] = []): Promise<{ world: World; mac: Device; orbit: Orbit }> => {
@@ -53,9 +54,9 @@ test("only the person in the window does what only a person may do", async () =>
   const { world, orbit } = await start(2), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
   const { out: { id } } = await world.finish(agent.call(createTask, { title: "Work" }));
   await world.finish(agent.call(changeTask, { id, status: "done" }));
-  for (const other of [agent, orbit.as({ person: "ada" }, "cli"), orbit.as({ person: "ada" }, "follow:x.y"), orbit.as({ person: "ada", agent: { id: "x" } }, "window")]) await rejects(world.finish(other.call(acceptTask, { id })), reason("person"));
+  for (const other of [agent, orbit.as({ person: "ada" }, "cli"), orbit.as({ person: "ada" }, "follow:x.y"), orbit.as({ person: "ada", agent: { id: "x" } }, "window")]) await rejects(world.finish(other.call(acceptTask, { id })), reason("person-only"));
   ok(!toolsOf(orbit, agent).some(tool => tool.name === "tasks_accept"), "it is not even offered");
-  await world.finish(orbit.me.call(acceptTask, { id }));
+  await world.finish(orbit.me.call(acceptTask, { id }, { press: orbit.press() }));
   strictEqual(orbit.store.table(tasks).get(id)?.accepted, "ada");
 });
 
@@ -155,7 +156,7 @@ test("undo takes back exactly one act, also over two modules, also a deletion, a
   strictEqual((await say(me.call(undo, { act: changed! }))).out.undone, 0);
 
   const before = JSON.stringify([now.title, now.people, now.status]);
-  const { act: gone } = await say(me.call(deleteTask, { id: one }));
+  const { act: gone } = await say(me.call(deleteTask, { id: one }, { expect: me.get(tasks, one)!.$.revision }));
   strictEqual(orbit.store.table(tasks).fate(one), "deleted");
   const { act: back } = await say(me.call(undo, { act: gone! }));
   const again = orbit.store.table(tasks).get(one)!;
@@ -188,16 +189,17 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
 });
 
 test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {
-  const things = collection({ id: "things", feature: "things.add", key: { id: text(40) }, fields: { name: text(20) } }), bad = (name: string) => operation({ name: `things.${name}`, does: name === "reads" ? "read" as const : "write" as const, words: { en: name, zh: name }, input: shape({}) });
-  const operations = { waits: bad("waits"), steals: bad("steals"), throws: bad("throws"), reads: bad("reads"), keeps: bad("keeps") };
-  const part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [things], reads: [tasks], operations });
+  const things = collection({ id: "things", feature: "things.add", key: { id: text(40) }, fields: { name: text(20) } }), bad = (name: string) => operation({ id: `things.${name}`, does: "write", agent: "may", feature: "things.add", ...called(name, name), writes: [writes(things, { create: true })], input: shape({}) });
+  const reads = operation({ id: "things.reads", does: "read", agent: "may", feature: "things.add", ...called("reads", "reads"), input: shape({}) });
+  const operations = { waits: bad("waits"), steals: bad("steals"), throws: bad("throws"), reads, keeps: bad("keeps") };
+  const part = contract({ id: "things", name: { en: "Things", zh: "东西" }, collections: [things], reads: [tasks], operations });
   let kept: any;
   const { world, orbit } = await start(8, [{ of: part, load: async () => ({ default: implement(part, () => ({ operations: {
-    waits: { do: (async (tx: any) => { tx.create(things, { name: "a" }); }) as any },
-    steals: { do: tx => { tx.create(tasks, { title: "x", status: "open", people: [], waitsFor: [] }); } },
-    throws: { do: tx => { tx.create(things, { name: "b" }); throw new TypeError("oops"); } },
-    reads: { do: tx => { tx.create(things, { name: "c" }); } },
-    keeps: { do: tx => { kept = tx; } },
+    waits: (async (tx: any) => { tx.create(things, { name: "a" }); }) as any,
+    steals: tx => { tx.create(tasks, { title: "x", status: "open", people: [], waitsFor: [] }); },
+    throws: tx => { tx.create(things, { name: "b" }); throw new TypeError("oops"); },
+    reads: { do: (tx: any) => { tx.create(things, { name: "c" }); } } as never,
+    keeps: tx => { kept = tx; },
   } })) }) }]);
   for (const one of [operations.waits, operations.steals, operations.throws, operations.reads]) await rejects(world.finish(orbit.me.call(one, {})), reason("failed"));
   await world.finish(orbit.me.call(operations.keeps, {}));
@@ -209,12 +211,13 @@ test("a decision that waits, writes another part's records or throws is refused 
 });
 
 test("rights are asked before every act with what it would change, and if they cannot be asked nothing is written", async () => {
-  const asked: string[] = [], guard = contract({ id: "access", words: { en: "Rights", zh: "权限" }, guards: true, reads: [tasks] });
+  const asked: string[] = [], guard = contract({ id: "access", name: { en: "Rights", zh: "权限" }, guards: true, reads: [tasks] });
   let broken = false;
-  const { world, orbit } = await start(9, [{ of: guard, load: async () => { if (broken) throw new Error("rules cannot be read"); return { default: implement(guard, () => ({ may: ({ by, operation: { id: name }, changes }) => {
+  const { world, orbit } = await start(9, [{ of: guard, load: async () => { if (broken) throw new Error("rules cannot be read"); return { default: implement(guard, () => ({ guard: { sees: () => true, may: ({ by, operation: { id: name }, changes }) => {
     asked.push(`${name}:${changes?.length ?? "?"}`);
     if (by.person !== "ada" && changes?.some(change => change.in === "tasks" && "title" in change.set)) throw new Refusal("forbidden", "only Ada names tasks");
-  } })) }; } }]);
+    return { yes: true };
+  } } })) }; } }]);
   const ben = orbit.as({ person: "ben" }, "window");
   const { out: { id }, act } = await world.finish(orbit.me.call(createTask, { title: "Hers" }));
   await world.finish(ben.call(changeTask, { id, status: "doing" }));
@@ -238,7 +241,7 @@ test("a setting is checked by its declaration, travels as a record and has a nor
   await world.finish(orbit.me.call(changeTask, { id, status: "done" }));
   await rejects(world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "maybe" }, for: "person" })), reason("invalid"));
   await world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "yes" }, for: "person" }));
-  void orbit.show("tasks.board", { show: (all: unknown[]) => rows.push(all.length) }, end.signal);
+  void orbit.show(taskBoard, screenFor({ show: (all: unknown[]) => rows.push(all.length) }, end.signal));
   await world.run();
   deepStrictEqual(rows, [1]);
   end.abort();

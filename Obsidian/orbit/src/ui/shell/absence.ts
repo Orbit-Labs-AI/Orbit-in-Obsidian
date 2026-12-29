@@ -38,7 +38,7 @@ export const gone = () => new Refusal("off", { zh: words.gone[0], en: words.gone
 /** One sentence for each reason, and a way out only where the person has one. */
 export function explain(orbit: Orbit, found: Absence, name: Words, pressed: Pressed): { readonly text: Words; readonly out?: { readonly label: Words; onPress(from: From): unknown } } {
   if (found.is === "elsewhere") return { text: unnamed(found) ? words.gone : fill(found.unmet === "device" ? words.device : words.elsewhere, { name }) };
-  const { of: { id, name: called, words: said }, change } = found, text = fill(words.off, { name: called ?? said ? pair((called ?? said)!) : name });
+  const { of: { id, name: called }, change } = found, text = fill(words.off, { name: called ? pair(called) : name });
   return change ? { text, out: { label: words.on, onPress: from => orbit.me.call(switchModule, { module: id, on: true, for: "device" }, { press: pressed(from.event) }) } } : { text };
 }
 

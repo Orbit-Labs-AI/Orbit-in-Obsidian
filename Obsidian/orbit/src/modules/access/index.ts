@@ -23,7 +23,7 @@ function guard(context: Context): Guard {
   const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
   const stop = context.modules(parts => {
     for (const owner of parts) for (const gift of owner.of.gives ?? []) {
-      if (gift.to !== recordRules || !("data" in gift)) continue;
+      if (gift.to !== recordRules) continue;
       const data = gift.data as NonNullable<typeof recordRules.data>;
       const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
       if (!owner.of.collections?.includes(rule.of)) {
