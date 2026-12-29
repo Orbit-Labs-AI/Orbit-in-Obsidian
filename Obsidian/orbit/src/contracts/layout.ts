@@ -29,9 +29,6 @@ export function parseNoteWidth(raw: unknown): number | null {
 }
 
 export type TextWidthSource = "note" | "device" | "person" | "team" | "normal";
-export type MenuTarget = "file" | "folder" | "files-multi" | "pane-header" | "note-editor";
-export type MenuGroup = "open" | "change" | "copy" | "danger";
-export const MENU_GROUP_ORDER: readonly MenuGroup[] = ["open", "change", "copy", "danger"];
 
 const pathText = text(1_000, { zh: "仓库内的相对路径", en: "Vault-relative path" });
 const idText = text(120);
@@ -88,13 +85,6 @@ export interface StatusBarHandlers {
   onPress(id: string, event: Event): void;
   onMore(anchor: HTMLElement, event: Event): void;
 }
-export interface HostMenuEntry {
-  readonly id: string;
-  readonly group: MenuGroup;
-  readonly icon?: string | undefined;
-  readonly title: { readonly zh: string; readonly en: string };
-  readonly onPress: (event: Event) => void;
-}
 export interface StatusBarOptions {
   order(): readonly string[];
   sliderFor(id: string): TextWidthSliderState | undefined;
@@ -127,11 +117,10 @@ export interface LayoutHost {
   registeredViews?(): readonly string[];
   rightSidebarTypes?(): readonly string[];
   otherLeafTypes?(): readonly string[];
-  closeRightLeaves?(types: readonly string[], keepFirstOf?: readonly string[]): number;
+  closeRightLeaves?(indices: readonly number[]): number;
   seedRightLeaf?(type: string): Promise<boolean>;
   guardSideLeaf?(shouldRefuse: (type: string, side: string, options: unknown) => boolean): () => void;
   applyRibbonPrefs?(order: readonly string[], hidden: Readonly<Record<string, boolean>>): void;
-  bindContextMenus?(collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en"): () => void;
   /** What the program calls a panel of its own, in its language. */
   viewName?(type: string): string | null;
   hasNote?(path: string): boolean;
@@ -405,7 +394,7 @@ export const cmdWidenText = command(setTextWidth, { id: "layout.widen-text", nam
 
 export const layoutModule = contract({
   id: "layout", name: { zh: "窗口布局", en: "Window layout" },
-  what: { zh: "设置正文宽度、默认标签页、团队推荐布置，并统一托管右键菜单、功能区与状态栏。", en: "Manages text width, default and cross-device tabs, non-destructive team sidebar offers, and unified menu, ribbon, and status bar hosts." },
+  what: { zh: "设置正文宽度、默认标签页和团队布局，调整功能区和状态栏。", en: "Sets text width, default tabs and team layouts, and customizes the ribbon and status bar." },
   collections: [deviceState, startupConfig, tabHandoff, teamTemplate],
   operations: { applyTeamLayout, deleteTeamLayout, dismissTeamLayout, listDeviceTabs, listTeamLayouts, openDeviceTabs, openOffers, openStartupViews, publishTeamLayout, resetSidebarDefaults, resetTextWidth, restorePreviousSidebars, saveDeviceState, saveTabHandoff, setRibbonPrefs, setStartupViews, setTextWidth, status },
   events: [tabsAvailable, teamTemplateUpdated],

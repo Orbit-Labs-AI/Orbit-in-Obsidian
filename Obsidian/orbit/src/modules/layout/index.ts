@@ -7,13 +7,13 @@ import {
 import { pagePrivacy } from "../../contracts/document.ts";
 import { implement, leaving, Refusal, updateSettings, views, ways, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
 import { fill, screens, state, type Words } from "../../ui/index.ts";
-import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
+import { orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
 import { layoutFeedback } from "./feedback.ts";
 import { availableOffers, drawLayoutOffers, layoutNotice, localTabs, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
-import { sideTabs } from "./panels.ts";
+import { defaultSideTabs, sideTabs } from "./panels.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
 import {
-  applyTeamToLayout, captureSidebars, closedCoreTabs, DEFAULT_RIGHT_TABS, forTeam, hasGhostLeaf, keptAfterActive,
+  applyTeamToLayout, captureSidebars, closedCoreTabs, forTeam, hasGhostLeaf, keptAfterActive,
   keptAfterLayout, planDefaultRightTab, refusesSideLeaf, restoreExactSidebars, sanitizeTabPaths, snapshotDigest, startupForTeam, validStartupEntry,
 } from "./workspace.ts";
 
@@ -34,7 +34,7 @@ export default implement(layoutModule, (context, caller) => {
   const isShared = (path: string) => pagePrivacy(context.workspace, path) === "shared";
   let activeNoteWidth: number | null = null;
   let allWays: readonly DeclaredWay[] = [];
-  let ownTabs: readonly string[] = [];
+  let ownTabs: readonly string[] = [], defaults: readonly (readonly string[])[] = [];
   let publishSerial = 0;
   let textWidthShow: ((state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) | null = null;
 
@@ -71,7 +71,9 @@ export default implement(layoutModule, (context, caller) => {
     return syncTextWidthVisuals(true);
   };
 
-  const stopStatus = host?.statusBar?.configure({
+  const keep = (end: (() => void) | undefined) => { if (end) context.defer(end); };
+  context.defer(() => host?.clearWidths?.());
+  keep(host?.statusBar?.configure({
     order: () => readDevice().statusBarOrder,
     sliderFor: id => id !== statusTextWidth.id ? undefined : {
       resolved: currentTextWidth(),
@@ -80,7 +82,7 @@ export default implement(layoutModule, (context, caller) => {
       onCommit: value => { void Promise.resolve(applyWidthScale(value, "device")).catch(err => ui?.host.report(err, ui.here)); },
       onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
     },
-  });
+  }));
 
   const checkGuards = async () => {
     if (host?.isDragging?.()) throw new Refusal("drag-in-progress", applyTeamLayout.refuses!["drag-in-progress"]!);
@@ -129,41 +131,32 @@ export default implement(layoutModule, (context, caller) => {
   const applySidebarDefaults = async (force = false, actor: Speaker = mine()) => {
     const dev = force ? { ...readDevice(), seededRightTabs: [], keptCoreTabs: [] } : readDevice();
     const registered = new Set(host?.registeredViews?.() ?? []);
-    const orbitTabs = DEFAULT_RIGHT_TABS.filter(type => registered.size === 0 || registered.has(type));
-    const rightTypes = host?.rightSidebarTypes?.() ?? [], otherTypes = host?.otherLeafTypes?.() ?? [];
-    const closedCoreTabsCount = host?.closeRightLeaves?.(closedCoreTabs(dev.keptCoreTabs), orbitTabs) ?? 0;
-    let addedOrbitTabs = 0;
-    const seeded = [...dev.seededRightTabs];
+    const right = host?.rightSidebarTypes?.() ?? [], elsewhere = host?.otherLeafTypes?.() ?? [];
+    const closed = new Set(closedCoreTabs(dev.keptCoreTabs));
+    const close = right.flatMap((type, index) => closed.has(type) ? [index] : []);
+    const seeded = [...dev.seededRightTabs], add: string[] = [];
     if (force || !dev.hasStoredWorkspace) {
-      for (const type of orbitTabs) {
-        const plan = planDefaultRightTab(type, seeded, rightTypes, otherTypes);
-        if (plan.seed === "add" && await host?.seedRightLeaf?.(type)) addedOrbitTabs += 1;
-        if (plan.seed !== "done" && !seeded.includes(type)) seeded.push(type);
+      for (const names of defaults) {
+        const type = names.find(name => !registered.size || registered.has(name));
+        if (!type) continue;
+        const plan = planDefaultRightTab(names, seeded, right, elsewhere);
+        close.push(...plan.closeIndices);
+        if (plan.seed === "add") add.push(type);
+        if (plan.seed === "mark") seeded.push(type);
       }
     }
+    const closedCoreTabsCount = host?.closeRightLeaves?.(close) ?? 0;
+    let addedOrbitTabs = 0;
+    for (const type of add) if (await host?.seedRightLeaf?.(type)) { seeded.push(type); addedOrbitTabs++; }
     await writeDevice({ seededRightTabs: seeded, ...(force ? { keptCoreTabs: [] } : {}) }, actor);
     return { closedCoreTabs: closedCoreTabsCount, addedOrbitTabs };
   };
 
-  const stopViews = context.items(views, items => { ownTabs = sideTabs(items); });
-  const stopWays = context.items(ways, items => { allWays = items; syncRibbon(); });
-  const stopWidthSetting = context.settings([settingTextWidthDefault], () => { syncTextWidthVisuals(false); });
-  const stopSideGuard = host?.guardSideLeaf?.((type, side, options) => refusesSideLeaf(type, side, options, readDevice().keptCoreTabs));
-  const stopMenus = host?.bindContextMenus?.(
-    (target, about) => collectMenuEntries({
-      ways: allWays, target, about, may: (op, input) => mine().may(op, input),
-      invoke: (way, input, event) => {
-        void (async () => {
-          try {
-            const press = ui?.pressed(event);
-            await mine().call(way.data.invokes, input ?? {}, press ? { press } : undefined);
-          } catch (error) { ui?.host.report(error, ui.here); }
-        })();
-      },
-    }),
-    () => ui?.host.language.peek() ?? "zh",
-  );
-  const stopWatch = host?.watchWorkspace?.({
+  context.items(views, items => { ownTabs = sideTabs(items); defaults = defaultSideTabs(items); });
+  context.items(ways, items => { allWays = items; syncRibbon(); });
+  context.settings([settingTextWidthDefault], () => { syncTextWidthVisuals(false); });
+  keep(host?.guardSideLeaf?.((type, side, options) => refusesSideLeaf(type, side, options, readDevice().keptCoreTabs)));
+  keep(host?.watchWorkspace?.({
     onLayoutChange: () => {
       recordLiveTabs();
       const dev = readDevice(), kept = keptAfterLayout(dev.keptCoreTabs, host.rightSidebarTypes?.() ?? []);
@@ -179,10 +172,9 @@ export default implement(layoutModule, (context, caller) => {
     },
     onNoteWidthChange: () => { syncTextWidthVisuals(false); },
     onIdleBlur: () => { context.work.once("handoff", "now", flushTabHandoff); },
-  });
+  }));
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
-  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); stopStatus?.(); host?.clearWidths?.(); });
 
   let bootDone = false;
   context.work.once("layout-boot", "now", async actor => {
@@ -279,7 +271,12 @@ export default implement(layoutModule, (context, caller) => {
         run: async () => { if (ui) await ui.open(dialogOffers); return { opened: Boolean(ui) }; },
       },
       openStartupViews: {
-        run: async input => ({ opened: await runStartupList(startupOf(input.scope ?? "person")) }),
+        run: async input => {
+          const before = host?.getWorkspaceLayout?.() ?? null;
+          const opened = await runStartupList(startupOf(input.scope ?? "person"));
+          if (opened.length) changed(["已打开启动列表里的内容。", "Opened the startup views and notes."], before, {});
+          return { opened };
+        },
       },
       publishTeamLayout: (tx, input) => {
         if (hasGhostLeaf(input.sidebars)) throw new Refusal("ghost-leaf", publishTeamLayout.refuses!["ghost-leaf"]!);
@@ -380,10 +377,17 @@ export default implement(layoutModule, (context, caller) => {
     },
     gives: {
       [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, carriesTabs, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
-      [offersPart.id]: (_stay, show) => refused.subscribe(() => show([
-        { kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } },
-        ...carriesTabs() ? [] : [{ kind: "says" as const, id: "layout.local-tabs", says: { zh: localTabs[0], en: localTabs[1] }, places: {} }],
-      ])),
+      [offersPart.id]: (stay, show) => {
+        const tell = () => show([
+          { kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } },
+          ...inTeam && startupOf("team").length ? [{
+            kind: "act" as const, id: openStartupViews.id,
+            act: { by: openStartupViews, input: { scope: "team" }, name: { zh: "打开团队推荐的启动视图和笔记", en: "Open the team’s startup views and notes" } },
+          }] : [],
+          ...carriesTabs() ? [] : [{ kind: "says" as const, id: "layout.local-tabs", says: { zh: localTabs[0], en: localTabs[1] }, places: {} }],
+        ]);
+        return inTeam ? stay.live(startupConfig, { where: row => row.owner === "team" }, tell) : refused.subscribe(tell);
+      },
       [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
         const tell = () => {
           const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], carriesTabs() ? [...stay.all(tabHandoff)] : []);

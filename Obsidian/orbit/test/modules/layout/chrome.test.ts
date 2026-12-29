@@ -10,121 +10,64 @@ import {
 import {
   contract,
   implement,
+  list,
   offer,
   operation,
   Orbit,
+  Refusal,
   shape,
   text,
   way,
+  ways,
+  type Json,
   type Module,
 } from "../../../src/kernel/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
-import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "../../../src/modules/layout/chrome.ts";
+import { arrange } from "../../../src/ui/parts/menu/lines.ts";
+import { goes, linesOf } from "../../../src/ui/shell/ways.ts";
+import { orderRibbonEntries, type DeclaredWay } from "../../../src/modules/layout/chrome.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 describe("context menus", { tags: ["layout.context-menus"] }, () => {
-  it("groups entries in fixed order open -> change -> copy -> danger, gates synchronously with may(), and never deduplicates by operation ID", () => {
-    const createHere = operation({
-      id: "files.create-here",
-      feature: "files.create",
-      does: "read",
-      agent: "may",
-      name: { zh: "在此新建", en: "Create here" },
-      what: { zh: "新建", en: "Create" },
-      input: shape({ folder: text(200), kind: text(40) }),
-      output: shape({}),
-    });
-    const openSide = operation({
-      id: "files.open-side",
-      feature: "files.open",
-      does: "read",
-      agent: "may",
-      name: { zh: "在侧栏打开", en: "Open beside" },
-      what: { zh: "打开", en: "Open" },
-      input: shape({ path: text(200) }),
-      output: shape({}),
-    });
-    const copyLink = operation({
-      id: "files.copy-link",
-      feature: "files.copy",
-      does: "read",
-      agent: "may",
-      name: { zh: "复制链接", en: "Copy link" },
-      what: { zh: "复制", en: "Copy" },
-      input: shape({ path: text(200) }),
-      output: shape({}),
-    });
-    const removeFile = operation({
-      id: "files.remove",
-      feature: "files.remove",
-      does: "read",
-      agent: "may",
-      name: { zh: "删除", en: "Delete" },
-      what: { zh: "删除", en: "Delete" },
-      input: shape({ path: text(200) }),
-      output: shape({}),
-    });
-
-    const mk = (module: string, w: ReturnType<typeof way>): DeclaredWay => ({
-      module,
-      id: w.id,
-      data: w.data,
-      ...(w.order !== undefined ? { order: w.order } : {}),
-      code: undefined as never,
-      load: async () => undefined as never,
-    });
-
-    const ways: DeclaredWay[] = [
-      mk("m", way("menu", removeFile, { id: "m.delete", at: "folder", group: "danger", order: 10 })),
-      mk("m", way("menu", createHere, { id: "m.new-folder", at: "folder", group: "change", order: 20, input: { kind: "folder" }, name: { zh: "在此新建文件夹", en: "New folder here" } })),
-      mk("m", way("menu", createHere, { id: "m.new-note", at: "folder", group: "change", order: 10, input: { kind: "note" }, name: { zh: "在此新建笔记", en: "New note here" } })),
-      mk("m", way("menu", copyLink, { id: "m.copy", at: "folder", group: "copy", order: 10 })),
-      mk("m", way("menu", openSide, { id: "m.open", at: "folder", group: "open", order: 10 })),
-    ];
-
+  it("the shell arranges each way once, checks permission and passes the selected files to the same operation", async () => {
+    const words = { zh: "文件", en: "Files" }, spec = { name: words, what: words, does: "read", agent: "may", feature: "files.menu", output: shape({}) } as const;
+    const create = operation({ ...spec, id: "files.create", input: shape({ path: text(200), kind: text(40) }) });
+    const open = operation({ ...spec, id: "files.open", input: shape({ path: text(200) }) });
+    const many = operation({ ...spec, id: "files.many", input: shape({ paths: list(text(200), 40) }) });
+    const remove = operation({ ...spec, id: "files.remove", when: { workspace: "team" }, input: shape({ path: text(200) }) });
+    const of = contract({ id: "files", name: words, operations: { create, open, many, remove }, gives: [
+      way("menu", remove, { id: "files.delete", at: "file", group: "danger" }),
+      way("menu", create, { id: "files.new-folder", at: "file", group: "change", order: 20, input: { kind: "folder" } }),
+      way("menu", create, { id: "files.new-note", at: "file", group: "change", order: 10, input: { kind: "note" } }),
+      way("menu", open, { id: "files.copy", at: "file", group: "copy" }),
+      way("menu", open, { id: "files.beside", at: "file", group: "open" }),
+      way("menu", many, { id: "files.multi", at: "files", group: "open" }),
+      ...Array.from({ length: 40 }, (_, i) => way("menu", open, { id: "files.item-" + i, at: "editor", group: "open", order: i })),
+    ] });
     const invoked: unknown[] = [];
-    const entries = collectMenuEntries({
-      ways,
-      target: "folder",
-      about: { path: "Notes" },
-      may: op => ({ yes: op.id !== "files.remove" }),
-      invoke: (w, input) => invoked.push([w.id, input]),
-    });
-
-    assert.deepEqual(
-      entries.map(e => [e.id, e.group]),
-      [
-        ["m.open", "open"],
-        ["m.new-note", "change"],
-        ["m.new-folder", "change"],
-        ["m.copy", "copy"],
-      ],
-    );
-
-    entries[1]!.onPress({} as Event);
-    entries[2]!.onPress({} as Event);
-    assert.deepEqual(invoked, [
-      ["m.new-note", { folder: "Notes", kind: "note" }],
-      ["m.new-folder", { folder: "Notes", kind: "folder" }],
+    const guest: Module = { of, load: async () => ({ default: implement(of, () => ({ operations: {
+      create: input => { invoked.push(input); return {}; }, open: () => ({}), many: input => { invoked.push(input); return {}; }, remove: () => ({}),
+    } })) }) };
+    const world = new World(10), mac = new Device(world, [guest]);
+    const orbit = await world.finish(Orbit.open(mac.host(), [guest], mac.setup()));
+    const offers = { orbit, dialogs: [], open: async () => {} };
+    let entries: readonly DeclaredWay[] = [];
+    orbit.me.items(ways, items => { entries = items; });
+    const menu = (at: string, about: Json) => arrange(linesOf(offers, entries, at, about, async (way, input) => {
+      const go = goes(offers, way, input);
+      assert.ok(!(go instanceof Refusal));
+      await go(undefined);
+    })).flat();
+    const single = menu("file", { path: "Notes" });
+    assert.deepEqual(single.map(line => [line.id, line.section]), [
+      ["files.beside", "open"], ["files.new-note", "change"], ["files.new-folder", "change"], ["files.copy", "share"],
     ]);
-
-    const forty: DeclaredWay[] = Array.from({ length: 40 }, (_, i) =>
-      mk("perf", way("menu", openSide, { id: `perf.item-${i}`, at: "file", group: "open", order: i })),
-    );
-    const start = performance.now();
-    const multi = collectMenuEntries({
-      ways: [mk("m", way("menu", openSide, { id: "m.multi", at: "files-multi", group: "open", order: 5 }))],
-      target: "files-multi",
-      about: { paths: ["Notes/a.md", "Notes/b.md"] },
-      may: () => ({ yes: true }),
-      invoke: () => {},
-    });
-    assert.deepEqual(multi.map(e => e.id), ["m.multi"]);
-
-    const all = collectMenuEntries({ ways: forty, target: "file", about: { path: "Notes/a.md" }, may: () => ({ yes: true }), invoke: () => {} });
-    const elapsed = performance.now() - start;
-    assert.equal(all.length, 40);
-    assert.ok(elapsed < 10, `expected fast menu collection, got ${elapsed.toFixed(2)} ms`);
+    const paths = ["Notes/a.md", "Notes/b.md"], multi = menu("files", { paths });
+    assert.deepEqual(multi.map(line => line.id), ["files.multi"]);
+    for (const line of [single[1]!, single[2]!, multi[0]!]) await world.finish(Promise.resolve(line.onPress({ event: {} } as never)));
+    assert.deepEqual(invoked, [{ path: "Notes", kind: "note" }, { path: "Notes", kind: "folder" }, { paths }]);
+    assert.equal(menu("editor", { path: paths[0]! }).length, 40);
+    await world.finish(orbit.close());
   });
 });
 

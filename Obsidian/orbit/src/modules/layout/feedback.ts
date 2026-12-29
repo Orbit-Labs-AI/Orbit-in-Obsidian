@@ -75,7 +75,7 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
       const current = host.getWorkspaceLayout?.(), next = current && undoLayout(before, after, current), now = device();
       if (!next || (Object.keys(restore) as (keyof DevicePatch)[]).some(key => !same(saved?.[key], now?.[key]))) return stale();
       await restoreWindow(next);
-      await mine().call(saveDeviceState, restore);
+      if (Object.keys(restore).length) await mine().call(saveDeviceState, restore);
     });
   };
 }

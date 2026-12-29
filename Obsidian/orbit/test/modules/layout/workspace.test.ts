@@ -21,7 +21,7 @@ import {
   type SidebarSnapshot,
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
-import { offer, Orbit, Refusal, settingsParts, statusItems, undo, ways, type Line, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, Orbit, Refusal, settingsParts, statusItems, undo, view, ways, type Line, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import { undoLayout } from "../../../src/modules/layout/feedback.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
@@ -89,7 +89,7 @@ function createFakeWorkspaceHost(options: {
         type: "tabs",
         children: [
           { id: "kept-outline", type: "leaf", state: { type: "outline" } },
-          { id: "inbox", type: "leaf", state: { type: "inbox.view" } },
+          { id: "inbox", type: "leaf", state: { type: "orbit-inbox.main" } },
         ],
       }],
     },
@@ -104,7 +104,7 @@ function createFakeWorkspaceHost(options: {
   const startupOpened: StartupEntry[] = [];
   const seededRight: string[] = [];
   let closedLeaves = 0;
-  let rightTabs = [...(options.rightTabs ?? ["backlink", "inbox.view", "inbox.view"])];
+  let rightTabs = [...(options.rightTabs ?? ["backlink", "orbit-inbox.main"])];
   let watchHandlers: Parameters<NonNullable<LayoutHost["watchWorkspace"]>>[0] | null = null;
   let lastOpenMode: "append" | "replace" | null = null;
 
@@ -138,26 +138,14 @@ function createFakeWorkspaceHost(options: {
       startupOpened.push(entry);
       return true;
     },
-    registeredViews: () => options.registeredViews ?? ["inbox.view", "comment.sidebar"],
+    registeredViews: () => options.registeredViews ?? [],
     rightSidebarTypes: () => [...rightTabs],
     otherLeafTypes: () => [],
-    closeRightLeaves: (types, keepFirstOf = []) => {
-      const drop = new Set(types);
-      const dedup = new Set(keepFirstOf);
-      const seen = new Set<string>();
-      const kept: string[] = [];
-      let count = 0;
-      for (const t of rightTabs) {
-        if (drop.has(t)) { count += 1; continue; }
-        if (dedup.has(t)) {
-          if (seen.has(t)) { count += 1; continue; }
-          seen.add(t);
-        }
-        kept.push(t);
-      }
-      rightTabs = kept;
-      closedLeaves += count;
-      return count;
+    closeRightLeaves: indices => {
+      const before = rightTabs.length;
+      rightTabs = rightTabs.filter((_, index) => !indices.includes(index));
+      closedLeaves += before - rightTabs.length;
+      return before - rightTabs.length;
     },
     seedRightLeaf: async type => {
       seededRight.push(type);
@@ -193,9 +181,10 @@ async function bootDevice(
     workspace?: { kind: "solo" | "team"; name: string };
     role?: "member" | "maintainer";
     device?: Device;
+    panels?: readonly Module[];
   } = {},
 ) {
-  const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }];
+  const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }, ...options.panels ?? []];
   const dev = options.device ?? new Device(world, modules);
   let orbit!: Orbit;
   const base = dev.setup();
@@ -211,21 +200,45 @@ async function bootDevice(
 }
 
 describe("sidebar defaults", { tags: ["layout.sidebar-defaults"] }, () => {
+  const panel = (module: string, id: string, type?: string): Module => {
+    const name = { zh: "面板", en: "Panel" };
+    const declaration = view({ id, name, icon: "inbox", feature: `${module}.open`, place: "side", ...(type ? { type } : {}) });
+    const of = contract({ id: module, name, what: name, gives: [declaration] });
+    return { of, load: async () => ({ default: implement(of, () => ({ gives: { [id]: () => {} } })) }) };
+  };
+  const panels = [panel("inbox", "inbox.main", "orbit-notify-inbox"), panel("comment", "comment.side", "orbit-comments-sidebar")];
+  const registeredViews = ["orbit-inbox.main", "orbit-notify-inbox", "orbit-comment.side", "orbit-comments-sidebar"];
+
+  it("reset recognises old and current panel names, never seeds a disabled panel, and includes new declarations", async () => {
+    const world = new World(113), fake = createFakeWorkspaceHost({
+      rightTabs: ["orbit-inbox.main", "orbit-notify-inbox", "orbit-comments-sidebar"],
+      registeredViews: [...registeredViews, "orbit-sample.side", "orbit-disabled.side"],
+    });
+    const { orbit } = await bootDevice(world, fake, { panels: [...panels, panel("sample", "sample.side")] });
+    await world.finish(orbit.me.call(resetSidebarDefaults, {}));
+    assert.deepEqual(fake.getRightTabs(), ["orbit-inbox.main", "orbit-comments-sidebar", "orbit-sample.side"]);
+    assert.deepEqual(fake.getSeededRight(), ["orbit-sample.side"]);
+    await world.finish(orbit.close());
+  });
+
   it("seeds enabled Orbit tabs once on a blank vault, deduplicates leaves, and respects reopened core tabs", async () => {
     assert.deepEqual(closedCoreTabs([]), ["backlink", "outgoing-link", "outline", "footnotes", "tag"]);
     assert.equal(refusesSideLeaf("backlink", "right", { reveal: false, active: false }, []), true);
     assert.equal(refusesSideLeaf("backlink", "right", { reveal: false, active: false }, ["backlink"]), false);
     assert.deepEqual(keptAfterActive([], "outline", true), ["outline"]);
     assert.deepEqual(keptAfterLayout(["outline", "tag"], ["outline"]), ["outline"]);
-    assert.deepEqual(planDefaultRightTab("inbox.view", [], ["inbox.view", "inbox.view"]), { closeIndices: [1], seed: "mark" });
+    const inbox = ["orbit-inbox.main", "orbit-notify-inbox"];
+    assert.deepEqual(planDefaultRightTab(inbox, [], inbox), { closeIndices: [1], seed: "mark" });
+    assert.equal(planDefaultRightTab(inbox, [], [], ["orbit-notify-inbox"]).seed, "mark");
+    assert.equal(planDefaultRightTab(inbox, ["orbit-notify-inbox"], []).seed, "done");
 
     const world = new World(21);
-    const fake = createFakeWorkspaceHost({ hasStoredWorkspace: false, rightTabs: ["backlink", "inbox.view", "inbox.view"] });
-    const { orbit } = await bootDevice(world, fake);
+    const fake = createFakeWorkspaceHost({ hasStoredWorkspace: false, rightTabs: ["backlink", "orbit-inbox.main", "orbit-inbox.main"], registeredViews });
+    const { orbit } = await bootDevice(world, fake, { panels });
 
     assert.equal(fake.getClosedLeaves(), 2, "closed unkept core tab and duplicate inbox leaf");
-    assert.deepEqual(fake.getSeededRight(), ["comment.sidebar"]);
-    assert.deepEqual(fake.getRightTabs(), ["inbox.view", "comment.sidebar"]);
+    assert.deepEqual(fake.getSeededRight(), ["orbit-comment.side"]);
+    assert.deepEqual(fake.getRightTabs(), ["orbit-inbox.main", "orbit-comment.side"]);
 
     const reset = (await world.finish(orbit.me.call(resetSidebarDefaults, {}, { press: orbit.press() }))).out;
     assert.equal(reset.addedOrbitTabs, 0, "does not duplicate already present Orbit tabs");
@@ -261,6 +274,10 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
     const fake2 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
     const second = await bootDevice(world, fake2, { device: dev, workspace: { kind: "team", name: "Crew" }, role: "member" });
     assert.deepEqual(fake2.getStartupOpened().map(e => e.target), ["Notes/a.md"]);
+    const settings: Line[] = [];
+    second.orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(second.orbit.me, rows => settings.push(...rows)));
+    await world.finish(second.orbit.still());
+    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by === openStartupViews && (line.act.input as { scope: string }).scope === "team"), "a stored workspace can open the team’s list from Settings");
     const onDemandTeam = (await world.finish(second.orbit.me.call(openStartupViews, { scope: "team" }))).out;
     assert.deepEqual(onDemandTeam.opened, ["board.view"]);
     await assert.rejects(
@@ -268,6 +285,14 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
       (e: unknown) => e instanceof Refusal && e.reason === "maintainer-only",
     );
     await world.finish(second.orbit.close());
+
+    const freshDevice = new Device(world, modules), hub = new Hub(world);
+    await world.finish(hub.meet(dev, "sync"));
+    await world.finish(hub.meet(freshDevice, "sync"));
+    const fresh = createFakeWorkspaceHost({ hasStoredWorkspace: false });
+    const firstVisit = await bootDevice(world, fresh, { device: freshDevice, workspace: { kind: "team", name: "Crew" } });
+    assert.deepEqual(fresh.getStartupOpened().map(entry => entry.target), ["board.view"]);
+    await world.finish(firstVisit.orbit.close());
 
     const fakeBlank = createFakeWorkspaceHost({ hasStoredWorkspace: false });
     const blankDev = new Device(world, modules);

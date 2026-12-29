@@ -5,7 +5,6 @@ import { Seat } from "../identity/seats.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-/** Where the pictures go, then the parts to walk: `bar`, `alone`, `team en`, `team zh`. Each stands alone, so that they can run side by side. */
 const [shots, ...parts] = process.argv.slice(2);
 const seedFiles: Record<string, string> = {
   "Notes/plain.md": "# Plain note\n\nOrdinary body text for readable width checks.\n",
@@ -71,6 +70,118 @@ const checkDialogLayout = async (label: string, width: number, dark: boolean, fo
 
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+
+const turn = (on: boolean) => hand.run(async on => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module: "layout", on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, on);
+
+step("menus: switching layout on adds no native menu entries; one folder action works", async () => {
+  const listeners = () => hand.run(() => {
+    const { workspace } = (window as any).app;
+    return ["file-menu", "files-menu", "editor-menu"].map(event => workspace._[event].length);
+  });
+  await turn(false);
+  const before = await listeners();
+  await turn(true);
+  assert.deepEqual(await listeners(), before);
+  const row = await hand.run(() => {
+    const box = document.querySelector<HTMLElement>('.nav-folder-title[data-path="Notes"]')!.getBoundingClientRect();
+    return { x: box.left + 50, y: box.top + box.height / 2 };
+  });
+  await hand.click(row.x, row.y, "right");
+  await hand.until("folder menu", () => document.querySelector(".menu .menu-item"));
+  const entries = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText));
+  assert.equal(entries.filter(text => text === "Export…").length, 1, entries.join(", "));
+  await hand.picture("folder-menu");
+  await hand.press("export the folder", "Export…");
+  await hand.until("one export dialog", () => document.querySelectorAll(".orbit-dialog").length === 1);
+  await closeDialogs();
+});
+
+step("unload: changes to an open note reach no stale metadata listener while Orbit is off or after reloading", async () => {
+  const count = () => hand.run(() => (window as any).app.metadataCache._.changed.length);
+  const before = await count();
+  await turn(false);
+  const off = await count();
+  await turn(true);
+  assert.equal(off, before - 1, "turning off layout releases its metadata listener");
+  assert.equal(await count(), before, "the listener returns only once");
+  await hand.run(async () => {
+    const { app } = window as any;
+    const file = app.vault.getAbstractFileByPath("Notes/plain.md");
+    await app.workspace.getLeaf("tab").openFile(file);
+    await app.plugins.disablePlugin("orbit");
+    await app.vault.modify(file, "---\neditor-width: 42\n---\n# Changed while off");
+  });
+  await hand.until("metadata caught up while off", () => {
+    const { app } = window as any;
+    return app.metadataCache.getCache("Notes/plain.md")?.frontmatter?.["editor-width"] === 42;
+  });
+  await hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
+  await ready();
+  await hand.run(async () => {
+    const { app } = window as any;
+    await app.vault.modify(app.vault.getAbstractFileByPath("Notes/plain.md"), "---\neditor-width: 55\n---\n# Changed again");
+  });
+  await hand.until("only the current listener applies the new width", () => {
+    const badge = document.querySelector<HTMLElement>(".orbit-text-width-badge");
+    return badge?.dataset.source === "note" && badge.innerText === "1250 px, this note";
+  });
+  assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors[0]?.slice(0, 240));
+});
+
+step("sidebar: resetting twice seeds each declared panel once; Undo restores the old right side", async () => {
+  await hand.run(() => {
+    const app = (window as any).app;
+    for (const type of ["orbit-inbox.main", "orbit-notify-inbox"]) for (const leaf of app.workspace.getLeavesOfType(type)) leaf.detach();
+  });
+  await settle();
+  const before = await inRight();
+  const reset = () => hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.reset-sidebar-defaults"), {});
+    await orbit.still();
+  });
+  await reset();
+  await hand.until("one new Inbox", () => (window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length === 1);
+  await hand.press("restore the sidebar before reset", "Undo");
+  await hand.until("the reset is undone", () => !(window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length);
+  assert.deepEqual(await inRight(), before);
+  await reset();
+  await reset();
+  await settle();
+  const right = await inRight();
+  assert.equal(right.filter(type => type === "orbit-inbox.main" || type === "orbit-notify-inbox").length, 1, right.join(", "));
+  const hasComments = await hand.run(() => Boolean((window as any).app.viewRegistry.getViewCreatorByType("orbit-comment.side")));
+  assert.equal(right.filter(type => type === "orbit-comment.side" || type === "orbit-comments-sidebar").length, hasComments ? 1 : 0, right.join(", "));
+  await hand.run(() => { (window as any).app.workspace.rightSplit.expand(); });
+  await settle();
+  await hand.picture("sidebar-reset");
+});
+
+step("startup: a personal list opens again without duplicating an open note", async () => {
+  const target = "Notes/Weekly plan.md";
+  await hand.run(async target => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.set-startup-views"), { scope: "person", entries: [{ kind: "note", place: "tab", target }] });
+  }, target);
+  for (const close of [true, false, true]) {
+    await turn(false);
+    if (close) await hand.run(target => {
+      for (const leaf of (window as any).app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === target) leaf.detach();
+    }, target);
+    await turn(true);
+    await hand.until("one weekly plan tab", target => (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file?.path === target).length === 1, target);
+  }
+  await hand.picture("startup-tab");
+  await hand.run(async target => {
+    const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.set-startup-views"), { scope: "person", entries: [] });
+    for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === target) leaf.detach();
+  }, target);
+});
 
 step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-note editor-width overrides leaf, and hiding setting works", async () => {
   await hand.until("status bar text-width slider mounted", () =>
@@ -139,11 +250,6 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
     }
   } finally { await desk.orbit.close(); }
   await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.store.look(); });
-  const turn = (on: boolean) => hand.run(async on => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-    await orbit.me.call(orbit.named("runtime.switch-module"), { module: "layout", on, for: "device" }, { press: orbit.press() });
-    await orbit.still();
-  }, on);
   const item = '[data-status-id="identity.status"]';
   await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1, item);
   await turn(false);
