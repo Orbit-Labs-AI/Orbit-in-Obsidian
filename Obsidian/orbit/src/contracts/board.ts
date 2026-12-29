@@ -510,7 +510,6 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 
 export const toBuild = {
   "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
-  "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
 const oldBoardKeys = new Set(["task", "decision", "choice", "review", "member", "panel", "tab"])
@@ -538,12 +537,13 @@ export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
-  points: [boardLayouts],
+  points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
+    give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} }),
     command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),
     way("menu", refreshBoard, { id: "board.refresh-menu", at: "board", icon: "refresh-cw" }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),

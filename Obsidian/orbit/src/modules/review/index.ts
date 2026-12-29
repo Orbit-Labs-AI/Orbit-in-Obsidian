@@ -3,6 +3,7 @@ import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
+import { reviewBoardCode } from "./board-kind.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { asking } from "./ask.ts";
@@ -34,6 +35,7 @@ export default implement(reviewModule, context => {
   return {
     operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads), ...handingIn(context, reads), ...listingSteps(context, reads) },
     gives: {
+      "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
       "review.reference": reviewReferences(reads),

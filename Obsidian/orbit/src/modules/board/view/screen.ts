@@ -1,10 +1,11 @@
-import { layouts } from "../../../contracts/board.ts"
+import { kinds, layouts, type KindData } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type Surface, type Words,
 } from "../../../ui/index.ts"
 import type { BoardCache } from "../cache.ts"
+import { drawKindBoard, kindSwitchLines } from "../kind.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
 import { ChosenBar } from "./chosen.ts"
@@ -70,14 +71,16 @@ const Shown = component({
 
 const BoardPage = component({
   id: "board-page", name: ["看板", "Board"], purpose: ["今天要做什么，全部工作在哪里、归谁、等什么。", "What to do today, and where all the work stands, whose it is and what it waits for."],
-  props: { board: s.own<Board>() }, words, role: "region",
+  props: { board: s.own<Board>(), onSelectKind: s.optional(s.own<(of: string) => void>()) }, words, role: "region",
   keys: [
     { press: "/", does: ["搜索", "Search"] }, { press: "f", does: ["筛选", "Filter"] }, { press: "n", does: ["新建任务", "New task"] }, { press: "s", does: ["改变这项任务的状态", "Changes the state of the task"] }, { press: "d", does: ["改变截止日期", "Changes the due date"] },
     { press: "a", does: ["更改负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的修改", "Undoes the last change"] }, { press: "Escape", does: ["从回收站回到任务", "Returns from trash to tasks"] },
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { board } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const { board, onSelectKind } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const otherKinds = state<readonly KindData[]>([])
+  life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
   life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
@@ -122,7 +125,12 @@ const BoardPage = component({
     }
     const name = board.name.value, display = displayTool(board)
     return h(Page, {
-      title: name, ...today && { beside: date.value }, turns: () => viewsLines(board), news: h(ViewNews, { board }),
+      title: name, ...today && { beside: date.value },
+      turns: () => [
+        ...viewsLines(board),
+        ...(onSelectKind && otherKinds.value.length ? kindSwitchLines("task", otherKinds.value.map(data => ({ data })), board.inboxWaiting.value, onSelectKind, () => board.openInbox()) : []),
+      ],
+      news: h(ViewNews, { board }),
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
@@ -133,6 +141,17 @@ const BoardPage = component({
 })
 
 export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) => {
+  const initialOf = (surface.screen.input as { readonly of?: string } | undefined)?.of ?? "task"
+  const activeKind = state<string>(initialOf)
   const board = new Board(surface, device, ui, cache)
-  return () => h(BoardPage, { board })
+  const kindDraw = new Map<string, () => Child>()
+  const drawFor = (of: string) => {
+    let fn = kindDraw.get(of)
+    if (!fn) {
+      fn = drawKindBoard(surface, of, next => { activeKind.value = next })
+      kindDraw.set(of, fn)
+    }
+    return fn()
+  }
+  return () => activeKind.value === "task" ? h(BoardPage, { board, onSelectKind: next => { activeKind.value = next } }) : drawFor(activeKind.value)
 }
