@@ -31,9 +31,9 @@ Moving a note never publishes its private discussions or takes back words alread
 
 ## A live chart in a note
 
-On a blank line under a Markdown table, type `/chart` and choose **Chart**. The first column labels the chart. Save a change to a number in the table to update the chart. Tap a point to read its value.
+On a blank line under a Markdown table, type `/chart` and choose the chart suggestion. The first column labels the chart. Save a change to a number in the table to update the chart. Tap a point to read its value.
 
-Open **Block actions** above the chart, right-click the block or hold it on a touch screen. Choose **Edit block**, select **Bars** and press **Save**. **Turn into text** replaces the block with a description and a table of the values it shows. This copy no longer follows the source. Choose **Undo** to restore the chart.
+Use the menu above the chart, right-click the block or hold it on a touch screen. Edit the block, select bars and press **Save**. Turning the chart into text replaces it with a description and a table of the values it shows. This copy no longer follows the source. Choose **Undo** to restore the chart.
 
 ## Words you have not sent
 
