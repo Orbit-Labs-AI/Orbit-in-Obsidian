@@ -13,6 +13,7 @@ Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 - `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
 - `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.
 - `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. A module gives a function and is handed notes of its own through it: `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. Such a module has `needs: [docmodelModule]`.
+- `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
 - `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key. A run whose answer others read never sees them. The same key in a private and in a shared answer of one agent is two pieces of work, for writes and for drafts.
 
@@ -45,10 +46,10 @@ The box hangs in the editor at the beginning of a line and is no part of the tex
 
 An answer has one owner. While it grows, `begin` refuses its key as `busy`, also for the same request. Once it is over, the key is answered from what was kept: the same request with the same text was written `already`, also after a restart and when its paragraph has given way to the answer; another one is `reused`.
 
-An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller.
+An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller. While its caller lives, an answer that was refused, also by the disk, is shown again as it was.
 
 ## Limits
 
 - The box is drawn in the editor, not in Reading view.
 - `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
-- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`; phones have not been checked.
+- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.

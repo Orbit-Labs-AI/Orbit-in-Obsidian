@@ -16,7 +16,7 @@ import { Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { addDays, localDay } from "../../../src/shared/day.ts"
 import type { Spot } from "../../../src/ui/index.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
-import { boardOn } from "./stand.ts"
+import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -315,7 +315,7 @@ function boardSurface(orbit: Orbit) {
   const ground = { host, view, clock: { now: () => 0, after: () => () => {} }, win: { value: {}, peek: () => ({}) }, report: (error: unknown) => { throw error } }
   const shelf = footShelf(ground as never, life as never, () => true)
   const stay = orbit.stay(orbit.me, end.signal)
-  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device)
+  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device, around)
   return {
     board: viewBoard, ground, shelf,
     close() { host.life.ended = true; end.abort(); for (const stop of cleanups.splice(0).reverse()) stop() },
@@ -404,7 +404,7 @@ test("a row goes between two others, below another, to another person and into a
     board.set({ group: "project" })
     deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
     board.set({ group: "assignees" })
-    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to Me", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }

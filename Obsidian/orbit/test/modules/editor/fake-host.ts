@@ -252,7 +252,6 @@ export function createFakeEditorServices() {
         syncNoteMarks,
         syncNotePanels,
         flush: () => writings.flush(),
-        tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
         status: () => ({ mode: "plain", missing: [], openFields: openFieldHandles.size }),
         dispose: () => {

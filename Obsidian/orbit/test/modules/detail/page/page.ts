@@ -6,6 +6,7 @@ import { offer, Orbit, type Disk, type Host as Kernel, type Module } from "../..
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
+import { named } from "../../identity/named.ts";
 import { kept, room, standIn } from "./fields.ts";
 import { rights } from "./rights.ts";
 
@@ -39,9 +40,9 @@ export async function start() {
   let orbit!: Orbit;
   const writing = ((life: Parameters<typeof standIn>[0]) => standIn(life, host.home)) as unknown as FieldsService;
   const guard = rights();
-  orbit = await Orbit.open(kernel(), asked.has("rights") ? [...modules, guard.module] : modules, {
+  orbit = await Orbit.open(kernel(), [...modules, named(new Map([["bob", "Bob Chen"]]), "ada"), ...asked.has("rights") ? [guard.module] : []], {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
   });
   await orbit.caughtUp();
   const { me } = orbit;

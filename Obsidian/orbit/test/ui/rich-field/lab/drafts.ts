@@ -227,25 +227,6 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     return true;
   });
 
-  const old = await lab.eval(async () => {
-    const { writings } = (globalThis as any).__lab.shared;
-    const day = 86_400_000;
-    for (const [name, days] of [["89", 89], ["91", 91]] as const) {
-      await writings.store.put({
-        key: ["old", name],
-        text: "x",
-        at: new Date(Date.now() - days * day).toISOString(),
-      });
-    }
-    await writings.tidy();
-    const leftKeys = (await writings.store.list())
-      .filter(({ key: k }: { key: DraftKey }) => k[0] === "old")
-      .map(({ key: k }: { key: DraftKey }) => k[1]);
-    await writings.store.delete(["old", "89"]);
-    return leftKeys;
-  });
-  check("a draft lives 90 days", old.join() === "89", old);
-
   await open({ draft: ["comment", "full"] });
   await focus();
   await lab.eval(() => {

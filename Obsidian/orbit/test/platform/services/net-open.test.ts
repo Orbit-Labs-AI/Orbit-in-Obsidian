@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { contract, implement, operation, Orbit, Refusal, shape, text } from "../../../src/kernel/index.ts";
 import { createObsidianNet } from "../../../src/platform/services/index.ts";
-import { net as netService, type NetRequest } from "../../../src/contracts/services.ts";
+import { net as netService, type NetOpening } from "../../../src/contracts/services.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 
@@ -31,7 +31,7 @@ async function service(desktop: boolean, maxConcurrent = 6) {
 
 async function controller(desktop: boolean, signal: AbortSignal, maxConcurrent: number) {
   const made = await createObsidianNet({ desktop, isOnline: () => true, maxConcurrent, signal });
-  return { made, open: (url: string, stop = never, more: Partial<NetRequest> = {}) => made.service.open({ url, most: 1 << 20, why: "test", ...more }, stop) };
+  return { made, open: (url: string, stop = never, more: Partial<NetOpening> = {}) => made.service.open({ url, most: 1 << 20, why: "test", ...more }, stop) };
 }
 
 const refused = async (work: Promise<unknown>) => {
@@ -127,40 +127,48 @@ for (const desktop of [true, false]) {
   });
 
   test(`a server that falls silent and one that never ends are both left ${where}`, async t => {
-    let closed = 0, wrote = 0, write = () => {};
+    let arrived = 0, closed = 0, write = () => {};
     const url = await serve(t, (req, res) => {
+      arrived++;
       res.on("close", () => closed++);
       if (req.url === "/silent") return;
-      write = () => { wrote++; res.write("."); };
+      write = () => { res.write("."); };
       write();
     });
     const { made, open } = await service(desktop);
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const settle = async (true_: () => boolean) => { for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate); assert.ok(true_()); };
-    let before = closed;
+    const settle = async (true_: () => boolean, what: string) => {
+      for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate);
+      assert.ok(true_(), what);
+    };
+    const before = closed;
     const silent = refused(open(url + "silent"));
-    await settle(() => made.stats.starts === 1);
+    await settle(() => made.stats.starts === 1 && arrived === 1, "the silent request never reached the server");
     t.mock.timers.tick(5 * MINUTE - 1);
     await new Promise(setImmediate);
     assert.equal(made.stats.active, 1);
+    assert.equal(closed, before);
     t.mock.timers.tick(1);
     assert.equal((await silent).code, "too-long");
+    assert.equal(made.stats.active, 0);
+    await settle(() => closed === before + 1, "the silent connection stayed open");
 
     let heard = 0;
     const endless = refused((async () => { for await (const piece of (await open(url)).out) heard += piece.byteLength; })());
     for (let minute = 0; minute < 28; minute += 4) {
-      await settle(() => made.stats.bytesIn > minute / 4);
+      await settle(() => made.stats.bytesIn > minute / 4, `piece ${minute / 4 + 1} never arrived`);
       await new Promise(setImmediate);
       t.mock.timers.tick(4 * MINUTE);
       write();
     }
-    await settle(() => made.stats.bytesIn > 7);
+    await settle(() => made.stats.bytesIn > 7, "piece 8 never arrived");
     assert.equal(made.stats.active, 1);
     t.mock.timers.tick(2 * MINUTE);
     const { code, says } = await endless;
     assert.deepEqual([code, /30 minutes/.test(says.en)], ["too-long", true]);
     assert.equal(made.stats.active, 0);
-    await settle(() => closed === before + 2);
+    await settle(() => closed === before + 2, "the endless connection stayed open");
+    if (desktop) assert.equal(heard, 8);
   });
 }
 
@@ -222,6 +230,33 @@ test("a call that is stopped just as a redirect arrives still ends", async t => 
   const { made, open } = await service(true);
   assert.equal((await refused(open(url, stop.signal))).code, "stopped");
   assert.equal(made.stats.active, 0);
+});
+
+for (const desktop of [true, false]) test(`a body that is a function is asked once, when a place is free and nothing is left to wait for ${desktop ? "on desktop" : "on a phone"}`, async t => {
+  const arrived: string[] = [], url = await serve(t, async (req, res) => { arrived.push(await rest(req)); res.end("ok"); }), { made, open } = await service(desktop, 1);
+  const held = Promise.withResolvers<void>(), slow = await serve(t, async (_, res) => { res.write("first"); await held.promise; res.end(); });
+  const first = open(slow).then(({ out }) => rest(out));
+  await until(() => made.stats.starts === 1, "the first request");
+  let words = "written while it waits", asked = 0;
+  const second = open(url, never, { method: "POST", body: () => { asked++; return words; } });
+  const refusedLater = refused(open(url, never, { method: "POST", body: () => { throw new Refusal("withdrawn", "Withdrawn meanwhile"); } }));
+  await delay(20);
+  assert.equal(asked, 0, "nobody asks before a place is free");
+  words = "as it is at the end";
+  held.resolve();
+  assert.equal(await first, "first");
+  assert.equal(await rest((await second).out), "ok");
+  assert.partialDeepStrictEqual(await refusedLater, { code: "withdrawn", sent: false });
+  assert.deepEqual([asked, arrived, made.stats.active], [1, ["as it is at the end"], 0], "what was refused has left nothing behind, not even its place");
+  assert.equal(await rest((await open(url, never, { method: "POST", body: () => { asked++; return words = "asked again"; } })).out), "ok");
+  assert.deepEqual([asked, arrived.at(-1)], [2, "asked again"], "the same request made again asks again");
+});
+
+test("a function is asked neither for an address that is refused nor after a stop", async () => {
+  const { open } = await service(true), stop = new AbortController(), body = (): string => assert.fail("it was asked");
+  assert.partialDeepStrictEqual(await refused(open("file:///etc/hosts", never, { method: "POST", body })), { code: "invalid", sent: false });
+  stop.abort();
+  assert.partialDeepStrictEqual(await refused(open(NOWHERE, stop.signal, { method: "POST", body })), { code: "stopped", sent: false });
 });
 
 test("only a request that found no connection says that nothing was sent", async t => {

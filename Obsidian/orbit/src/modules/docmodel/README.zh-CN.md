@@ -13,6 +13,7 @@
 - `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
+- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
 - `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。回答会被他人看到的运行始终看不到这些记录。同一智能体在私密回答和共享回答中使用相同的 key，仍算作两项工作，写入和草稿都是如此。
 
@@ -45,10 +46,10 @@
 
 一个回答只属于一个调用者。回答还在生成时，`begin` 会以 `busy` 拒绝同一个 key，即使请求相同。结束之后，按记录回答这个 key：请求和文字都相同，就说明之前已经写入（`already`），重新启动之后、所属段落已被回答替换时也是如此；其他内容以 `reused` 拒绝。
 
-调用 `finish` 之前，调用者结束时回答也随之结束。调用之后，不论调用者是否结束，回答都会写入或被拒绝。
+调用 `finish` 之前，调用者结束时回答也随之结束。调用之后，不论调用者是否结束，回答都会写入或被拒绝。只要调用者仍在，被拒绝的回答（包括磁盘拒绝写入时）会照原样重新显示。
 
 ## 限制
 
 - 显示框只出现在编辑器中，阅读视图里没有。
 - `docmodel.changed` 用来告诉其他模块笔记中有哪些改动，它会随第一个需要它的模块一起加入。
-- 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2；尚未在手机上检查。
+- 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2，其中的手机由 Obsidian 模拟；尚未在真实手机上检查。

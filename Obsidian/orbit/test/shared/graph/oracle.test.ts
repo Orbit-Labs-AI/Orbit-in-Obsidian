@@ -62,7 +62,7 @@ function slow(tasks: GraphTask[]) {
   const beginnings = actions.filter(i => !before[i]!.length && !gaps[i]!.length);
   const ends = actions.filter(i => !actions.some(j => before[j]!.includes(i)));
   const ready = ids.filter(i => tasks[i]!.state === "open" && !waits[i]!.length && !gaps[i]!.length);
-  const next = actions.filter(i => ready.includes(i));
+  const next = actions.filter(i => ready.includes(i) || tasks[i]!.state === "running" && !waits[i]!.length && !gaps[i]!.length);
   function length(i: number): number {
     if (paths[i]![i] || actions.some(j => paths[i]![j] && paths[j]![j])) return 0;
     return 1 + Math.max(0, ...before[i]!.map(length));

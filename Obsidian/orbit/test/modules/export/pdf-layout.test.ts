@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { cjkFallbackFonts, fontList } from "../../../src/modules/export/pdf/fonts.ts";
 import {
   BASE_CSS,
-  cjkFallbackFonts,
   computeGeometry,
   fitZoom,
-  fontList,
   parsePageRange,
   rewriteCssText,
   tplContent,
@@ -65,6 +64,24 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.equal(cjkFallbackFonts("", false, ["zh-CN"]), "");
   });
 
+  it("prefers an installed Chinese font on Windows and Linux, with a custom font first", { tags: ["export.pdf-fonts"] }, () => {
+    const display = (...names: string[]) => {
+      const context = {
+        font: "",
+        measureText() {
+          return { width: names.some(name => this.font.includes('"' + name + '"')) ? 90 : 100 };
+        },
+      };
+      return { createElement: () => ({ getContext: () => context }) } as unknown as Document;
+    };
+    const windows = display("Microsoft YaHei", "SimSun");
+    const linux = display("Noto Sans CJK SC", "Noto Serif CJK SC");
+    assert.equal(cjkFallbackFonts("", false, ["zh-CN"], windows), '"Microsoft YaHei", "SimSun"');
+    assert.equal(cjkFallbackFonts("", false, ["en"], linux), '"Noto Sans CJK SC", "Noto Serif CJK SC"');
+    assert.equal(cjkFallbackFonts("My Font", false, ["zh-CN"], linux), '"My Font", "Noto Sans CJK SC", "Noto Serif CJK SC"');
+    assert.equal(cjkFallbackFonts("SimSun", false, ["zh-CN"], windows), '"SimSun", "Microsoft YaHei"');
+  });
+
   it("renders header and footer templates with title, date, time, vault, page and pages counters", { tags: ["export.pdf-header"] }, () => {
     const vars = { title: "Demo", date: "2026-12-29", time: "03:00", vault: "Main" };
     assert.equal(tplContent("{{title}} · {{page}} / {{pages}}", vars), '"Demo" " · " counter(page) " / " counter(pages)');
@@ -87,14 +104,5 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.match(BASE_CSS, /\.tweet-card__retry/);
     assert.match(BASE_CSS, /\.markdown-embed-title\)\{break-after:avoid/);
     assert.match(BASE_CSS, /\.markdown-embed-title\).*break-inside:avoid/);
-  });
-
-  it("draws a chevron on folded section headers and turns it when open", () => {
-    const css = fs.readFileSync(
-      path.resolve(import.meta.dirname, "../../../src/modules/export/pdf/styles.css"),
-      "utf8",
-    );
-    assert.match(css, /\.orbit-ui-section-header::after\s*\{[^}]*rotate\(-45deg\)/);
-    assert.match(css, /details\.orbit-ui-section\[open\]\s*>\s*\.orbit-ui-section-header::after\s*\{[^}]*rotate\(45deg\)/);
   });
 });

@@ -33,6 +33,7 @@
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     line-height: 1.6;
+    overflow-wrap: anywhere;
   }
 
   .orbit-setting-intro {

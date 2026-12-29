@@ -362,7 +362,7 @@ test("a module that needs docmodel gets its notes when it starts, whoever starts
   }
 })
 
-test("what a person's press in a note may start may also write through the door, and nothing else may be started from there", { tags: ["docmodel.managed-regions"], todo: "the kernel asks at each further step where it began, not only at the entry (#6454)" }, async () => {
+test("what a person's press in a note may start may also write through the door, and nothing else may be started from there", { tags: ["docmodel.managed-regions"] }, async () => {
   const { one } = await start({ [PAGE]: KEPT }), note = one.orbit.as({ person: "ada" }, "note"), input = { what: "pressed" }
   const patch = one.world.finish(note.call(patchNote, { file: PAGE, edits: [{ do: "insert", text: "x" }] }, { press: one.orbit.press() }))
   await assert.rejects(patch, { code: "not-allowed" })
