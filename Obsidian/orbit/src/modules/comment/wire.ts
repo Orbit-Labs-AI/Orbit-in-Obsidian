@@ -6,6 +6,7 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../c
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
+import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
@@ -64,6 +65,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
   const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
     if (target.startsWith("task:")) return barrierOf(target as TaskKey, eye) ? "unknown" : "shared";
+    if (target.startsWith("decision:")) {
+      const row = eye.get(decisions, target as DecisionKey);
+      return !row ? "unknown" : row.$.private ? "private" : "shared";
+    }
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
     if (!target.startsWith("file:")) return scope;
