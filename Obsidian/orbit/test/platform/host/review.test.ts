@@ -516,7 +516,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     getMostRecentLeaf() { return null; },
     getLeavesOfType() { return []; },
     iterateAllLeaves() {},
-    containerEl: { ownerDocument: { defaultView: window } },
+    containerEl: { ownerDocument: { defaultView: window, querySelector: () => null } },
   };
   const registrations: string[] = [];
   Object.assign(globalThis, { __orbitTestNotices: messages });
