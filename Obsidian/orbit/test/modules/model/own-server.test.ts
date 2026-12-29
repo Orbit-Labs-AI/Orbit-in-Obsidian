@@ -158,15 +158,14 @@ test("the internet without encryption, a phone and a wrong address are refused i
   strictEqual([...it.here.orbit.me.all(servers)].length, 0);
 });
 
-test("the list shows each server's models for each work, and a provider's own ranking model as not tried yet", { tags: ["model.own-server", "model.search-models"] }, async t => {
+test("the list shows each server's models for each work, and for search no others", { tags: ["model.own-server", "model.search-models"] }, async t => {
   const it = await openOwn(t), { server } = await it.add(), list = async (work: "answers" | "vectors" | "ranking") => (await it.world.finish(it.here.orbit.me.call(listModels, { work }))).out.models;
   const mine = async (work: "answers" | "vectors" | "ranking") => (await list(work)).filter(one => one.provider === server).map(({ name, providerName, blocked, window }) => ({ name, providerName, blocked, window }));
   deepStrictEqual(await mine("answers"), [{ name: LLAMA, providerName: "Ollama", blocked: null, window: 32_000 }]);
   deepStrictEqual(await mine("vectors"), [{ name: "embeddinggemma-2:270m", providerName: "Ollama", blocked: null, window: 8_192 }]);
   deepStrictEqual(await mine("ranking"), [{ name: "bge-reranker-v2-m3", providerName: "Ollama", blocked: null, window: 8_192 }]);
-  const others = (await list("ranking")).filter(one => one.provider !== server);
-  ok(others.length > 0 && others.every(one => one.blocked?.why === "not-checked"));
-  strictEqual((await list("vectors")).length, 1);
+  deepStrictEqual([(await list("vectors")).length, (await list("ranking")).length], [1, 1]);
+  ok((await list("answers")).length > 50);
 });
 
 test("the notice says where text goes, that a price is unknown, what isn't encrypted, and what a server passes on, in both languages", { tags: ["model.own-server", "model.disclosure"] }, async t => {
