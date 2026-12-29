@@ -156,8 +156,6 @@ export interface ExportHostAdapter {
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
   onCssChange(handler: () => void): () => void;
-  /** A note, or a folder that may hold some. */
-  isExportable(path: string): boolean;
   getNoteByPath(notePath: string): ExportNoteRef | null;
   listNotesInFolder(folderPath: string): ExportNoteRef[];
   readNoteMarkdown(note: ExportNoteRef): Promise<string>;
@@ -304,11 +302,6 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
     onCssChange(handler) {
       const ref = app.workspace.on("css-change", handler);
       return () => app.workspace.offref(ref);
-    },
-
-    isExportable: path => {
-      const found = app.vault.getAbstractFileByPath(path || "/");
-      return found instanceof TFolder || getNoteByPath(path) !== null;
     },
 
     getNoteByPath,

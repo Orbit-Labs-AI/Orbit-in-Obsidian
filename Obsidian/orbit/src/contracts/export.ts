@@ -96,7 +96,7 @@ export const exportModule = contract({
     command(openExport, { id: "export.quick-pdf", name: { zh: "按上次的选项将当前笔记导出为 PDF", en: "Export the current note to PDF with the last options" }, input: { quick: true }, icon, needs: "note", when: computer, replaces: ["personal/orbit-pdf/command/quick-export"] }),
     command(openExport, { id: "export.run-word", name: { zh: "将当前笔记导出为 Word", en: "Export the current note to Word" }, input: { format: "docx" }, icon, needs: "note" }),
     way("ribbon", openExport, { id: "export.ribbon", icon, needs: "note" }),
-    way("menu", openExport, { id: "export.file", at: "file", icon, group: "copy" }),
-    way("menu", openExport, { id: "export.files", at: "files", icon, group: "copy" }),
+    way("menu", openExport, { id: "export.file", at: "file", only: ["note", "folder"], icon, group: "copy" }),
+    way("menu", openExport, { id: "export.files", at: "files", only: ["note", "folder"], icon, group: "copy" }),
   ],
 });

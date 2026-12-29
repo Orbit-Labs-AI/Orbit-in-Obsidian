@@ -1,5 +1,5 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
-import { Advanced, AlertBar, asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, Switch, type Child, type Life, type Words } from "../../ui/index.ts";
+import { Advanced, AlertBar, asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, PropertyList, Segmented, sentence, Switch, type Child, type Life, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
 import { more, paper } from "./options.ts";
 import { ExportSession, type Format } from "./session.ts";
@@ -14,8 +14,8 @@ const words = {
   merge: ["合并为一个文件", "One file"],
   separate: ["每篇笔记一个文件", "One file for each note"],
   pages: ["页面", "Pages"],
-  all: ["全部", "All"],
-  some: ["部分", "Some"],
+  all: ["全部页面", "All pages"],
+  some: ["部分页面", "Some pages"],
   range: ["哪些页面", "Which pages"],
   how: ["例如 2-5, 8。也可以单击预览中的一页作为开头，按住 Shift 单击另一页作为结尾。", "Such as 2-5, 8. Or click a page of the preview to start there, and Shift-click another to end there."],
   open: ["保存后打开", "Open when saved"],
@@ -32,7 +32,7 @@ const words = {
   holding: ["{file}，{language}，含{things}。", "{file}, in {language}, with {things}."],
   chinese: ["中文", "Chinese"],
   english: ["英文", "English"],
-  changes: ["Word 中有 {count} 处不同", "{things} in Word"],
+  changes: ["Word 中有 {count} 项不同", "{things} in Word"],
   same: ["内容都会写进 Word，没有省略。", "Everything goes into Word; nothing is left out."],
   goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
   vault: ["文件会保存在这个仓库里。", "The file will be saved in this vault."],
@@ -84,7 +84,7 @@ function choices(session: ExportSession, module: ExportModule): Child {
   return [
     module.canPrint && h(Segmented, { key: "format", label: words.format, value: session.format, options: [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }] }),
     session.files.length > 1 && h(Segmented, { key: "several", label: words.several, along: "column", value: options.text("multiMode"), options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }] }),
-    !isWord && !separate && h(Segmented, { key: "pages", label: words.pages, value: session.pages, options: [{ id: "all", label: words.all }, { id: "some", label: words.some }] }),
+    !isWord && !separate && h(PropertyList, { key: "pages", label: words.pages, properties: [{ id: "pages", name: words.pages, change: { options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], value: session.pages } }] }),
     !isWord && !separate && session.pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: session.range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined }),
     !isWord && options.draw(paper),
     module.wordAdapter.isMobile ? sentence(words.vault, {}, "side") : h(Switch, { key: "open", label: words.open, on: options.flag("openAfterExport") }),

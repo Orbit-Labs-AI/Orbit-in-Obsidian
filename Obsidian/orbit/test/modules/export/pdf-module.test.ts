@@ -55,7 +55,7 @@ describe("exporting without the dialog", () => {
     });
     try {
       await world.module.load();
-      await world.exports.quick("Set/One.md");
+      await world.exports.quick(world.note("Set/One.md"));
       assert.ok(world.writtenFiles.has("/exports/One.pdf"));
       assert.equal(world.module.settings.lastDir, "/exports");
       assert.deepEqual(world.openedPaths, ["/exports/One.pdf"]);
@@ -76,7 +76,7 @@ describe("exporting without the dialog", () => {
         await printing.opened;
       };
 
-      const running = world.exports.quick("Set/One.md");
+      const running = world.exports.quick(world.note("Set/One.md"));
       await world.settle(50);
       assert.equal(world.resources.openWindows, 1);
       assert.equal(world.module.activeJobs.size, 1);

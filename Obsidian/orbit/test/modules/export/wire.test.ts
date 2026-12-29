@@ -15,7 +15,7 @@ const modules = all.filter(({ of }) => of === exportModule);
 const FILES = { "Set/One.md": "# One\n", "Set/Two.md": "# Two\n", "Other.md": "x" };
 
 async function running(options: MockPdfHostOptions = {}) {
-  const pdf = await createMockPdfWorld({ files: FILES, ...options }), world = new World(5), opened: [readonly string[], Format | undefined][] = [];
+  const pdf = await createMockPdfWorld({ files: FILES, ...options }), world = new World(5), opened: [readonly string[], Format | undefined, string | undefined][] = [];
   let module: ExportModule | undefined;
   const { host } = pdf.exports.ui;
   const mac = new Device(world, modules, "ada");
@@ -23,7 +23,7 @@ async function running(options: MockPdfHostOptions = {}) {
       offer(screens, { for: () => ({ host, here: null, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
       offer(exportHost, { for: () => ({ open: async () => ({ adapter: pdf.adapter, word: pdf.word.adapter }), runs: found => {
         module = found as ExportModule | undefined;
-        if (module) { module.open = (paths, format) => { opened.push([paths, format]); }; module.say = () => {}; }
+        if (module) { module.open = (files, format, from) => { opened.push([files.map(({ path }) => path), format, from]); }; module.say = () => {}; }
       } }) }),
     ] }));
   await world.finish(orbit.caughtUp());
@@ -33,18 +33,16 @@ async function running(options: MockPdfHostOptions = {}) {
 }
 
 describe("the export as a module", () => {
-  it("opens for a note, a folder and several of them, and is offered for nothing else", { tags: ["export.pdf-batch", "export.pdf-replace"] }, async () => {
+  it("opens for a note, a folder and several of them, each note once, and says so where there is none", { tags: ["export.pdf-batch", "export.pdf-replace"] }, async () => {
     const one = await running();
     try {
       const { orbit, world, opened } = one, call = (input: object) => world.finish(orbit.me.call(openExport, input as never));
       await call({ path: "Set/One.md" });
       await call({ path: "Set", format: "docx" });
-      await call({ paths: ["Other.md", "Set"] });
-      assert.deepEqual(opened, [[["Set/One.md"], undefined], [["Set"], "docx"], [["Other.md", "Set"], undefined]]);
-      assert.deepEqual(one.module!.notesIn(["Other.md", "Set", "Set/One.md"]).map(({ path }) => path), ["Other.md", "Set/One.md", "Set/Two.md"]);
-      assert.equal(orbit.me.may(openExport, { path: "Set/One.md" } as never).yes, true);
-      const no = orbit.me.may(openExport, { path: "Picture.png" } as never);
-      assert.equal(no.yes, false);
+      await call({ paths: ["Other.md", "Set", "Set/One.md"] });
+      assert.deepEqual(opened, [
+        [["Set/One.md"], undefined, "Set/One.md"], [["Set/One.md", "Set/Two.md"], "docx", "Set"], [["Other.md", "Set/One.md", "Set/Two.md"], undefined, undefined],
+      ]);
       await assert.rejects(() => call({ path: "Picture.png" }), (error: unknown) => error instanceof Refusal && error.code === "no-notes");
     } finally { await one.end(); }
   });

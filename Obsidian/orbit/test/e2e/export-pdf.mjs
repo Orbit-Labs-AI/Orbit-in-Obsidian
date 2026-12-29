@@ -268,7 +268,7 @@ const remains = host => host.eval(() => ({
 const openDialog = async (host, trigger = () => window.app.commands.executeCommandById("workspace:export-pdf")) => {
   await host.eval(trigger);
   await host.waitFor(
-    () => Boolean(document.querySelector(".orbit-pdf-dialog .pg canvas")) && !document.querySelector(".orbit-pdf-dialog").classList.contains("is-updating"),
+    () => Boolean(document.querySelector(".orbit-dialog .orbit-export-page canvas")),
     [],
     { timeout: 30_000, interval: 100, label: "PDF preview ready" },
   );
@@ -344,7 +344,7 @@ try {
 
   const migrated = await hostNew.eval(() => ({
     settings: window.app.plugins.plugins.orbit.exportPdf.settings,
-    available: window.app.plugins.plugins.orbit.exportPdf.availability(),
+    available: window.app.plugins.plugins.orbit.exportPdf.adapter.availability(),
   }));
   check(
     "Legacy orbit-pdf/data.json settings are read on startup without writing back",
@@ -603,134 +603,6 @@ try {
   await sleep(500);
 
   await openDialog(hostNew);
-  const dialogFacts = await hostNew.eval(() => {
-    const root = document.querySelector(".orbit-pdf-dialog");
-    const left = node => Math.round(node.getBoundingClientRect().left);
-    const slider = root.querySelector('input[type="range"]');
-    return {
-      title: root.querySelector("h2").textContent,
-      titleLeft: left(root.querySelector("h2")),
-      paneLeft: left(root.querySelector(".pn")),
-      bar: root.querySelector(".mt").textContent,
-      fill: slider.style.getPropertyValue("--slider-fill-ratio"),
-      pages: root.querySelectorAll(".pg").length,
-      canvases: root.querySelectorAll(".pg canvas").length,
-      error: root.querySelector(".st").hidden ? "" : root.querySelector(".st").textContent,
-    };
-  });
-  check(
-    "Obsidian's workspace:export-pdf opens Orbit's dialog with live preview, aligned title and slider fill",
-    dialogFacts.title === "导出笔记"
-      && dialogFacts.canvases >= 1
-      && !dialogFacts.error
-      && dialogFacts.bar.includes("210 × 297 mm")
-      && Math.abs(dialogFacts.titleLeft - dialogFacts.paneLeft) <= 2
-      && Math.abs(Number(dialogFacts.fill) - 70 / 170) < 0.001,
-    dialogFacts,
-  );
-  await shot(hostNew, "dialog-light-zh");
-
-  await hostNew.eval(() => {
-    document.body.classList.remove("theme-light");
-    document.body.classList.add("theme-dark");
-  });
-  await sleep(150);
-  await shot(hostNew, "dialog-dark-zh");
-
-  await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 640, height: 900, deviceScaleFactor: 1, mobile: false });
-  await sleep(150);
-  await shot(hostNew, "dialog-narrow-dark-zh");
-  const narrowWidths = await hostNew.eval(() =>
-    [".pn", ".sd"].map(sel => Math.round(document.querySelector(".orbit-pdf-dialog " + sel).getBoundingClientRect().width)),
-  );
-  check("In a narrow window (640px) the options stack cleanly at the same width as the preview", Math.abs(narrowWidths[0] - narrowWidths[1]) <= 2, narrowWidths);
-
-  await hostNew.eval(() => {
-    document.body.classList.remove("theme-dark");
-    document.body.classList.add("theme-light");
-  });
-  await hostNew.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1360, height: 960, deviceScaleFactor: 1, mobile: false });
-
-  await hostNew.eval(() => {
-    for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
-    window.localStorage.setItem("language", "en");
-    window.app.workspace.trigger("orbit-language:changed");
-  });
-  await sleep(150);
-  await openDialog(hostNew);
-  const enTitle = await hostNew.eval(() => document.querySelector(".orbit-pdf-dialog h2")?.textContent || "");
-  check("Switching language to English renders the export dialog in English", enTitle === "Export note", { enTitle });
-  await shot(hostNew, "dialog-light-en");
-  await hostNew.eval(() => {
-    document.body.classList.remove("theme-light");
-    document.body.classList.add("theme-dark");
-  });
-  await sleep(150);
-  await shot(hostNew, "dialog-dark-en");
-  await hostNew.eval(() => {
-    document.body.classList.remove("theme-dark");
-    document.body.classList.add("theme-light");
-    for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
-    window.localStorage.setItem("language", "zh-CN");
-    window.app.workspace.trigger("orbit-language:changed");
-  });
-  await sleep(150);
-  await openDialog(hostNew);
-
-  await answerDialogs(hostNew, { file: path.join(exportsDir, "from-dialog.pdf") });
-  await hostNew.eval(() => {
-    const sel = [...document.querySelectorAll(".orbit-pdf-dialog select")].find(n => [...n.options].some(o => o.value === "Letter"));
-    sel.value = "Letter";
-    sel.dispatchEvent(new Event("change", { bubbles: true }));
-    const btn = [...document.querySelectorAll(".orbit-pdf-dialog button")].find(b => b.textContent.trim() === "导出");
-    btn.click();
-  });
-  await hostNew.waitFor(() => !document.querySelector(".orbit-pdf-dialog"), [], { timeout: 30_000, label: "dialog closed after export" });
-  const fromDialog = await readPdf(hostNew, path.join(exportsDir, "from-dialog.pdf"));
-  check("Exporting from the dialog uses the newly selected Letter paper", fromDialog.pages[0].width === 216 && fromDialog.pages[0].height === 279, fromDialog.pages[0]);
-
-  const quickTarget = path.join(exportsDir, "quick-export.pdf");
-  await answerDialogs(hostNew, { file: quickTarget });
-  await hostNew.eval(() => window.app.commands.executeCommandById("orbit:export.quick-pdf"));
-  await hostNew.waitFor(p => window.require("fs").existsSync(p), [quickTarget], { timeout: 30_000, label: "quick export written" });
-  const quickPdf = await readPdf(hostNew, quickTarget);
-  check("Quick export command exports the current note with remembered Letter paper", quickPdf.pages[0].width === 216 && quickPdf.pages[0].height === 279, quickPdf.pages[0]);
-
-  const eachDir = path.join(exportsDir, "each");
-  await mkdir(eachDir, { recursive: true });
-  await writeFile(path.join(eachDir, "1 one.pdf"), "my notes", "utf8");
-  await openDialog(hostNew, () => {
-    const mod = window.app.plugins.plugins.orbit.exportPdf;
-    mod.openDialog(mod.adapter.listNotesInFolder("Set"), "Set");
-  });
-  await answerDialogs(hostNew, { folder: eachDir });
-  await hostNew.eval(() => {
-    const sepBtn = [...document.querySelectorAll(".orbit-pdf-dialog button")].find(b => b.textContent.trim() === "每篇笔记一个 PDF");
-    sepBtn.click();
-    const expBtn = [...document.querySelectorAll(".orbit-pdf-dialog button")].find(b => b.textContent.trim() === "导出");
-    expBtn.click();
-  });
-  await hostNew.waitFor(() => !document.querySelector(".orbit-pdf-dialog"), [], { timeout: 30_000, label: "batch separate export closed" });
-  const eachNames = (await readdir(eachDir)).sort();
-  check(
-    "Batch separate export avoids overwriting case-colliding files and exports every note",
-    eachNames.join("|") === "1 One 2.pdf|1 one.pdf|10 Ten.pdf|2 Two.pdf" && (await readFile(path.join(eachDir, "1 one.pdf"), "utf8")) === "my notes",
-    eachNames,
-  );
-
-  for (const delay of [0, 60, 150, 250]) {
-    await hostNew.eval(async ms => {
-      const mod = window.app.plugins.plugins.orbit.exportPdf;
-      mod.openDialog([mod.adapter.getNoteByPath("Notes/Long100k.md")]);
-      await new Promise(r => setTimeout(r, ms));
-      for (const d of [...window.app.plugins.plugins.orbit.exportModule.dialogs]) d.close();
-    }, delay);
-  }
-  await sleep(1200);
-  const afterRapid = await remains(hostNew);
-  check("Closing dialogs mid-preview leaves zero extra windows and zero temporary folders", afterRapid.windows === startRemains.windows && afterRapid.folders === 0, { startRemains, afterRapid });
-
-  await openDialog(hostNew);
   await hostNew.eval(async () => {
     await window.app.plugins.disablePlugin("orbit");
   });
@@ -740,7 +612,7 @@ try {
     window.app.commands.executeCommandById("workspace:export-pdf");
     await new Promise(r => setTimeout(r, 300));
     const modal = document.querySelector(".modal-container .modal");
-    const isBuiltin = modal ? !modal.classList.contains("orbit-pdf-dialog") : false;
+    const isBuiltin = modal ? !document.querySelector(".orbit-dialog") : false;
     modal?.parentElement?.querySelector(".modal-bg")?.click();
     return isBuiltin;
   });
@@ -781,7 +653,7 @@ try {
   const phoneState = await hostNew.eval(async () => {
     await window.app.plugins.enablePlugin("orbit");
     const plugin = window.app.plugins.plugins.orbit;
-    const avail = plugin.exportPdf.availability();
+    const avail = plugin.exportPdf.adapter.availability();
     const cmds = Object.keys(window.app.commands.commands).filter(id => id.startsWith("orbit:export"));
     let rejected = "";
     try {

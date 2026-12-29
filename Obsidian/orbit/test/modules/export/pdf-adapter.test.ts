@@ -229,7 +229,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
     const mdFile = noteMap.get("Notes/One.md")!;
     const pngFile = noteMap.get("Notes/pic.png")!;
 
-    assert.deepEqual([adapter.isExportable(mdFile.path), adapter.isExportable(pngFile.path), adapter.getNoteByPath(pngFile.path)], [true, false, null]);
+    assert.deepEqual([adapter.getNoteByPath(mdFile.path)?.basename, adapter.getNoteByPath(pngFile.path)], ["One", null]);
 
     const written = new Map<string, Uint8Array>();
     const mod = new ExportPdfModule({

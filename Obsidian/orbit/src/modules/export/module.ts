@@ -1,4 +1,3 @@
-import { noNotes } from "../../contracts/export.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfDesktopBackend, PdfSettings } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { counted, toast, type Screens, type Words } from "../../ui/index.ts";
@@ -31,18 +30,15 @@ export class ExportModule {
     return [...new Map(found.map(note => [note.path, note])).values()];
   }
 
-  open(paths: readonly string[], format?: Format): void {
-    const files = this.notesIn(paths), [only] = paths;
-    if (!files.length) return this.say([noNotes.zh, noNotes.en]);
-    const folder = paths.length === 1 && files[0]!.path !== only ? only!.split("/").at(-1) || this.adapter.getVaultName() : null;
-    const [zh, en] = counted(files.length, "篇笔记", "note", "notes");
-    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : this.inLanguage([zh, en])), this.canPrint ? format ?? "pdf" : "docx");
+  /** `from` is the one note or folder that was chosen: a folder gives its name to the file. */
+  open(files: readonly ExportNoteRef[], format?: Format, from = files[0]!.path): void {
+    const folder = from === files[0]!.path ? null : from.split("/").at(-1) || this.adapter.getVaultName();
+    const several = this.inLanguage(counted(files.length, "篇笔记", "note", "notes"));
+    openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : "docx");
   }
 
   /** A PDF with the last options: it only asks where to save. */
-  async quick(path: string): Promise<void> {
-    const [note] = this.notesIn([path]);
-    if (!note) return this.say([noNotes.zh, noNotes.en]);
+  async quick(note: ExportNoteRef): Promise<void> {
     try {
       const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
       if (!target || this.pdf.unloaded) return;

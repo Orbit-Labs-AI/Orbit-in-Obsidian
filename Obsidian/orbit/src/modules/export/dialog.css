@@ -57,6 +57,7 @@
   }
 
   .orbit-export-sheet {
+    aspect-ratio: 210 / 297;
     padding: 48px clamp(20px, 10%, 72px);
     overflow-wrap: anywhere;
     user-select: text;

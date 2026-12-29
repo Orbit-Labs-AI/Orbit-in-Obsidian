@@ -344,7 +344,6 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       cssListeners.add(handler);
       return () => cssListeners.delete(handler);
     },
-    isExportable: p => files.has(p) ? p.endsWith(".md") : [...files.keys()].some(one => one.startsWith(p + "/")),
     getNoteByPath: p => (files.has(p) ? noteRef(p) : null),
     listNotesInFolder(folderPath: string): ExportNoteRef[] {
       const prefix = folderPath === "" || folderPath === "/" ? "" : (folderPath.endsWith("/") ? folderPath : folderPath + "/");

@@ -46,12 +46,12 @@ VHF 12  07:00-19:00
 /** The dialog with everything around it played: notes, the print window and what the system asks. */
 export function start() {
   const asked = new URLSearchParams(location.search), get = (name: string, normal: string) => asked.get(name) ?? normal;
-  const lang = get("lang", "zh") as "zh" | "en", theme = get("theme", "orbit-light"), phone = asked.has("phone"), count = Number(get("notes", "1")), pages = Number(get("pages", "5"));
+  const lang = get("lang", "zh") as "zh" | "en", theme = get("look", "orbit-light"), phone = asked.has("phone"), count = Number(get("notes", "1")), pages = Number(get("pages", "5"));
   document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
   document.body.style.cssText = Object.entries((themes as Record<string, Record<string, string>>)[theme] ?? {}).map(([key, value]) => `${key}:${value}`).join(";");
   document.body.style.setProperty("--font-text-size", `${get("size", "16")}px`);
   const around = pageHost(lang), { host } = around, written: string[] = [], said: string[] = [], opened: string[] = [];
-  const bench = { host, errors: around.errors, written, said, opened, hold: asked.has("loading"), fail: asked.has("failed"), target: "/Users/lin/Documents/Harbour.pdf" as string | null, slow: 0, kept: null as Record<string, unknown> | null, printed: [] as PdfPrintOptions[], module: null as unknown as ExportModule, open(format: Format) { module.open(paths, format); } };
+  const bench = { host, errors: around.errors, written, said, opened, hold: asked.has("loading"), fail: asked.has("failed"), target: "/Users/lin/Documents/Harbour.pdf" as string | null, slow: 0, kept: null as Record<string, unknown> | null, printed: [] as PdfPrintOptions[], module: null as unknown as ExportModule, open(format: Format) { module.open(module.notesIn(paths), format); } };
   const title = lang === "zh" ? "港口停泊指南" : "Harbour guide", paths = Array.from({ length: count }, (_, index) => `Guide/${title}${index ? ` ${index + 1}` : ""}.md`);
   const note = (path: string): ExportNoteRef => ({ kind: "note", path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md" });
   const desktop = { pickSavePath: async () => bench.target, pickFolder: async () => bench.target && "/Users/lin/Documents", openPath: (path: string) => { opened.push(path); }, writeFile: async (path: string) => { written.push(path); }, listDirNames: async () => [], isAbsolutePath: () => true, normalizePath: (path: string) => path, joinPath: (...parts: string[]) => parts.join("/"), dirnamePath: (path: string) => path.replace(/\/[^/]*$/, "") };
