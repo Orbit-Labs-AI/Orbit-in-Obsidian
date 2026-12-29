@@ -24,11 +24,11 @@
 
 已发布的团队版与个人版键若以不同类型、共享读取器或改名后的机制继续存在，或已获明确批准退役，均记录在 `old/<module>.jsonl` 中，并由校验器对照仓库磁盘文件核验：
 
-- **延续记录**（`old`、`reader`、`test` 与可选 `successor`）：
+- 延续记录（`old`、`reader`、`test` 与可选 `successor`）：
   - `reader`：格式为 `Obsidian/orbit/src/<file>#<symbol>`。校验器会确认文件存在且在注释之外声明了 `<symbol>`，并拒绝仅列出弃用项的清单（`src/shared/old-settings*.ts` 中的 `DROPPED_*` 以及 `src/modules/transfer/places.ts` 中的 `left(...)` 条目）。
   - `test`：格式为 `Obsidian/orbit/test/<file>.test.<ext>#<probe>`。校验器会确认文件存在、包含 `test()` 或 `it()` 用例，且在注释之外出现 `<probe>`。
   - `successor`（可选）：单个已声明条目（`<kind>:<id>`）或功能（`feature:<id>`），或旧项拆分为多个后继时的非空列表。当 `old` 的固定字面部分未出现在有效读取器代码或测试文件中时必须填写。运行 `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` 可输出全部带有 `successor` 的条目供审计。
-- **已发布键退役记录**（`old`、`why`、`source`）：在 `old/<module>.jsonl` 中退役已发布的 `team/*` 或 `personal/*` 键必须提供可核验的 `source`（`owner:<rev>#<id>`、`contract:src/<path>.ts` 或仓库中真实存在的 `doc:<path>#<anchor>`）；纯自由文本退役会被拒绝。
+- 已发布键退役记录（`old`、`why`、`source`）：在 `old/<module>.jsonl` 中退役已发布的 `team/*` 或 `personal/*` 键必须提供可核验的 `source`（`owner:<rev>#<id>`、`contract:src/<path>.ts` 或仓库中真实存在的 `doc:<path>#<anchor>`）；纯自由文本退役会被拒绝。
 
 ## 导入模块的功能清单
 

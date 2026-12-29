@@ -24,11 +24,11 @@ Each row in `features.ts` carries `platforms` as `"all"` or an exception object 
 
 Released Team and Personal keys that live on under another kind, shared reader, or renamed mechanism — or that were explicitly retired — are recorded in `old/<module>.jsonl` and checked against the repository on disk:
 
-- **Lives-on rows** (`old`, `reader`, `test`, optional `successor`):
+- Lives-on rows (`old`, `reader`, `test`, optional `successor`):
   - `reader`: `Obsidian/orbit/src/<file>#<symbol>`. The checker verifies that the file exists and declares `<symbol>` outside comments, and refuses dropped-item lists (`DROPPED_*` in `src/shared/old-settings*.ts` and `left(...)` entries in `src/modules/transfer/places.ts`).
   - `test`: `Obsidian/orbit/test/<file>.test.<ext>#<probe>`. The checker verifies that the file exists, defines `test()` or `it()` cases, and contains `<probe>` outside comments.
   - `successor` (optional): one declared item (`<kind>:<id>`) or feature (`feature:<id>`), or a non-empty list of them when one old item split across several successors. Required whenever the fixed literal part of `old` does not appear in the active reader code or test file. Run `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` to list every row carrying `successor` for audit.
-- **Retired released rows** (`old`, `why`, `source`): retiring a released `team/*` or `personal/*` key in `old/<module>.jsonl` requires a verifiable `source` (`owner:<rev>#<id>`, `contract:src/<path>.ts`, or `doc:<path>#<anchor>` whose file exists in the repository); bare free-text retirements are refused.
+- Retired released rows (`old`, `why`, `source`): retiring a released `team/*` or `personal/*` key in `old/<module>.jsonl` requires a verifiable `source` (`owner:<rev>#<id>`, `contract:src/<path>.ts`, or `doc:<path>#<anchor>` whose file exists in the repository); bare free-text retirements are refused.
 
 ## Import a module’s feature list
 

@@ -47,7 +47,7 @@ async function main() {
     console.error("registry: --release needs a kept round of this commit; no passing test proves it without one: make one with `node Obsidian/orbit/scripts/test.ts --out DIR` (join shares with `--join`), then run again with `--proof DIR`.");
     for (const line of blockers.slice(0, limit)) console.error(line);
     if (blockers.length > limit) console.error(`${blockers.length - limit} more; pass --all to list every error`);
-    if (result.renamedLivesOn.length) {
+    if (values.all && result.renamedLivesOn.length) {
       console.error(`renamed lives-on rows requiring audit (${result.renamedLivesOn.length}):`);
       for (const row of result.renamedLivesOn) {
         const succ = Array.isArray(row.successor) ? row.successor.join(", ") : row.successor;
@@ -81,10 +81,14 @@ async function main() {
       const unclaimed = Object.entries(summary.unclaimedByPlugin).map(([plugin, count]) => `${plugin} ${count}`);
       if (unclaimed.length) console.log(`unclaimed dev.23: ${unclaimed.join(", ")}`);
       if (result.renamedLivesOn.length) {
-        console.log(`renamed lives-on (${result.renamedLivesOn.length}):`);
-        for (const row of result.renamedLivesOn) {
-          const succ = Array.isArray(row.successor) ? row.successor.join(", ") : row.successor;
-          console.log(`  ${row.old} -> ${succ} [reader: ${row.reader}; test: ${row.test}]`);
+        if (values.all) {
+          console.log(`renamed lives-on (${result.renamedLivesOn.length}):`);
+          for (const row of result.renamedLivesOn) {
+            const succ = Array.isArray(row.successor) ? row.successor.join(", ") : row.successor;
+            console.log(`  ${row.old} -> ${succ} [reader: ${row.reader}; test: ${row.test}]`);
+          }
+        } else {
+          console.log(`renamed lives-on: ${result.renamedLivesOn.length} (pass --renamed-lives-on to list)`);
         }
       }
       console.log(`proof: ${summary.proofReader}`);
