@@ -46,12 +46,13 @@ export class Switch {
 
   installed() { return this.device.installed().filter(isLegacyPluginId); }
   owns(id: string) { return this.installed().includes(id); }
-  async sleep() {
+  async sleep(awake = false) {
     try {
       const raw = await this.device.read(this.path);
       const ids = raw === null && !this.installed().length ? [] : parseList(raw);
       return [...ids, ...this.device.live()].some(id => this.owns(id));
     } catch (error) {
+      if (awake) return false;
       console.error(error);
       return true;
     }

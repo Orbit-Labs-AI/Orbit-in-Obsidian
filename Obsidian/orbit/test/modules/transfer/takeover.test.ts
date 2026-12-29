@@ -100,6 +100,10 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(await d.start().sleep(), true);
     d.files.set(plugins, "{");
     assert.equal(await d.start().sleep(), true);
+    assert.equal(await d.start().sleep(true), false);
+    d.files.delete(plugins);
+    assert.equal(await d.start().sleep(true), false);
+    d.files.set(plugins, "{");
     await assert.rejects(d.start().take());
     assert.deepEqual(d.puts, []);
   });

@@ -1,4 +1,4 @@
-import { getLanguage, Notice, Plugin } from "obsidian";
+import { getLanguage, Notice, Platform, Plugin, type App } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
@@ -43,17 +43,61 @@ export default class OrbitPlugin extends Plugin {
 
   async #open() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
+    const life = new AbortController();
+    this.register(() => life.abort());
+    const phone = () => {
+      const mobile = (this.app as App & { isMobile?: boolean }).isMobile;
+      return typeof mobile === "boolean" ? mobile : Boolean(Platform.isMobile);
+    };
+    const showNotice = (words: Name, options: { duration?: number; onTap?: () => void; action?: { label: Name; onPress: () => void } } = {}) => {
+      if (life.signal.aborted) return;
+      const text = words[language], duration = options.duration ?? 12_000;
+      if (typeof document === "undefined" || typeof document.createDocumentFragment !== "function") {
+        const notice = new Notice(text, duration);
+        life.signal.addEventListener("abort", () => { notice.hide?.(); }, { once: true });
+        return;
+      }
+      const fragment = document.createDocumentFragment();
+      const body = document.createElement("div");
+      body.textContent = text;
+      fragment.appendChild(body);
+      let notice: Notice | undefined;
+      if (options.action) {
+        const row = document.createElement("div");
+        row.className = "setting-item-control";
+        row.style.marginTop = "8px";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "mod-cta";
+        button.textContent = options.action.label[language];
+        button.addEventListener("click", event => {
+          event.stopPropagation();
+          notice?.hide?.();
+          options.action!.onPress();
+        });
+        row.appendChild(button);
+        fragment.appendChild(row);
+      }
+      notice = new Notice(fragment, duration);
+      const target = "noticeEl" in notice && notice.noticeEl instanceof HTMLElement ? notice.noticeEl : body;
+      if (options.onTap) {
+        target.style.cursor = "pointer";
+        target.addEventListener("click", event => {
+          if ((event.target as Element | null)?.closest("button")) return;
+          options.onTap!();
+        });
+      }
+      life.signal.addEventListener("abort", () => { notice?.hide?.(); }, { once: true });
+    };
     const shown = new Set<string>();
-    const tell = (words: Name) => {
+    const tell = (words: Name, action?: { label: Name; onPress: () => void }) => {
       if (shown.has(words.en)) return;
       shown.add(words.en);
-      if (this.shell) this.shell.say([words.zh, words.en]);
-      else new Notice(words[language], 10000);
+      if (this.shell) this.shell.say([words.zh, words.en], action && { label: [action.label.zh, action.label.en], onPress: action.onPress });
+      else showNotice(words, { duration: 10_000, ...(action && { action }) });
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const life = new AbortController();
-    this.register(() => life.abort());
     const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
@@ -63,10 +107,10 @@ export default class OrbitPlugin extends Plugin {
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
     let dialog: ReturnType<typeof obsidianHost> | undefined;
-    const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
+    const open = () => openSwitch(this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, device.details);
+    })), gate, sleeping, device.details);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -79,21 +123,40 @@ export default class OrbitPlugin extends Plugin {
       }
       line.setText(words[language]);
     };
-    const pause = async () => {
-      if (sleeping) return this.#closing;
+    const pause = async (why: "start" | "live" | "list") => {
+      if (sleeping || life.signal.aborted) return this.#closing;
       sleeping = true;
+      const wasAwake = Boolean(owner);
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
         this.shell = undefined;
         await closing;
       }
-      status({ zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" });
+      if (life.signal.aborted) return;
+      if (why === "list") {
+        status({ zh: "新版 Orbit 已暂停，重新加载后生效", en: "Orbit is asleep. Reload Obsidian" });
+        showNotice(
+          {
+            zh: "收到旧版插件列表，新版 Orbit 已暂停。在重新加载 Obsidian 前，新旧版本都不会运行。",
+            en: "Orbit stopped because an old plugin list arrived. Neither version is running until Obsidian reloads.",
+          },
+          {
+            duration: 0,
+            onTap: open,
+            action: { label: { zh: "重新加载 Obsidian", en: "Reload Obsidian" }, onPress: () => device.reload() },
+          },
+        );
+        return;
+      }
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      status(asleep);
+      if (phone() || wasAwake) showNotice(asleep, { duration: 15_000, onTap: open });
     };
-    device.watch(id => gate.owns(id), pause, () => {
-      if (!sleeping) void gate.sleep().then(stop => { if (stop) return pause(); }).catch(console.error);
+    device.watch(id => gate.owns(id), () => pause("live"), () => {
+      if (!sleeping) void gate.sleep(true).then(stop => { if (stop) return pause("list"); }).catch(console.error);
     });
-    if (await gate.sleep()) return pause();
+    if (await gate.sleep()) return pause("start");
     if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
     if (earlier) {
@@ -103,7 +166,7 @@ export default class OrbitPlugin extends Plugin {
         tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
       }
       if (sleeping || life.signal.aborted) return;
-      if (await gate.sleep()) return pause();
+      if (await gate.sleep()) return pause("list");
     }
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
@@ -183,9 +246,11 @@ export default class OrbitPlugin extends Plugin {
           this.fields = editor.fields;
           this.running = running;
           if (earlier && !this.transferSupport.carrierRunning?.()) {
-            const warning = { zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" };
-            status(warning);
-            tell(warning);
+            status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
+            tell(
+              { zh: "新版同步未运行。", en: "Orbit sync is not running." },
+              { label: { zh: "查看详情", en: "Review" }, onPress: open },
+            );
           }
           await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit, active)).catch(error => { console.error(error); tell(exportFailed); });
         }
