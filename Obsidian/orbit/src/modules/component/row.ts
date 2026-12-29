@@ -30,7 +30,7 @@ function lineFor(columns: readonly string[], cells: Readonly<Record<string, stri
   for (const name of Object.keys(cells)) {
     const count = columns.filter(column => column.trim() === name).length;
     if (!count) throw new Refusal("no-column", { zh: `表格里没有“${name}”这一列。`, en: `The table has no column “${name}”.` });
-    if (count > 1) throw new Refusal("no-column", { zh: `表格里不止一列叫“${name}”，分不清该写进哪一列。`, en: `The table has more than one column “${name}”.` });
+    if (count > 1) throw new Refusal("no-column", { zh: `表格里不止一列名为“${name}”，无法确定应写入哪一列。`, en: `The table has more than one column “${name}”.` });
   }
   return rowFor({ columns, rows: [] }, cells);
 }

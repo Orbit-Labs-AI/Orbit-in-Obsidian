@@ -60,6 +60,7 @@
 | `about` | `string (<= 20000)` | 否 | 要做成什么，几句话就够 |
 | `note` | `key(file)` | 否 | 说明目标的笔记 |
 | `files` | `array<string> (<= 500)` | 否 | 别处也属于它的笔记和附件 |
+| `repositories` | `array<string (<= 200)> (<= 50)` | 否 | 在 GitHub 上查看的仓库，格式为 owner/name |
 | `again` | `boolean` | 否 | 这是某个项目以前的名称；仍要新建 |
 
 #### 返回
@@ -133,6 +134,7 @@
 | `note` | `key(file) \| null` | 是 | — |
 | `folders` | `array<string (<= 1000)> (<= 50)` | 是 | — |
 | `files` | `array<key(file)> (<= 500)` | 是 | 别处也属于它的笔记和附件 |
+| `repositories` | `array<string (<= 200)> (<= 50)` | 是 | 在 GitHub 上查看的仓库，格式为 owner/name |
 | `lead` | `string (<= 80) \| null` | 是 | — |
 | `members` | `array<string (<= 80)> (<= 100)` | 是 | 谁在做，分配时先列出 |
 | `archived` | `boolean` | 是 | 已结束 |
@@ -264,7 +266,7 @@
 
 ### 修改项目 (`project.update`)
 
-修改名称、说明、说明笔记和其他笔记。改名后，以前的名称仍能找到它。
+修改名称、说明、说明笔记、其他笔记和供查看的 GitHub 仓库。改名后，以前的名称仍能找到它。
 
 | 属性 | 值 |
 | --- | --- |

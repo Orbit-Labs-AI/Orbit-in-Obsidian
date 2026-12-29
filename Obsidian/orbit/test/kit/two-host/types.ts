@@ -35,6 +35,15 @@ export interface VisibleComment {
   words: string;
 }
 
+export interface CommentThreadRead {
+  thread: string;
+  initiallyVisible: boolean;
+  opened: boolean;
+  error?: string;
+  missing: string[];
+  comments: VisibleComment[];
+}
+
 export interface BlameLine {
   line: string;
   author: string;
@@ -87,6 +96,7 @@ export interface Look {
   comments: Comment[];
   shown: string[];
   shownComments?: VisibleComment[];
+  commentThreads?: CommentThreadRead[];
   note: string;
   noteShown?: string;
   blame: BlameLine[];
@@ -129,6 +139,7 @@ export interface Report {
   side: Side;
   seed: string;
   person: string;
+  personId?: string;
   machine: string;
   ownApp: boolean;
   adapter?: AdapterName;

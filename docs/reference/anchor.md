@@ -42,7 +42,7 @@ Called by comment and task inside their own operations with what anchors.read ga
 | Code | Meaning |
 | --- | --- |
 | `other-note` | The passage evidence belongs to another note |
-| `private` | Private notes can’t keep passages yet, so that nothing leaves this device |
+| `private` | The passage was not saved because the note’s sharing scope could not be verified. |
 | `taken` | Another passage stands under this key |
 
 #### Example
@@ -180,7 +180,7 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `other-note` | Only a passage of the same note can be chosen |
-| `private` | Private notes can’t keep passages yet, so that nothing leaves this device |
+| `private` | The passage was not saved because the note’s sharing scope could not be verified. |
 | `stale` | The note has changed; read it again |
 | `unproven` | This place is no longer certain; choose again |
 
@@ -194,9 +194,9 @@ No output.
 }
 ```
 
-### Remember the places found here (`anchor.set-seen`)
+### Remember places found on this device (`anchor.set-seen`)
 
-Called by Orbit itself; stays on this device.
+Called automatically by Orbit; stays on this device.
 
 | Property | Value |
 | --- | --- |
@@ -208,7 +208,7 @@ Called by Orbit itself; stays on this device.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `anchor` | `key(anchor)` | Yes | Which passage |
+| `anchors` | `array<key(anchor)> (<= 20000)` | Yes | — |
 
 #### Answer
 
@@ -225,7 +225,9 @@ No output.
 ```json
 {
   "input": {
-    "anchor": "anchor:k7m2q9xd4p"
+    "anchors": [
+      "anchor:k7m2q9xd4p"
+    ]
   }
 }
 ```
@@ -244,7 +246,7 @@ Called by Orbit itself, only when this device saw the edits and others couldn't 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `anchor` | `key(anchor)` | Yes | Which passage |
+| `anchors` | `array<key(anchor)> (<= 20000)` | Yes | — |
 
 #### Answer
 
@@ -255,14 +257,16 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `not-seen` | This device didn't see that edit |
-| `private` | Private notes can’t keep passages yet, so that nothing leaves this device |
+| `private` | The passage was not saved because the note’s sharing scope could not be verified. |
 
 #### Example
 
 ```json
 {
   "input": {
-    "anchor": "anchor:k7m2q9xd4p"
+    "anchors": [
+      "anchor:k7m2q9xd4p"
+    ]
   }
 }
 ```
