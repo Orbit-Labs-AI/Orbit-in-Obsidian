@@ -44,6 +44,13 @@ class Reader {
   }
 }
 
+export function onStop(signal: AbortSignal, stop: () => void) {
+  const own = AbortSignal.any([signal]);
+  if (own.aborted) stop();
+  else own.onabort = stop;
+  return () => { own.onabort = null; };
+}
+
 export class SearchLine {
   readonly #pool: Workers;
   readonly #life: Lifetime;
@@ -56,7 +63,7 @@ export class SearchLine {
     this.#pool = pool;
     this.#life = life;
     this.#hooks = hooks;
-    life.signal.addEventListener("abort", () => this.rest(), { once: true });
+    onStop(life.signal, () => this.rest());
   }
 
   rest(reason: unknown = stopped()) {
@@ -128,13 +135,13 @@ export class SearchLine {
       channel.post({ do: "stop", ask } satisfies ToIndex);
     };
     this.#readers.set(ask, reader);
-    signal.addEventListener("abort", stop, { once: true });
+    const unwatch = onStop(signal, stop);
     try {
       channel.post({ do: "ask", ask, input, limits, today: localDay(this.#life.now()), set } satisfies ToIndex);
       this.#watch();
       return yield* reader.pages();
     } finally {
-      signal.removeEventListener("abort", stop);
+      unwatch();
       stop();
     }
   }

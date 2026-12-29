@@ -298,7 +298,7 @@ export const rebuildIndex = operation({
 export const searchMoved = signal<Of<(typeof reading)["notes"]>>({ id: "search.moved", feature: "search.keep-up", name: { zh: "可搜索的内容已更新", en: "What can be searched has changed" } });
 
 export const replaceMagnifier = setting({
-  id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", at: "files/search", order: 10,
+  id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", at: "files/search", order: 10, agent: "may",
   name: { zh: "放大镜打开 Orbit 的搜索", en: "The magnifier opens Orbit's search" },
   what: { zh: "左侧边栏的放大镜打开 Orbit 的搜索，同时查找任务、评论和项目。Obsidian 自带的搜索仍然可以打开。", en: "The magnifier in the left sidebar opens Orbit's search, which also finds tasks, comments and projects. Obsidian's own search can still be opened." },
   words: [{ zh: "放大镜 搜索 替换 自带 恢复 原来的搜索", en: "magnifier search replace builtin native restore obsidian search" }],
@@ -309,7 +309,7 @@ export const replaceMagnifier = setting({
 });
 
 export const closedFolders = setting({
-  id: "search.closed-folders", feature: "search.closed-folders", type: list(text(limits.path), limits.folders), normal: [], for: "person", level: "main", at: "files/search", order: 20,
+  id: "search.closed-folders", feature: "search.closed-folders", type: list(text(limits.path), limits.folders), normal: [], for: "person", level: "main", at: "files/search", order: 20, agent: "may",
   name: { zh: "不搜索的文件夹", en: "Folders left out of search" },
   what: { zh: "这些文件夹里的内容，你和 Agent 都不会搜到。Obsidian 中排除的文件同样不会搜到。", en: "Neither you nor agents find what is in these folders. Files that Obsidian excludes are left out too." },
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
@@ -321,7 +321,7 @@ export const closedFolders = setting({
 });
 
 export const keepRecent = setting({
-  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", at: "files/search", order: 30,
+  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", at: "files/search", order: 30, agent: "may",
   name: { zh: "记住最近的搜索", en: "Remember recent searches" },
   what: { zh: "只保存在这台设备上，可以随时清除。", en: "They stay on this device and can be cleared at any time." },
   words: [{ zh: "搜索 历史 记录 清除", en: "search history recent clear" }],

@@ -6,7 +6,7 @@ import { workers, type Workers } from "../../contracts/services.ts";
 import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
 import { closedBy, folderNames } from "../../shared/search/closed.ts";
 import { atOnce, isNote, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
-import { SearchLine } from "./line.ts";
+import { onStop, SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
 
 export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[] } | { readonly text: null; readonly why: LeftOut };
@@ -82,13 +82,13 @@ export class SearchKeep {
       this.#ahead = true;
       this.#warm();
     });
-    home.signal.addEventListener("abort", () => {
+    onStop(home.signal, () => {
       this.#unwatch?.();
       this.#unwatch = undefined;
       home.work.forget(ahead);
       home.work.forget(release);
       this.#drop();
-    }, { once: true });
+    });
   }
 
   onReset(run: () => void) { this.#onReset = run; }
@@ -163,7 +163,7 @@ export class SearchKeep {
     if (signal.aborted || this.#home.signal.aborted) return;
     this.#views++;
     this.#home.work.forget(release);
-    signal.addEventListener("abort", () => { this.#views--; this.#release(); }, { once: true, signal: this.#home.signal });
+    onStop(AbortSignal.any([signal, this.#home.signal]), () => { this.#views--; this.#release(); });
     await this.#refresh();
   }
 
@@ -326,7 +326,7 @@ export class SearchKeep {
     const cancel = () => {
       if (!this.#ahead && (this.#wanted.size || this.#reading)) this.#drop();
     };
-    signal.addEventListener("abort", cancel, { once: true });
+    const unwatch = onStop(signal, cancel);
     try {
       while (!this.#home.signal.aborted && !signal.aborted) {
         const version = this.#version;
@@ -354,7 +354,7 @@ export class SearchKeep {
       }
       throw new Refusal("stopped", { zh: "搜索已停止。", en: "Search stopped." });
     } finally {
-      signal.removeEventListener("abort", cancel);
+      unwatch();
       this.#requests--;
       if (!this.#requests) cancel();
       this.#release();
@@ -377,7 +377,7 @@ export async function keepSearch(context: Context, options: { readonly readWords
     const first = Promise.withResolvers<void>();
     let ticket = 0;
     const stop = () => { ticket++; first.resolve(); };
-    context.signal.addEventListener("abort", stop, { once: true });
+    onStop(context.signal, stop);
     context.defer(context.items(point, items => {
       const current = ++ticket;
       const one = items.length === 1 ? items[0] : undefined;
