@@ -20,6 +20,7 @@ for (const boundary of ["planned", "displaced", "installed", "indexed"]) {
     await a.write("work.txt", "peer");
     await a.now();
     assert.equal(await killed(b, boundary), "SIGKILL");
+    if (boundary === "indexed") { await a.write("next.txt", "later"); await a.now(); }
     const again = await s.open("B");
     assert.equal((await again.now()).phase, "settled");
     assert.equal(await again.read("work.txt"), "peer");

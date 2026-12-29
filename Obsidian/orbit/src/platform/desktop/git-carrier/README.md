@@ -31,7 +31,7 @@ The [crash cases](../../../../test/platform/desktop/git-carrier/cut.test.ts) and
 | Displaced, name free | Restore the prior file without replacing anything. A recorded deletion needs no replacement. |
 | Installed or receipt complete | Recognize the installed file by identity and finish the checkpoint before judging later edits. |
 | A third version appeared | Leave the current file alone and keep a visible `Orbit kept` copy beside it. Check for an open file before moving it and before removing the displaced version. A save racing a deletion returns to the original name. Only this path waits until a choice, even when its current contents match the server. |
-| Index installed | Recognize Orbit’s own index by its file identity and complete the branch comparison. Never remove another program’s lock. |
+| Index installed | Match Orbit’s index by file identity and compare its tree with the commits between the old branch and the shared tip. Finish that move before following newer commits. Advance the checkpoint only with the branch. Never remove another program’s lock. |
 
 ## What can stop a round
 
