@@ -1,8 +1,8 @@
 import { rmSync } from "node:fs";
 import { copyFile, lstat, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finishGroup, spawnProgram, stopPid, trackGroup, untrackGroup } from "../processes.ts";
+import { finishGroup, groupFailure, spawnProgram, stopPid, trackGroup, untrackGroup } from "../processes.ts";
 
 export type FailureKind =
   | "no-git" | "too-old" | "offline" | "authentication" | "rejected" | "locked" | "hook-refused"
@@ -12,11 +12,29 @@ export type FailureKind =
 
 export class GitError extends Error {
   readonly kind: FailureKind;
+  readonly detail: string;
   constructor(kind: FailureKind, detail = "") {
     super("Git: " + kind + detail);
     this.name = "GitError";
     this.kind = kind;
+    this.detail = detail;
   }
+}
+
+function safeWords(text: string): string {
+  const line = text.split(/\r?\n/).map(part => part.trim()).find(Boolean) ?? "";
+  return line.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bgit@\S+/gi, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+function describe(error: unknown): string {
+  if (error instanceof GitError) return safeWords(error.detail || error.kind);
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    const says = (error as { says?: { en?: unknown } }).says?.en;
+    const detail = (error as { detail?: unknown }).detail;
+    return safeWords([typeof code === "string" ? code : "", typeof detail === "string" ? detail : "", typeof says === "string" ? says : error.message].filter(Boolean).join(": "));
+  }
+  return safeWords(String(error));
 }
 
 export function failure(message: string, args: string[] = [], code?: number | null) {
@@ -37,25 +55,30 @@ export function failure(message: string, args: string[] = [], code?: number | nu
     : /operation timed out|early EOF|TLS connect error|SSL_|gnutls|schannel|unexpected disconnect|remote end hung up|could not read from remote repository|returned error: (?:5\d\d|429)|expected flush after ref listing|could not resolve (?:host|proxy|hostname)|failed to connect|connection (?:timed out|reset|refused|closed)|network is unreachable|no route to host|HTTP\/2 stream|curl (?:6|7|16|18|28|35|52|55|56|92)\b|HTTP (?:408|429|5\d\d)\b|operation too slow/i.test(message) ? "offline"
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object|[a-f0-9]{40,64})|inflate:|unable to unpack|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
-  return new GitError(kind, code === undefined ? "" : " (" + (command ?? "git") + ", exit " + (code ?? "signal") + ")");
+  const words = kind === "failed" ? safeWords(message) : "";
+  const where = code === undefined ? "" : (command ?? "git") + ", exit " + (code ?? "signal");
+  const detail = [where, words].filter(Boolean).join(", ");
+  return new GitError(kind, detail ? " (" + detail + ")" : "");
 }
 
-const safeConfig = [
-  "core.hooksPath=" + devNull, "core.fsmonitor=false", "core.precomposeUnicode=false", "credential.interactive=false",
-  "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
-];
+export const gitNull = (platform: NodeJS.Platform = process.platform) => platform === "win32" ? "NUL" : "/dev/null";
 
-const prefix = ["--no-pager", "--no-replace-objects", "--no-optional-locks",
-  ...safeConfig.flatMap(value => ["-c", value])];
+export function gitPrefix(platform: NodeJS.Platform = process.platform) {
+  const safeConfig = [
+    "core.hooksPath=" + gitNull(platform), "core.fsmonitor=false", "core.precomposeUnicode=false", "credential.interactive=false",
+    "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
+  ];
+  return ["--no-pager", "--no-replace-objects", "--no-optional-locks", ...safeConfig.flatMap(value => ["-c", value])];
+}
 
-function environment(profile = false) {
+export function gitEnvironment(profile = false, platform: NodeJS.Platform = process.platform, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TEMP", "TMP", "TMPDIR", "SSH_AUTH_SOCK",
     "XDG_CONFIG_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy"]) {
-    if (process.env[key]) env[key] = process.env[key];
+    if (source[key]) env[key] = source[key];
   }
   if (!profile) {
-    env.GIT_CONFIG_GLOBAL = devNull;
+    env.GIT_CONFIG_GLOBAL = gitNull(platform);
     env.GIT_CONFIG_NOSYSTEM = "1";
   }
   return {
@@ -212,15 +235,16 @@ export class GitProcess {
       this.check(signal);
       if (!options.env?.GIT_DIR) await this.#refresh?.();
       const cmd = this.#options.binary ?? "git";
-      child = await spawnProgram(cmd, [...(this.#options.prefix ?? prefix), ...args], {
+      child = await spawnProgram(cmd, [...(this.#options.prefix ?? gitPrefix()), ...args], {
         cwd: options.env?.GIT_DIR ?? this.root,
-        env: { ...environment(options.profile), ...(!options.env?.GIT_DIR && this.#view), ...options.env },
+        env: { ...gitEnvironment(options.profile), ...(!options.env?.GIT_DIR && this.#view), ...options.env },
         signal,
       });
     } catch (error) {
       this.#release();
       this.check(signal);
-      throw error instanceof GitError ? error : new GitError("failed");
+      const why = describe(error);
+      throw error instanceof GitError ? error : new GitError("failed", why ? " (" + why + ")" : "");
     }
     this.stats.starts++;
     const pid = child.pid;
@@ -265,7 +289,10 @@ export class GitProcess {
         clearTimeout(idle);
         clearTimeout(grace);
         if (pid) {
-          if (!await finishGroup(pid, Boolean(error))) error = new GitError("failed");
+          if (!await finishGroup(pid, Boolean(error))) {
+            const why = groupFailure(pid);
+            error = new GitError("failed", why ? " (" + why + ")" : " (process group did not end)");
+          }
           untrackGroup(pid);
         }
         signal.removeEventListener("abort", cancel);

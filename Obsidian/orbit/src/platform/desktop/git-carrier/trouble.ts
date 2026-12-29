@@ -57,7 +57,17 @@ export class Trouble extends Error {
   constructor(kind: TroubleKind) { super("Carrier: " + kind); this.name = "Trouble"; this.kind = kind; }
 }
 
+function words(error: unknown): string {
+  const raw = error instanceof GitError ? [error.kind, error.detail.trim()].filter(Boolean).join(" ")
+    : error instanceof Error ? error.message : "";
+  const text = raw.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\bgit@\S+/gi, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return text ? " (" + text + ")" : "";
+}
+
 export function explained(error: unknown): readonly [Phase, Name] {
   if (error instanceof Trouble) return troubles[error.kind];
-  return (error instanceof GitError && git[error.kind]) || ["failed", { zh: "同步没有完成。" + again.zh, en: "Sync didn't finish. " + again.en }];
+  const known = error instanceof GitError ? git[error.kind] : undefined;
+  if (known) return known;
+  const detail = words(error);
+  return ["failed", { zh: "同步没有完成。" + again.zh + detail, en: "Sync didn't finish. " + again.en + detail }];
 }
