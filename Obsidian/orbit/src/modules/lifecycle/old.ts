@@ -2,11 +2,12 @@ import { oldMoveWriter, oldOutcomeWriter, type moves, type outcomes } from "../.
 import type { OldKind } from "../../contracts/old-records.ts";
 import { earlierActions, lifecycleIssue, lifecyclePath as accepts } from "../../contracts/old-lifecycle.ts";
 import { Refusal } from "../../kernel/index.ts";
+import { earlierChecks } from "../../shared/old-documents.ts";
 
 export const oldOutcomes: OldKind<typeof outcomes> = {
   writer: oldOutcomeWriter, feature: oldOutcomeWriter.team.feature, accepts,
   async *read(source) {
-    for await (const one of earlierActions(source)) if ("key" in one) yield {
+    for await (const one of earlierActions(source, earlierChecks)) if ("key" in one) yield {
       key: one.key, private: one.private,
       record: { ...one.record, values: { state: "applied", destination: one.to, left: [], back: [] } },
     };
@@ -17,7 +18,7 @@ export function oldMoves(proof: (path: string) => Promise<string>): OldKind<type
   return {
     writer: oldMoveWriter, feature: oldMoveWriter.team.feature, accepts,
     async *read(source) {
-      for await (const one of earlierActions(source)) {
+      for await (const one of earlierActions(source, earlierChecks)) {
         if (!("key" in one)) { yield one; continue; }
         const { path, to, entry } = one;
         let evidence = "";

@@ -2,7 +2,7 @@ import { earlierActions, lifecyclePath } from "../../contracts/old-lifecycle.ts"
 import { canRegisterPath, oldFileWriter, type registeredFiles } from "../../contracts/document.ts";
 import type { OldKind, OldFile } from "../../contracts/old-records.ts";
 import { sha256 } from "../../kernel/index.ts";
-import { earlierMove, oldDocuments, type EarlierMove } from "../../shared/old-documents.ts";
+import { earlierChecks, earlierMove, oldDocuments, type EarlierMove } from "../../shared/old-documents.ts";
 import { UUID, timeOf } from "../../shared/old.ts";
 
 const uncertain = { zh: "旧笔记的变更记录无法核实，请对照原文件。", en: "This note’s earlier history could not be verified. Check the original file." };
@@ -18,7 +18,7 @@ export const oldFiles: OldKind<typeof registeredFiles> = {
   writer: oldFileWriter, feature: oldFileWriter.team.feature, accepts: path => oldDocuments.test(path),
   inspects: path => lifecyclePath(path),
   async *read(source) {
-    for await (const one of earlierActions(source)) {
+    for await (const one of earlierActions(source, earlierChecks)) {
       if (!("key" in one) || !one.to) continue;
       const key = `file:${one.key.slice(5)}` as const, existing = source.file(one.to, one.entry.at);
       if (existing && existing !== key) continue;

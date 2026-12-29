@@ -1,8 +1,13 @@
 import { archivedPath, canRegisterPath } from "./document.ts";
 import type { OldFile, OldSource } from "./old-records.ts";
 import { digest, type Key } from "../kernel/index.ts";
-import { plain, timeOf, UUID } from "../shared/old.ts";
-import { earlierNote } from "../shared/old-documents.ts";
+
+interface Checks {
+  plain(value: unknown): value is Record<string, unknown>;
+  timeOf(value: string): number;
+  readonly UUID: RegExp;
+  earlierNote(value: unknown): value is string;
+}
 
 const team = /^(?:Collaboration|Agent\/collaboration)\/(?:log\/)?lifecycle\/(?:\d{4}-\d{2}\/)?([0-9a-f-]+)\.json$/;
 const personal = /^Orbit\/data\/state\/lifecycle-ops(?:--[0-9a-f-]+)?\.json$/;
@@ -16,7 +21,7 @@ interface Entry {
   paths: { path: string; to: string; back: boolean }[]; restores: string[]; taken: string[];
 }
 
-function parse(file: OldFile, v: unknown, source: OldSource): Entry | undefined {
+function parse(file: OldFile, v: unknown, source: OldSource, { plain, timeOf, UUID, earlierNote }: Checks): Entry | undefined {
   const solo = source.edition === "personal";
   if (!plain(v) || typeof v.id !== "string" || !UUID.test(v.id) || typeof v.at !== "string" || !Number.isFinite(timeOf(v.at)) ||
       v.action !== "archive" && v.action !== "delete" && v.action !== "restore") return;
@@ -42,7 +47,8 @@ function parse(file: OldFile, v: unknown, source: OldSource): Entry | undefined 
   return { id: v.id, action: v.action, at: v.at, source: file, paths, author, restores, taken };
 }
 
-export async function* earlierActions(source: OldSource) {
+export async function* earlierActions(source: OldSource, checks: Checks) {
+  const { timeOf } = checks;
   const entries = new Map<string, Entry>(), uncertain = new Set<string>(), returned = new Set<string>();
   for await (const file of source.files(lifecyclePath)) {
     if (source.edition === "personal" ? !personal.test(file.path) : !team.test(file.path)) continue;
@@ -51,7 +57,7 @@ export async function* earlierActions(source: OldSource) {
     const rows = source.edition === "personal" && Array.isArray(body) ? body : [body];
     for (const raw of rows) {
       await source.pause();
-      const entry = parse(file, raw, source);
+      const entry = parse(file, raw, source, checks);
       if (!entry) { yield lifecycleIssue({ ...file, text: JSON.stringify(raw) }); continue; }
       if (entries.has(entry.id)) { uncertain.add(entry.id); yield lifecycleIssue(file); continue; }
       entries.set(entry.id, entry);

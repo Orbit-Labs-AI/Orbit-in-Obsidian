@@ -1,4 +1,4 @@
-import { plain, timeOf } from "./old.ts";
+import { plain, timeOf, UUID } from "./old.ts";
 
 export const oldDocuments = /^(?:Collaboration|Agent\/collaboration)\/(?:log\/)?documents\/.+\.json$/;
 export interface EarlierMove {
@@ -24,3 +24,5 @@ export function earlierMove(text: string): EarlierMove | null {
   return { id: raw.id, event: raw.event, from: raw.path, to: raw.event === "moved" ? String(raw.to) : null,
     at: raw.at, by: raw.by, doc: raw.documentId, commit: typeof raw.commit === "string" ? raw.commit : "" };
 }
+
+export const earlierChecks = { plain, timeOf, UUID, earlierNote };
