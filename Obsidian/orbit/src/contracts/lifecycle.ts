@@ -296,9 +296,9 @@ export const findsDialog = dialog({
 export const movesDialog = dialog({ id: "lifecycle.history", feature: "lifecycle.restore", name: { en: "Archived and deleted", zh: "归档与删除记录" }, icon: "archive-restore", size: "large" });
 export const care = settingsPart({ id: "lifecycle.care", feature: "lifecycle.health-check", at: "maintenance/files", name: { en: "Archive, trash and attachments", zh: "归档、回收站与附件" }, icon: "archive" });
 
-/** What Obsidian knows of links. Notes, canvases and bases count alike. */
+/** Which file uses which: notes with their properties, and canvases. Obsidian's own index leaves out reference links (`![a][b]`) and HTML (`<img src>`), so the service reads those from the text. */
 export interface NoteLinks {
-  /** False while Obsidian still reads the vault, or when a file can't be read: then nothing may be called unused. */
+  /** False until all of that has been read, or when a file can't be read: then nothing may be called unused. */
   readonly complete: boolean;
   usedBy(path: string): readonly string[];
   uses(path: string): readonly string[];
@@ -308,7 +308,7 @@ export interface NoteLinks {
 }
 export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "此设备无法检查链接。" });
 
-/** Obsidian’s own Delete and moves into the archive, from its list, a command, a key, a drag or another plugin. */
+/** Obsidian’s own Delete and moves into the archive, from its list, a command, a key, a drag or another plugin. Several selected files are asked about once, together. */
 export interface OwnWay { readonly action: "archive" | "delete"; readonly paths: readonly string[]; readonly to: string | null; readonly asks: boolean }
 export interface OwnWays {
   /** "mine": Orbit has done it or the person cancelled. "go on": Obsidian does as always, also when the answer fails or takes too long. */
