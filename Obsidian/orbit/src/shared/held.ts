@@ -2,8 +2,8 @@ import type { Assignee, Status, StoredAssignee, Task, TaskField } from "../contr
 import { authorOf, type Stamped } from "./author.ts";
 
 export type Wrote = Stamped & { readonly device: string | null };
-export function madeBy(stamp: Wrote, by: { readonly person: string; readonly device: string }): boolean {
-  return !!stamp.by && identities("team", by.person, by.device)(stamp.by.person, stamp) === by.person;
+export function madeBy(stamp: Wrote, by: { readonly person: string; readonly device: string; readonly solo: boolean }): boolean {
+  return !!stamp.by && identities(by.solo ? "solo" : "team", by.person, by.device)(stamp.by.person, stamp) === by.person;
 }
 
 export type Who = (id: string, wrote: Wrote, role?: "writer") => string | null;

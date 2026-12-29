@@ -5,7 +5,7 @@ import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule, views } from "../contracts/board.ts";
-import { calendarModule } from "../contracts/calendar.ts";
+import { calendarModule, readReminders } from "../contracts/calendar.ts";
 import { cardModule } from "../contracts/card.ts";
 import { citeModule } from "../contracts/cite.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
@@ -16,14 +16,15 @@ import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
 import { deliveryModule, letters } from "../contracts/delivery.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
-import { composeModule } from "../contracts/compose.ts";
+import { composeModule, moves as blockMoves } from "../contracts/compose.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
-import { documentModule } from "../contracts/document.ts";
+import { documentModule, registeredFiles } from "../contracts/document.ts";
 import { propertyModule } from "../contracts/property.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { flowModule } from "../contracts/flow.ts";
+import { publications } from "../contracts/forge-publish.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule, backupReceipts } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
@@ -55,13 +56,15 @@ import { templateModule } from "../contracts/template.ts";
 import { transferModule, orbitDevices } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayRevertOwnWrite } from "./access/effects.ts";
 import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeView } from "./board/views.ts";
+import { mayChangeReminders } from "./calendar/reminders.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeMark } from "./inbox/marks.ts";
 import { mayChangeHandoff, mayChangeStartup, mayChangeTemplate } from "./layout/rights.ts";
-import { mayChangeMove, mayChangeOutcome } from "./lifecycle/rights.ts";
+import { mayChangeMove } from "./lifecycle/rights.ts";
 import { mayChangeLink } from "./mention/convert/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
@@ -107,7 +110,7 @@ export const modules: readonly Module[] = [
   { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: guarded(boardModule, recordRule(views, mayChangeView)), load: () => import("./board/index.ts") },
-  { of: calendarModule, load: () => import("./calendar/index.ts") },
+  { of: guarded(calendarModule, recordRule(readReminders, mayChangeReminders)), load: () => import("./calendar/index.ts") },
   { of: cardModule, load: () => import("./card/index.ts") },
   { of: citeModule, load: () => import("./cite/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
@@ -119,14 +122,14 @@ export const modules: readonly Module[] = [
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
-  { of: composeModule, load: () => import("./compose/index.ts") },
-  { of: documentModule, load: () => import("./document/index.ts") },
+  { of: guarded(composeModule, recordRule(blockMoves, (_, by) => recordAccess(!by.restores))), load: () => import("./compose/index.ts") },
+  { of: guarded(documentModule, recordRule(registeredFiles, mayRevertOwnWrite)), load: () => import("./document/index.ts") },
   { of: propertyModule, load: () => import("./property/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: flowModule, load: () => import("./flow/index.ts") },
-  { of: forgeModule, load: () => import("./forge/index.ts") },
+  { of: guarded(forgeModule, recordRule(publications, mayRevertOwnWrite)), load: () => import("./forge/index.ts") },
   { of: guarded(gitModule, recordRule(backupReceipts, change => recordAccess(change.is === "create"))), load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
@@ -137,7 +140,7 @@ export const modules: readonly Module[] = [
   { of: guarded(inboxModule, recordRule(marks, mayChangeMark)), load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: guarded(layoutModule, recordRule(startupConfig, mayChangeStartup), recordRule(tabHandoff, mayChangeHandoff), recordRule(teamTemplate, mayChangeTemplate)), load: () => import("./layout/index.ts") },
-  { of: guarded(lifecycleModule, recordRule(moves, mayChangeMove), recordRule(outcomes, mayChangeOutcome, [moves])), load: () => import("./lifecycle/index.ts") },
+  { of: guarded(lifecycleModule, recordRule(moves, mayChangeMove), recordRule(outcomes, mayRevertOwnWrite)), load: () => import("./lifecycle/index.ts") },
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },

@@ -1,4 +1,5 @@
-import type { Actor, Known, RecordRule } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
+import { recordAccess, type Actor, type Known, type RecordChange, type RecordRule } from "../../contracts/access.ts";
 import type { AnyCollection, Change, Each, Look, May, Solid } from "../../kernel/index.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -47,6 +48,17 @@ export function known(look: Look, of: AnyCollection, key: string, deleted = fals
   return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
 }
 
+export function mayRevertOwnWrite<C extends AnyCollection>(change: RecordChange<C>, by: Actor): May {
+  if (!by.restores) return recordAccess(true);
+  if (by.agent || change.is === "create") return recordAccess(false);
+  if (change.is === "change") {
+    const stamp = change.wrote(change.field);
+    return recordAccess(!!stamp && madeBy(stamp, by));
+  }
+  const { made, last } = change.before.$;
+  return recordAccess(madeBy(made, by) && madeBy(last, by));
+}
+
 export function effects(look: Look, changes: readonly Change[], actor: Actor, visible?: Look) {
   const entering = new Map<string, Map<string, "new" | "restoring">>();
   for (const change of changes) if (change.made || change.set.$gone === null) {
@@ -55,10 +67,10 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, vi
     keys.set(change.id, change.made ? "new" : "restoring");
   }
   return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
-    const other = (collection: AnyCollection, id: string, include?: "restoring" | "deleted") => {
+    const other = (collection: AnyCollection, id: string, include?: "restoring") => {
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
       const state = entering.get(collection.id)?.get(id);
-      return state === "new" ? state : known(look, collection, id, include === "deleted" || include === "restoring" && state === include);
+      return state === "new" ? state : known(look, collection, id, include === "restoring" && state === include);
     };
     const base = { key, other, ...visible && { visible } };
     if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {

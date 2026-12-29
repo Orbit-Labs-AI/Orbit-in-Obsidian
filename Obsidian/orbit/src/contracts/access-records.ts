@@ -16,7 +16,7 @@ export type RecordChange<C extends AnyCollection, R extends AnyCollection = neve
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
   readonly visible?: Look;
-  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring" | "deleted") => Known<O> | "new" | null;
+  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }
   | Known<C> & { readonly is: "delete" | "restore" }
