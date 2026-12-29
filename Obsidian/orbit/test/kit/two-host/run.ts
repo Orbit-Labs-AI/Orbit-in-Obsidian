@@ -13,8 +13,6 @@ import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
 import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
-const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
-const pairs = resolve(gate, "../../../state/pairs");
 const marker = "ORBIT_REPORT ";
 const relayPrefix = "ORBIT_PAIR ";
 
@@ -57,6 +55,8 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
 }
 
 async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
+  const pairs = resolve(gate, "../../../state/pairs");
   const orders = makeOrders(plans, repository, "peer-host:", adapter);
   const here = JSON.stringify(peerArgv(orders.here));
   const mini = JSON.stringify(peerArgv(orders.mini));

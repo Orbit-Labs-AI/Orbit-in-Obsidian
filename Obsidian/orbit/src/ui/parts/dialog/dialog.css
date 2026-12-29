@@ -122,6 +122,10 @@
     min-inline-size: 0;
   }
 
+  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
+  }
+
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
   }
@@ -140,7 +144,8 @@
     overflow: auto;
     overscroll-behavior: contain;
     scroll-padding-block-end: calc(var(--orbit-target) + 24px);
-    padding: 2px 24px 20px;
+    --orbit-foot: 20px;
+    padding: 2px 24px var(--orbit-foot);
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
@@ -169,6 +174,14 @@
     gap: 14px;
   }
 
+  /* What a module draws itself keeps the rhythm of the page around it. */
+  .orbit-dialog-text .orbit-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 14px;
+  }
+
   .orbit-dialog-text > .orbit-text {
     margin-block: 6px;
   }
@@ -176,7 +189,8 @@
   /* What one can do now stays in sight below a long text. */
   .orbit-dialog-text > .orbit-action-row {
     position: sticky;
-    inset-block-end: 0;
+    /* It stands at the edge itself: below it, in the room that the page leaves there, nothing may show through. */
+    inset-block-end: calc(-1 * var(--orbit-foot));
     z-index: 1;
     padding-block: 6px;
     background: var(--orbit-ground);
