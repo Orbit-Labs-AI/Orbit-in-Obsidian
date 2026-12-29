@@ -100,9 +100,15 @@ describe("saved board views in Chrome on the real kernel", () => {
         await screen.click(await screen.at(".orbit-page-title button"))
         await until(screen, "views menu open", () => Boolean(document.querySelector(".orbit-menu")))
       }
+      const openMore = async () => {
+        await until(screen, "menu closed first", () => !document.querySelector(".orbit-menu"))
+        await screen.rest(80)
+        await screen.click(await screen.at(".orbit-page-more button"))
+        await until(screen, "More open", () => Boolean(document.querySelector(".orbit-menu")))
+      }
 
       await openMenu()
-      await until(screen, "views menu", () => document.querySelector(".orbit-menu")?.textContent?.includes("Save view"))
+      await until(screen, "views menu", () => document.querySelector(".orbit-menu")?.textContent?.includes("With my agents"))
       const menuText = await screen.run(() => document.querySelector(".orbit-menu")!.textContent!)
       strictEqual(/Shared|Team|My tasks|Only for me|团队|共享|我的任务/i.test(menuText), false, `solo menu leaked team wording: ${menuText}`)
       await screen.key("Escape")
@@ -111,7 +117,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Overdue", ".orbit-page-counts")
       await until(screen, "filtered", () => document.querySelector(".orbit-page-counts [data-on]")?.textContent?.includes("Overdue"))
 
-      await openMenu()
+      await openMore()
       await press(screen, "Save view", ".orbit-menu")
       await until(screen, "save dialog", () => document.querySelector(".orbit-dialog input"))
       const dialogText = await screen.run(() => document.querySelector(".orbit-dialog")!.textContent!)
@@ -149,7 +155,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.body.innerText.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
 
       const pressesBeforeRename = await screen.run(() => board.pressCount())
-      await openMenu()
+      await openMore()
       await press(screen, "Rename", ".orbit-menu")
       await until(screen, "rename dialog", () => document.querySelector(".orbit-dialog input"))
       await screen.run(() => { document.querySelector<HTMLInputElement>(".orbit-dialog input")!.select() })
@@ -158,7 +164,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       await until(screen, "renamed heading", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title button")?.textContent?.trim() === "Urgent renamed")
       ok((await screen.run(() => board.pressCount())) > pressesBeforeRename, "keyboard Enter in Rename dialog must carry a real press")
 
-      await openMenu()
+      await openMore()
       await press(screen, "Delete view", ".orbit-menu")
       await until(screen, "deleted at once with Undo toast and no confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "All tasks" && document.body.innerText.includes("Deleted view"))
       strictEqual(await heading(), "All tasks")
@@ -179,12 +185,20 @@ describe("saved board views in Chrome on the real kernel", () => {
         await screen.click(await screen.at(".orbit-page-title button"))
         await until(screen, "views menu open", () => Boolean(document.querySelector(".orbit-menu")))
       }
+      const openMore = async () => {
+        await until(screen, "menu closed first", () => !document.querySelector(".orbit-menu"))
+        await screen.rest(80)
+        await screen.click(await screen.at(".orbit-page-more button"))
+        await until(screen, "More open", () => Boolean(document.querySelector(".orbit-menu")))
+      }
 
       await openMenu()
       await until(screen, "team menu", () => {
         const txt = document.querySelector(".orbit-menu")?.textContent ?? ""
         return txt.includes("My tasks") && txt.includes("Yining sprint")
       })
+      await screen.key("Escape")
+      await openMore()
       await press(screen, "Save view", ".orbit-menu")
       await until(screen, "team save dialog", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Show it to everybody in the team"))
 
@@ -209,8 +223,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Yining sprint", ".orbit-menu")
       await until(screen, "colleague shared view", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title button")?.textContent?.trim() === "Yining sprint")
 
-      await openMenu()
-      await until(screen, "read-only menu", () => document.querySelector(".orbit-menu")?.textContent?.includes("Save as"))
+      await openMore()
+      await until(screen, "read-only menu", () => document.querySelector(".orbit-menu")?.textContent?.includes("Save view as"))
       const roMenu = await screen.run(() => document.querySelector(".orbit-menu")!.textContent!)
       strictEqual(roMenu.includes("Rename"), false)
       strictEqual(roMenu.includes("Delete view"), false)
@@ -235,8 +249,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Keep mine", ".orbit-page-news")
       await press(screen, "Keep", ".orbit-page-news")
       await until(screen, "mine is kept", async (view: string) => (await board.listViews()).find(one => one.start === view)?.view.layout === "columns" && !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"), key)
-      await screen.click(await screen.at(".orbit-page-title button"))
-      await until(screen, "view menu open", () => document.querySelector(".orbit-menu")?.textContent?.includes("Delete view"))
+      await screen.click(await screen.at(".orbit-page-more button"))
+      await until(screen, "More open", () => document.querySelector(".orbit-menu")?.textContent?.includes("Delete view"))
       await screen.run((view: string) => board.changeView({ view, name: "Do not delete me" }), key)
       await press(screen, "Delete view", ".orbit-menu")
       await until(screen, "nothing deleted, and why", () => !document.querySelector("[role=alertdialog]") && document.body.innerText.includes("has just been changed, so nothing was done") && document.querySelector(".orbit-page-title button")?.textContent === "Do not delete me")

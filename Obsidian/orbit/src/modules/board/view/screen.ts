@@ -21,7 +21,7 @@ import { Lanes } from "./lanes.ts"
 import { Rows } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, TRASH_STEP, words as trashWords } from "./trash.ts"
-import { phoneInboxLine, viewBeside, viewsLines, ViewNews } from "./views.ts"
+import { viewActs, viewBeside, viewsLines, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -125,10 +125,8 @@ const BoardPage = component({
     if (board.trash.value) return h(Page, { title: trashWords.title, act: { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }, foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0
     const { all } = board.deleted.value, filter = { id: "board.filter", label: wordsOfFilter, icon: "list-filter", keys: "f", onPress: filters(board) }
-    const phoneInbox = phoneInboxLine(board)
     const more = () => {
-      const more: Line[] = []
-      if (phoneInbox) more.push(phoneInbox)
+      const more = viewActs(board)
       if (some) {
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
         const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
@@ -144,7 +142,7 @@ const BoardPage = component({
       title: name, ...beside && { beside },
       turns: () => [
         ...viewsLines(board),
-        ...(onSelectKind && otherKinds.value.length ? kindSwitchLines("task", otherKinds.value.map(data => ({ data })), board.inboxWaiting.value, onSelectKind, () => board.openInbox()) : []),
+        ...(onSelectKind && otherKinds.value.length ? kindSwitchLines("task", otherKinds.value.map(data => ({ data })), onSelectKind) : []),
       ],
       news: h(ViewNews, { board }),
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),

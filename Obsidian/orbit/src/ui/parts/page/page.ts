@@ -258,8 +258,9 @@ export const Page = component({
   });
   let seen: readonly Line[] = [];
   const offered = menu(() => {
-    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = ui.ground.places?.value ?? [];
-    return turns.length ? [...turns, ...places.map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
+    /** Where something waits stands among the tools, and beside other choices the page that is open needs no line to itself. */
+    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? seen : given, places = (ui.ground.places?.value ?? []).filter(({ count }) => count === undefined);
+    return turns.length ? [...turns, ...places.filter(({ current, section }) => !current || section !== "open").map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
   });
   const destinations = Object.assign((from: From) => {
     const { turns } = ui.props.peek();
@@ -271,7 +272,7 @@ export const Page = component({
     const lines: Line[] = [];
     if (views && turn() >= TURNS.views) {
       views.options.forEach(({ id, label, icon, blocked, note }, index) => lines.push({
-        id: `page.view.${id}`, label, icon: views.value.value === id ? "check" : icon, blocked, note, section: "open", order: index - views.options.length - 1,
+        id: `page.view.${id}`, label, icon, current: views.value.value === id, blocked, note, section: "open", order: index - views.options.length - 1,
         onPress: () => { views.value.value = id; },
       }));
     }
@@ -286,7 +287,7 @@ export const Page = component({
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
         createElement("div", { ...ui.at("bar"), ref: bar },
-          back && createElement(Button, { icon: "arrow-left", label: back.label, tone: "quiet", onPress: () => back.onPress() }),
+          back && createElement(UnfoldingAction, { icon: "arrow-left", label: back.label, onPress: () => back.onPress() }),
           createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),

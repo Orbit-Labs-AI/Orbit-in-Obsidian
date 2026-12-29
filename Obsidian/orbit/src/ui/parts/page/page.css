@@ -55,6 +55,7 @@
   .orbit-page-title > button.orbit-button {
     flex: 0 1 auto;
     flex-direction: row-reverse;
+    align-items: baseline;
     gap: 4px;
     min-inline-size: 0;
     min-block-size: 0;
@@ -67,12 +68,14 @@
 
   .orbit-page-title > button > .orbit-icon {
     flex: none;
+    align-self: center;
     inline-size: 16px;
     block-size: 16px;
   }
 
   .orbit-page-beside {
     flex: none;
+    margin-inline-start: 4px;
     font-weight: 400;
   }
 
@@ -246,6 +249,7 @@
 
   @media (hover: none) {
     .orbit-page-title > button.orbit-button {
+      align-items: center;
       min-block-size: 44px;
       padding-inline-end: 0;
       margin-block: calc((1lh - 44px) / 2);

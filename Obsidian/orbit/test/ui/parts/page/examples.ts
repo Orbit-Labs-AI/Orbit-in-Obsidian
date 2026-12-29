@@ -16,7 +16,7 @@ const box = (high: string, wide: string, draw: Child) => createElement("div", { 
 const search = state(""), late = state(false), waits = state(false), urgent = state(true);
 const page = (place: string, rows: typeof TASKS, filtered = false, margin?: Child) => createElement(Page, {
   title: ["全部任务", "All tasks"], views,
-  turns: [{ id: "board", label: ["看板", "Board"], icon: "check", onPress: () => {} }, { id: "decision", label: ["决策", "Decisions"], icon: "scale", onPress: () => {} }],
+  turns: [{ id: "board", label: ["看板", "Board"], icon: "square-kanban", current: true, onPress: () => {} }, { id: "decision", label: ["决策", "Decisions"], icon: "scale", onPress: () => {} }],
   act: { label: ["新建任务", "New task"], icon: "plus", tone: "main", onPress: () => {} },
   tools: [{ id: "filter", icon: "list-filter", label: ["筛选", "Filter"], onPress: () => {} }],
   more: [{ id: "trash", icon: "trash-2", label: ["回收站", "Trash"], onPress: () => {} }],
