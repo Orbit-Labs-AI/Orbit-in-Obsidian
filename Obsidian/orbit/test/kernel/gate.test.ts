@@ -157,7 +157,7 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
   }
 });
 
-test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", async () => {
+test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {
   const things = collection({ id: "things", feature: "things.add", key: { id: text(40) }, fields: { name: text(20) } }), bad = (name: string) => operation({ name: `things.${name}`, does: name === "reads" ? "read" as const : "write" as const, words: { en: name, zh: name }, input: shape({}) });
   const operations = { waits: bad("waits"), steals: bad("steals"), throws: bad("throws"), reads: bad("reads"), keeps: bad("keeps") };
   const part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [things], reads: [tasks], operations });
