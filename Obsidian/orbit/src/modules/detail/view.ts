@@ -649,7 +649,7 @@ export class PageView extends View {
     const step = shownOf(this.page.now.value)?.path.at(-1);
     if (!step) return undefined;
     const { title, item } = step;
-    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
+    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: beside => { this.go(item, beside); } }) : [`“${title}”`, title];
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
   moves(placed: boolean): readonly MenuLine[] {
@@ -678,7 +678,7 @@ export class PageView extends View {
       { id: "next", icon: "chevron-down", label: words.next, onPress: go(1), ...(at === trail!.among.length - 1 && { blocked: words.nothing }) },
     ];
   }
-  go(item: Key) { return this.screen.desk.open({ item }); }
+  go(item: Key, beside = false) { return this.screen.pair.open({ item, beside }, false, this.screen.desk); }
 
   written(name: string, shape: "line" | "long"): Child {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
@@ -762,7 +762,7 @@ export class PageView extends View {
     return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
-    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
+    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: beside => { this.go(one.item, beside); } })]] : []));
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
   }
 
@@ -803,6 +803,7 @@ export class PageView extends View {
       ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
       ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }),
       ...this.tools().map(tool => ({ ...tool, id: `detail.${tool.id}`, section: "open" as const })),
+      ...this.screen.places(page).map(line => ({ ...line, section: "open" as const })),
       ...act(left.filter(step => step.destroys)),
     ];
   }
@@ -851,7 +852,7 @@ export class PageView extends View {
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
-      onOpen: row => row.item ? this.go(row.item.key) : row.to && this.go(row.to),
+      onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to && this.go(row.to, beside),
     };
     this.#lists.set(name, found);
     return found;

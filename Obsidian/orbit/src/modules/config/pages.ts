@@ -63,6 +63,14 @@ export const PAGES: readonly Page[] = [
           "zh": "窗口",
           "en": "Window"
         }
+      },
+      {
+        "id": "work",
+        "level": "advanced",
+        "name": {
+          "zh": "任务和决策",
+          "en": "Tasks and decisions"
+        }
       }
     ],
     "advanced": [
@@ -86,6 +94,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "detail.open-notes"
+        ],
+        "zh": "从条目打开的笔记用哪个标签页",
+        "en": "which tab a note opens in"
       }
     ]
   },

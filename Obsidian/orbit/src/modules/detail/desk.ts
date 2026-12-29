@@ -35,6 +35,8 @@ export class Desk {
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #made = new WeakSet<Shown>();
   readonly #ready: Promise<unknown>;
+  /** What Back led away from, the last one last. */
+  readonly #ahead: Key[] = [];
   #turn = 0;
   #unwinding = false;
 
@@ -58,9 +60,20 @@ export class Desk {
   }
 
   get top(): Shown | null { return this.#ground.peek().at(-1) ?? null; }
+  holds(item: Key): boolean { return this.#ground.peek().some(shown => shown.key === item); }
+  /** Something stands below it that Back leads to. */
+  under(shown: Shown): boolean { return this.#ground.value.indexOf(shown) > 0; }
   name(item: Key): string { return this.ports.stay.nameOf(item); }
 
-  async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+  async open(input: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+    if (!byAgent) this.#ahead.length = 0;
+    return this.#open(input, byAgent);
+  }
+  async forward(): Promise<void> {
+    const item = this.#ahead.pop();
+    if (item) await this.#open({ item }, false);
+  }
+  async #open({ item, at, among }: Parameters<Desk["open"]>[0], byAgent: boolean): Promise<"dialog" | "offered"> {
     await this.#ready;
     const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
@@ -155,6 +168,8 @@ export class Desk {
     this.#ground.value = ground;
     if (!this.#unwinding) this.#turn++;
     const below = ground.at(-1);
+    if (!ground.length) this.#ahead.length = 0;
+    else if (shown instanceof Page && !this.#unwinding) this.#ahead.push(shown.key);
     if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
     else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
     const trail = this.trail.peek();

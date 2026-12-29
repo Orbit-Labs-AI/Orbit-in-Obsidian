@@ -73,3 +73,6 @@
     }
   }
 }
+
+/* The place that was just looked for. The page itself is not touched. A highlight doesn't see the variables that Obsidian sets on the body, so this is the value of --text-highlight-bg. */
+::highlight(orbit-place) { background-color: rgb(255 208 0 / 40%); }
