@@ -302,12 +302,22 @@ step("alone: the dialog says in one sentence what will stand here, then shows th
   for (const [dark, width] of [[false, 1100], [true, 760], [true, 360]] as const) await checkDialogLayout(`solo-tabs-${dark ? "dark" : "light"}-${width}`, width, dark, true);
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
   await settle();
-  const before = await hand.run(() => (window as any).app.workspace.getLeavesOfType("markdown").map((leaf: any) => leaf.view.file?.path));
+  const openNotes = () => hand.run(() => {
+    const files: string[] = [];
+    const visit = (node: any) => {
+      if (node.type === "leaf" && node.state?.type === "markdown") files.push(node.state.state.file);
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit((window as any).app.workspace.getLayout().main);
+    return files;
+  });
+  const before = await openNotes();
   await hand.press("open them beside mine", "Open alongside");
   await hand.until("the dialog has closed and the message counts", () => !document.querySelector(".orbit-dialog") && /Opened 2 notes; 1 more are not on this device/.test(document.body.innerText));
+  assert.deepEqual((await openNotes()).sort(), [...before, "Notes/Weekly plan.md", "Notes/plain.md"].sort());
   await hand.press("undo the opened tabs", "Undo");
-  await hand.until("the same tabs are back", before => JSON.stringify((window as any).app.workspace.getLeavesOfType("markdown").map((leaf: any) => leaf.view.file?.path)) === JSON.stringify(before), before);
   await hand.until("the handoff can be opened again", () => document.querySelector<HTMLElement>(".status-bar")?.innerText.includes("Studio Mac"));
+  assert.deepEqual(await openNotes(), before, "all original tabs, including deferred notes, return in order");
 });
 
 for (const language of ["en", "zh"] as const) step(`team ${language}: one offer stands in the middle with its sketch, the other by its name; Apply shows the window, Undo restores it exactly`, async () => {
