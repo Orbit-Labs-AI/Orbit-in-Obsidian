@@ -12,7 +12,7 @@ import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
 const MOST_READ = 60_000;
 const PATIENCE = 5_000;
 const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
-const OTHER_WORDS = { zh: "评论的文字在提问之后改过，没有发给 Agent", en: "The comment was edited after the question; nothing was sent to the agent" };
+const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;

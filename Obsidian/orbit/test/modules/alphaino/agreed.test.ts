@@ -86,7 +86,16 @@ test("a line that was deleted after the terms were shown isn't in the question, 
   doesNotMatch(out, /dry for a day/);
 });
 
-test("of several looks at the terms the last one before the press counts, also after a press that was refused", { tags: ["agent.offer", "agent.ask-again"] }, async () => {
+test("the press agrees to the lines of the terms that it seals, also when somebody has looked at them again since", { tags: ["agent.offer"] }, async () => {
+  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), seal = await lab.sealed(request);
+  await reply(lab, thread, LATE);
+  await lab.sealed(request);
+  await reply(lab, thread, WORDS, asking);
+  strictEqual(await create(lab, request, seal), null);
+  doesNotMatch(await answers(lab, request, 1), /LATE/);
+});
+
+test("after a further look at the terms the press agrees to the lines that stand there then, also after a press that was refused", { tags: ["agent.offer", "agent.ask-again"] }, async () => {
   for (const isRefused of [false, true]) {
     const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), first = await lab.sealed(request);
     await reply(lab, thread, DRY);
@@ -118,7 +127,7 @@ for (const on of ["task", "note"]) test(`the person confirms his own reply on a 
 test("a question whose posted words aren't the confirmed ones is refused, and the person reads why", { tags: ["agent.offer"] }, async () => {
   const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), seal = await lab.sealed(request);
   await reply(lab, thread, `${LATE}:\n${WORDS}`, asking);
-  const says = { zh: "评论的文字在提问之后改过，没有发给 Agent", en: "The comment was edited after the question; nothing was sent to the agent" };
+  const says = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
   deepStrictEqual(await create(lab, request, seal), { cannot: "unavailable", says });
   deepStrictEqual(await lab.soon(lab.port().offer(request)), { cannot: "unavailable", says });
   untouched(lab);
