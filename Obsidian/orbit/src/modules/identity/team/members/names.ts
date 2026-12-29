@@ -16,15 +16,29 @@ const writerOf = (stamp: Stamp | null, person: PersonId) =>
 
 const byOrder = (a: Member, b: Member) =>
   Number(a.left) - Number(b.left) || compare(a.name, b.name) || (a.key < b.key ? -1 : 1);
-const roughOrder = (a: Member, b: Member) =>
-  (a.left === b.left ? 0 : a.left ? 1 : -1)
-  || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-  || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
-const comesBefore = (a: Member, b: Member) => {
-  if (a.left !== b.left) return !a.left;
-  const order = compare(a.name, b.name);
-  return order !== 0 ? order < 0 : a.key < b.key;
-};
+const beforeRough = (a: Member, b: Member) =>
+  a.left !== b.left ? !a.left : a.name < b.name || (a.name === b.name && a.key < b.key);
+function sortRough(rows: Member[]) {
+  const size = rows.length;
+  if (size < 2) return;
+  let from = rows, to: Member[] = new Array(size);
+  for (let width = 1; width < size; width <<= 1) {
+    const twice = width << 1;
+    for (let start = 0; start < size; start += twice) {
+      const middle = start + width < size ? start + width : size, end = start + twice < size ? start + twice : size;
+      let left = start, right = middle, out = start;
+      if (middle >= size) { while (left < end) to[out++] = from[left++]!; continue; }
+      while (left < middle && right < end) {
+        const a = from[left]!, b = from[right]!;
+        if (beforeRough(a, b)) { to[out++] = a; left++; } else { to[out++] = b; right++; }
+      }
+      while (left < middle) to[out++] = from[left++]!;
+      while (right < end) to[out++] = from[right++]!;
+    }
+    const swap = from; from = to; to = swap;
+  }
+  if (from !== rows) for (let index = 0; index < size; index++) rows[index] = from[index]!;
+}
 
 export const myWriting = (row: Row, list: List, me: Me) =>
   row.whose === me.person && (row.answer === "words" ? !isGone(list, me, row.source) : standing(list, me, row.source) === "alive");
@@ -53,56 +67,70 @@ export function names(entries: Iterable<Entry>, wrote: Wrote, list: List, me: Me
   const confirmed = new Map<PersonId, Card[]>(), earlier = new Map<DeviceId, Card>();
   for (const row of list.values()) {
     if (!row.whose || !row.card) continue;
-    if (myWriting(row, list, me)) earlier.set(row.card.device, row.card);
-    if (standing(list, me, row.source) !== "alive") continue;
+    const alive = standing(list, me, row.source) === "alive";
+    if (row.whose === me.person && (row.answer === "words" ? !isGone(list, me, row.source) : alive)) earlier.set(row.card.device, row.card);
+    if (!alive) continue;
     const cards = confirmed.get(row.whose) ?? [];
     cards.push(row.card);
     confirmed.set(row.whose, cards);
   }
   const rows: Member[] = [], byKey = new Map<PersonId, Member>(), byClaim = new Map<PersonId, Member>();
+  const mePerson = me.person, meDevice = me.device;
   let unique = true;
   for (const entry of entries) {
-    const key = entry.person, written = claims(entry, wrote), trusted = confirmed.get(key);
+    const key = entry.person, trusted = confirmed.get(key), keyIds = entry.ids;
+    const written: (PersonId | DeviceId)[] = [];
     let mine = false;
-    for (const one of written) if (one.id === me.person && one.device === me.device) { mine = true; break; }
+    for (let index = 0; index < keyIds.length; index++) {
+      const id = keyIds[index]!;
+      const device = writerOf(wrote(key, id), id);
+      if (!device) continue;
+      written.push(id, device);
+      if (id === mePerson && device === meDevice) mine = true;
+    }
     const ids: PersonId[] = [key];
     if (trusted) for (const card of trusted) if (!ids.includes(card.person)) ids.push(card.person);
-    if (mine && !ids.includes(me.person)) ids.push(me.person);
-    if (!trusted && !mine) for (const { id } of written) if (!ids.includes(id)) ids.push(id);
+    if (mine && !ids.includes(mePerson)) ids.push(mePerson);
+    if (!trusted && !mine) for (let index = 0; index < written.length; index += 2) {
+      const id = written[index] as PersonId;
+      if (!ids.includes(id)) ids.push(id);
+    }
     const base = baseOf(key), username = key.startsWith("gh-") ? base.slice(3) : "";
     const claimed = entry.name || username || (key.startsWith("name:") ? base.slice(5) : "");
     let name = claimed;
     if (mine) {
-      const chosen = writerOf(wrote(key), me.person) === me.device || written.some(({ id, device }) => {
-        const card = earlier.get(device);
-        return card?.person === id && card.called === entry.name;
-      });
+      let chosen = writerOf(wrote(key), mePerson) === meDevice;
+      if (!chosen && earlier.size) for (let index = 0; index < written.length && !chosen; index += 2) {
+        const id = written[index] as PersonId, card = earlier.get(written[index + 1] as DeviceId);
+        if (card?.person === id && card.called === entry.name) chosen = true;
+      }
       if (!chosen) name = list.get(me.key)?.card?.called ?? "";
     } else if (trusted) {
       name = signedName(trusted, key, wrote(key));
     }
-    const also = new Set<string>(), open = entry.$?.open;
+    const also: string[] = [], open = entry.$?.open;
     if (open) for (const one of open) {
-      if (one.is === "other-value" && one.field === "name" && typeof one.value === "string" && one.value !== name) also.add(one.value);
+      if (one.is === "other-value" && one.field === "name" && typeof one.value === "string" && one.value !== name && !also.includes(one.value)) also.push(one.value);
     }
-    for (const one of entry.was) if (one !== name) also.add(one);
-    if (username && username !== name) also.add(username);
+    for (const one of entry.was) if (one !== name && !also.includes(one)) also.push(one);
+    if (username && username !== name && !also.includes(username)) also.push(username);
     const member: Member = {
       key, name, ids, left: !!entry.left, me: mine,
       hue: entry.hue ?? hueOf(key),
-      also: [...also],
+      also,
       stands: mine || trusted ? "confirmed" : written.length ? "says-so" : "nobody",
     };
     rows.push(member);
     const size = byKey.size;
     byKey.set(key, member);
     if (byKey.size === size) unique = false;
-    for (const { id } of written) {
-      const other = byClaim.get(id);
+    for (let index = 0; index < written.length; index += 2) {
+      const id = written[index] as PersonId, other = byClaim.get(id);
       byClaim.set(id, !ids.includes(id) || other ? { ...member, name: claimed, stands: "disputed", me: false, ids: [id] } : member);
     }
   }
   for (const row of rows) {
+    if (!row.key.includes("~")) continue;
     const base = baseOf(row.key);
     if (base !== row.key && !byKey.has(base) && wordsOf(base)) byKey.set(base, row);
   }
@@ -116,10 +144,13 @@ export function names(entries: Iterable<Entry>, wrote: Wrote, list: List, me: Me
     }
   }
   if (unique) {
-    rows.sort(roughOrder);
+    sortRough(rows);
     let sorted = true;
     for (let index = 1; index < rows.length; index++) {
-      if (!comesBefore(rows[index - 1]!, rows[index]!)) { sorted = false; break; }
+      const a = rows[index - 1]!, b = rows[index]!;
+      if (a.left !== b.left) { if (a.left) { sorted = false; break; } continue; }
+      const order = compare(a.name, b.name);
+      if (order > 0 || (order === 0 && !(a.key < b.key))) { sorted = false; break; }
     }
     if (!sorted) rows.sort(byOrder);
   } else rows.sort(byOrder);
