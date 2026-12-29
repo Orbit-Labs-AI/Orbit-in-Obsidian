@@ -22,7 +22,7 @@ export function fitting(data: ItemData, workspace: Workspace, values: Values, re
     if (!takes.has(name)) return false;
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
     const field = data.fields[name]!;
-    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok;
+    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };
   const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
   return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
@@ -81,9 +81,10 @@ export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
 }
 
 export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
-export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean }
-export function commandOf({ key, alt, mod, shift, composing }: Press, inside: "page" | "row" | "text"): Command | null {
-  if (composing || shift || inside === "text") return null;
+export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean; readonly prevented?: boolean }
+export function commandOf({ key, alt, mod, shift, composing, prevented }: Press, inside: "page" | "row" | "text" | "blank"): Command | null {
+  if (prevented || composing || shift || inside === "text") return null;
+  if (inside === "blank") return mod && !alt && key === "Enter" ? "step" : null;
   if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
   if (key === "ArrowLeft") return "back";

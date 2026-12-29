@@ -3,6 +3,7 @@
     position: sticky;
     inset-block-end: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     box-sizing: content-box;
     min-block-size: var(--orbit-target);

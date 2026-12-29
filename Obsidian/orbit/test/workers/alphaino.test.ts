@@ -224,11 +224,28 @@ test("listing models needs no open scope and leaves a running call, its record a
 
 test("a malformed list is refused and lists nothing", () => {
   const { worker } = lab();
-  for (const providers of ["google", [""], [1], null]) {
+  const sparse = new Array(2);
+  const middleHole: unknown[] = ["google"];
+  middleHole[2] = "openai";
+  for (const providers of ["google", [""], [1], null, sparse, structuredClone(sparse), middleHole, [" openai "], ["google\n"]]) {
     const peer = worker();
     peer.send({ kind: "list", providers } as never);
     assert.deepEqual(peer.events, [{ kind: "refused", reason: "invalid" }]);
   }
+});
+
+test("closing a catalogue-only worker answers closed once and ignores later commands", () => {
+  const { worker, disks, locks } = lab();
+  const visitor = worker();
+  visitor.send({ kind: "list", providers: ["google"] });
+  assert.equal(visitor.events.shift()?.kind, "catalogue");
+  visitor.send({ kind: "close" });
+  assert.deepEqual(visitor.events, [{ kind: "closed" }]);
+  visitor.events.length = 0;
+  visitor.send({ kind: "close" });
+  visitor.send({ kind: "list", providers: ["google"] });
+  assert.deepEqual(visitor.events, []);
+  assert.deepEqual([disks.size, locks.size], [0, 0]);
 });
 
 test("the browser bundle contains no external or hidden Node module imports", async () => {
