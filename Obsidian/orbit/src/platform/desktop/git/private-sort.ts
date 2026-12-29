@@ -3,6 +3,7 @@ import { basename, dirname, extname, join } from "node:path";
 import type { GuardGit } from "../../../contracts/guard-team.ts";
 import { portable, validFolder } from "../../../contracts/guard.ts";
 import { folderKey } from "../../../shared/home.ts";
+import { isOrbitRoot, isPrivateVaultPath, legacyOrbitRoot, orbitRoot, privateFolder } from "../../../shared/orbit-root.ts";
 import type { GitRepository } from "./index.ts";
 import { GitError } from "./process.ts";
 import { Folder } from "../git-carrier/folder.ts";
@@ -46,7 +47,7 @@ async function keynote(path: string) {
 type Options = Parameters<GuardGit["sortPrivate"]>[1];
 
 export async function sortIgnored(repo: GitRepository, root: string, folder: string, options: Options, openNow: () => readonly string[], signal: AbortSignal): ReturnType<GuardGit["sortPrivate"]> {
-  if (!folder || !validFolder(folder) || /^(?:Orbit|Collaboration)$/i.test(folder)) throw new GitError("invalid-input");
+  if (folder + "/" !== privateFolder && (!folder || !validFolder(folder) || isOrbitRoot(folder) || /^collaboration$/i.test(folder))) throw new GitError("invalid-input");
   const moved: { from: string; to: string }[] = [], removed: string[] = [];
   let secrets = 0, waiting = 0, failed = 0;
   const drive = (await lstat(root)).dev, planned = new Set<string>(), parents = new Set<string>();
@@ -68,10 +69,11 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
     return true;
   };
   const candidates: { from: string; to: string; ino: number }[] = [];
-  for (const from of await repo.strayFiles([...dependencies, ".obsidian", "Orbit", "Collaboration"], folder, signal)) {
+  for (const from of await repo.strayFiles([...dependencies, ".obsidian", orbitRoot, legacyOrbitRoot, "Collaboration"], folder, signal)) {
     signal.throwIfAborted();
     const parts = from.split("/");
-    if (folderKey(parts[0]!) === folderKey(folder) || /^(?:orbit|collaboration)$/i.test(parts[0]!) || !parts.every(portable) || from.includes("\ufffd")) continue;
+    if (isPrivateVaultPath(from) || isOrbitRoot(parts[0]!) || folderKey(parts[0]!) === folderKey(folder) ||
+        /^collaboration$/i.test(parts[0]!) || !parts.every(portable) || from.includes("\ufffd")) continue;
     const kind = ignoredKind(from);
     if (kind !== "move" && kind !== "secret") continue;
     try {
@@ -87,7 +89,7 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
         if (i > 10_000) throw new GitError("failed");
         to = stem + " (" + i + ")" + ext;
       }
-      if (candidates.length >= 200) { waiting++; continue; }
+      if (to.length > 1_000 || candidates.length >= 200) { waiting++; continue; }
       planned.add(folderKey(to));
       candidates.push({ from, to, ino: before.ino });
     } catch (error) {
@@ -114,9 +116,14 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
         const target = join(root, to);
         signal.throwIfAborted();
         await link(source, target);
+        const rulesIntact = await files.unchangedRules([from, to]);
         const [a, b] = await Promise.all([lstat(source), lstat(target)]);
-        if (a.dev !== drive || a.ino !== ino || b.ino !== a.ino || b.dev !== a.dev || !b.isFile() || opened(from) || signal.aborted || !await files.unchangedRules([from, to])) {
-          if (b.dev === drive && b.ino === ino) await unlink(target);
+        if (a.dev !== drive || a.ino !== ino || b.ino !== ino || b.dev !== drive || a.nlink !== 2 || b.nlink !== 2 || !a.isFile() || !b.isFile()) {
+          waiting++;
+          continue;
+        }
+        if (!rulesIntact || opened(from) || signal.aborted) {
+          await unlink(target);
           waiting++;
           continue;
         }

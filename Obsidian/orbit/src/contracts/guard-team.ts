@@ -152,6 +152,7 @@ export const maintainerRoster = collection({
   oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },
   fields: {
+    administrator: maybe(personId),
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
     written: list(personId, MOST_MAINTAINERS, { zh: "最近一次保存的维护者名单快照（用于发现并发分歧与防止双方互删后变空）", en: "Last saved maintainer list snapshot (detects concurrent divergence and prevents empty mutual removals)" }),
     terms: named(termEntry, 200, termId, { zh: "维护者名单历史变更记录（用于确认离任维护者在任时写下的规则）", en: "Historical maintainer list transitions (verifies rules written by former maintainers while in charge)" }),
@@ -538,24 +539,27 @@ export const handOverMaintainers = operation({
   id: "guard.hand-over-maintainers", feature: "guard.hand-over-maintainers", does: "write", agent: "never", when: teamMaintainer,
   name: { zh: "转交或更新维护者名单", en: "Hand over or update maintainers" },
   what: {
-    zh: "添加或移除团队维护者。名单永远不能为空；并发转交时按规则收敛并在分歧时提示确认。",
-    en: "Add or remove team maintainers. The list can never become empty; concurrent handovers converge safely and flag any mismatch.",
+    zh: "只有超级管理员可以任免多位维护者，或将管理权转交给一位维护者。名单不能为空。",
+    en: "Only the super administrator can appoint or remove maintainers or transfer authority to one of them. Keep at least one maintainer.",
   },
   input: shape({
     add: maybe(list(personId, MOST_MAINTAINERS)),
     remove: maybe(list(personId, MOST_MAINTAINERS)),
+    successor: maybe(text(120, { zh: "接任的超级管理员", en: "Next super administrator" })),
     confirmDiverged: maybe(flag({ zh: "确认将当前有效维护者名单重新写齐", en: "Confirm saving the resolved maintainer list as canonical" })),
   }),
   output: shape({ maintainers: list(personId, MOST_MAINTAINERS), diverged: flag() }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["members", "written", "terms", "logins", "source"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "terms", "logins", "source"] })],
   refuses: {
+    denied: { zh: "只有已验证的超级管理员可以任免维护者。", en: "Only the verified super administrator can appoint or remove maintainers." },
+    successor: { zh: "请从保留的维护者中指定一位超级管理员。", en: "Choose one of the remaining maintainers as super administrator." },
     empty: { zh: "维护者名单不能为空，至少保留一位维护者。", en: "The maintainer list cannot be empty. Keep at least one maintainer." },
     unverified: { zh: "此设备尚未验证当前维护者名单，请先完成验证。", en: "This device has not verified the current maintainers yet." },
     "unknown-person": { zh: "名单中包含未识别的成员，请先确认其身份。", en: "One or more people in this list are not recognized yet." },
   },
-  says: ({ add = [], remove = [] }, language) => language === "zh"
-    ? `更新维护者名单（新增 ${add.length}，移除 ${remove.length}）`
-    : `Update maintainers (add ${add.length}, remove ${remove.length})`,
+  says: ({ add = [], remove = [], successor }, language) => language === "zh"
+    ? `更新维护者名单（新增 ${add.length}，移除 ${remove.length}）${successor ? `，将管理权转交给 ${successor}` : ""}`
+    : `Update maintainers (add ${add.length}, remove ${remove.length})${successor ? ` and transfer authority to ${successor}` : ""}`,
 });
 
 export const updateProtectedPaths = operation({
