@@ -14,6 +14,7 @@ import {
   type FileRegister,
 } from "../../../src/contracts/document.ts";
 import {
+  agentEntry,
   collection,
   contract,
   implement,
@@ -25,6 +26,7 @@ import {
   text,
   updateSettings,
   writes,
+  type AgentEntry,
   type Key,
   type Module,
 } from "../../../src/kernel/index.ts";
@@ -277,6 +279,36 @@ test("a folder segment decides privacy for every key request; unknown paths get 
     for (const path of [...personal, ...hidden]) ok(!shared.includes(path));
     await device.close();
   }
+});
+
+test("the file key fixes the run's destination without hiding private files from their owner", { tags: ["document.move-tracking", "ops.check-access"] }, async t => {
+  const world = new World(87);
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const device = new VaultDevice(world, [{ of, load: async () => ({ default: implement(of, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) }]);
+  const path = "Private/Draft.md";
+  device.vault.seed(path, "private");
+  device.vault.seed("Report.md", "shared");
+  const orbit = await device.open(), register = await device.register();
+  t.after(() => device.close());
+  await world.finish(orbit.part("agent").start());
+  const file = (await world.finish(orbit.me.call(ensureFile, { path }))).out.file;
+  const report = (await world.finish(orbit.me.call(ensureFile, { path: "Report.md" }))).out.file;
+  await world.finish(orbit.still());
+  const open = (at: FileKey) => entry.open({ answer: { at }, from: orbit.me, signal: new AbortController().signal, bounds: () => ({ yes: true }), agent: { id: "assistant" } });
+  const shared = open(report), mine = open(file);
+  strictEqual(register.keyOf(path), file, "before a shared read");
+  strictEqual((await world.finish(shared.call(getFile, { file }))).out.is, "unknown");
+  strictEqual(register.keyOf(path), file, "after looking up the key");
+  strictEqual((await world.finish(shared.call(getFile, { path }))).out.key, null);
+  strictEqual(entry.drew(shared), false);
+  strictEqual(register.keyOf(path), file);
+  strictEqual((await world.finish(mine.call(getFile, { file }))).out.path, path);
+  strictEqual(entry.drew(mine), true);
+  strictEqual((await world.finish(shared.call(getFile, { file: report }))).out.is, "here");
 });
 
 test("a team registers only what the live guard has classified: undecided, one private folder, then none", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {

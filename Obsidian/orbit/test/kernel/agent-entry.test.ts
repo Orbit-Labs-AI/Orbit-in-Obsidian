@@ -23,12 +23,13 @@ function client(id = "agent", declared = true) {
   };
 }
 
-async function setup(more: kernel.Module[] = [], bounds: Bounds = allow) {
+const ownChat = { at: "own-chat" } as const;
+async function setup(more: kernel.Module[] = [], bounds: Bounds = allow, answer?: typeof ownChat) {
   const host = client();
   const desk = await start([host.module, ...more]);
   const context = await host.load(desk.orbit, desk.world);
   const entry = context.use(agentEntry), stop = new AbortController();
-  const run = entry.open({ from: desk.me, agent, bounds, signal: stop.signal });
+  const run = entry.open({ from: desk.me, agent, bounds, signal: stop.signal, ...(answer && { answer }) });
   return { ...desk, context, entry, run, stop, host };
 }
 
@@ -225,8 +226,8 @@ test("private reads restrict the whole run, including children, receipts, direct
       if (id === "delayed") await pending.promise;
       return id === "delayed" ? [...eye.all(notes)][0]!.title : eye.get(notes, id)?.title;
     },
-  } }))]);
-  const open = (from: kernel.Caller) => entry.open({ agent, from, bounds: allow, signal: new AbortController().signal });
+  } }))], allow, ownChat);
+  const open = (from: kernel.Caller) => entry.open({ answer: ownChat, agent, from, bounds: allow, signal: new AbortController().signal });
   const { out: { id } } = await world.finish(run.call(add, { title: "private" }, { key: "mine" }));
   const row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
@@ -543,10 +544,10 @@ test("a module context reading a private record marks all overlapping reaches be
       if (id === "waiting") await wait.promise;
       else ctx.get(notes, id);
     } },
-  } }))]);
+  } }))], allow, ownChat);
   const id = await make(), row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  const other = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });
+  const other = entry.open({ answer: ownChat, from: me, agent, bounds: allow, signal: new AbortController().signal });
   const first = run.call(share, { id: "waiting" });
   await world.run(world.now + 25);
   const pending = Promise.allSettled([first, other.call(share, { id })]);
@@ -567,7 +568,7 @@ test("a private context read ends an overlapping reach before its result can be 
   const { world, me, make, orbit, run } = await setup([
     drive(readModule, ctx => ({ operations: { read: ({ id }: { id: string }) => ctx.get(notes, id)?.title } })),
     drive(sender, () => ({ operations: { transmit: { async run(_: unknown, turn: kernel.Caller) { active = turn.signal; await hold.promise; } } } })),
-  ]);
+  ], allow, ownChat);
   const key = await make("secret"), row = me.get(notes, key)!;
   orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
   const pending = Promise.resolve(run.call(transmit, { id: "message" })).then(() => "sent", error => error.code);
