@@ -262,3 +262,37 @@ test("export.markdown: only properly closed HTML code and pre pairs hide their c
     assert.equal(out.texts[0]!.text, text);
   }
 });
+
+test("export.markdown: autolinks without a slash or query and encoded local addresses in kept frontmatter are refused", { tags: ["export.markdown"] }, async () => {
+  const { source, notes } = harbour();
+  for (const text of ["<file:main.ts>", "<obsidian:open>", "<cursor:pointer>", "<zotero:select>", "<vscode-insiders:open>"]) {
+    notes.set(root.path, text);
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "unsafe" }, text);
+  }
+  for (const text of ["`<file:main.ts>`", "<code><cursor:pointer></code>"]) {
+    notes.set(root.path, text);
+    const out = await makeBundle(source, tools)([root], "Guide", choices, watch);
+    assert.equal(out.texts[0]!.text, text);
+  }
+  for (const line of ["link: file:My%20Folder/secret.md", "link: file:O'Brien/secret.md", "link: file:C:\\.env", "link: file:\\\\.env"]) {
+    notes.set(root.path, "---\n" + line + "\n---\nBody");
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["link"] }, watch), { code: "unsafe" }, line);
+  }
+});
+
+test("export.markdown: prose and kept frontmatter full of scheme words are checked in linear time", { tags: ["export.markdown"] }, async () => {
+  const { source, notes } = harbour();
+  const words = "cursor:pointer;".repeat(24000);
+  notes.set(root.path, words);
+  const started = performance.now();
+  const prose = await makeBundle(source, tools)([root], "Guide", choices, watch);
+  const elapsed = performance.now() - started;
+  assert.ok(prose.texts[0]!.text === words);
+  assert.ok(elapsed < 2000, "prose of " + words.length + " characters took " + elapsed.toFixed(1) + " ms");
+  notes.set(root.path, "---\nlink: " + words + "\n---\nBody");
+  const again = performance.now();
+  const frontmatter = await makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["link"] }, watch);
+  const held = performance.now() - again;
+  assert.ok(frontmatter.texts[0]!.text.includes("link: cursor:pointer;"));
+  assert.ok(held < 2000, "frontmatter of " + words.length + " characters took " + held.toFixed(1) + " ms");
+});

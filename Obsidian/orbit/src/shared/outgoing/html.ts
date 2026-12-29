@@ -26,7 +26,7 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
   const slice = source.slice(from, to);
   const blocked: Span[] = [];
   if (slice.includes(":") || slice.includes("\\\\")) {
-    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
+    const bareAddress = /<([a-z][a-z0-9+.-]*:[^<>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]{0,63}:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
     for (const m of slice.matchAll(bareAddress)) {
       const hitFrom = from + m.index;
       const isBracketed = m[1] !== undefined;
@@ -35,7 +35,8 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
       const hitTo = hitFrom + trimmedLen;
       const inner = isBracketed ? m[1]! : m[0].slice(0, trimmedLen);
       if (WEB_SCHEME.test(inner)) { blocked.push({ from: hitFrom, to: hitTo }); continue; }
-      if (isBracketed && !/^(?:obsidian|file|app|vscode|cursor|zotero|zed|windsurf|subl|idea|notion|bear|raycast|alfred|things|omnifocus|hook|logseq|craftdocs|javascript|data|vbscript|about|blob):|[a-z][a-z0-9+.-]*:\/\//i.test(inner)) continue;
+      if (isBracketed && !/^(?:obsidian|file|app|vscode(?:-insiders)?|cursor|zotero|zed|windsurf|subl|idea|notion|bear|raycast|alfred|things|omnifocus|hook|logseq|craftdocs|javascript|data|vbscript|about|blob):|[a-z][a-z0-9+.-]*:\/\//i.test(inner)) continue;
+      if (m[3] !== undefined && !bareLocalUri(m[0])) continue;
       if (addCut(removed(hitFrom, hitTo, "local-address", summary(inner)))) {
         blocked.push({ from: hitFrom, to: hitTo });
       }
@@ -240,4 +241,10 @@ function stripPrivateUrlAttrs(tag: HtmlTag, addCut: (cut: Cut) => boolean, skipH
       }
     }
   }
+}
+
+function bareLocalUri(raw: string): boolean {
+  const colon = raw.indexOf(":");
+  if (raw.lastIndexOf("/") > colon) return true;
+  return /^obsidian:/i.test(raw) && raw.lastIndexOf("?") > colon;
 }

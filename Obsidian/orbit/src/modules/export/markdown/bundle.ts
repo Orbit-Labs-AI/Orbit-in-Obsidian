@@ -78,7 +78,12 @@ interface CheckContext {
 }
 
 const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
-const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>"')\]]*\/|\bobsidian:[^\s<>"')\]]*\?/;
+const LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):/;
+const OBSIDIAN_SCHEME = /\bobsidian:/;
+const ADDRESS_TOKEN = /[^\s<>"()\]]+/g;
+const COLON_SOURCE = /[:&%]/;
+const PATH_SOURCE = /[\/\\?&%]/;
+const AUTOLINK = /<([a-z][a-z0-9+.-]*:[^<>\s]*)>/gi;
 const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
 const UNC_PATH = /(?:^|[\s("'=])(?:\\\\|\/\/)[a-z0-9._-]+(?:\\|\/)[^\s\\/"'<>]+/;
 const MD_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_\x60{|}~])/g;
@@ -101,8 +106,8 @@ function decodeValue(raw: string, markdown: boolean, control: RegExp): string {
   return current;
 }
 
-function unfold(raw: string, control: RegExp = TEXT_CONTROL): string {
-  return decodeValue(raw, true, control).replaceAll("\\", "/").normalize("NFC").toLowerCase();
+function unfold(raw: string, control: RegExp = TEXT_CONTROL, markdown = true): string {
+  return decodeValue(raw, markdown, control).replaceAll("\\", "/").normalize("NFC").toLowerCase();
 }
 
 function uncUnsafe(raw: string): boolean {
@@ -110,10 +115,24 @@ function uncUnsafe(raw: string): boolean {
   return UNC_PATH.test(clean);
 }
 
-function bareUnsafe(text: string): boolean {
+function schemeUnsafe(text: string, markdown: boolean): boolean {
+  if (!PATH_SOURCE.test(text)) return false;
+  for (const token of text.matchAll(ADDRESS_TOKEN)) {
+    const raw = token[0]!;
+    if (!COLON_SOURCE.test(raw) || !PATH_SOURCE.test(raw)) continue;
+    const decoded = unfold(raw, TEXT_CONTROL, markdown).replace(WEB_URL, " ");
+    const slash = decoded.lastIndexOf("/");
+    if (slash > 0 && LOCAL_SCHEME.test(decoded.slice(0, slash))) return true;
+    const query = decoded.lastIndexOf("?");
+    if (query > 0 && OBSIDIAN_SCHEME.test(decoded.slice(0, query))) return true;
+  }
+  return false;
+}
+
+function bareUnsafe(text: string, markdown: boolean): boolean {
   if (uncUnsafe(text)) return true;
-  const withoutWeb = unfold(text).replace(WEB_URL, " ");
-  return BARE_LOCAL_SCHEME.test(withoutWeb) || BARE_LOCAL_PATH.test(withoutWeb);
+  const withoutWeb = unfold(text, TEXT_CONTROL, markdown).replace(WEB_URL, " ");
+  return BARE_LOCAL_PATH.test(withoutWeb) || schemeUnsafe(text, markdown);
 }
 
 function resolveEmitted(from: string, path: string): string | null {
@@ -152,7 +171,7 @@ function destinationUnsafe(raw: string, context: CheckContext, from: string): bo
 }
 
 function contentUnsafe(raw: string, context: CheckContext): boolean {
-  if (bareUnsafe(raw)) return true;
+  if (bareUnsafe(raw, false)) return true;
   const folded = folderKey(unfold(raw).replace(WEB_URL, " "));
   for (const key of context.localKeys) if (folded.includes(key)) return true;
   return false;
@@ -268,7 +287,8 @@ function checkText(text: string, context: CheckContext, to: string) {
     at = Math.max(at, span.to);
   }
   if (at < text.length) masked += text.slice(at);
-  if (bareUnsafe(masked)) unsafe();
+  if (bareUnsafe(masked, true)) unsafe();
+  for (const autolink of masked.matchAll(AUTOLINK)) if (destinationUnsafe(autolink[1]!, context, to)) unsafe();
 }
 
 function checkPaths(name: string, tos: readonly string[], context: CheckContext) {

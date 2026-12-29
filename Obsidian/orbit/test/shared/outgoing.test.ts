@@ -609,3 +609,35 @@ test("1 MB adversarial bracket and delimiter inputs finish in bounded time", { t
     ok(ms < 5000, `${name} took ${Math.round(ms)}ms`);
   }
 });
+
+test("ordinary prose with a scheme word and no slash or query stays, real local URIs go", { tags: ["export.redact"] }, () => {
+  const lines = [
+    "Set cursor:pointer on the button.",
+    "Label the field app:name in the form.",
+    "Error in file:main.ts line 3.",
+    "Bring the vscode:latest image",
+    "Cite with zotero:key",
+  ];
+  const prose = assertIdempotent(lines.join("\n"), undefined, "prose with scheme words");
+  strictEqual(prose.text, lines.join("\n"));
+  strictEqual(prose.cuts.length, 0);
+  const local = assertIdempotent([
+    "file:///Users/me/Work",
+    "file:Users/me/Work",
+    "obsidian:open?vault=Elsewhere",
+    "zotero:select/items/A1",
+    "<file:main.ts>",
+    "<vscode-insiders:open>",
+  ].join("\n"), undefined, "local uris");
+  ok(!/file:|Users|obsidian:|zotero:|vscode/i.test(local.text), local.text);
+});
+
+test("long text full of scheme words, angle brackets and dashes is scanned in linear time", { tags: ["export.redact"] }, () => {
+  for (const text of ["cursor:pointer;".repeat(12000), "<a:".repeat(30000), "-a".repeat(40000) + ":"]) {
+    const started = performance.now();
+    const res = outgo(text);
+    const elapsed = performance.now() - started;
+    ok(res.text === text, "text changed");
+    ok(elapsed < 2000, "scanning " + text.length + " characters took " + elapsed.toFixed(1) + " ms");
+  }
+});
