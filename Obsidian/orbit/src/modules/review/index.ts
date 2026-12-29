@@ -2,9 +2,13 @@ import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, type Item } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
+import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
-import { operations } from "./ops.ts";
+import { asking } from "./ask.ts";
+import { deciding } from "./decide.ts";
+import { listing } from "./list.ts";
 import { page } from "./page.ts";
+import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
 export default implement(reviewModule, context => {
@@ -18,6 +22,7 @@ export default implement(reviewModule, context => {
     if (!first) return undefined;
     return first.code ?? await first.load();
   };
+  const reads = new Reviews(context, getRegister);
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -26,10 +31,11 @@ export default implement(reviewModule, context => {
   }
 
   return {
-    operations: operations(context, getRegister),
+    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(reads) },
     gives: {
-      "review.item": page(context, getRegister),
-      "review.waiting": waitingReviews(context, getRegister),
+      "review.counted": countedReviews(reads),
+      "review.item": page(context, reads),
+      "review.waiting": waitingReviews(context, reads),
     },
   };
 });

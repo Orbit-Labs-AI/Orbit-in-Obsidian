@@ -259,6 +259,15 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: "Sized", estimate: 90 }), [oneDay] = await make({ title: "Quick", estimate: 1 });
     await open(oneDay!);
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("1 working day") && !document.querySelector(".orbit-dialog")!.textContent!.includes("1 working days"));
+    await press("1 working day");
+    const beside = (words: string) => until((words: string) => document.querySelector(".orbit-plain-field-unit")?.textContent === words, words);
+    await beside("working day");
+    await screen.run(() => { document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')!.select(); });
+    await screen.type("12");
+    await beside("working days");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    await until(() => !document.querySelector(".orbit-popover"));
     await screen.key("Escape");
     await until(none);
 
@@ -328,7 +337,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       body: document.querySelector('[role="alertdialog"]')!.textContent!,
     }));
     strictEqual(firstFocus.text, "Cancel");
-    ok(firstFocus.body.includes("Chapter") && firstFocus.body.includes("Delete, with this one"));
+    ok(firstFocus.body.includes("Chapter") && firstFocus.body.includes("Delete all 2"));
     await screen.key("Enter");
     await until(() => document.querySelector('[role="alertdialog"]') === null);
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)?.title, book!), "Book");
@@ -347,7 +356,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
       const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] .orbit-confirm-foot button')];
       return buttons[1]?.getAttribute("aria-disabled") === null;
     });
-    await press("Delete, with this one");
+    await press("Delete all 2");
     await until(() => document.querySelector('[role="alertdialog"]') === null);
     await until((book: TaskKey, chapter: TaskKey) => detail.get(book) === undefined && detail.get(chapter) === undefined, book!, chapter!);
   }));
@@ -494,4 +503,27 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Save");
     await until((key: TaskKey) => detail.get(key)?.due === "2027-02-15" && !document.querySelector(".orbit-dialog")!.textContent!.includes("not saved yet"), key!);
   }));
+
+  test("the question before Delete says nothing about what may no longer be read: a hidden subtask goes unnamed, and of a hidden task neither title nor number stays", t => use(t, async ({ screen, make, open, press, until }) => {
+    const says = () => screen.run(() => document.querySelector<HTMLElement>("[role=alertdialog]")!.innerText);
+    const answer = (label: string, blocked: boolean) => until((label: string, blocked: boolean) => { const one = document.querySelector<HTMLElement>(".orbit-confirm-foot button:last-child"); return one?.innerText.trim() === label && (one.getAttribute("aria-disabled") === "true") === blocked; }, label, blocked);
+    const [report, secret] = await make({ title: "Report on tides", subtasks: [{ title: "Secret line" }, { title: "Open line" }] });
+    await open(report!);
+    await press("All actions");
+    await press("Delete");
+    await answer("Delete all 3", false);
+    ok((await says()).includes("Secret line"));
+    await screen.run((key: TaskKey) => detail.hide(key), secret!);
+    await answer("Delete all 2", true);
+    const anew = await says();
+    ok(!anew.includes("Secret line") && anew.includes("Open line") && anew.includes("Something changed after the question was asked"), anew);
+    await press("I have seen it");
+    await answer("Delete all 2", false);
+    await screen.run((key: TaskKey) => detail.hide(key), report!);
+    await answer("Delete", true);
+    const left = await says();
+    ok(!/Report|line|\d/.test(left) && left.includes("you may not be able to see it"), left);
+    await screen.key("Escape");
+    await until(() => !document.querySelector("[role=alertdialog]"));
+  }, { query: "&rights" }));
 });

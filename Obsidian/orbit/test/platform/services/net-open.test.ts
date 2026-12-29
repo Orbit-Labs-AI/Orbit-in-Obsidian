@@ -127,40 +127,48 @@ for (const desktop of [true, false]) {
   });
 
   test(`a server that falls silent and one that never ends are both left ${where}`, async t => {
-    let closed = 0, wrote = 0, write = () => {};
+    let arrived = 0, closed = 0, write = () => {};
     const url = await serve(t, (req, res) => {
+      arrived++;
       res.on("close", () => closed++);
       if (req.url === "/silent") return;
-      write = () => { wrote++; res.write("."); };
+      write = () => { res.write("."); };
       write();
     });
     const { made, open } = await service(desktop);
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const settle = async (true_: () => boolean) => { for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate); assert.ok(true_()); };
-    let before = closed;
+    const settle = async (true_: () => boolean, what: string) => {
+      for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate);
+      assert.ok(true_(), what);
+    };
+    const before = closed;
     const silent = refused(open(url + "silent"));
-    await settle(() => made.stats.starts === 1);
+    await settle(() => made.stats.starts === 1 && arrived === 1, "the silent request never reached the server");
     t.mock.timers.tick(5 * MINUTE - 1);
     await new Promise(setImmediate);
     assert.equal(made.stats.active, 1);
+    assert.equal(closed, before);
     t.mock.timers.tick(1);
     assert.equal((await silent).code, "too-long");
+    assert.equal(made.stats.active, 0);
+    await settle(() => closed === before + 1, "the silent connection stayed open");
 
     let heard = 0;
     const endless = refused((async () => { for await (const piece of (await open(url)).out) heard += piece.byteLength; })());
     for (let minute = 0; minute < 28; minute += 4) {
-      await settle(() => made.stats.bytesIn > minute / 4);
+      await settle(() => made.stats.bytesIn > minute / 4, `piece ${minute / 4 + 1} never arrived`);
       await new Promise(setImmediate);
       t.mock.timers.tick(4 * MINUTE);
       write();
     }
-    await settle(() => made.stats.bytesIn > 7);
+    await settle(() => made.stats.bytesIn > 7, "piece 8 never arrived");
     assert.equal(made.stats.active, 1);
     t.mock.timers.tick(2 * MINUTE);
     const { code, says } = await endless;
     assert.deepEqual([code, /30 minutes/.test(says.en)], ["too-long", true]);
     assert.equal(made.stats.active, 0);
-    await settle(() => closed === before + 2);
+    await settle(() => closed === before + 2, "the endless connection stayed open");
+    if (desktop) assert.equal(heard, 8);
   });
 }
 

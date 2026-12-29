@@ -1,13 +1,16 @@
-import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
+import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
+import { repeatWords } from "../../shared/days/repeat.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
-import { newsOf, questionWords } from "../../shared/question.ts";
+import { deletionOf, endOf, newsOf, questionWords } from "../../shared/question.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, parseNaturalDate, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
+import { RepeatEditor } from "./repeat.ts";
 import { Blank } from "./blank.ts";
 import { FieldDrafts, type SavedDraft } from "./drafts.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
@@ -37,7 +40,6 @@ const words = {
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
-  deleteTitle: ["删除“{title}”？", "Delete {title}?"],
   save: ["保存", "Save"], keepMine: ["保留我的", "Keep mine"], elsewhereWord: ["别处", "Elsewhere"],
   draftNotSavedActs: ["上次未保存。{save} {discard}", "Not saved yet. {save} {discard}"],
   draftWithSavedActs: ["上次未保存（已保存：{saved}）。{save} {discard}", "Not saved yet (saved: {saved}). {save} {discard}"],
@@ -154,11 +156,12 @@ abstract class View {
   said(name: string, value: unknown): Words | undefined {
     if (!hasValue(value)) return undefined;
     const field = this.source.data.fields[name]!, { type, unit } = field, control = controlOf(type);
+    if (control === "repeat") return both(language => repeatWords(value as StoredRepeat, language, this.source.values()["due"] as string | null));
     if (control === "day") return both(language => formatDay(value as Day, language, { relative: !this.source.values()["closed"] && Boolean(field.write) }));
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
     if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
-    if (typeof value === "number" && unit) { const each = value === 1 ? unit.one : unit.many; return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
+    if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
@@ -287,6 +290,10 @@ abstract class View {
   control(name: string, close: () => void, held = this.hold(name)): Child {
     const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.apply(name, () => this.commit(name, id, event, held.seen), held, close); } });
+    if (control === "repeat") return h(RepeatEditor, {
+      saved: (held.value ?? null) as StoredRepeat | null, due: (this.source.values()["due"] ?? null) as string | null,
+      save: (repeat: Repeat | null, event: Event) => { void this.apply(name, () => this.commit(name, repeat, event, held.seen), held, close); },
+    });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, () => { this.drafts.clear(name); close(); }); }, onClose: reason => { if (reason === "escape") this.drafts.clear(name); if (reason !== "done") close(); } });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
       { held, ...(this.source.mayMake(name) && { make: (words, event) => this.source.make(name, words, event, held.seen) }) });
@@ -296,12 +303,12 @@ abstract class View {
     }
     const { min, max, validate } = this.plainSchema(type);
     return h(PlainField, {
-      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate, first: true,
+      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate, first: true,
       keep: { read: () => null, write: (_, saved) => { if (saved === null) this.drafts.clear(name); return true; } },
-      onCommit: async (entered: string) => {
+      onCommit: async (entered: string, event?: Event) => {
         this.#markCommitting(name, true);
         try {
-          const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
+          const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, event, held.seen), held, close);
           if (ok) { this.drafts.clear(name); return; }
           const err = held.problem.peek();
           if (err) throw { says: { zh: err[0], en: err[1] } };
@@ -356,7 +363,7 @@ abstract class View {
     return [
       h(PlainField, {
         key: `restored:${name}`,
-        label: this.nameOf(name), value: storedSignal, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate,
+        label: this.nameOf(name), value: storedSignal, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate,
         keep: { read: () => draft ? { values: { value: draft.text }, since: { value: draft.base?.text ?? storedText }, sent: {} } : null, write: () => true },
         ...(problem.value && { problem: problem.value }),
         ...(overtaken && { changed: {
@@ -689,31 +696,23 @@ export class PageView extends View {
       let last = this.page.question.peek();
       if (!last) return null;
       this.#confirming.value = step.id;
+      const asked = () => last = this.page.question.value ?? last!;
       const drawNews = () => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone, fields } = current, trouble = this.page.troubles.value.get(now.id);
+        const current = asked(), { step: now, again, gone, fields } = current, { news } = deletionOf(current), trouble = this.page.troubles.value.get(now.id);
         return [
-          gone ? h(AlertBar, { key: "gone", tone: "warn", text: pair(questionWords.gone) })
-            : again ? h(AlertBar, { key: "again", tone: "warn", text: pair(newsOf(current)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
-              : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
+          news ? h(AlertBar, { key: "news", tone: "warn", text: pair(news), exits: gone ? [] : [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
+            : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
           !gone && !again && trouble && h(AlertBar, { key: "trouble", tone: "crit", text: fill(words.stepRefused, { reason: pair(trouble.says) }) }),
         ];
       };
       return confirm(() => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone } = current, along = now.along?.items ?? [];
-        const said = [...(now.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(now.along!.name)] : []];
+        const { title, says, items, act, blocked } = deletionOf(asked());
         return {
-          title: fill(words.deleteTitle, { title: now.item.title }),
-          says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")],
-          items: along.map(one => one.title),
+          title: pair(title), says: pair(says), items,
           also: h(DeleteNews, { draw: drawNews, onLeave: () => { if (this.#confirming.peek() === step.id) this.#confirming.value = null; if (this.page.question.peek()?.step.id === step.id) this.page.drop(); this.page.forget(step.id); } }),
           tone: "danger",
           act: {
-            label: this.yes(pair(now.name), now),
-            blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined,
+            label: pair(act), blocked: blocked && pair(blocked),
             onPress: ({ event }: From) => this.page.confirm("", this.chosen.peek(), event),
           },
         };
@@ -735,7 +734,7 @@ export class PageView extends View {
   }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -743,7 +742,7 @@ export class PageView extends View {
     const question = this.page.question.value;
     if (!question) return undefined;
     const { step, again, gone, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
-    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: drop }] });
+    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(endOf(question)!), exits: [{ label: pair(questionWords.close), onPress: drop }] });
     const along = step.along?.items ?? [];
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: pair(newsOf(question)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }, { label: pair(questionWords.drop), onPress: drop }] })
@@ -819,7 +818,7 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown }, slot = `add:${name}`;
-    const inner = () => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { one: value as Seen }, event), close, can.typed ? { make: (typed, event) => page.add(name, { words: typed }, event) } : {});
+    const inner = () => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { all: [value as Seen] }, event), close, can.typed ? { make: (typed, event) => page.add(name, { words: typed }, event) } : {});
     if (!can.typed) return inner();
     return h(Opened, {
       hold: () => {

@@ -313,8 +313,12 @@ export async function runEditorAppCheck() {
       "Triggers EditorSuggest must be removed from workspace on disable",
     );
 
-    const filesAfter = await listNonConfigFiles(session.vault);
-    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "no note or synced Orbit file may exist after restart and disable");
+    const filesAfter: string[] = [];
+    for (const path of await listNonConfigFiles(session.vault)) {
+      const acts = path.startsWith("Orbit/log/") ? ((await session.readVaultFile(path)).text ?? "").trim().split("\n").map(line => JSON.parse(line)).filter(line => "op" in line) : [];
+      if (!acts.length || acts.some(act => act.op !== "layout.save-tab-handoff")) filesAfter.push(path);
+    }
+    assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "beside the note only the list of open tabs may exist after restart and disable");
     const seedDiskAfter = await session.readVaultFile(SEED_NOTE_PATH);
     assert.equal(seedDiskAfter.sha256, seedDiskBefore.sha256, "seed note must remain untouched throughout");
 
