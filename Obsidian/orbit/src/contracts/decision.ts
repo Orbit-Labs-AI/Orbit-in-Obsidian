@@ -1,6 +1,8 @@
 import { happened } from "./activity.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { itemSources } from "./search.ts";
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
 import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
@@ -55,6 +57,7 @@ const voteFields = {
   objections: byPerson(objection, { zh: "成员对结果的异议", en: "Each person's objection to the outcome" }),
 };
 export const decisions = collection({
+  oldRights: { voters: [], tieBreaker: [] },
   id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" },
   key: { key: decision }, shownAs: "question",
   fields: {
@@ -78,6 +81,7 @@ export const decisions = collection({
   replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
 });
 export type Decision = Rec<typeof decisions>;
+export const oldDecisionWriter = oldWriter(decisions, "decision.record");
 
 export const decisionFields = {
   question: { zh: "问题", en: "Question" }, options: { zh: "选项", en: "Options" }, points: { zh: "优缺点", en: "For and against" }, background: { zh: "背景", en: "Background" },
@@ -643,6 +647,36 @@ export const openDecisions = operation({
 
 export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
+export const decisionBoardKind: KindData = {
+  of: "decision",
+  name: { zh: "决策", en: "Decisions" },
+  icon: "scale",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
+    votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },
+    closes: { name: decisionFields.closes, none: { zh: "无截止时间", en: "No deadline" }, can: ["column", "order", "filter"], width: 136 },
+    outcome: { name: decisionFields.outcome, none: { zh: "未定", en: "Undecided" }, can: ["column"], width: 180 },
+    priority: { name: decisionFields.priority, can: ["column", "group", "order", "filter"], width: 84 },
+    owner: { name: { zh: "发起人", en: "Owner" }, for: "team", can: ["column", "group", "filter"], width: 124 },
+    again: { name: decisionFields.again, can: ["column", "order", "filter"], width: 120, rare: true },
+    waitingMe: { name: { zh: "待我处理", en: "Needs me" }, for: "team", can: ["filter"] },
+    due: { name: { zh: "该再看一次", en: "Look again" }, can: ["filter"] },
+    older: { name: { zh: "较早结束", en: "Older closed" }, can: ["filter"] },
+    archived: { name: decisionFields.archived, can: ["filter"] },
+  },
+  chips: {
+    open: { name: { zh: "待决定", en: "Open" }, filters: { state: ["open", "draft", "counting", "tie", "unanswered", "incomplete"] } },
+    mine: { name: { zh: "待我处理", en: "Needs me" }, for: "team", tone: "warn", filters: { waitingMe: [true] } },
+    due: { name: { zh: "该再看一次", en: "Look again" }, filters: { due: [true] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome", "priority", "owner"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "closes" }], fields: ["votes", "closes", "outcome"], done: "all" },
+  },
+  states: { done: { older: [true] }, archived: { archived: [true] } },
+};
+
 export const decisionBlockKind = give(kinds, {
   id: "decision.block", feature: "component.decision-block", order: 60,
   data: {
@@ -673,10 +707,11 @@ export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
   collections: [decisions, decisionDrafts, proposals], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importLegacyDecisionDrafts, keepDecisionDraft, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importTeam: oldDecisionWriter.team, importSolo: oldDecisionWriter.solo, importLegacyDecisionDrafts, keepDecisionDraft, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
+    give(boardKinds, { id: "decision.board", feature: "board.kinds", data: decisionBoardKind }),
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
@@ -686,6 +721,7 @@ export const decisionModule = contract({
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
     decisionsBlockKind,
+    give(oldKinds, { id: "decision.old", feature: "decision.record", data: { feature: "decision.record" } }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),

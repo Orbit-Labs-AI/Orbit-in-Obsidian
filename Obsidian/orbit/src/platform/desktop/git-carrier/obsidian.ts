@@ -10,6 +10,7 @@ import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
 import { catalogue } from "../git-backup/catalogue.ts";
 import { createDesk, type DeskHost } from "../git-backup/desk.ts";
 import { setup } from "../git-backup/setup.ts";
+export { deviceSync } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 

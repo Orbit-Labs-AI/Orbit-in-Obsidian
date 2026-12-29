@@ -14,8 +14,8 @@ import type { RequestKey } from "../../../src/contracts/mention.ts";
 import { createProject, deleteProject, projectModule, projects, updateProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import {
-  contract, digest, files, give, implement, key, offer, operation, Orbit, pages, shape, switchModule, writes,
-  type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Stay,
+  agentEntry, contract, digest, files, give, implement, key, offer, operation, Orbit, pages, shape, switchModule, writes,
+  type AgentEntry, type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Speaker, type Stay,
 } from "../../../src/kernel/index.ts";
 import { cite, linkFor, unmarked } from "../../../src/modules/alphaino/cite.ts";
 import { keepSources } from "../../../src/modules/alphaino/chats.ts";
@@ -155,7 +155,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
   const dom = domHost();
   t.after(() => dom.dispose());
 
-  const shown: { path: string; span?: Parameters<Screens["notes"]["show"]>[1]; current?: ((text: string) => boolean) | undefined }[] = [];
+  const shown: { path: string; span?: { from: number; to: number }; current?: ((text: string) => boolean) | undefined }[] = [];
   const openedItems: Key[] = [];
   const activeNote = state<OpenNote | null>(options.openNote ?? null);
   let anchorEngine: Anchors | undefined;
@@ -169,7 +169,10 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
       picked: () => options.picked?.() ?? null,
       cursor: () => options.cursor?.() ?? null,
       text: async path => notes.panes(path)[0]?.state.doc.toString() ?? notes.files.get(path) ?? null,
-      show: async (path, span, how) => { const current = typeof how === "function" ? how : how?.current; shown.push({ path, ...(span ? { span } : {}), ...(current ? { current } : {}) }); },
+      show: async (path, place, how) => {
+        const span = place && ("from" in place ? place : place.span), current = typeof how === "function" ? how : how?.current;
+        shown.push({ path, ...span && { span }, ...current && { current } });
+      },
     },
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => orbit.press(),
@@ -178,8 +181,10 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
     lines: () => [],
   };
 
+  let entry!: AgentEntry;
   const agentStub = contract({
     id: "agent",
+    uses: [agentEntry],
     collections: [requests, answers],
     operations: { stageRequest },
     points: [drivers, belowAnswer],
@@ -188,15 +193,18 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
     {
       of: agentStub,
       load: async () => ({
-        default: implement(agentStub, () => ({
-          operations: {
-            stageRequest(tx, { request }) {
-              if (!tx.get(requests, request)) {
-                tx.create(requests, { state: "working", run: "run:r1", on: [], digest: "", session: "here", until: "2099-01-01T00:00:00Z" }, { key: request });
-              }
+        default: implement(agentStub, context => {
+          entry = context.use(agentEntry);
+          return {
+            operations: {
+              stageRequest(tx, { request }) {
+                if (!tx.get(requests, request)) {
+                  tx.create(requests, { state: "working", run: "run:r1", on: [], digest: "", session: "here", until: "2099-01-01T00:00:00Z" }, { key: request });
+                }
+              },
             },
-          },
-        })),
+          };
+        }),
       }),
     },
   ];
@@ -280,7 +288,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
   orbit = await device.open();
   t.after(() => device.close());
   await world.finish(orbit.caughtUp());
-  for (const id of ["document", "docmodel", "anchor", "comment", "project", "task", "context", "alphaino"]) {
+  for (const id of ["agent", "document", "docmodel", "anchor", "comment", "project", "task", "context", "alphaino"]) {
     await world.finish(orbit.part(id).start());
   }
   anchorEngine = await world.finish(new Promise<Anchors>(resolve => {
@@ -297,8 +305,59 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
   const call = <I, O>(op: Operation<I, O, any>, input: I, opts?: Options) =>
     world.finish(orbit.me.call(op, input, opts));
 
-  return { world, device, orbit, notes, dom, ui, activeNote, shown, openedItems, call, anchorEngine };
+  return { world, device, orbit, entry, notes, dom, ui, activeNote, shown, openedItems, call, anchorEngine };
 }
+
+test("a shared run sees neither private source details nor a difference between hidden and unknown sources", sourcesTags, async t => {
+  const hidden = new Set<string>();
+  let classified: string | undefined;
+  const env = await openEnv(t, {
+    classify: key => key === classified ? "private" : "shared",
+    guard: {
+      may: () => ({ yes: true }),
+      sees: (by, _of, id) => !by.agent || !hidden.has(id),
+    },
+  });
+  const path = "Notes/Harbour.md";
+  const text = "The northern quay opens at dawn for twelve wooden boats every autumn.";
+  env.notes.files.set(path, text);
+  const { file } = (await env.call(ensureFile, { path })).out;
+  const { version } = env.anchorEngine.see(file, text);
+  const { thread, comment } = (await env.call(createComment, {
+    on: { passages: [{ at: file, since: version, span: { from: 0, to: text.length } }] },
+    text: "Check opening hour.",
+  })).out;
+  const anchor = env.orbit.me.get(threads, thread)!.anchors[0]!;
+  const task = (await env.call(createTask, { title: "Paint pier" })).out.tasks[0]!;
+  const { project } = (await env.call(createProject, { name: "Quay" })).out;
+  const addresses = [file, anchor, task, project, thread, comment];
+  const from = env.orbit.me;
+  const run = { from, signal: from.signal, agent: { id: BUILT_IN }, bounds: () => ({ yes: true } as const) };
+  const shared = env.entry.open(run);
+  const personal = env.entry.open({ ...run, answer: { at: "own-chat" } });
+  const check = async (as: Speaker, keys: string[]) => (await env.world.finish(as.call(checkSources, {
+    sources: keys.map(address => ({ address, revision: "old" })),
+  }))).out.sources;
+
+  const visible = await check(personal, addresses);
+  assert.deepEqual(visible.map(row => row.title), ["Harbour", "Harbour", "Paint pier", "Quay", "Thread", "Thread"]);
+  assert.equal(env.entry.drew(personal), false);
+  const denied = addresses.map(() => ({ title: null, state: "not-allowed" }));
+  const absent = await check(shared, addresses.map(address => address.split(":")[0] + ":missing"));
+  for (const key of addresses) hidden.add(key);
+  const inaccessible = await check(shared, addresses);
+  hidden.clear();
+
+  const restricted = [];
+  for (const [index, key] of addresses.entries()) {
+    classified = key;
+    restricted.push(...await check(shared, [key]));
+    assert.deepEqual(await check(personal, [key]), [visible[index]]);
+  }
+  assert.deepEqual({ inaccessible, absent, restricted }, { inaccessible: denied, absent: denied, restricted: denied });
+  assert.equal(env.entry.drew(personal), true);
+  assert.equal(env.entry.drew(shared), false);
+});
 
 test("context.check-sources and alphaino.get-sources report same, changed, gone, not-here and not-allowed without leaking forbidden metadata", sourcesTags, async t => {
   const hidden = new Set<string>();
@@ -411,6 +470,7 @@ test("context.check-sources and alphaino.get-sources report same, changed, gone,
   hidden.add(fileB);
   hidden.add(taskKey);
   const bot = env.orbit.as({ person: "ann", agent: { id: BUILT_IN } }, "agent");
+  const botAway = await env.world.finish(bot.call(checkSources, { sources: [{ address: fileAway, revision: verB }] }));
   const botCheck = (await env.world.finish(bot.call(checkSources, {
     sources: [
       { address: fileB, revision: verB },
@@ -429,7 +489,7 @@ test("context.check-sources and alphaino.get-sources report same, changed, gone,
   await env.world.finish(keepSources(env.orbit.me, {
     request,
     sources: [
-      { n: 1, address: fileA, revision: verA, title: "Harbour", cited: true, private: false },
+      { n: 1, address: fileA, revision: verA, title: "Harbour", cited: true, private: true },
       { n: 2, address: fileB, revision: verB, title: "Tide", cited: true, private: false },
       { n: 3, address: fileGone, revision: verGone, title: "Old", cited: false, private: false },
     ],
@@ -454,6 +514,10 @@ test("context.check-sources and alphaino.get-sources report same, changed, gone,
   });
 
   const botSources = (await env.world.finish(bot.call(getSources, { request }))).out;
+  assert.deepEqual([botAway.out.sources[0], botSources.sources[0]], [
+    { title: null, state: "not-allowed" },
+    { n: 1, cited: true, title: null, address: null, state: "not-allowed" },
+  ]);
   assert.deepEqual(botSources.sources[1], { n: 2, cited: true, title: null, address: null, state: "not-allowed" });
 
   const colleague = env.orbit.as({ person: "bob" }, "window");

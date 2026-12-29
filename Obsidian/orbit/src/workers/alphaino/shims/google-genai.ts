@@ -1,48 +1,24 @@
-import { cleanHeaders, iterateSseJson, parseJsonSafe, ProviderHttpError, requireFetch, type HeaderSource } from "./http.ts";
+import { cleanHeaders, iterateSseJson, jsonPost, type HeaderSource } from "./http.ts";
 
-export const FinishReason = {
-  FINISH_REASON_UNSPECIFIED: "FINISH_REASON_UNSPECIFIED",
-  STOP: "STOP",
-  MAX_TOKENS: "MAX_TOKENS",
-  CONTINUATION: "CONTINUATION",
-  SAFETY: "SAFETY",
-  RECITATION: "RECITATION",
-  LANGUAGE: "LANGUAGE",
-  OTHER: "OTHER",
-  BLOCKLIST: "BLOCKLIST",
-  PROHIBITED_CONTENT: "PROHIBITED_CONTENT",
-  SPII: "SPII",
-  MALFORMED_FUNCTION_CALL: "MALFORMED_FUNCTION_CALL",
-  IMAGE_SAFETY: "IMAGE_SAFETY",
-  UNEXPECTED_TOOL_CALL: "UNEXPECTED_TOOL_CALL",
-  TOO_MANY_TOOL_CALLS: "TOO_MANY_TOOL_CALLS",
-  NO_IMAGE: "NO_IMAGE",
-  IMAGE_PROHIBITED_CONTENT: "IMAGE_PROHIBITED_CONTENT",
-  IMAGE_RECITATION: "IMAGE_RECITATION",
-  IMAGE_OTHER: "IMAGE_OTHER",
-  MISSING_THOUGHT_SIGNATURE: "MISSING_THOUGHT_SIGNATURE",
-  MALFORMED_RESPONSE: "MALFORMED_RESPONSE",
-  ESCALATION: "ESCALATION",
-  PUP_LIMITED_DISABLED: "PUP_LIMITED_DISABLED",
-  MODEL_ARMOR: "MODEL_ARMOR",
-} as const;
+function enumValues<Key extends string>(...keys: Key[]) {
+  return Object.fromEntries(keys.map(key => [key, key])) as { readonly [K in Key]: K };
+}
 
-export const FunctionCallingConfigMode = {
-  MODE_UNSPECIFIED: "MODE_UNSPECIFIED",
-  AUTO: "AUTO",
-  ANY: "ANY",
-  NONE: "NONE",
-  VALIDATED: "VALIDATED",
-} as const;
+export const FinishReason = enumValues(
+  "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "CONTINUATION", "SAFETY", "RECITATION", "LANGUAGE",
+  "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL", "IMAGE_SAFETY",
+  "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "NO_IMAGE", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION",
+  "IMAGE_OTHER", "MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE", "ESCALATION", "PUP_LIMITED_DISABLED",
+  "MODEL_ARMOR",
+);
 
-export const ThinkingLevel = {
-  THINKING_LEVEL_UNSPECIFIED: "THINKING_LEVEL_UNSPECIFIED",
-  MINIMAL: "MINIMAL",
-  LOW: "LOW",
-  MEDIUM: "MEDIUM",
-  HIGH: "HIGH",
-  XHIGH: "XHIGH",
-} as const;
+export const FunctionCallingConfigMode = enumValues(
+  "MODE_UNSPECIFIED", "AUTO", "ANY", "NONE", "VALIDATED",
+);
+
+export const ThinkingLevel = enumValues(
+  "THINKING_LEVEL_UNSPECIFIED", "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH",
+);
 
 interface GoogleClientOptions {
   readonly apiKey?: string;
@@ -78,7 +54,7 @@ export class GoogleGenAI {
     const apiKey = options.apiKey;
     const baseUrl = (options.httpOptions?.baseUrl ?? "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
     const baseHeaders = options.httpOptions?.headers;
-    const fetchFn = requireFetch(options.httpOptions?.fetch);
+    const post = jsonPost(options.httpOptions?.fetch);
 
     this.models = {
       async generateContentStream(params: GenerateContentParams) {
@@ -104,16 +80,7 @@ export class GoogleGenAI {
           baseHeaders,
           config?.httpOptions?.headers,
         );
-        const response = await fetchFn(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          ...(config?.abortSignal ? { signal: config.abortSignal } : {}),
-        });
-        if (!response.ok) {
-          const text = await response.text().catch(() => "");
-          throw new ProviderHttpError(response.status, response.headers, text, parseJsonSafe(text));
-        }
+        const response = await post(url, headers, body, config?.abortSignal);
         if (!response.body) throw new Error("Empty Google stream response");
         return iterateSseJson(response.body, config?.abortSignal);
       },

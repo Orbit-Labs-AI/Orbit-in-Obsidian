@@ -361,7 +361,7 @@ test("work-36: edit-restricted member cannot undo another member's editDescripti
     await alice.device.close();
   }
   const world = new World(), hidden = new Set<string>();
-  const of = contract({ id: "test-access", words: { en: "Access", zh: "权限" }, guards: true });
+  const of = contract({ id: "test-access", name: { en: "Access", zh: "权限" }, guards: true });
   const guard = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, id) => by.person !== "bob" || !hidden.has(id), may: () => ({ yes: true }) } })) }) };
   const dev = new Team(world, [...taskModules, guard], "ada"), orbit = await dev.open();
   try {

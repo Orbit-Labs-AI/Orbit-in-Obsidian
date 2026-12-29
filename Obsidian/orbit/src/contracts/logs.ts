@@ -14,6 +14,7 @@ import {
 } from "../kernel/index.ts";
 import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
 import { clipboard } from "./services.ts";
+import { eraseCopies } from "./erase.ts";
 
 export type IncidentDayKey = Key<"day">;
 export type RunKey = Key<"run">;
@@ -343,6 +344,42 @@ export const clearIncidents = operation({
   example: { input: {} },
 });
 
+export const scrubIncidents = operation({
+  id: "logs.scrub-incidents",
+  feature: "logs.incidents",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的设备错误条目", en: "Remove local incident entries referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的错误条目。",
+    en: "Removes local incident entries referencing permanently erased records.",
+  },
+  input: shape({
+    incidents: list(shape({ day: key("day"), entries: list(text(80), logLimits.incidentsPerDay) }), 30),
+  }),
+  output: shape({ removed: whole(0, 10_000) }),
+  writes: [writes(incidentDays, { fields: ["entries"], delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
+});
+
+export const scrubRuns = operation({
+  id: "logs.scrub-runs",
+  feature: "logs.runs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的设备运行记录", en: "Remove local run traces referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的运行记录。",
+    en: "Removes local run traces referencing permanently erased records.",
+  },
+  input: shape({ runs: list(key("run"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(runs, { delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
+});
+
 export const clearRuns = operation({
   id: "logs.clear-runs",
   feature: "logs.runs",
@@ -539,10 +576,15 @@ export const logsModule = contract({
   collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
   uses: [clipboard, runtimeDiagnostics],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, scrubIncidents, scrubRuns, getState },
   points: [stateSources, runSources],
   gives: [
     give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
+    give(eraseCopies, {
+      id: "logs.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "这台设备的运行记录与错误日志" } },
+    }),
     command(openLogs, { icon: "scroll-text" }),
     command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
     logsPage,

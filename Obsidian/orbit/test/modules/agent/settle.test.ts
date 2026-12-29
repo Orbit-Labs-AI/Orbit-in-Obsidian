@@ -4,7 +4,7 @@ import { settleRequest, type Why } from "../../../src/contracts/agent.ts";
 import { commentOf } from "../../../src/contracts/comment.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
 
-test("after a crash the request says answered exactly when the answer is proven to stand there", { tags: ["agent.progress", "agent.once"] }, async () => {
+test("after a crash only a proven complete answer ends the request as answered", { tags: ["agent.progress", "agent.once"] }, async () => {
   const states = new Set<string>();
   for (let left = 0; left < 40; left++) {
     const desk = await new Desk().open(), question = await desk.question(), gate = Promise.withResolvers<void>();
@@ -17,7 +17,9 @@ test("after a crash the request says answered exactly when the answer is proven 
     desk.device.cut("power");
     await desk.open();
     const [answer] = desk.by(TEXT), row = desk.row(sent.ask.request);
-    assert.equal(row?.state, answer ? "answered" : "failed", `after ${left}`);
+    const placed = desk.became(sent);
+    if (answer) assert.equal(placed?.state, "placed", `after ${left}`);
+    assert.equal(row?.state, answer && placed?.whole ? "answered" : "failed", `after ${left}`);
     assert.equal(row?.answer ?? null, answer?.comment ?? null);
     states.add(row!.state);
   }

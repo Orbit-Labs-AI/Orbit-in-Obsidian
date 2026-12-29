@@ -22,9 +22,9 @@ test("one was offline for a week: his versions and those of the others all arriv
   await Promise.all([ann.now(), ben.now()]);
   await road.close("Ann");
   for (let day = 1; day <= 7; day++) {
-    await ann.write(`Orbit/log/a/${day}.jsonl`, "Ann ${day}\n");
+    await ann.write(`Orbit-Ob/log/a/${day}.jsonl`, "Ann ${day}\n");
     await ann.write("Ann.md", "day " + day + "\n");
-    await ben.write(`Orbit/log/b/${day}.jsonl`, "Ben ${day}\n");
+    await ben.write(`Orbit-Ob/log/b/${day}.jsonl`, "Ben ${day}\n");
     await ben.write("Plan.md", "day " + day + "\n");
     const [away] = await Promise.all([ann.now(), ben.now()]);
     assert.equal(away.phase, "offline");
@@ -39,7 +39,7 @@ test("one was offline for a week: his versions and those of the others all arriv
   for (const side of [ann, ben]) {
     assert.equal(await side.read("Ann.md"), "day 7\n");
     assert.equal(await side.read("Plan.md"), "day 7\n");
-    for (let day = 1; day <= 7; day++) assert.ok(await side.read(`Orbit/log/a/${day}.jsonl`) && await side.read(`Orbit/log/b/${day}.jsonl`));
+    for (let day = 1; day <= 7; day++) assert.ok(await side.read(`Orbit-Ob/log/a/${day}.jsonl`) && await side.read(`Orbit-Ob/log/b/${day}.jsonl`));
   }
   assert.equal(await ann.read("Both.md"), "Ann's\n");
   assert.equal(await there("Both.md"), "Ben's");

@@ -35,15 +35,15 @@ const copy = {
   copyFallback: ["已选中命令，请按快捷键复制。", "Selected the command; press your copy shortcut."],
   runOnce: ["运行一次，{name} 就能在这里工作", "Run this once, and {name} can work here"],
   customHeadline: ["用以下地址和密钥连接 {name}", "Use this address and key to connect {name}"],
-  keyNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它。", "It holds a key: who has it works here as {name} until you disconnect it."],
-  codexNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它（Codex 会读取环境变量 ORBIT_MCP_TOKEN）。", "It holds a key: who has it works here as {name} until you disconnect it (Codex reads ORBIT_MCP_TOKEN)."],
+  keyNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它。", "It holds a key: anyone with it can work here as {name} until you disconnect it."],
+  codexNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它（Codex 会读取环境变量 ORBIT_MCP_TOKEN）。", "It holds a key: anyone with it can work here as {name} until you disconnect it (Codex reads ORBIT_MCP_TOKEN)."],
   calledFirst: ["{name} 已完成首次连接，现在可以在这个仓库里工作了。", "{name} has called for the first time and can now work here."],
   disconnected: ["这个程序已经断开，原密钥不再有效。", "This program was disconnected and its key no longer works."],
   loading: ["正在准备连接命令…", "Preparing the connection command…"],
   revealHeadline: ["查看 {name} 的连接命令", "Show how to connect {name}"],
   revealNote: ["命令中含有密钥，点击后在当前窗口显示。", "The command holds a secret key. Press below to show it here."],
   revealAction: ["显示连接命令", "Show connection command"],
-  unavailable: ["此设备或当前版本暂不支持连接外部程序。", "Connecting external programs is not available here yet."],
+  unavailable: ["这台设备或当前版本暂不支持连接外部程序。", "Connecting external programs is not available here yet."],
   actions: ["连接操作", "Connection actions"],
 } as const satisfies Record<string, Words>;
 

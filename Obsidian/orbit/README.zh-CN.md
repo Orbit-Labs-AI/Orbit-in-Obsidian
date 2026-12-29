@@ -12,7 +12,7 @@
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
-[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的智能体方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
+[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的 Agent 方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
 
 ## 旧版本
 
@@ -102,7 +102,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
 
-`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。`npm run check:craft -- --renew` 会写入变短后的清单；合入时会自动执行，因此不要把这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
+`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,960,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
@@ -110,11 +110,11 @@ npm run test:apps
 
 需要分开运行测试时，`npm test -- --share 2/4 --times last/round.json --out results` 会根据上一轮记录的耗时，把测试分成时长相当的四份，运行其中第二份，并将结果写入 `results/round.json`。对每一份各用一次 `--join`，即可合并成完整的一轮：不同提交的结果不能合并，没有任何一份运行过的文件会逐一列出。对每台机器各用一次 `--on '<command>'`，测试程序会自行分配任务，某台机器没有完成的文件会转交给另一台。`--at-once` 用来设置同时运行的文件数。
 
-最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
+`lifecycle.mjs` 和 `npm run test:apps` 需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
-检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查包含 `--set all` 的六个双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
+检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查会运行 `--set all` 中的双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 
 失败的检查在最后单独重试一次。重试通过记为 `moody`，不影响通过（退出码 0）。两次失败记为 `failed`（退出码 1）。检查缺失、中断或没有输出时，除非另有检查失败两次，否则整轮记为 `broken`（退出码 2）。新增检查时，请打印结果，失败时以非零状态退出。若有多个部分，用数组字面量声明，例如 `export const appParts = ["desk", "phone"]`，从 `process.argv[2]` 读取本次运行的名称。截图存到 `process.env.ORBIT_APP_PICTURES` 指定的目录。
 
@@ -122,7 +122,7 @@ npm run test:apps
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
-`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：51 种文字写法中所指的词、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：不同格式下标记是否落在指定文字上、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
 
 ## 同步与备份
 
@@ -136,7 +136,7 @@ npm run test:apps
 
 ## 测量安装后的插件
 
-在仓库根目录运行 `npm run --silent measure` 可得到 JSON 结果。命令比较 `2d147f669` 的十个团队版插件、当前[正式构建](scripts/build.ts)和不装社区插件的情况。统计安装文件的未压缩字节数，包含清单；产品源码按 JS、TS 和 CSS 的实际行数统计，包括尚未启用的模块，不计测试、工具和打包生成的副本。若本地克隆没有旧提交，先获取它。也可用 `--legacy <folder>` 指定从旧提交提取的 `Obsidian` 目录；命令会用摘要核对安装文件。
+在仓库根目录运行 `npm run --silent measure` 可得到 JSON 结果。命令比较[团队版基线](scripts/measure/size.ts)、当前[正式构建](scripts/build.ts)和不装社区插件的 Obsidian。统计安装文件的未压缩字节数，包含清单；产品源码按 JS、TS 和 CSS 的实际行数统计，包括尚未启用的模块，不计测试、工具和打包生成的副本。若本地仓库缺少基线提交，先获取测量脚本指定的版本。也可用 `--legacy <folder>` 指定从旧提交提取的 `Obsidian` 目录；命令会用摘要核对安装文件。
 
 实机模式需要空闲的 Mac、Clang、Git 和 Obsidian 桌面端。它们使用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)，每次新建配置文件和本地 Git 远端，使用相同的 1,000 篇合成笔记。不接受已有知识库的路径。以下参数接在 `npm run --silent measure --` 后：
 
@@ -196,13 +196,13 @@ node Obsidian/orbit/server/telemetry/pulse.ts serve
 
 前两个命令只需运行一次：建立存储，并为维护者页面生成口令，口令只显示这一次。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
 
-`npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
+`npm test -- telemetry` 运行它的测试。耗时较长的检查用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
 
 ## 第三方许可声明
 
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 由 `npm run notices`（[scripts/notices.ts](scripts/notices.ts)）根据 `main.js` 与 `src/workers/` 内嵌工作线程的 esbuild 元数据文件，加上 [scripts/notices/static.json](scripts/notices/static.json) 中的静态数据条目生成，并使用 [scripts/licenses.ts](scripts/licenses.ts) 中的共享许可证白名单。当声明过时或打入包的依赖缺少允许的许可证时，`npm run check:notices` 和 `npm run check:budgets` 会报错。
 
-`src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据源自以下两个上游项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
+`src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据来自以下项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
 
-- `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的 8,105 个通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
-- `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的 2,974 组繁简对照，采用 `Apache-2.0` 许可证。
+- `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
+- `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的繁简对照，采用 `Apache-2.0` 许可证。

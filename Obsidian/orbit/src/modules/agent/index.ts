@@ -15,6 +15,7 @@ import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
+import { createAgentEraseCopy } from "./erase-copy.ts";
 import { passageAt, wordsOf } from "./note.ts";
 import { once } from "./once.ts";
 import { drawProposals } from "./proposals.ts";
@@ -70,6 +71,7 @@ export default implement(agentModule, async context => {
   return {
     gives: {
       "agent.programs": drawPrograms,
+      "agent.erase-copies": createAgentEraseCopy(context),
       "agent.rules": drawBounds,
       "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
@@ -183,6 +185,34 @@ export default implement(agentModule, async context => {
         for (const gone of retired) runs.forgetAsk(gone);
         if (input.to !== "publishing") runs.swarm.ended(tx, input.request, retired);
         answers.forget(retired);
+      },
+      purgeAnswers(tx, input) {
+        if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        let removed = 0;
+        const forgotten: (typeof input.answers)[number][] = [];
+        for (const req of input.answers) {
+          if (tx.get(kept, req)) {
+            tx.delete(kept, req);
+            forgotten.push(req);
+            removed++;
+          }
+        }
+        if (forgotten.length) answers.forget(forgotten);
+        return { removed };
+      },
+      purgeRequests(tx, input) {
+        if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        let removed = 0;
+        const forgotten: (typeof input.requests)[number][] = [];
+        for (const req of input.requests) {
+          if (tx.get(requests, req)) {
+            tx.delete(requests, req);
+            forgotten.push(req);
+            removed++;
+          }
+        }
+        if (forgotten.length) answers.forget(forgotten);
+        return { removed };
       },
     },
   };

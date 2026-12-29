@@ -60,7 +60,7 @@ export const stopWaiting = operation({ id: "store.stop-waiting", feature: "store
   input: shape({ of: text(160), key: text(200) }), output: shape({ without: list(text(100), 100_000) }),
   says: (input, language) => `${stopName[language]}: ${input.of}/${input.key}` });
 export const own = contract({
-  id: "orbit", fixed: true, words: { en: "Orbit", zh: "Orbit" },
+  id: "orbit", fixed: true, name: { en: "Orbit", zh: "Orbit" },
   collections: [settings, deviceSettings, questions], operations: { undo, resolveConflict, updateSettings, switchModule, agree, stopWaiting },
 });
 
@@ -301,6 +301,7 @@ export function doings(
       async look({ act: id }, eye) {
         const act = await store.log.find(id);
         if (!act) throw privateRead();
+        if (act.erase || act.do.some(c => store.isErased(c.in, c.id))) throw new Refusal("erased", "erased records cannot be restored");
         const collections = new Set<string>();
         for (let i = 0; i < act.do.length; i++) {
           collections.add(act.do[i]!.in);
@@ -483,6 +484,7 @@ export function doings(
     })],
     [resolveConflict.id, looking({
       async look(input: Of<typeof choice>) {
+        if (store.isErased(input.of, input.key)) throw new Refusal("erased", "erased records have no conflicting versions");
         const of = find(input.of);
         if (!of) throw new Refusal("unknown", "unknown collection");
         await store.load(of);

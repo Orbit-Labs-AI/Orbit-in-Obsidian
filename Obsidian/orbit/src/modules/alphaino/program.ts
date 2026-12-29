@@ -178,8 +178,10 @@ export class Program implements Driver {
       const { packet, chat } = reading;
       if (turn && (!chat || !this.#matchesConfirmed(ask, reading, ownChanged))) return { why: "changed" };
       const sent = sentOf(packet, chat);
+      const reader = remote ? undefined : this.#context.look(as.speaker ?? as);
+      const personal = reader && !reader.sharedAnswer && reader.readPrivate() ? this.#context.setting(instructions) : "";
       return {
-        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }, chat, hasTools),
+        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat, hasTools),
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
           if (!remote && sent.hasPrivate) shared = undefined;

@@ -47,6 +47,7 @@ export interface Seat {
   readonly density?: "page" | "inline";
   readonly picture?: SeatPicture;
   title(words: string): void;
+  heading?(draw: (() => unknown) | null): void;
   close(): void;
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
@@ -243,7 +244,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     if (!pictureCover) loading();
     const alive = await orbit.part(module).start();
     if (turn.ended) return;
-    const code = alive.handlers.gives?.[what.id] ?? alive.handlers.views?.[what.id];
+    const code = alive.handlers.gives?.[what.id];
     if (typeof code !== "function") throw new Refusal("failed", `${what.id} is declared, but nothing draws it`);
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
     turn.on(alive.signal as EventTarget, "abort", () => { forgetNow(); again.value += 1; });
@@ -275,7 +276,11 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       scheduleCapture();
     };
     const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
-    await seat.draw(code as (...all: any[]) => unknown, { el: target, signal, input: seat.input, host: activeHost, ...seat.places && { places: seat.places }, pressed, title: seat.title, close: seat.close }, stay);
+    await seat.draw(code as (...all: any[]) => unknown, {
+      el: target, signal, input: seat.input, host: activeHost, pressed, title: seat.title, close: seat.close,
+      ...seat.places && { places: seat.places },
+      ...seat.heading && { heading: seat.heading },
+    }, stay);
     if (turn.ended) return;
     if (hadPicture) turn.frame(finishReveal);
     else finishReveal();

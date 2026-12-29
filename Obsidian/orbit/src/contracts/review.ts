@@ -1,3 +1,4 @@
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
@@ -460,7 +461,7 @@ export const handIn = operation({
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
   refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("unknown-person") },
-  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review"],
+  says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review", "personal/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
 });
 
@@ -536,6 +537,34 @@ const metrics: readonly Metric[] = [
   { id: "review.waiting", name: { zh: "待审阅的笔记", en: "Waiting for review" }, unit: units.notes, now: true, how: { zh: "现在等待审阅的笔记，包括修改后等待复审的。", en: "Notes that wait for a review now, also those that wait for another one after changes." } },
 ];
 
+export const reviewBoardKind: KindData = {
+  of: "review",
+  name: { zh: "审阅", en: "Reviews" },
+  icon: "file-check",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 140 },
+    path: { name: reviewFields.path, can: ["column", "order"], width: 200 },
+    turn: { name: { zh: "待处理", en: "Turn" }, for: "team", can: ["column", "group", "filter"], width: 130 },
+    can: { name: { zh: "可操作", en: "Actions" }, can: ["column"], width: 160 },
+    due: { name: { zh: "截止日期", en: "Due date" }, can: ["column", "order", "filter"], width: 120 },
+    since: { name: { zh: "更新时间", en: "Updated" }, can: ["column", "order"], width: 120 },
+    waiting: { name: { zh: "待审阅", en: "Needs review" }, can: ["filter"] },
+    mine: { name: { zh: "待我审阅", en: "My turn" }, for: "team", can: ["filter"] },
+    olderApproved: { name: { zh: "30 天前已通过", en: "Approved over 30d ago" }, can: ["filter"] },
+  },
+  chips: {
+    waiting: { name: { zh: "待审阅", en: "Needs review" }, tone: "warn", filters: { waiting: [true] } },
+    mine: { name: { zh: "待我审阅", en: "My turn" }, for: "team", filters: { mine: [true] } },
+    approved: { name: { zh: "近 30 天已通过", en: "Approved (30d)" }, filters: { state: ["approved"] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "since", direction: "desc" }], fields: ["state", "turn", "can", "since"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "since", direction: "desc" }], fields: ["state", "path", "turn", "due", "can", "since"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "since", direction: "desc" }], fields: ["turn", "due", "can"], done: "all" },
+  },
+  states: { done: { olderApproved: [true] }, canceled: { state: ["withdrawn"] } },
+};
+
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
@@ -545,6 +574,7 @@ export const reviewModule = contract({
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
     askDialog,
+    give(boardKinds, { id: "review.board", feature: "board.kinds", data: reviewBoardKind }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),

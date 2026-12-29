@@ -49,8 +49,6 @@ function checkSvg(doc: Document): SVGSVGElement {
   return svg;
 }
 
-let tickCounter = 0;
-
 function drawSign(row: ListRow, frame: BlockFrame, onOutcome?: (says: string, undo?: (event: unknown) => Promise<unknown>) => void): Child {
   if (row.context) return null;
   if (!row.tick && !row.state) return null;
@@ -72,7 +70,7 @@ function drawSign(row: ListRow, frame: BlockFrame, onOutcome?: (says: string, un
         root.replaceChildren(mark);
         return;
       }
-      const labelId = `orbit-block-tick-${++tickCounter}`;
+      const labelId = `orbit-block-tick-${crypto.randomUUID()}`;
       const hidden = doc.createElement("span");
       hidden.id = labelId;
       hidden.className = "orbit";
@@ -179,7 +177,7 @@ export function drawList(
     done: entry => !entry.row.context && entry.row.state === "done",
     ...(hasOpen ? {
       onOpen: entry => {
-        if (entry.row.open) frame.go(entry.row.open, undefined as unknown as Event);
+        if (entry.row.open) frame.go(entry.row.open);
       },
     } : {}),
     empty: emptyWords,
@@ -189,7 +187,7 @@ export function drawList(
   const more = part.more;
   const isBoard = more.act.does.startsWith("board.");
   const moreLabel: Words = isBoard
-    ? [`还有 ${more.count} 项，到看板里看`, `${more.count} more on the board`]
+    ? [`还有 ${more.count} 项，前往看板查看`, `${more.count} more on the board`]
     : [`还有 ${more.count} 项，查看全部`, `${more.count} more — view all`];
   return [
     listNode,

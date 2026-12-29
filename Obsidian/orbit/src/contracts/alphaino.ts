@@ -6,6 +6,7 @@ import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
 import { drafts, noteMarks } from "./editor.ts";
+import { eraseCopies, eraseDependents } from "./erase.ts";
 import { asked, type RequestKey } from "./ask.ts";
 import { privateFiles, workers } from "./services.ts";
 import { undoSteps } from "./tool.ts";
@@ -337,6 +338,14 @@ export const alphainoModule = contract({
   gives: [
     way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
-    chatView, driverGift, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
+    chatView, driverGift,
+    give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
+    give(eraseCopies, {
+      id: "alphaino.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [nexts.id], label: { en: "Next question attachments", zh: "下一个问题的附件" } },
+    }),
+    give(eraseDependents, { id: "alphaino.erase-turn-dependents", feature: "store.erase-private", data: { of: turns.id } }),
+    command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
   ],
 });

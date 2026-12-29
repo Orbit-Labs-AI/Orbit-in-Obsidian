@@ -45,7 +45,7 @@ export const gitPlatforms = {
 } as const;
 
 export const gitBackup = setting({
-  id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: computer,
+  id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: { ...computer, workspace: "solo" },
   at: "sync/method", order: 30,
   name: { en: "Back up with Git", zh: "用 Git 备份" },
   what: {

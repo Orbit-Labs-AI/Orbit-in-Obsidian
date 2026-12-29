@@ -77,11 +77,13 @@ export interface Cursor {
   readonly text: string;
   readonly offset: number | null;
 }
+
 /** A place in a note, by as much as is known of it. Offsets count as in `Picked`, lines from 0; a block goes by its ID without ^. By its words it is found where they have moved to. */
 export interface NotePlace { readonly span?: { readonly from: number; readonly to: number }; readonly line?: number; readonly block?: string; readonly words?: string }
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  selectionBox?(): Pick<DOMRect, "top" | "bottom"> | null;
   /** The open note and where the cursor stands in it; null where no Markdown note is open. */
   cursor(): Cursor | null;
   /**

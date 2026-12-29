@@ -154,20 +154,17 @@ export class Sections {
     const info = this.#asked.get(element)?.getSectionInfo(element);
     if (!info) return [];
     const lines = [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)], section = { from: lines[info.lineStart] ?? 0, to: (lines[info.lineEnd + 1] ?? text.length + 1) - 1 };
-    const nodes = [...this.#words(element)].filter(({ data }) => data.trim()), drawing = nodes.map(({ data }) => data).join(""), drawn = drawnFrom(parse(text), section, drawing);
+    const nodes = [...noteText(element)].filter(({ data }) => data.trim()), drawing = nodes.map(({ data }) => data).join(""), drawn = drawnFrom(parse(text), section, drawing);
     let at = 0;
     return nodes.filter(({ data }) => {
       const from = at, source = drawn.toSource(from, at += data.length);
       return source && source.from < Math.max(span.to, span.from + 1) && source.to > span.from;
     });
   }
-  *#words(element: HTMLElement): Generator<Text> {
-    yield* noteText(element);
-  }
 
   #within(tree: MarkdownTree, section: Span, element: HTMLElement, range: Range): Span | null {
     let drawing = "", from = -1, to = -1;
-    for (const node of this.#words(element)) {
+    for (const node of noteText(element)) {
       if (range.intersectsNode(node)) {
         const start = node === range.startContainer ? range.startOffset : 0, end = node === range.endContainer ? range.endOffset : node.data.length;
         if (end > start) { if (from < 0) from = drawing.length + start; to = drawing.length + end; }

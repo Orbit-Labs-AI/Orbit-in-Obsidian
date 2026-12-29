@@ -6,10 +6,6 @@
     overflow: visible;
   }
 
-  .orbit-search .orbit-page-head {
-    align-items: center;
-  }
-
   .orbit-search .orbit-page-top {
     padding-block: 8px;
   }
@@ -22,15 +18,10 @@
     min-block-size: 44px;
   }
 
-  .orbit-search .orbit-list-line:not(:hover, :focus-within) .orbit-list-under {
-    display: none;
-  }
-
   .orbit-search-excerpt {
     display: inline;
     color: var(--orbit-ink);
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .orbit-search-excerpt mark {
@@ -53,11 +44,5 @@
     overflow-wrap: anywhere;
     min-inline-size: 0;
     flex: 0 1 auto;
-  }
-
-  .orbit-search .orbit-page-controls {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    gap: 6px;
   }
 }

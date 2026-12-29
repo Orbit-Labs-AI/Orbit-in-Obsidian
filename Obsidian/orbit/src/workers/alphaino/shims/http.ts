@@ -19,12 +19,19 @@ export function cleanHeaders(...sources: HeaderSource[]): Record<string, string>
   return out;
 }
 
-export function requireFetch(fn: typeof globalThis.fetch | undefined): typeof globalThis.fetch {
-  if (typeof fn !== "function") throw new Error("Explicit fetch is required in worker");
-  return fn;
+export function jsonPost(fetchFn: typeof globalThis.fetch | undefined, HttpError: typeof ProviderHttpError = ProviderHttpError) {
+  if (typeof fetchFn !== "function") throw new Error("Explicit fetch is required in worker");
+  return async (url: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal): Promise<Response> => {
+    const response = await fetchFn(url, { method: "POST", headers, body: JSON.stringify(body), ...(signal && { signal }) });
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new HttpError(response.status, response.headers, text, parseJsonSafe(text));
+    }
+    return response;
+  };
 }
 
-export function parseJsonSafe(text: string): unknown {
+function parseJsonSafe(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -39,17 +46,12 @@ export async function* iterateSseJson(body: ReadableStream<Uint8Array>, signal?:
     for (;;) {
       if (signal?.aborted) throw new Error("Request was aborted");
       const { value, done } = await reader.read();
-      if (done) break;
-      for (const event of sse.push(value)) {
+      for (const event of done ? sse.end() : sse.push(value)) {
         const data = event.data.trim();
         if (!data || data === "[DONE]") continue;
         yield JSON.parse(data);
       }
-    }
-    for (const event of sse.end()) {
-      const data = event.data.trim();
-      if (!data || data === "[DONE]") continue;
-      yield JSON.parse(data);
+      if (done) break;
     }
   } finally {
     reader.releaseLock();

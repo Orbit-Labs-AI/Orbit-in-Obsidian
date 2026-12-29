@@ -75,7 +75,7 @@ test("the owner of a task moves it, its start only goes along where it would sta
 });
 
 test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
-  const hidden = new Set<string>(), access = contract({ id: "access", words: { zh: "权限", en: "Access" }, guards: true });
+  const hidden = new Set<string>(), access = contract({ id: "access", name: { zh: "权限", en: "Access" }, guards: true });
   const guard = { of: access, load: async () => ({ default: implement(access, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) };
   const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules.filter(m => m.of.id !== "access"), calendar, guard], "ada"));
   const { project } = await call(createProject, { name: "Secret harbour" }), parent = await task("Quiet plan", { project });

@@ -2,7 +2,7 @@
 
 English | [简体中文](lint.zh-CN.md) | [Reference index](README.md)
 
-Lists what is broken in a note and mends it when you ask.
+Lists what is broken in a note and repairs it when you ask.
 
 | Property | Value |
 | --- | --- |

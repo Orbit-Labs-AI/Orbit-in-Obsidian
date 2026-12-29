@@ -22,7 +22,7 @@ function drawnIn(view: FileView): Range | null | undefined {
  * The note that the person came from: he may press in the sidebar, in a dialog or in another window and it stays, until something else
  * covers it or it is closed. Obsidian's activeEditor is no help, because a field of ours in a dialog sets it.
  */
-export function openNote({ workspace, vault }: App, { life, clock, tab }: { readonly life: Life; readonly clock: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
+export function openNote({ workspace, vault }: App, { life, tab }: { readonly life: Life; readonly clock?: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
   const now = state<OpenNote | null>(null);
   let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
   const readingStamp = new WeakMap<WorkspaceLeaf, number>();
@@ -77,32 +77,37 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
     const gives = last && !last.getViewState().pinned && !beside(last) && (wanted === "current" || last.view.getViewType() === "empty");
     return gives ? last : workspace.getLeaf("tab");
   };
-  const frame = () => new Promise<void>(done => { clock.after(16, done); });
+  const frame = () => new Promise<void>(done => {
+    if (life.ended) { done(); return; }
+    const stop = life.own(done);
+    life.after(16, stop);
+  });
   const showSource = async (view: MarkdownView, span: Span) => {
     const { editor } = view, { cm } = editor as unknown as { readonly cm?: EditorView }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
     if (cm) unfoldSource(cm, span);
     editor.setSelection(from, to);
     editor.scrollIntoView({ from, to }, true);
     await frame();
-    if (!cm?.dom.isConnected) return;
+    if (life.ended || !cm?.dom.isConnected) return;
     const range = cm.dom.ownerDocument.createRange(), { from: top, to: end } = cm.viewport, first = cm.domAtPos(Math.max(top, Math.min(span.from, end))), last = cm.domAtPos(Math.max(top, Math.min(span.to, end)));
     range.setStart(first.node, first.offset);
     range.setEnd(last.node, last.offset);
-    glow(range, clock.after);
+    glow(range, life);
   };
   const showDrawn = async (view: MarkdownView, text: string, span: Span) => {
     const line = text.slice(0, span.from).split("\n").length - 1, { contentEl } = view;
     view.setEphemeralState({ line });
     const section = await unfoldHeadings(() => sections.at(contentEl, line), () => sections.above(contentEl, line), frame);
     const nodes = section ? sections.nodesOf(section, text, span) : [], [first] = nodes;
-    if (!section || !first) return;
+    if (life.ended || !section || !first) return;
     unfoldDrawn(first, section);
     await frame();
+    if (life.ended) return;
     first.parentElement?.scrollIntoView({ block: "center" });
     const range = contentEl.ownerDocument.createRange();
     range.setStartBefore(first);
     range.setEndAfter(nodes.at(-1)!);
-    glow(range, clock.after);
+    glow(range, life);
   };
   const notes: Notes = {
     caret(path: string): number | null {
@@ -124,6 +129,12 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
       }
       if (!best || latestReading > best.stamp) return null;
       return best.at;
+    },
+    selectionBox() {
+      const view = leaf?.view;
+      if (!(view instanceof MarkdownView) || !view.containerEl.isShown()) return null;
+      const range = drawnIn(view);
+      return range && view.contentEl.contains(range.commonAncestorContainer) ? range.getBoundingClientRect() : null;
     },
     picked(): Picked | null {
       come(active());
@@ -156,10 +167,9 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
       const place = rawPlace && "from" in rawPlace && "to" in rawPlace ? { span: rawPlace } : rawPlace;
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "none";
-      const beside = target?.beside;
-      const at = beside && beside !== "here"
-        ? workspace.getLeaf(beside === "window" && Platform.isMobile ? "tab" : beside)
-        : tabFor(path, fresh ? "new" : tab());
+      const where = target?.beside;
+      const at = where && where !== "here" ? workspace.getLeaf(where === "window" && Platform.isMobile ? "tab" : where)
+        : target ? showing(path) ?? workspace.getLeaf(false) : tabFor(path, fresh ? "new" : tab());
       if (target?.page) await at.openFile(file, { eState: { subpath: `#page=${target.page}` } });
       else if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file);
       await workspace.revealLeaf(at);
@@ -169,8 +179,11 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
       if (!(view instanceof MarkdownView) || view.file?.path !== path || current && !current(view.getViewData())) return "gone";
       const { text } = new FileText(view.getViewData()), span = locate(text, place);
       if (!span) return "gone";
-      await (inSource(view) ? showSource(view, span) : showDrawn(view, text, span));
-      if (target && !inSource(view)) sections.select(view.contentEl, path, text, span, life);
+      if (inSource(view)) await showSource(view, span);
+      else {
+        await showDrawn(view, text, span);
+        if (target) sections.select(view.contentEl, path, text, span, life);
+      }
       return "shown";
     },
   };
