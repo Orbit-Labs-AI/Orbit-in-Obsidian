@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { cut } from "../../../src/shared/merge/cut.ts"
-import { merge } from "../../../src/shared/merge/index.ts"
+import { apply, merge } from "../../../src/shared/merge/index.ts"
 
 function joined(base: string, a: string, b: string, expected: string) {
   for (const [ours, theirs] of [[a, b], [b, a]] as const) {
@@ -87,4 +87,47 @@ test("a definition inside a code fence is neither a real label nor a rename site
 test("new named footnotes keep distinct references even on the same line", () => {
   joined("Report.\n", "Report.[^ref]\n\n[^ref]: alpha\n", "Report.[^ref]\n\n[^ref]: beta\n",
     "Report.[^ref][^ref-2]\n\n[^ref]: alpha\n\n[^ref-2]: beta\n")
+})
+
+const alphabet = "Alpha.\nBeta.\nGamma.\nDelta.\n"
+const betaGamma = "Beta.\nGamma.\n"
+for (const edit of ["", "Delta revised.\n"]) {
+  test("an incoming move next to a " + (edit ? "rewrite" : "deletion") + " is not part of its replacement", () => {
+    joined(alphabet, betaGamma + edit + "Alpha.\n", "Delta.\nAlpha.\n" + betaGamma, edit + betaGamma + "Alpha.\n")
+  })
+}
+
+const middle = "- beta\n- gamma\n- delta\n", parent = "- zeta\n", child = "  - subitem\n", end = "- epsilon\n"
+for (const edit of ["", "  - subitem revised\n"]) {
+  test("a moved parent receives the child's " + (edit ? "revision" : "deletion") + " before it travels", () => {
+    joined(parent + middle + child + end, middle + edit + end + parent, parent + child + middle + end,
+      middle + end + parent + edit)
+  })
+}
+
+const first = "# Section 1\nSee details.", second = "# Section 2\nSee details."
+const repeated = first + "\n\n" + second + "\n"
+const annotateSecond = first + "\n\n" + second + "[^1]\n\n[^1]: note for section 2\n"
+const annotateFirst = (keep: boolean) => first + "[^1]" + (keep ? "\n\n" + second : "") + "\n\n[^1]: note for section 1\n"
+
+test("identical sentences in different sections receive only their own footnotes", () => {
+  joined(repeated, annotateFirst(true), annotateSecond,
+    first + "[^2]\n\n" + second + "[^1]\n\n[^1]: note for section 2\n\n[^2]: note for section 1\n")
+})
+
+test("either choice about a deleted annotated section leaves no dangling footnotes", () => {
+  for (const [ours, theirs] of [[annotateFirst(false), annotateSecond], [annotateSecond, annotateFirst(false)]] as const) {
+    const result = merge("note", { base: repeated, ours, theirs })
+    assert.equal(result.clashes.length, 1)
+    for (const side of ["ours", "theirs"] as const) {
+      const text = apply(result.text, result.clashes[0]!, side)
+      assert.ok(text)
+      assert.ok(text.includes(first + "[^2]") && text.includes("[^2]: note for section 1"), text)
+      const kept = (side === "ours" ? ours : theirs) === annotateSecond
+      assert.equal(text.includes(second + "[^1]"), kept, text)
+      assert.equal(text.includes("[^1]: note for section 2"), kept, text)
+      assert.equal(text.split("[^1]").length, kept ? 3 : 1, text)
+      assert.equal(text.split("[^2]").length, 3, text)
+    }
+  }
 })
