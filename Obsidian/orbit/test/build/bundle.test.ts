@@ -65,7 +65,11 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   });
   linkDependencies(root);
   const baseline = (await compileBundle(raw)).files.get("main.js")!.length;
-  const main = (await compileBundle(root)).files.get("main.js")!;
+  const { files, metafiles } = await compileBundle(root);
+  const main = files.get("main.js")!;
+  const charged = [...measureParts(metafiles[0]!).values()].reduce((total, part) => total + part.bytes, 0);
+  assert.ok(charged <= main.length && main.length - charged < 1_000, `charged ${charged} for ${main.length} emitted bytes`);
+  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
   const exports = {} as {
     read(id: number): { id: number; data: typeof data; other: string };
     add(x: unknown): number;
