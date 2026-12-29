@@ -20,8 +20,8 @@ const says = {
 export const zoneSays = { zh: "这里的时间没有写时区，已统一按 UTC 比较先后，请核对结果。", en: "A time here names no time zone. It was read as UTC, which decided what came first. Check the result." } as const;
 
 export interface TaskLog { readonly path: string; readonly text: string }
-export interface Gone { readonly id: string; readonly at: string; readonly place: OldPlace }
-export interface OldTasks { readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
+export interface Gone { readonly rev?: number; readonly id: string; readonly at: string; readonly place: OldPlace }
+export interface OldTasks { readonly revisions?: ReadonlyMap<string, { at: string; rev?: number; deletedRev?: number }>; readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
 function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[]) {
   const lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
@@ -65,6 +65,7 @@ class Story {
   fields: Fields | null = null;
   place: OldPlace | null = null;
   rev = 0;
+  latest?: TaskEvent;
   gone: TaskEvent | null = null;
   readonly wrote = new Map<OldField, Wrote>();
   readonly unseen = new Set<string>();
@@ -95,17 +96,22 @@ export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
       story.wrote.clear();
       story.unseen.clear();
     }
+    story.latest = event;
     story.fields = follow(story, event, remarks);
     story.place ??= event.place;
   }
   const tasks: OldTask[] = [], gone: Gone[] = [];
-  for (const [id, { fields, place, gone: end }] of [...stories].sort(([a], [b]) => compare(a, b))) {
+  const revisions = new Map<string, { at: string; rev?: number; deletedRev?: number }>();
+  for (const [id, { fields, place, latest, gone: end }] of [...stories].sort(([a], [b]) => compare(a, b))) {
     yield;
+    const rev = latest?.rev, deletedRev = end?.rev;
+    if (latest) revisions.set(id, { at: latest.when, ...(rev && Number.isSafeInteger(rev) && rev > 0 && { rev }),
+      ...(deletedRev && Number.isSafeInteger(deletedRev) && deletedRev > 0 && { deletedRev }) });
     if (fields) tasks.push({ ...titled(fields, { ...place!, id }, remarks), id, edition: "personal", kind: "events", place: place!, ...(end && { deletedAt: end.when }) });
-    else gone.push({ id, at: end!.when, place: place! });
+    else gone.push({ id, at: end!.when, place: place!, ...(deletedRev && Number.isSafeInteger(deletedRev) && deletedRev > 0 && { rev: deletedRev }) });
   }
   const told = new Map(remarks.map(one => [canonical([one.is, one.id, one.field, one.words, ...(one.id ? [] : [one.path])]), one]));
-  return { tasks, remarks: [...told.values()], gone };
+  return { tasks, remarks: [...told.values()], gone, revisions };
 }
 
 function follow(story: Story, event: TaskEvent, remarks: Remark[]): Fields {

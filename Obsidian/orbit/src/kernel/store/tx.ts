@@ -192,42 +192,66 @@ export class Tx {
     return this.#store.table(of).history(key, from).map(s => s.origin.sum);
   }
 
-  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField): "taken" | "nothing-new" | "deleted-here" {
+  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField): "taken" | "nothing-new" | "deleted-here" | "earlier" {
     if (this.#store.privateRecord(key)) throw privateRead();
     const all = this.#store.table(of), deleted = all.fate(key) === "deleted";
     if (deleted && !importing) return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
     const { previous, values, ...source } = old, snapshots = all.history(key, source.from);
-    const candidates = importing ? snapshots.filter(s => !s.values[GONE]) : snapshots.filter(s => s.origin.sum === previous);
-    const prior = importing || candidates.length === 1 ? candidates.at(-1) : undefined;
+    if (importing && snapshots.some(({ origin }) => {
+      if (source.rev && origin.rev && source.rev !== origin.rev) return source.rev < origin.rev;
+      return source.at && origin.at && Date.parse(source.at) < Date.parse(origin.at);
+    })) return "nothing-new";
+    const candidates = importing ? snapshots.filter(s => !s.replaced && !s.values[GONE]) : snapshots.filter(s => s.origin.sum === previous);
+    if (deleted && importing && !candidates.length) {
+      const live = snapshots.findLast(s => !s.values[GONE]);
+      if (live) candidates.push(live);
+    }
+    const bases = importing || candidates.length === 1 ? candidates : [], prior = bases.at(-1);
     if (values === null && !prior) return "nothing-new";
     const edit = this.#edit(of, key);
-    const imported = (tip: { act: string }) => snapshots.some(s => all.name(s.stamp.act) === all.name(tip.act));
-    const tips = importing && values === null ? all.rows.get(key)?.tips.filter(imported) : undefined;
-    edit.table = all.source(key, prior, tips?.length ? tips : undefined);
+    edit.table = all.source(key, bases);
     edit.old = { ...source, values };
     edit.shown = undefined;
     if (values === null) edit.set[GONE] = true;
     else this.#write(edit, values, true);
     const active = (path: string, value: unknown) => Boolean(of.fields[fieldOf(path)]?.apart && typeof value === "string") ? digest(String(value)) : value;
-    if (!importing) for (const snapshot of prior ? [prior] : snapshots) {
-      const { sum, ...known } = snapshot.origin;
+    const matches = (snapshot: typeof snapshots[number]) => {
       const paths = new Set([...Object.keys(snapshot.values), ...Object.keys(edit.set)]);
-      if (same(known, source) && [...paths].every(p => same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null)))) {
-        this.#edits.delete(of.id + "/" + key);
-        return "nothing-new";
+      return [...paths].every(p => {
+        const field = fieldOf(p), mark = source.marks?.[field];
+        return mark ? snapshot.origin.marks?.[field] === mark : same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null));
+      });
+    };
+    if (!importing) {
+      for (const snapshot of prior ? [prior] : snapshots) {
+        const { sum, ...known } = snapshot.origin;
+        if (same(known, source) && matches(snapshot)) {
+          this.#edits.delete(of.id + "/" + key);
+          return "nothing-new";
+        }
       }
+    } else if (!deleted && values && !source.at && !source.rev && prior && prior.stamp.device !== this.#store.device &&
+        !matches(prior) && snapshots.some(s => s.replaced && matches(s))) {
+      this.#edits.delete(of.id + "/" + key);
+      return "earlier";
     }
     if (!prior) edit.made = true;
-    else if (values !== null) for (const [p, head] of Object.entries(prior.values)) {
-      if (!Object.hasOwn(edit.set, p)) edit.set[p] = null;
-      if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
+    else if (values !== null) {
+      for (const base of bases) for (const path of Object.keys(base.values)) if (!Object.hasOwn(edit.set, path)) edit.set[path] = null;
+      for (const [path, value] of Object.entries(edit.set)) {
+        const stored = active(path, value);
+        if (bases.every(base => same(stored, base.values[path]?.value ?? null))) delete edit.set[path];
+      }
     }
     if (importing && values && all.rows.has(key)) for (const [path, value] of Object.entries(edit.set)) {
       const field = fieldOf(path);
       if (!importing(field, value, prior?.origin.marks?.[field], of.oldRights?.[field] && all.heads(key, path)[0], path.startsWith(ORDER))) delete edit.set[path];
     }
     const paths = Object.keys(edit.set);
+    if (importing && prior && !deleted && !paths.length && (bases.length > 1 ||
+        source.rev && source.rev > (prior.origin.rev ?? 0) ||
+        source.at && (!prior.origin.at || Date.parse(source.at) > Date.parse(prior.origin.at)))) return "nothing-new";
     if (importing && (deleted || !edit.made && !paths.length)) {
       this.#edits.delete(of.id + "/" + key);
       return edit.made || paths.length ? "deleted-here" : "nothing-new";

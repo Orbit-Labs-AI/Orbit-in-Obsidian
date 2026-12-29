@@ -62,17 +62,18 @@ test("two maintainers on separate devices take the same task once, in opposite f
   }
 });
 
-test("a week on two devices: both sides edit and delete, then another maintainer imports in reverse order", { tags: ["task.legacy-records", "transfer.import-task-list"] }, async () => {
+test("a week on three devices: both sides edit and delete, another maintainer imports in reverse order and Monday wakes last", { tags: ["task.legacy-records", "transfer.import-task-list"] }, async () => {
   const world = new World(), hub = new Hub(world);
   const a = await setup("accident-cut-file", world, "linwei"), b = await setup("accident-cut-file", world, "maya");
-  for (const side of [a, b]) {
+  const monday = await setup("accident-cut-file", world, "monday");
+  for (const side of [a, b, monday]) {
     side.request.edition = "mixed";
     side.files.clear();
   }
   const keep = keyOf(uuid(1)), here = keyOf(uuid(2)), there = keyOf(uuid(3)), shared = keyOf(uuid(4));
   const pages = (changed: boolean) => Buffer.from(pageOf([
-    { data: old(1, changed ? { priority: "high", owner: "eve", editors: ["eve"] } : {}) },
-    { data: old(2) }, { data: old(4, changed ? { title: "Changed there" } : {}) },
+    { data: old(1, changed ? { priority: "high", owner: "eve", editors: ["eve"], updatedAt: "2026-09-11T11:00:00Z" } : {}) },
+    { data: old(2) }, { data: old(4, changed ? { title: "Changed there", updatedAt: "2026-09-11T11:00:00Z" } : {}) },
   ]));
   const log = "Orbit/data/tasks/2026-09/local--one.jsonl";
   const record = (op: string, rev: number, title?: string) => JSON.stringify({
@@ -81,6 +82,7 @@ test("a week on two devices: both sides edit and delete, then another maintainer
   const first = record("create", 1, "Original");
   a.files.set(taskPath, pages(false));
   a.files.set(log, Buffer.from(first));
+  for (const [path, bytes] of a.files) monday.files.set(path, bytes);
   assert.equal((await a.run()).added.length, 4);
   const me = a.orbit.me;
   await world.finish(me.call(updateTask, { tasks: [keep], set: { title: "My title", due: "2027-01-05" } }));
@@ -102,7 +104,14 @@ test("a week on two devices: both sides edit and delete, then another maintainer
   await meet();
   assert.deepEqual((await b.run()).added, [there]);
   await meet();
-  for (const side of [a, b]) {
+  await world.finish(hub.meet(monday.device, "sync"));
+  await world.finish(monday.orbit.still());
+  const stale = await monday.run();
+  assert.deepEqual(stale.added, []);
+  assert.ok(!stale.warnings.includes("deleted-here"));
+  await world.finish(hub.meet(monday.device, "sync"));
+  await meet();
+  for (const side of [a, b, monday]) {
     assert.deepEqual((await side.run()).added, []);
     const live = side.orbit.me, task = live.get(tasks, keep)!;
     assert.deepEqual([task.title, task.due, task.priority, task.askedBy, task.editing], ["My title", "2027-01-05", "high", "linwei", "asker"]);
@@ -114,6 +123,75 @@ test("a week on two devices: both sides edit and delete, then another maintainer
     assert.equal(side.orbit.store.lookUp.deleted(tasks, there)?.title, "Last words");
     await side.device.close();
   }
+});
+
+test("one later import replaces both concurrent versions without questioning a local date", { tags: ["task.legacy-records"] }, async () => {
+  const world = new World(), hub = new Hub(world), key = keyOf(uuid(1));
+  const a = await setup("accident-cut-file", world, "linwei"), b = await setup("accident-cut-file", world, "maya");
+  const page = (title: string, status: string) => Buffer.from(pageOf([{ data: old(1, { title, status }) }]));
+  for (const side of [a, b]) side.files.clear();
+  a.files.set(taskPath, page("First", "todo"));
+  b.files.set(taskPath, page("Second", "in-progress"));
+  await a.run();
+  await world.finish(a.orbit.me.call(updateTask, { tasks: [key], set: { due: "2027-02-01" } }));
+  await b.run();
+  const meet = async () => {
+    for (const side of [a, b, a, b]) {
+      await world.finish(hub.meet(side.device, "sync"));
+      await world.finish(side.device.orbit.still());
+    }
+  };
+  await meet();
+  assert.ok(a.orbit.me.get(tasks, key)!.$.open.some(one => one.is === "other-value" && one.field === "title"));
+  a.files.set(taskPath, page("Third", "done"));
+  await a.run();
+  await meet();
+  for (const side of [a, b]) {
+    const row = side.orbit.me.get(tasks, key)!;
+    assert.deepEqual([row.title, row.status, row.due], ["Third", "done", "2027-02-01"]);
+    assert.deepEqual(row.$.open.map(one => one.is === "other-value" ? one.field : one.is), []);
+    await side.device.close();
+  }
+});
+
+test("a remote undated return to older words waits for review, the same device can change them back", { tags: ["task.legacy-records"] }, async () => {
+  const world = new World(), hub = new Hub(world), a = await setup("accident-cut-file", world, "linwei"), b = await setup("accident-cut-file", world, "maya");
+  const set = (side: typeof a, status: string) => side.files.set("Notes/Plan.md", Buffer.from("---\norbit_kind: document-task\norbit_status: " + status + "\n---"));
+  for (const side of [a, b]) { side.files.clear(); set(side, "todo"); }
+  const key = (await a.run()).added[0] as TaskKey;
+  set(a, "done");
+  await a.run();
+  for (const side of [a, b]) {
+    await world.finish(hub.meet(side.device, "sync"));
+    await world.finish(side.device.orbit.still());
+  }
+  const answer = await b.run();
+  assert.deepEqual(answer.added, []);
+  assert.equal(b.orbit.me.get(tasks, key)!.status, "done");
+  assert.match(b.reports.at(-1)!.remarks.find(one => one.id === key && one.is === "earlier")!.words!, /todo/);
+  set(a, "todo");
+  await a.run();
+  assert.equal(a.orbit.me.get(tasks, key)!.status, "todo");
+  await a.device.close();
+  await b.device.close();
+});
+
+test("an older Personal revision cannot delete or replace a task even on a later clock", { tags: ["task.legacy-records"] }, async () => {
+  const { device, files, run, orbit } = await setup("personal-0.0.12");
+  files.clear();
+  const key = keyOf(uuid(1)), path = "Orbit/data/tasks/2026-09/local--one.jsonl";
+  const send = (rev: number, title?: string) => files.set(path, Buffer.from(JSON.stringify({
+    schema: 1, id: uuid(1), rev, at: rev === 3 ? "2026-09-01T00:00:00Z" : "2026-09-02T00:00:00Z",
+    op: title ? "create" : "delete", ...(title && { values: { title } }),
+  })));
+  send(3, "Latest");
+  await run();
+  for (const title of ["Earlier", undefined]) {
+    send(2, title);
+    assert.deepEqual((await run()).added, []);
+    assert.equal(orbit.me.get(tasks, key)?.title, "Latest");
+  }
+  await device.close();
 });
 
 test("a person can edit an imported task with no known maker", { tags: ["task.legacy-records"] }, async () => {

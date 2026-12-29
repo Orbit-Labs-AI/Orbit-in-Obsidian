@@ -1,5 +1,5 @@
 import {
-  json, maybe, named, one, operation, point, shape, text, writes,
+  json, maybe, named, one, operation, point, shape, text, whole, writes,
   type AnyCollection, type Feature, type Key, type KeyOf, type Of, type OldRecord, type Tx, type Words,
 } from "../kernel/index.ts";
 
@@ -39,7 +39,7 @@ export interface OldRemark {
   readonly path?: string; readonly line?: number; readonly endLine?: number; readonly field?: string;
 }
 export type Reading<C extends AnyCollection> =
-  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly deletedAt?: string; readonly private?: boolean; readonly later?: unknown }
+  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
   | { readonly remark: OldRemark; readonly unread?: boolean };
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
@@ -57,9 +57,9 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
 const input = shape({ key: text(200), sum: maybe(text(20)), record: shape({
-  from: text(200), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
+  from: text(200), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
 }) });
-const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "review", "taken-review"]);
+const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review"]);
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {

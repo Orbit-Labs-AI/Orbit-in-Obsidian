@@ -135,7 +135,7 @@ test("unchanged deleted records stay quiet, but a later old edit is offered, nev
   const { run, device, reports, expected } = await setup("accident-cut-file", {
     ...roots, async *read(source) {
       for await (const entry of roots.read(source)) if ("record" in entry) {
-        if (late) yield { ...entry, record: { ...entry.record, values: { title: "late words from another device" } } };
+        if (late) yield { ...entry, record: { ...entry.record, at: "2026-12-02T00:00:00Z", values: { title: "late words from another device" } } };
         else yield { ...entry, deletedAt: "2026-12-01T00:00:00Z" };
       }
     },
@@ -171,6 +171,28 @@ test("an edit and deletion between two imports still cover the first version aft
   assert.equal(device.orbit.me.fate(rows, key), "deleted");
   assert.equal(device.orbit.store.lookUp.deleted(rows, key)?.title, "Last words");
   assert.deepEqual((await run()).added, []);
+  await device.close();
+});
+
+test("a newer identical version still prevents intermediate edits and deletions from turning time back", { tags: ["transfer.import-records"] }, async () => {
+  let rev = 1, title = "Current", deleted = false;
+  const { run, device, expected } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const item of roots.read(source)) if ("record" in item) yield {
+        ...item, record: { ...item.record, rev, values: deleted ? null : { title } },
+      };
+    },
+  });
+  const key = `entry:${expected.collections.comments[0]!.oldId}` as const;
+  await run();
+  rev = 3;
+  assert.deepEqual((await run()).added, []);
+  rev = 2;
+  title = "Middle";
+  for (deleted of [false, true]) {
+    assert.deepEqual((await run()).added, []);
+    assert.equal(device.orbit.me.get(rows, key)?.title, "Current");
+  }
   await device.close();
 });
 

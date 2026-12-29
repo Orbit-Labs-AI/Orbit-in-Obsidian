@@ -6,6 +6,7 @@ import { sources } from "./source.ts";
 interface Request { edition: "team" | "personal" | "mixed" | "none"; missingFields: readonly string[]; dryRun: boolean }
 const removed = { en: "This was deleted here. Review the later old version before restoring anything.", zh: "此处已删除这条记录，请核对旧版中的后续修改，再决定是否恢复。" };
 const missing = { en: "This record was not found in the old store. It has not been deleted here.", zh: "旧存储中未找到这条记录，这里仍然保留。" };
+const earlier = { en: "Another device brought a different version. Review these earlier words before using them.", zh: "另一台设备已导入不同的版本。请先核对这份较早的内容，再决定是否采用。" };
 const rights = { en: "Review the proposed change of rights. The old record cannot grant access.", zh: "请核对旧记录提出的权限变更。旧记录不能授予权限。" };
 const waiting = { en: "The version before this deletion has not arrived.", zh: "删除前的版本尚未到达。" };
 const count = (kind: string): ImportCount => ({ kind, seen: 0, here: 0, added: 0, deleted: 0, waiting: 0, unread: 0 });
@@ -90,15 +91,15 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
                 remarks.push({ is: "review", id: key, path: record.place, says: rights, words: canonical(record.values) });
               }
               if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted") {
-                if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, values: null });
+                if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, ...(item.deletedRev && { rev: item.deletedRev }), values: null });
                 changed ||= outcome === "taken";
               }
-              if (outcome === "deleted-here" || outcome === "no-predecessor") {
+              if (outcome === "deleted-here" || outcome === "no-predecessor" || outcome === "earlier") {
                 row.waiting++;
                 warnings.add(outcome);
-                remarks.push({ is: outcome, says: outcome === "deleted-here" ? removed : waiting, id: key, path: record.place, words: canonical(record) });
+                remarks.push({ is: outcome, says: outcome === "deleted-here" ? removed : outcome === "earlier" ? earlier : waiting, id: key, path: record.place, words: canonical(record) });
               } else {
-                if (outcome === "already-deleted" || record.values === null || deletedAt !== undefined) row.deleted++;
+                if (outcome === "already-deleted" || (record.values === null || deletedAt !== undefined) && (outcome === "taken" || dryRun)) row.deleted++;
                 else row.here++;
                 keys.add(key);
                 if (changed && !dryRun) { row.added++; added.add(key); }

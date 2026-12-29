@@ -156,8 +156,8 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         }
       }
       yield* report(all.remarks);
-      for (const { id, at, place } of pending) {
-        yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, values: null } };
+      for (const { id, at, place, rev } of pending) {
+        yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, ...(rev && { rev }), values: null } };
       }
       const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
       yield* report(remarks);
@@ -165,7 +165,9 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         remarks.length = 0;
         const { later: { repeat, ...other }, ...task } = convert(old);
         yield* report(remarks);
-        yield { ...task, later: { ...other, repetition: repeat }, private: held(old) };
+        const version = old.kind === "events" ? events.revisions?.get(old.id) : undefined;
+        const record = version ? { ...task.record, at: task.record.at || version.at, ...(version.rev && { rev: version.rev }) } : task.record;
+        yield { ...task, record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: held(old) };
       }
     };
   }
