@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 "use strict";
 
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { verifyInstallSource } from "../../scripts/release-draft.mjs";
 import { BUILD_FILES, enabledConflict } from "../installer/editions.mjs";
 import { applyInstallPlan, planInstallPlugins } from "../orbit-core/build/install-lib.mjs";
 
@@ -75,10 +76,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel)
 try {
   const sourceDir = await resolveSource();
   if (!sourceDir) fail(`No build of ${PLUGIN_ID} in ${fromDir ? path.resolve(fromDir) : path.join(orbitDir, "dist")}. Build with npm run build first.`);
-  const manifest = JSON.parse(await readFile(path.join(sourceDir, "manifest.json"), "utf8"));
-  if (manifest.id !== PLUGIN_ID) fail(`${sourceDir} holds ${manifest.id}, not ${PLUGIN_ID}.`);
-  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.version || "")) fail(`${sourceDir}/manifest.json has an invalid version (${manifest.version || ""}).`);
-
   const plan = await planInstallPlugins({
     sources: [{ sourceDir, id: PLUGIN_ID }],
     vaultPath,
@@ -89,8 +86,10 @@ try {
     refuseEnabled: LEGACY_REFUSAL,
   });
 
+  const [result] = plan.results;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(result.version)) fail(`${sourceDir}/manifest.json has an invalid version (${result.version}).`);
+  verifyInstallSource(sourceDir, Object.fromEntries(plan.changes.filter(change => change.source).map(change => [path.basename(change.source), change.next])));
   if (dryRun) {
-    const [result] = plan.results;
     console.log(`Orbit in Obsidian (${result.version}) into ${path.resolve(vaultPath)}:`);
     for (const name of result.files) console.log(`  file    ${result.id}/${name}`);
     console.log(`  community-plugins.json: ${plan.enableAdded.length ? `enable ${plan.enableAdded.join(" ")}` : "no change"}`);

@@ -6,12 +6,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { compressedBytes } from "../../src/platform/worker.ts";
+import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
 import { packBytes } from "../../scripts/pack-text.ts";
 import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
+
+const workerFiles = {
+  "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+  "src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
+};
 
 test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
   const words = { zh: "离线编辑后，先核对团队维护者。🌎", en: "Verify team maintainers after offline changes.\nUse \"Review\"." };
@@ -23,7 +28,7 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
       export function mixed() { return { flag: true, items: [null, 12, false, "Another long string passed through the dictionary"] }; }
       export const tagged = String.raw\`${tag}\`;
       export const other = ${JSON.stringify(Array.from({ length: 350 }, (_, i) => "Review changes on the local device before sync: " + i))};`,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
   linkDependencies(root);
@@ -66,7 +71,7 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   const raw = fixture(t, input);
   const root = fixture(t, {
     ...input,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
   linkDependencies(root);
@@ -123,11 +128,48 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
 });
 
+test("packing keeps a leading BOM distinct from empty text across repeated page reads and writes", { tags: ["runtime.staged-startup"] }, async t => {
+  const keys = Array.from({ length: 600 }, (_, i) => `x.sharedProperty${i}++;`).join("");
+  const files = {
+    "manifest.json": "{}",
+    "src/platform/pages/text.ts": readFileSync(new URL("../../src/platform/pages/text.ts", import.meta.url), "utf8"),
+    "src/shared/diff.ts": readFileSync(new URL("../../src/shared/diff.ts", import.meta.url), "utf8"),
+    "src/main.ts": `export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";
+      export function useKeys(x) { ${keys} }
+      export function read(x) {
+        return ["\\uFEFF", "\\u{000feff}abc", "\uFEFF", \`\\uFEFF\`, "\\\\uFEFF", "","\\uFEFF\\uFEFF",
+          { data: [{ "\\uFEFFa long name": "\\uFEFFa long string to pack" }] },
+          { x, title: "\\uFEFFabc", kind: "mixed", shown: true },
+          \`\\uFEFFa long template head\${x}\\uFEFFa long template tail\`];
+      }`,
+  };
+  async function load(packed: boolean) {
+    const root = fixture(t, packed ? {
+      ...files, ...workerFiles,
+      "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    } : files);
+    linkDependencies(root);
+    const code = (await compileBundle(root)).files.get("main.js")!.toString();
+    const module = { exports: {} as typeof import("../../src/platform/pages/text.ts") & { read(value: string): unknown[] } };
+    runInNewContext(code, { module, require: createRequire(import.meta.url), atob, TextDecoder, Uint8Array },
+      { contextCodeGeneration: { strings: false, wasm: false } });
+    return module.exports;
+  }
+  const plain = await load(false), packed = await load(true);
+  for (const original of ["# Untitled\n正文🌍", "甲", "\uFEFF", "\uFEFFabc", "\uFEFF\uFEFFabc", "\uFEFFline\r\nnext", ""]) {
+    assert.equal(packed.bare(original), plain.bare(original));
+    let raw = original;
+    for (let i = 0; i < 5; i++) raw = packed.inStyle(packed.plain(raw), packed.styleOf(raw));
+    assert.equal(raw, original);
+  }
+  assert.equal(JSON.stringify(packed.read("x")), JSON.stringify(plain.read("x")));
+});
+
 test("the injected table shares repeated field names after bootstrap without changing methods or receivers", { tags: ["runtime.staged-startup"] }, async t => {
   const keys = Array.from({ length: 600 }, (_, i) => "sharedRecordProperty" + i);
   const root = fixture(t, {
     "manifest.json": "{}",
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
     "src/main.ts": `export function update(target) {
       ${keys.map(key => `target.${key}++;target.${key} += target.${key};`).join("\n")}
@@ -160,7 +202,7 @@ test("a large character table is shared with the isolated worker without rewriti
   const root = fixture(t, {
     "manifest.json": "{}",
     "src/shared/table.ts": table,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
     "src/workers/index.ts": 'import { PINYIN_TABLE } from "../shared/table.ts"; postMessage([PINYIN_TABLE, "末尾"]);',
     "src/main.ts": 'export { PINYIN_TABLE } from "./shared/table.ts"; export { startWorker } from "./platform/worker.ts";',
@@ -185,7 +227,7 @@ test("printable byte pairs preserve the exact gzip stream at every final bit off
     const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
     assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
     assert.ok(packed.length < data.toString("base64").length);
-    assert.ok(data.equals(compressedBytes(packed)));
+    assert.ok(data.equals(compressedBytes(packed, atob)));
     offsets.add(data.length * 8 % 13);
   }
   assert.equal(offsets.size, 13);
@@ -220,7 +262,7 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const intended = (await buildWorkers()).sources.alphaino;
   assert.ok(intended);
   const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!)).equals(Buffer.from(intended)));
+  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!, atob)).equals(Buffer.from(intended)));
   assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
   assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
   assert.match(mainText, /UNICODE LICENSE V3/);
@@ -254,7 +296,7 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "manifest.json": "{}",
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
       export { desktop } from "./platform/host.ts";`,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts");',
     "src/platform/desktop/os.ts": 'export { platform } from "node:os";',
     "src/workers/math.ts": 'import { sum } from "../shared/sum.ts"; import { label } from "./math/label.ts"; postMessage([label, sum(14, 15)]);',

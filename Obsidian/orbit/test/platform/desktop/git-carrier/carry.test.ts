@@ -69,6 +69,9 @@ test("when both changed a page both versions are kept, and the one here stays", 
   assert.equal(await ben.git("--git-dir", server, "show", "main:Plan.md"), "Ann's");
   assert.deepEqual(ben.clashes, [{ path: "Plan.md", base: "one\n", ours: "Ben's\n", theirs: "Ann's\n" }]);
   assert.deepEqual(ben.carrier.place("Plan.md"), { at: "held-back", why: "clash" });
+  await ben.write("Plan.md", "Ben's new text\n");
+  await ben.now();
+  assert.deepEqual(ben.clashes.map(row => row.ours), ["Ben's\n", "Ben's new text\n"]);
   await ben.stop();
 });
 
@@ -172,6 +175,11 @@ test("nothing starts beside the old Orbit Sync, without somebody who says what m
   const { add, open } = await shared(t);
   const team = await add("Team", { guard: null });
   assert.match((await team.now()).says!.en, /what may leave this device/);
+  assert.equal(team.carrier.state.cause, "unguarded");
+  team.carrier.use(false, null);
+  assert.equal(team.carrier.state.cause, "off");
+  team.carrier.use(true, null);
+  assert.equal(team.carrier.state.cause, "unguarded");
   const old = await add("Old");
   await old.now();
   await old.stop();

@@ -5,6 +5,7 @@ import type { PickedItem, TriggerAsking } from "../../../src/contracts/editor.ts
 import { choiceOf, recipients, TRIGGER } from "../../../src/contracts/mention.ts";
 import type { FileChange, FileInfo, Files } from "../../../src/kernel/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { fakeFrame } from "../../ui/fakes.ts";
 import { listOf, nameOf, type AgentRow, type Row } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { Notes } from "../../../src/modules/mention/notes.ts";
@@ -32,7 +33,7 @@ async function listed(agents: readonly AgentRow[] = [alphaino], ...paths: string
   const vault = new Vault(...paths), notes = new Notes(vault.files);
   await notes.fill(async () => {});
   const list = listOf({
-    host: { language: state("zh" as const) } as unknown as Host, notes, agents: () => agents, fileOf: path => ({ to: "file", path }),
+    host: { ...fakeFrame(), language: state("zh" as const) } as unknown as Host, notes, agents: () => agents, fileOf: path => ({ to: "file", path }),
     names: () => new Names(agents.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })), false),
   });
   const asking = (query: string, inside: readonly Row[] = []): TriggerAsking<Row> => ({ query, note: "", where: "short", sends: true, inside, signal: new AbortController().signal });
@@ -67,7 +68,7 @@ test("the @ list and Send line distinguish names by owner or device, never by an
     const solo = [echo("person:a", "", "Studio"), echo("person:a", "", "Tablet", "agent:other")];
     const rows = async (agents: readonly AgentRow[]): Promise<string[]> => {
       const list = listOf({ host, notes: null, agents: () => agents, fileOf: path => ({ to: "file", path }), names: () => new Names([], false) });
-      const found = await list.find({ query: "ec", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal });
+      const found = await list.find({ query: "ec", note: "", where: "short", sends: true, asksAgents: true, inside: [], signal: new AbortController().signal });
       return found.map(row => {
         assert.ok(row.is === "agent");
         const el = win.document.createElement("div");
@@ -76,6 +77,9 @@ test("the @ list and Send line distinguish names by owner or device, never by an
       });
     };
     assert.deepEqual(await rows(team), ["EchoAda · Agent", "EchoBea · Agent"]);
+    const remote = { ...team[0]!, name: "Ada/Echo", place: { agent: "agent:echo", person: "person:a", device: "device:a", key: "key:a", name: "Echo", on: "Studio", mine: false } };
+    assert.deepEqual(await rows([remote]), ["EchoAda’s agent · Studio · ready"]);
+    assert.doesNotMatch((await rows([{ ...remote, owner: "person:a", place: { ...remote.place, name: "agent:echo" } }])).join(""), /person:|agent:/);
     assert.deepEqual(await rows(solo), ["EchoStudio · Agent", "EchoTablet · Agent"]);
     assert.deepEqual(nameOf(team, team[1]!.agent), ["Echo（Bea）", "Echo (Bea)"]);
     assert.deepEqual(nameOf(solo, solo[0]!.agent), ["Echo（Studio）", "Echo (Studio)"]);

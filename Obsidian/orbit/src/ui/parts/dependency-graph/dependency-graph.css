@@ -18,16 +18,8 @@
   }
 
   .orbit-dependency-graph-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     justify-content: space-between;
     gap: 0.25em 1em;
-  }
-
-  .orbit-dependency-graph-back {
-    color: var(--orbit-soft);
-    font-size: 0.875em;
   }
 
   .orbit-dependency-graph-heading {
@@ -70,20 +62,8 @@
   }
 
   .orbit-dependency-graph-says {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     column-gap: 0.75em;
     font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-quiet {
-    color: var(--orbit-soft);
-    white-space: nowrap;
-  }
-
-  .orbit-dependency-graph-leads[data-tone="warn"] {
-    color: var(--orbit-warn);
   }
 
   .orbit-dependency-graph-leads[data-active] {
@@ -93,20 +73,8 @@
   }
 
   .orbit-dependency-graph-leads {
-    display: inline-flex;
-    align-items: center;
     min-block-size: 24px;
     cursor: pointer;
-  }
-
-  .orbit-dependency-graph-leads > .orbit-icon,
-  .orbit-dependency-graph-word-name {
-    font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-leads:hover {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
   }
 
   .orbit-dependency-graph-fault-says {
@@ -120,12 +88,6 @@
     padding-block-end: 0.25em;
     color: var(--orbit-soft);
     font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-map {
-    position: relative;
-    display: grid;
-    min-block-size: 0;
   }
 
   .orbit-dependency-graph-guard {
@@ -143,12 +105,6 @@
     touch-action: pan-y;
   }
 
-  .orbit-dependency-graph-plane {
-    position: relative;
-    display: grid;
-    align-content: start;
-  }
-
   .orbit-dependency-graph-fill,
   .orbit-dependency-graph-row {
     grid-column: 1 / -1;
@@ -156,13 +112,8 @@
   }
 
   .orbit-dependency-graph-lines {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
     inline-size: 1px;
     block-size: 1px;
-    overflow: visible;
-    pointer-events: none;
     fill: none;
     stroke: var(--orbit-soft);
   }
@@ -177,23 +128,21 @@
   }
 
   .orbit-dependency-graph-line[data-deciding] {
-    stroke: var(--orbit-ink);
+    --orbit-arrow: var(--orbit-ink);
+    stroke: var(--orbit-arrow);
   }
 
   .orbit-dependency-graph-line[data-deciding] > .orbit-dependency-graph-way {
     stroke-width: 2.75px;
   }
 
-  .orbit-dependency-graph-line[data-deciding] > .orbit-dependency-graph-tip {
-    fill: var(--orbit-ink);
-  }
-
   .orbit-dependency-graph-line[data-near] {
-    stroke: var(--orbit-here);
+    --orbit-arrow: var(--orbit-here);
+    stroke: var(--orbit-arrow);
   }
 
-  .orbit-dependency-graph-line[data-near] > .orbit-dependency-graph-tip {
-    fill: var(--orbit-here);
+  .orbit-dependency-graph-line:is([data-deciding], [data-near]) > .orbit-dependency-graph-tip {
+    fill: var(--orbit-arrow);
   }
 
   .orbit-dependency-graph-line[data-late] > .orbit-dependency-graph-way {
@@ -252,16 +201,6 @@
     margin-inline: -0.1875em -0.25em;
   }
 
-  .orbit-dependency-graph-word:hover > .orbit-dependency-graph-word-name {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
-  }
-
-  .orbit-dependency-graph-item {
-    position: relative;
-    cursor: pointer;
-  }
-
   .orbit-dependency-graph-item:focus-visible {
     z-index: 1;
   }
@@ -269,18 +208,11 @@
   .orbit-dependency-graph-cell {
     padding-block: calc(var(--orbit-port) - 0.8em) 0.625em;
     padding-inline: 0.625em;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
     box-shadow: inset 0 0 0 1px var(--orbit-edge);
   }
 
   .orbit-dependency-graph-item[data-chosen] > .orbit-dependency-graph-cell {
     box-shadow: inset 0 0 0 2px var(--orbit-here);
-  }
-
-  .orbit-dependency-graph-item[data-off],
-  .orbit-dependency-graph-item[data-outside] {
-    color: var(--orbit-soft);
   }
 
   .orbit-dependency-graph-item[data-off] > .orbit-dependency-graph-cell {
@@ -316,10 +248,6 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-item:is([data-now], [data-look="goal"]) .orbit-dependency-graph-name {
-    font-weight: 600;
-  }
-
   .orbit-dependency-graph-after {
     margin-inline-start: 0.5em;
     color: var(--orbit-soft);
@@ -339,27 +267,7 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-fact > .orbit-time,
-  .orbit-dependency-graph-cell .orbit-state-mark,
-  .orbit-dependency-graph-cell .orbit-state-mark[data-short] {
-    white-space: normal;
-  }
-
-  .orbit-dependency-graph-fact > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
-    background-image: none;
-  }
-
-  .orbit-dependency-graph-whole {
-    line-height: 24px;
-    color: var(--orbit-here);
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
-    cursor: pointer;
-  }
-
   .orbit-dependency-graph-into {
-    display: inline-flex;
-    align-items: center;
     gap: 0.125em;
     min-block-size: 24px;
     cursor: pointer;
@@ -384,22 +292,11 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-dependency-graph[data-narrow] {
-    block-size: 100%;
-  }
-
   .orbit-dependency-graph[data-narrow] :is(.orbit-dependency-graph-heading, .orbit-dependency-graph-change) {
     display: flex;
     align-items: flex-start;
     min-inline-size: 0;
     max-inline-size: 100%;
-  }
-
-  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-goal-title {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
   }
 
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
@@ -418,10 +315,6 @@
     padding-block-end: 0.75em;
     background: var(--orbit-ground);
     overflow-wrap: anywhere;
-  }
-
-  .orbit-dependency-graph-explains .orbit-button[data-tone="quiet"]:first-child {
-    margin-inline-start: 0;
   }
 
   .orbit-dependency-graph[data-beside] > .orbit-dependency-graph-explains {
@@ -447,7 +340,6 @@
     inset-block-start: 0;
     z-index: 1;
     border-block-start: 1px solid var(--orbit-line);
-    background: var(--orbit-ground);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 0.75em;
@@ -474,10 +366,6 @@
     justify-items: start;
     row-gap: 0.25em;
     inline-size: min(28em, 80vw);
-  }
-
-  .orbit-dependency-graph-goals > .orbit-picker-list {
-    inline-size: 100%;
   }
 
   .orbit-dependency-graph-goals > .orbit-dependency-graph-leads {

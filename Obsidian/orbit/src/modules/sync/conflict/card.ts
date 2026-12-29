@@ -4,10 +4,10 @@ import {
 import { syncChanged } from "../../../contracts/sync.ts";
 import { digest, Refusal, type Context, type Draw, type Eye, type Of, type Screen } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, derived, EmptyState, FailedState, h, list, LoadingState,
+  ActionRow, AlertBar, asWritten, Button, derived, EmptyState, FailedState, fill, h, list, LoadingState,
   mount, pair, screens, state, toast, UnfoldingAction, type Words,
 } from "../../../ui/index.ts";
-import { versions, type Comparison } from "./versions.ts";
+import { nameOf, versions, type Comparison } from "./versions.ts";
 
 type Request = Of<typeof showConflicts.input>;
 type Questions = Of<typeof listConflicts.output>;
@@ -27,7 +27,7 @@ export function card(context: Context) {
       const questions = state<Questions | null>(null), comparison = state<Comparison | null>(null);
       const busy = state(false), loading = state(true), failure = state<Words | null>(null);
       let selected = input.conflict, page = 0, request = 0, scheduled = false;
-      surface.title(derived(() => comparison.value ? asWritten(comparison.value.entry.path) : title));
+      surface.title(derived(() => comparison.value ? fill(["“{name}”有两个版本", "Two versions of “{name}”"], { name: nameOf(comparison.value.entry.path) }) : title));
 
       async function load(keepFailure = false) {
         if (life.ended || busy.peek()) return;
