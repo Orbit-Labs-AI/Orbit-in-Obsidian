@@ -5,14 +5,14 @@ const SAMPLES: Readonly<Record<ExampleTemplate, Readonly<Record<Language, string
   meeting: {
     zh: [
       "---",
-      "template-about: 用于项目例会和评审记录",
+      "template-about: 用于项目例会和审阅记录",
       "template-folder: Meetings",
       'template-title: "{{date}} {{主题}}"',
       'owner: "{{负责人: person}}"',
       "---",
       "# {{主题}}",
       "",
-      "类型：{{类型: 评审 | 规划 | 复盘}}　地点：{{地点 = 线上}}",
+      "类型：{{类型: 审阅 | 规划 | 复盘}}　地点：{{地点 = 线上}}",
       "",
       "## 纪要",
       "",
@@ -49,10 +49,10 @@ const SAMPLES: Readonly<Record<ExampleTemplate, Readonly<Record<Language, string
   design: {
     zh: [
       "---",
-      "template-about: 用于功能设计方案与评审说明",
+      "template-about: 用于功能设计方案与审阅说明",
       "template-folder: Design",
       'template-title: "{{方案名称}}"',
-      'status: "{{状态: 草稿 | 待评审 | 已定稿 = 草稿}}"',
+      'status: "{{状态: 草稿 | 待审阅 | 已定稿 = 草稿}}"',
       "---",
       "# {{方案名称}}",
       "",
@@ -64,7 +64,7 @@ const SAMPLES: Readonly<Record<ExampleTemplate, Readonly<Record<Language, string
       "",
       "{{cursor}}",
       "",
-      "## 评审安排",
+      "## 审阅安排",
       "",
       "- [ ] {{task}} 完成设计方案初稿 @{{作者: person}} 📅 {{date+5d}}",
       "",
@@ -139,7 +139,7 @@ const SAMPLES: Readonly<Record<ExampleTemplate, Readonly<Record<Language, string
   weekly: {
     zh: [
       "---",
-      "template-about: 用于每周进展汇总和下周计划",
+      "template-about: 用于每周进度汇总和下周计划",
       "template-folder: Weekly",
       'template-title: "{{date}} 周报"',
       "---",
@@ -153,7 +153,7 @@ const SAMPLES: Readonly<Record<ExampleTemplate, Readonly<Record<Language, string
       "",
       "{{cursor}}",
       "",
-      "- [ ] {{task}} 回顾本周未闭环事项 📅 {{date+7d}}",
+      "- [ ] {{task}} 回顾本周未完成事项 📅 {{date+7d}}",
       "",
     ].join("\n"),
     en: [
