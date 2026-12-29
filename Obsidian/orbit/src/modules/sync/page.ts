@@ -98,7 +98,7 @@ export const page: Draw = (screen, stay) => {
 
     const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
       label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, more: ({ says }) => pair(says), empty: null,
-      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
+      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 380, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
         row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
     });
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },

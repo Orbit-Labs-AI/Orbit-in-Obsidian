@@ -275,6 +275,10 @@
     overscroll-behavior: contain;
   }
 
+  .orbit-page-main > :is(.orbit-alert-bar, .orbit-sentence-pattern) + .orbit-sentence-pattern[data-size="side"]:has(+ .orbit-action-row) {
+    margin-block: 12px;
+  }
+
   .orbit-page[data-margin] > .orbit-page-body {
     grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
   }

@@ -7,7 +7,13 @@ English | [简体中文](README.zh-CN.md)
 
 This module says how a device is kept in step. It carries nothing itself: that is the work of [`git-carrier`](../../platform/desktop/git-carrier/README.md) and of Obsidian Sync. The contract is [`src/contracts/sync.ts`](../../contracts/sync.ts).
 
-The status bar shows whether changes are out, waiting or stopped, and how many things wait for a person to decide. If files are out of step, it shows the count instead of a sync time; files that stay here on purpose, such as private ones, don't count. Devices that don't use Git don't show it. A press opens the page: one sentence on how things stand, or why sync stopped and what can be done now. Below it stands what a person decides: deletions, files that both sides changed, and commits of one's own that can't be shared, with **Follow again** and **Keep my branch**. Files that wait by themselves or stay here on purpose are folded, each with its reason.
+The status bar shows whether changes are out, waiting or stopped, and how many things wait for a person to decide. If files are out of step, it shows the count instead of a sync time; files that stay here on purpose, such as private ones, don't count. Personal devices that do not use Git hide it unless the device settings need attention. A press opens the page: one sentence on how things stand, or why sync stopped and what can be done now. Below it stands what a person decides: deletions, files that both sides changed, and commits of one's own that can't be shared, with **Follow again** and **Keep my branch**. Files that wait by themselves or stay here on purpose are folded, each with its reason.
+
+A shared workspace needs Git. Personal Obsidian Sync cannot report team delivery. In a personal vault you can use either service, neither, or Obsidian Sync with Git for backup only. If Orbit cannot read this device’s old sync settings, Git stays off. Choose **Keep sync off** or **Sync this vault with Git**; Orbit keeps a local copy of the unreadable bytes before saving your choice.
+
+Use **Pause** or **Pause for an hour** on the Sync page. After a day without an end time, the page reminds you. A batch such as an archive has its own hold. A restart shows the interrupted operation by name. Repeat it or choose **Resume with the changes so far**. Resuming a personal pause does not release a batch. Before a move, `sync.settle` checks whether changes have arrived.
+
+The note header and status bar name recent editors and sections for up to three minutes. This is not a lock. A personal vault shows only your other device or agent.
 
 - [`ways-out.ts`](ways-out.ts) says for every `StopCause` who gets it going, how, and with which button. Its words are for people who don't know Git. A missing entry fails the type check.
 - [`said.ts`](said.ts) puts the state into words and says whose turn it is with each held file: a person's, Orbit's or a rule's.

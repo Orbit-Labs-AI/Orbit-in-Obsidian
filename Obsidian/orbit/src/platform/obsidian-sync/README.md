@@ -9,11 +9,11 @@ In “Sync and backup”, “connected and idle” means this device reports a l
 
 If “Sync all other types” is off on this device, notes can arrive without tasks or comments. Orbit shows one notice and a warning above pages and lists. Use the button to enable the switch here. The warning and notice disappear when the switch is on. A note's server entry can name the device that sent it, but that name does not identify an Orbit writer. Sync does not expose the other device's switch or say whether it wrote any records that never reached the server.
 
-“Open Obsidian Sync settings” opens the native page. “Turn on ‘Sync all other types’” needs a person's press and checks that the switch changed. Orbit never changes the pause switch. A missing or changed internal API can make either button unavailable.
+In personal vaults, **Open Obsidian Sync settings** opens the native page. **Turn on “Sync all other types”** and **Save a separate copy on conflict** each require a separate press. The second choice replaces automatic merging with keeping both versions for comparison. Orbit checks the new value and does not change the pause switch. If the native controls are unavailable, use Obsidian’s Sync settings. Shared workspaces require Git.
 
 ## First download and record checks
 
-[Startup](../host/start.ts) waits for Sync to load and for the first download to finish. If Sync is off, paused, cannot deliver records, or cannot report its state, Orbit opens without waiting. After one minute without progress, Orbit asks once: “Start now” adds later arrivals as they come in; “Wait” opens Orbit when the download ends. Progress resets the minute. A restart during the first transfer resumes the check.
+[Startup](../host/start.ts) waits for Sync to load and for the first download to finish. If Sync is off, paused, cannot deliver records, or cannot report its state, Orbit opens without waiting. After one minute without progress, Orbit starts with a notice. Records that arrive later join automatically. Progress resets the minute. A restart during the first transfer resumes the check.
 
 If Orbit opens before Sync finishes, it asks whether anyone else uses this vault. “Only I use it” lets Orbit check the files for signs of a team. Signs found now or later still take precedence. “Others use it too” keeps team rules in force: private work stays on this device. Closing the question defers it until the next start. Orbit keeps your answer only on this device and forgets it when Sync finishes.
 
@@ -32,7 +32,7 @@ If Orbit opens before Sync finishes, it asks whether anyone else uses this vault
 | Plugin and vault | `internalPlugins.plugins.sync.{enabled,instance}`, `initialized`, `vaultId`, `getRemoteVaultId` |
 | Status and events | `getStatus`, `syncStatus`, `pause`, `error`, `syncing`, `ready`, `initial`, `version`, `on` and `offref` for `status-change` and `new-log` |
 | Files and connection | `localFiles`, `serverFiles`, `newServerFiles`, `skippedFiles`, `fileRetry`, `server.{isConnected,perFileMax}` |
-| Filter and actions | `filter.{allowTypes,ignoreFolders,allowSyncFile}`, `setSyncType`, `openSettings` |
+| Filter and actions | `filter.{allowTypes,ignoreFolders,allowSyncFile}`, `setSyncType`, `conflictAction`, `forceSaveData`, `openSettings` |
 
 ## Verification with an account
 
@@ -41,5 +41,5 @@ The isolated desktop and emulated phone checks use no account. Connected behavio
 1. Connect two isolated profiles to a disposable remote vault. Use synthetic notes only.
 2. On the first device turn on other file types, then exclude `Orbit/log`. Check the warning after each change. Remove the exclusion and try an oversized record.
 3. Write a small record. Check its receipt, queue a replacement or deletion and verify that the old receipt stops counting.
-4. Start Orbit on the second device during the first download. Stall the download for a minute. Choose “Start now”, save a private comment draft and resume the transfer. Check that the draft stays on this device and that each incoming record appears once.
+4. Start Orbit on the second device during the first download. Stall the download for a minute. Wait for the startup notice, save a private comment draft and resume the transfer. Check that the draft stays on this device and that each incoming record appears once.
 5. Remove the temporary remote vault, device registrations, profiles and local vaults.
