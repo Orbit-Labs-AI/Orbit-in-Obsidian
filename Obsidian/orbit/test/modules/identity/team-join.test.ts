@@ -49,6 +49,7 @@ test("a name and every earlier spelling stay taken; joining somebody else's entr
   const { act } = await b.orbit.me.call(join, { name: "Lin", as: person }, { press: b.orbit.press() });
   await b.rest();
   assert.ok(b.roster.of(b.person)?.me);
+  assert.equal(b.identity.here().called, "Lin");
   assert.ok(b.identity.mine().includes(person));
   await b.press(undo, { act: act! });
   assert.ok(!b.roster.list().some(member => member.me));
@@ -64,6 +65,7 @@ test("recognising my earlier writing lets me join under its key once; undo remov
   const { act } = await b.orbit.me.call(join, { name: "Rin", as: person }, { press: b.orbit.press() });
   await b.rest();
   assert.ok(b.identity.mine().includes(person));
+  assert.equal(b.identity.here().called, "Rin");
   assert.notEqual(await b.is(a), "mine");
   await b.press(undo, { act: act! });
   assert.ok(!b.identity.mine().includes(person));

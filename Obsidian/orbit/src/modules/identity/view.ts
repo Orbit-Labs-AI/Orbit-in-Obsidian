@@ -48,7 +48,7 @@ import { pageSays, type Line, type PageSays } from "./page.ts";
 import { joining } from "./team/join/view.ts";
 import { W as joinWords } from "./team/join/words.ts";
 import { comparison } from "./team/devices/view.ts";
-import { available } from "./team/devices/devices.ts";
+import { available, colleague } from "./team/devices/devices.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
@@ -215,7 +215,8 @@ const IdentityPage = component(
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
     const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
-      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      const claim = focusSource === row.source ? claimPerson(row.source) : null;
+      const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
         h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),

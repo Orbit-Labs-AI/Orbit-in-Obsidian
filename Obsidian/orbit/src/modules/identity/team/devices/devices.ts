@@ -1,4 +1,4 @@
-import { identityLink, type DeviceRow, type Here, type trustDevice } from "../../../../contracts/identity.ts";
+import { identityLink, type DeviceRow, type Here, type Members, type PersonId, type trustDevice } from "../../../../contracts/identity.ts";
 import type { Of } from "../../../../kernel/index.ts";
 import { linkAddress } from "../../../../ui/index.ts";
 import { stops, trust, type Found, type List, type Me, type Row } from "../../rules.ts";
@@ -9,6 +9,14 @@ export function invitation(key: string, here: Here, vault: string) {
 
 export const available = (row: DeviceRow) =>
   row.is === "waiting" && !!row.code && !!row.person && !row.former && !row.removedBefore && !row.stoppedBy.length;
+
+export function colleague(members: Members, id: PersonId, me: PersonId) {
+  const claim = members.of(id);
+  const owner = claim?.stands === "disputed" ? members.of(claim.key) : claim;
+  const confirmed = owner?.stands === "confirmed" && owner.key === claim?.key ? owner : null;
+  if (id === me || confirmed?.me || confirmed?.key === me) return null;
+  return { person: confirmed?.key ?? id, name: confirmed?.name || claim?.name };
+}
 
 export function acceptDevices(before: List, me: Me, input: Of<typeof trustDevice.input>, found: Found, team: boolean) {
   const also = input.also ?? [];

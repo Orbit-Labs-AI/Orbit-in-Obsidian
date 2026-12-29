@@ -43,6 +43,10 @@ await walk(session, hand, "identity-team", ready, [
       const checkbox = ".orbit-page input[type=checkbox], .orbit-page [role=checkbox]";
       assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, checkbox), 1);
       assert.equal(await hand.run(() => document.querySelectorAll(".orbit-page input:checked, .orbit-page [aria-checked=true]").length), 0);
+      const actions = await hand.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
+        .filter(button => button.innerText.startsWith("Confirm as"))
+        .map(button => [button.innerText, button.getAttribute("aria-disabled")]));
+      assert.deepEqual(actions, [["Confirm as devices of Lin", "true"]]);
       await hand.picture("check");
       await hand.reach("check the tablet", selector => document.querySelector(selector), checkbox);
       await hand.press("confirm Lin’s device", "Confirm as devices of Lin");

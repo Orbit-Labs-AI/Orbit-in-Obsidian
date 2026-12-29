@@ -90,6 +90,23 @@ test("neither an unconfirmed nor a removed tablet can replace a confirmed name",
   assert.deepEqual(seen, [["unconfirmed", "confirmed", "Bob", "disputed"], ["removed", "confirmed", "Bob", "disputed"]]);
 });
 
+test("a confirmed computer does not sign a shared name change made by a tablet it never confirmed", { tags: ["identity.members", "identity.join"] }, async t => {
+  const bob = await seat(t, "Computer"), pad = await seat(t, "Tablet"), reader = await seat(t, "Reader");
+  await bob.press(join, { name: "Bob" });
+  await meet(bob, pad, reader);
+  await reader.press(trustDevice, { key: bob.host.key!, person: bob.person });
+  await pad.press(trustDevice, { key: bob.host.key! });
+  await pad.press(join, { as: bob.person, name: "Sam" });
+  await meet(bob, pad, reader);
+  assert.equal(bob.orbit.me.get(people, bob.person)?.name, "Sam");
+  assert.equal(bob.identity.here().called, "Bob");
+  assert.equal(reader.orbit.me.get(known, bob.host.key!)?.card?.called, "Bob");
+  assert.equal(reader.roster!.of(bob.person)?.name, "Bob");
+  await bob.press(join, { name: "Robert" });
+  await meet(bob, reader);
+  assert.equal(reader.roster!.of(bob.person)?.name, "Robert");
+});
+
 type Control = { props: { label?: readonly string[]; checked?: { value: boolean }; blocked?: unknown; onPress?: (from: object) => Promise<void> } };
 
 async function review(at: Awaited<ReturnType<typeof seat>>, source: string) {
@@ -134,6 +151,17 @@ test("an invite opens only the named vault's review, with nothing checked, even 
   assert.equal((await review(ada, changed))().filter(c => c.props.checked).length, 0);
   assert.equal(await ada.is(lin), "waiting");
   assert.equal(ada.identity.owner(key), null);
+});
+
+test("an unchecked colleague invitation names the colleague, not a claim of local ownership", { tags: ["identity.invite"] }, async t => {
+  const lin = await seat(t, "iPad"), ada = await seat(t, "Mac");
+  await lin.press(join, { name: "Lin" });
+  await meet(lin, ada);
+  const draw = await review(ada, lin.host.key!);
+  const actions = draw().filter(c => c.props.label?.[1]?.startsWith("Confirm as"));
+  assert.deepEqual(actions.map(c => c.props.label?.[1]), ["Confirm as devices of Lin"]);
+  assert.ok(actions[0]?.props.blocked);
+  assert.equal(ada.identity.owner(lin.host.key!), null);
 });
 
 test("confirming Lin's iPad and second device stores the same colleague, separate from the local ownership action", { tags: ["identity.invite", "identity.known-devices"] }, async t => {

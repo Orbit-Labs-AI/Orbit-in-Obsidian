@@ -4,7 +4,7 @@ import type { List, Me } from "../../rules.ts";
 import { names } from "./names.ts";
 
 export const namedMembers = (look: Look, list: List, me: Me) =>
-  names(look.all(people), (key, id) => look.wrote(people, key, "ids", id), list, me);
+  names(look.all(people), (key, id) => id === undefined ? look.wrote(people, key, "name") : look.wrote(people, key, "ids", id), list, me);
 
 export function directory(context: Context, now: () => List, me: Me): Members {
   let cached: { act: string | undefined; list: List; names: ReturnType<typeof names> } | undefined;

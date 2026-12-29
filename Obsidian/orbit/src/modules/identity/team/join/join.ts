@@ -1,9 +1,9 @@
 import { groups, join, memberRefusals, people, teamLimits } from "../../../../contracts/identity.ts";
 import { Refusal, type Of, type Tx } from "../../../../kernel/index.ts";
 import { hueFor } from "../../card/hue.ts";
-import { isGone, standing, type List, type Me } from "../../rules.ts";
+import type { List, Me } from "../../rules.ts";
 import { namedMembers } from "../members/list.ts";
-import { claims } from "../members/names.ts";
+import { claims, myWriting } from "../members/names.ts";
 
 const folded = (value: string) => value.normalize("NFKC").toLowerCase();
 const shape = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} _.-]*$/u;
@@ -29,8 +29,7 @@ export function joinTeam(tx: Tx, input: Of<typeof join.input>, list: List, me: M
   if (current && current.key !== person) refuse("joined-elsewhere");
   if (before && !current) {
     const joined = claims(before, (key, id) => tx.wrote(people, key, "ids", id));
-    const mine = [...list.values()].some(row => row.whose === me.person && row.card && !isGone(list, me, row.source)
-      && (row.answer === "words" || standing(list, me, row.source) === "alive")
+    const mine = [...list.values()].some(row => row.card && myWriting(row, list, me)
       && joined.some(({ id, device }) => id === row.card!.person && device === row.card!.device));
     const unclaimed = !joined.length && (person === me.person || person.startsWith("gh-") || person.startsWith("name:"));
     if (!mine && !unclaimed) refuse("joined-elsewhere");

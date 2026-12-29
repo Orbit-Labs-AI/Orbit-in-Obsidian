@@ -22,6 +22,8 @@ In a team vault, open “Identity and devices” and choose “Join the team”.
 
 “Copy invitation link” shares this vault’s name, your displayed name and this device’s public key. It gives no access. Open the link in the same vault, compare codes with the owner, and tick only the devices you have checked. None is selected in advance. If a device was removed, it cannot be confirmed again under that key. Opening a link never confirms a device.
 
+Before you select a device, the invitation shows the colleague’s name and keeps the confirmation button disabled. If you already confirmed one of their devices, confirming another one under their name links it to the same person. Choose “Confirm as my devices” only for your own devices. Orbit takes a confirmed name from the device cards you have checked here. A rename from an unconfirmed or removed device cannot replace it.
+
 ## What a restored backup can hide
 
 Each device keeps its list of trusted and removed devices outside the vault and publishes a signed card in the vault. A restore can leave several versions of that card side by side. If any version removes a device, the removal stands. An agent can answer only if every version allows it. A version whose signature doesn’t fit counts as absent.
