@@ -1,5 +1,5 @@
 import type { Page, PageId } from "../../contracts/config.ts";
-import { archiveList, comments, diagrams, topic } from "./page-topics.ts";
+import { advanced, archiveList, comments, diagrams, topic, words } from "./page-topics.ts";
 
 declare const ORBIT_USAGE: unknown;
 
@@ -7,10 +7,7 @@ export const PAGES: readonly Page[] = [
   {
     "id": "general",
     "icon": "sliders-horizontal",
-    "name": {
-      "zh": "通用",
-      "en": "General"
-    },
+    "name": words("通用", "General"),
     "what": [
       topic(["ui.language"], "界面语言", "Orbit's language"),
       topic(["ui.look"], "窗口的外观", "the look of the window"),
@@ -36,10 +33,7 @@ export const PAGES: readonly Page[] = [
       {
         "id": "window",
         "level": "advanced",
-        "name": {
-          "zh": "窗口",
-          "en": "Window"
-        }
+        "name": words("窗口", "Window")
       }
     ],
     "advanced": [
@@ -47,41 +41,26 @@ export const PAGES: readonly Page[] = [
       topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
       topic(["calendar.holidays"], "法定节假日标记", "public holiday markers")
     ],
-    "lead": {
-      "zh": "设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。",
-      "en": "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes."
-    }
+    "lead": words("设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。", "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes.")
   },
   {
     "id": "features",
     "icon": "blocks",
-    "name": {
-      "zh": "功能",
-      "en": "Features"
-    },
+    "name": words("功能", "Features"),
     "what": [
-      {
-        "zh": "停用功能不会删除笔记和记录",
-        "en": "Switch off what you don't use; notes and records stay"
-      }
+      words("停用功能不会删除笔记和记录", "Switch off what you don't use; notes and records stay")
     ],
     "parts": [
       "config.modules"
     ],
     "groups": [],
     "tells": "config.modules",
-    "lead": {
-      "zh": "按需启用或停用 Orbit 的各个功能模块。停用功能只会隐藏对应的界面和命令，不会删除已有的笔记和记录。",
-      "en": "Enable or disable individual Orbit modules as needed. Disabling a module hides its views and commands without deleting existing notes or records."
-    }
+    "lead": words("按需启用或停用 Orbit 的各个功能模块。停用功能只会隐藏对应的界面和命令，不会删除已有的笔记和记录。", "Enable or disable individual Orbit modules as needed. Disabling a module hides its views and commands without deleting existing notes or records.")
   },
   {
     "id": "sync",
     "icon": "refresh-cw",
-    "name": {
-      "zh": "同步与备份",
-      "en": "Sync and backup"
-    },
+    "name": words("同步与备份", "Sync and backup"),
     "what": [
       topic(["sync.", "obsidian-sync."], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
       topic(["guard.", "sync.state"], "哪些文件保持私有、何时确认删除", "which files stay private and when to confirm deletions")
@@ -99,51 +78,27 @@ export const PAGES: readonly Page[] = [
           }
         ]
       },
-      {
-        "id": "protection",
-        "level": "advanced",
-        "name": {
-          "zh": "保护规则",
-          "en": "Protection"
-        },
-        "says": {
-          "zh": "设置批量删除确认限额及需要保持私有的文件夹规则。",
-          "en": "Set the mass-deletion confirmation limit and rules for folders that stay private."
-        },
-        "scope": "team"
-      },
-      {
-        "id": "git",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "这台设备上的 Git",
-          "en": "Git on this device"
-        },
-        "scope": "device",
-        "says": {
-          "zh": "配置这台设备的 Git 远程检查间隔、同步分支、程序路径与执行方式。",
-          "en": "Configure this device's Git remote check interval, synced branch, executable path, and runner."
-        }
-      }
+      advanced("protection", words("保护规则", "Protection"),
+        words("设置批量删除确认限额及需要保持私有的文件夹规则。", "Set the mass-deletion confirmation limit and rules for folders that stay private."), {
+          "scope": "team"
+        }),
+      advanced("git", words("这台设备上的 Git", "Git on this device"),
+        words("配置这台设备的 Git 远程检查间隔、同步分支、程序路径与执行方式。", "Configure this device's Git remote check interval, synced branch, executable path, and runner."), {
+          "as": "lines",
+          "scope": "device"
+        })
     ],
     "advanced": [
       topic(["guard.private-sort"], "是否在这台设备上整理 Git 忽略文件", "whether to sort Git-ignored files on this device"),
       topic(["guard."], "批量删除限额", "the mass-deletion limit"),
       topic(["git."], "Git 的检查间隔、分支和程序", "how often Git looks, its branch and program")
     ],
-    "lead": {
-      "zh": "配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会影响已保存的笔记。",
-      "en": "Configure how this device stays in sync with your other devices, and the protection rules for mass deletions. Changing these settings does not alter saved notes."
-    }
+    "lead": words("配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会影响已保存的笔记。", "Configure how this device stays in sync with your other devices, and the protection rules for mass deletions. Changing these settings does not alter saved notes.")
   },
   {
     "id": "files",
     "icon": "folder-tree",
-    "name": {
-      "zh": "文件",
-      "en": "Files"
-    },
+    "name": words("文件", "Files"),
     "what": [
       topic(["split."], "文件怎样列出", "how files are listed"),
       archiveList,
@@ -157,45 +112,18 @@ export const PAGES: readonly Page[] = [
         "module": "split",
         "scope": "device"
       },
-      {
-        "id": "file-list-more",
-        "level": "advanced",
-        "module": "split",
-        "name": {
-          "zh": "文件列表与分区",
-          "en": "File list and sections"
-        },
-        "says": {
-          "zh": "控制隐藏文件后缀、点开头隐藏项与分区规则，仅影响文件在列表中的显示方式。",
-          "en": "Control hidden extensions, dot-prefixed items, and section rules; affects how files are listed only."
-        }
-      },
-      {
-        "id": "folders",
-        "level": "advanced",
-        "name": {
-          "zh": "文件夹",
-          "en": "Folders"
-        },
-        "says": {
-          "zh": "指定 Orbit 扫描任务和提及的目录范围，以及归档笔记的存放位置和保留期限。",
-          "en": "Choose which folders Orbit scans for tasks and mentions, and where archived notes are stored and retained."
-        },
-        "scope": "team"
-      },
-      {
-        "id": "into-notes",
-        "level": "advanced",
-        "name": {
-          "zh": "写入笔记的属性",
-          "en": "Note properties"
-        },
-        "says": {
-          "zh": "控制 Orbit 自动写入笔记属性的信息；停用后不影响其他功能。",
-          "en": "Control which properties Orbit writes into notes; disabling them leaves all other features working."
-        },
-        "scope": "team"
-      }
+      advanced("file-list-more", words("文件列表与分区", "File list and sections"),
+        words("控制隐藏文件后缀、点开头隐藏项与分区规则，仅影响文件在列表中的显示方式。", "Control hidden extensions, dot-prefixed items, and section rules; affects how files are listed only."), {
+          "module": "split"
+        }),
+      advanced("folders", words("文件夹", "Folders"),
+        words("指定 Orbit 扫描任务和提及的目录范围，以及归档笔记的存放位置和保留期限。", "Choose which folders Orbit scans for tasks and mentions, and where archived notes are stored and retained."), {
+          "scope": "team"
+        }),
+      advanced("into-notes", words("写入笔记的属性", "Note properties"),
+        words("控制 Orbit 自动写入笔记属性的信息；停用后不影响其他功能。", "Control which properties Orbit writes into notes; disabling them leaves all other features working."), {
+          "scope": "team"
+        })
     ],
     "advanced": [
       topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
@@ -204,18 +132,12 @@ export const PAGES: readonly Page[] = [
       archiveList,
       topic(["property.", "document.write-page-id"], "写进笔记的内容", "what is written into notes")
     ],
-    "lead": {
-      "zh": "配置文件列表的分栏与隐藏规则、扫描与归档文件夹，以及写入笔记的属性。更改列表或显示规则不会移动或删除实际文件。",
-      "en": "Configure file list panes and visibility rules, scanned and archive folders, and properties written into notes. Changing list or visibility rules never moves or deletes files."
-    }
+    "lead": words("配置文件列表的分栏与隐藏规则、扫描与归档文件夹，以及写入笔记的属性。更改列表或显示规则不会移动或删除实际文件。", "Configure file list panes and visibility rules, scanned and archive folders, and properties written into notes. Changing list or visibility rules never moves or deletes files.")
   },
   {
     "id": "writing",
     "icon": "pen-line",
-    "name": {
-      "zh": "写作与导出",
-      "en": "Writing and export"
-    },
+    "name": words("写作与导出", "Writing and export"),
     "what": [
       comments,
       topic(["card."], "链接卡片", "link cards"),
@@ -227,75 +149,30 @@ export const PAGES: readonly Page[] = [
         "id": "everyday",
         "level": "main"
       },
-      {
-        "id": "comments",
-        "level": "advanced",
-        "module": "comment",
-        "name": {
-          "zh": "评论",
-          "en": "Comments"
-        },
-        "says": {
-          "zh": "调整页边评论的自动收起方式、宽度及已解决讨论的显示。",
-          "en": "Adjust how margin comments collapse, how wide the margin is, and whether resolved threads appear."
-        },
-        "scope": "device"
-      },
-      {
-        "id": "card-look",
-        "level": "advanced",
-        "as": "lines",
-        "module": "card",
-        "name": {
-          "zh": "链接卡片外观",
-          "en": "Link card appearance"
-        },
-        "says": {
-          "zh": "设置链接卡片的显示视图、尺寸、配色以及 X 帖子的展示内容。",
-          "en": "Set where link cards appear, their size and color scheme, and what X post cards show."
-        }
-      },
-      {
-        "id": "card-load",
-        "level": "advanced",
-        "module": "card",
-        "name": {
-          "zh": "链接卡片加载与缓存",
-          "en": "Link card loading and cache"
-        },
-        "says": {
-          "zh": "控制哪些链接转为卡片，以及这台设备的缓存刷新间隔和离线保存上限。",
-          "en": "Choose which links become cards, and set this device's refresh interval and offline cache limit."
-        }
-      },
-      {
-        "id": "diagrams",
-        "level": "advanced",
-        "module": "diagram",
-        "name": {
-          "zh": "示意图",
-          "en": "Diagrams"
-        },
-        "says": {
-          "zh": "设置笔记中 Mermaid 与 Orbit 示意图的配色、宽度缩放和全尺寸按钮。",
-          "en": "Configure the color theme, width scaling, and full-size button for Mermaid and Orbit diagrams."
-        },
-        "scope": "person"
-      },
-      {
-        "id": "export",
-        "level": "advanced",
-        "module": "export",
-        "name": {
-          "zh": "导出",
-          "en": "Export"
-        },
-        "says": {
-          "zh": "为导出为 PDF 添加自定义 CSS，不影响编辑器内的显示。",
-          "en": "Add custom CSS applied only when exporting to PDF, leaving the editor unchanged."
-        },
-        "scope": "person"
-      }
+      advanced("comments", words("评论", "Comments"),
+        words("调整页边评论的自动收起方式、宽度及已解决讨论的显示。", "Adjust how margin comments collapse, how wide the margin is, and whether resolved threads appear."), {
+          "module": "comment",
+          "scope": "device"
+        }),
+      advanced("card-look", words("链接卡片外观", "Link card appearance"),
+        words("设置链接卡片的显示视图、尺寸、配色以及 X 帖子的展示内容。", "Set where link cards appear, their size and color scheme, and what X post cards show."), {
+          "as": "lines",
+          "module": "card"
+        }),
+      advanced("card-load", words("链接卡片加载与缓存", "Link card loading and cache"),
+        words("控制哪些链接转为卡片，以及这台设备的缓存刷新间隔和离线保存上限。", "Choose which links become cards, and set this device's refresh interval and offline cache limit."), {
+          "module": "card"
+        }),
+      advanced("diagrams", words("示意图", "Diagrams"),
+        words("设置笔记中 Mermaid 与 Orbit 示意图的配色、宽度缩放和全尺寸按钮。", "Configure the color theme, width scaling, and full-size button for Mermaid and Orbit diagrams."), {
+          "module": "diagram",
+          "scope": "person"
+        }),
+      advanced("export", words("导出", "Export"),
+        words("为导出为 PDF 添加自定义 CSS，不影响编辑器内的显示。", "Add custom CSS applied only when exporting to PDF, leaving the editor unchanged."), {
+          "module": "export",
+          "scope": "person"
+        })
     ],
     "advanced": [
       comments,
@@ -303,18 +180,12 @@ export const PAGES: readonly Page[] = [
       diagrams,
       topic(["export."], "PDF 的 CSS", "CSS for PDFs")
     ],
-    "lead": {
-      "zh": "配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。",
-      "en": "Configure margin comments, link card appearance and caching, diagram styling and scaling, and PDF export options. Display settings never alter note content."
-    }
+    "lead": words("配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。", "Configure margin comments, link card appearance and caching, diagram styling and scaling, and PDF export options. Display settings never alter note content.")
   },
   {
     "id": "notify",
     "icon": "bell",
-    "name": {
-      "zh": "通知",
-      "en": "Notifications"
-    },
+    "name": words("通知", "Notifications"),
     "what": [
       topic(["notify.", "calendar."], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
     ],
@@ -330,46 +201,25 @@ export const PAGES: readonly Page[] = [
         "id": "kinds",
         "level": "main",
         "as": "checks",
-        "name": {
-          "zh": "通知事件",
-          "en": "Notification events"
-        },
-        "says": {
-          "zh": "选择需要发送通知的事件类型；启用后会在收件箱和系统横幅中提醒。",
-          "en": "Choose which events trigger notifications in your Inbox and system banners."
-        },
+        "name": words("通知事件", "Notification events"),
+        "says": words("选择需要发送通知的事件类型；启用后会在收件箱和系统横幅中提醒。", "Choose which events trigger notifications in your Inbox and system banners."),
         "scope": "person"
       },
-      {
-        "id": "tuning",
-        "level": "advanced",
-        "name": {
-          "zh": "合并与提醒",
-          "en": "Grouping and reminders"
-        },
-        "says": {
-          "zh": "调整同类通知的合并时间窗口、免打扰时段以及到期提醒的处理位置。",
-          "en": "Configure how repeated notifications are grouped, quiet hours, and where due reminders are handled."
-        },
-        "scope": "person"
-      }
+      advanced("tuning", words("合并与提醒", "Grouping and reminders"),
+        words("调整同类通知的合并时间窗口、免打扰时段以及到期提醒的处理位置。", "Configure how repeated notifications are grouped, quiet hours, and where due reminders are handled."), {
+          "scope": "person"
+        })
     ],
     "advanced": [
       topic(["notify.group-minutes"], "多次修改怎样合成一条通知", "how several edits become one notification"),
       topic(["calendar.reminders-in"], "我的提醒放在哪里", "where my reminders stand")
     ],
-    "lead": {
-      "zh": "管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与提醒处理位置。修改这些设置不会删除已有的收件箱记录。",
-      "en": "Manage system notification banners on this device, which events notify you, grouping intervals, and where reminders appear. Changing these settings never deletes Inbox items."
-    }
+    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与提醒处理位置。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and where reminders appear. Changing these settings never deletes Inbox items.")
   },
   {
     "id": "agents",
     "icon": "sparkles",
-    "name": {
-      "zh": "Agent",
-      "en": "Agents"
-    },
+    "name": words("Agent", "Agents"),
     "what": [
       topic(["model.accounts"], "用哪个模型", "which model answers"),
       topic(["alphaino."], "AlphainO 怎样回答", "how AlphainO answers"),
@@ -384,55 +234,34 @@ export const PAGES: readonly Page[] = [
         "id": "answers",
         "level": "main",
         "module": "alphaino",
-        "name": {
-          "zh": "回答与费用",
-          "en": "Answers and spending"
-        },
-        "says": {
-          "zh": "设定 AlphainO 的默认回答详略、长期说明及这台设备的每月费用限额。",
-          "en": "Set AlphainO's default answer length, persistent instructions, and this device's monthly spending limit."
-        }
+        "name": words("回答与费用", "Answers and spending"),
+        "says": words("设定 AlphainO 的默认回答详略、长期说明及这台设备的每月费用限额。", "Set AlphainO's default answer length, persistent instructions, and this device's monthly spending limit.")
       },
       {
         "id": "starting",
         "level": "main",
         "module": "agent",
-        "name": {
-          "zh": "自主权限",
-          "en": "Permissions"
-        },
+        "name": words("自主权限", "Permissions"),
         "parts": [
           {
             "part": "agent.rules",
             "after": "agent.full-access"
           }
         ],
-        "says": {
-          "zh": "控制 Agent 是否可以直接修改笔记与任务，以及具体允许执行的操作规则。",
-          "en": "Control whether agents can edit notes and tasks directly and which actions require approval."
-        },
+        "says": words("控制 Agent 是否可以直接修改笔记与任务，以及具体允许执行的操作规则。", "Control whether agents can edit notes and tasks directly and which actions require approval."),
         "scope": "person"
       },
-      {
-        "id": "runs",
-        "level": "advanced",
-        "as": "lines",
-        "module": "agent",
-        "name": {
-          "zh": "运行参数",
-          "en": "Run limits"
-        },
-        "parts": [
-          {
-            "part": "agent.programs",
-            "after": "agent.program-paths"
-          }
-        ],
-        "says": {
-          "zh": "配置发送快捷键、单次回答上限、并发数、最长运行时长与外部 Agent 程序路径。",
-          "en": "Configure send shortcuts, per-answer token limits, concurrency, run duration, and external agent paths."
-        }
-      }
+      advanced("runs", words("运行参数", "Run limits"),
+        words("配置发送快捷键、单次回答上限、并发数、最长运行时长与外部 Agent 程序路径。", "Configure send shortcuts, per-answer token limits, concurrency, run duration, and external agent paths."), {
+          "as": "lines",
+          "module": "agent",
+          "parts": [
+            {
+              "part": "agent.programs",
+              "after": "agent.program-paths"
+            }
+          ]
+        })
     ],
     "tells": "model.accounts",
     "advanced": [
@@ -443,18 +272,12 @@ export const PAGES: readonly Page[] = [
       topic(["agent.try-again"], "中断后怎么办", "what follows a break"),
       topic(["agent.program-paths", "agent.programs"], "程序在哪里", "where programs are")
     ],
-    "lead": {
-      "zh": "管理模型账号、AlphainO 的回答设置与费用限额，以及 Agent 的自主权限和运行限制。API 密钥仅保存在系统钥匙串中，不会写入笔记。",
-      "en": "Manage model accounts, AlphainO's response settings and spending limit, and agent permissions and run limits. API keys stay in your system keychain and are never written to notes."
-    }
+    "lead": words("管理模型账号、AlphainO 的回答设置与费用限额，以及 Agent 的自主权限和运行限制。API 密钥仅保存在系统钥匙串中，不会写入笔记。", "Manage model accounts, AlphainO's response settings and spending limit, and agent permissions and run limits. API keys stay in your system keychain and are never written to notes.")
   },
   {
     "id": "github",
     "icon": "github",
-    "name": {
-      "zh": "GitHub",
-      "en": "GitHub"
-    },
+    "name": words("GitHub", "GitHub"),
     "what": [
       topic(["forge."], "Orbit 怎样连接 GitHub", "how Orbit connects to GitHub")
     ],
@@ -463,37 +286,22 @@ export const PAGES: readonly Page[] = [
     ],
     "module": "forge",
     "groups": [
-      {
-        "id": "connection",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "连接",
-          "en": "Connection"
-        },
-        "says": {
-          "zh": "指定这台设备的连接方式、API 地址及后台检查策略。",
-          "en": "Set the connection source, API address, and background checking behavior for this device."
-        },
-        "scope": "device"
-      }
+      advanced("connection", words("连接", "Connection"),
+        words("指定这台设备的连接方式、API 地址及后台检查策略。", "Set the connection source, API address, and background checking behavior for this device."), {
+          "as": "lines",
+          "scope": "device"
+        })
     ],
     "tells": "forge.account",
     "advanced": [
       topic(["forge."], "怎样连接，连到哪个地址", "how to connect, and to which address")
     ],
-    "lead": {
-      "zh": "配置这台设备连接 GitHub 的方式与 API 地址，用于关联议题、拉取请求及发布内容。访问令牌仅保存在系统钥匙串中。",
-      "en": "Configure how this device connects to GitHub and which API endpoint it uses for issues, pull requests, and publishing. Access tokens are stored only in the system keychain."
-    }
+    "lead": words("配置这台设备连接 GitHub 的方式与 API 地址，用于关联议题、拉取请求及发布内容。访问令牌仅保存在系统钥匙串中。", "Configure how this device connects to GitHub and which API endpoint it uses for issues, pull requests, and publishing. Access tokens are stored only in the system keychain.")
   },
   {
     "id": "identity",
     "icon": "user-round",
-    "name": {
-      "zh": "身份与设备",
-      "en": "Identity and devices"
-    },
+    "name": words("身份与设备", "Identity and devices"),
     "what": [
       topic(["identity."], "我是谁，哪些设备和 Agent 是我的", "who I am, my devices and my agents")
     ],
@@ -502,10 +310,7 @@ export const PAGES: readonly Page[] = [
     ],
     "groups": [],
     "tells": "identity.overview",
-    "lead": {
-      "zh": "查看当前身份、已确认的设备与可调用的 Agent，并管理设备核对码、移除设备或重新初始化这台设备的身份。",
-      "en": "View your identity, confirmed devices, and available agents, and manage verification codes, device removal, or renewing this device's identity."
-    }
+    "lead": words("查看当前身份、已确认的设备与可调用的 Agent，并管理设备核对码、移除设备或重新初始化这台设备的身份。", "View your identity, confirmed devices, and available agents, and manage verification codes, device removal, or renewing this device's identity.")
   },
   {
     "id": "team",
@@ -513,15 +318,9 @@ export const PAGES: readonly Page[] = [
     "when": {
       "workspace": "team"
     },
-    "name": {
-      "zh": "团队",
-      "en": "Team"
-    },
+    "name": words("团队", "Team"),
     "what": [
-      {
-        "zh": "对所有成员都有效的规则和约定，由维护者修改",
-        "en": "rules and arrangements for all members, changed by maintainers"
-      }
+      words("对所有成员都有效的规则和约定，由维护者修改", "rules and arrangements for all members, changed by maintainers")
     ],
     "parts": [
       "config.shared"
@@ -539,26 +338,17 @@ export const PAGES: readonly Page[] = [
         ],
         "scope": "team"
       },
-      {
-        "id": "team-ways",
-        "level": "advanced",
-        "as": "lines",
-        "name": {
-          "zh": "团队约定",
-          "en": "Team conventions"
-        },
-        "parts": [
-          {
-            "part": "guard.trust",
-            "after": "system.guide-note"
-          }
-        ],
-        "says": {
-          "zh": "设置平票拍板人、成员与周报文件夹路径、名单笔记、团队指南和信任密钥。",
-          "en": "Configure the tie-breaker, member and weekly report folders, roster note, team guide, and trust keys."
-        },
-        "scope": "team"
-      }
+      advanced("team-ways", words("团队约定", "Team conventions"),
+        words("设置平票拍板人、成员与周报文件夹路径、名单笔记、团队指南和信任密钥。", "Configure the tie-breaker, member and weekly report folders, roster note, team guide, and trust keys."), {
+          "as": "lines",
+          "parts": [
+            {
+              "part": "guard.trust",
+              "after": "system.guide-note"
+            }
+          ],
+          "scope": "team"
+        })
     ],
     "advanced": [
       topic(["decision.tie-breaker"], "平票", "ties"),
@@ -567,18 +357,12 @@ export const PAGES: readonly Page[] = [
       topic(["system.guide-note"], "指南", "the guide"),
       topic(["guard."], "密钥", "the key")
     ],
-    "lead": {
-      "zh": "管理面向所有成员生效的文件夹编辑规则、投票平票拍板人与共享目录约定。以下设置由维护者修改并同步至所有成员设备。",
-      "en": "Manage workspace-wide folder edit rules, vote tie-breakers, and shared directory conventions. Maintainers configure these settings for all team members."
-    }
+    "lead": words("管理面向所有成员生效的文件夹编辑规则、投票平票拍板人与共享目录约定。以下设置由维护者修改并同步至所有成员设备。", "Manage workspace-wide folder edit rules, vote tie-breakers, and shared directory conventions. Maintainers configure these settings for all team members.")
   },
   {
     "id": "maintenance",
     "icon": "wrench",
-    "name": {
-      "zh": "维护",
-      "en": "Maintenance"
-    },
+    "name": words("维护", "Maintenance"),
     "what": [
       topic(["system.", "store."], "Orbit 的版本、存储和修复", "Orbit's version, store and repair"),
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : [])
@@ -601,10 +385,7 @@ export const PAGES: readonly Page[] = [
         "scope": "person"
       }] as const : [])
     ],
-    "lead": {
-      "zh": "查看 Orbit 的版本状态、存储健康检查与修复工具，并决定是否向开发者发送匿名使用数据。",
-      "en": "Inspect Orbit's version status, storage health checks, and repair tools, and choose whether to send anonymous usage data."
-    }
+    "lead": words("查看 Orbit 的版本状态、存储健康检查与修复工具，并决定是否向开发者发送匿名使用数据。", "Inspect Orbit's version status, storage health checks, and repair tools, and choose whether to send anonymous usage data.")
   }
 ] as const;
 

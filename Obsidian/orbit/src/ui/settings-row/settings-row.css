@@ -142,7 +142,8 @@
   }
 
   body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar {
-    margin-inline-start: -10px;
+    margin-inline-start: -30px;
+    padding-inline-start: max(32px, (100% - 700px) / 2) !important;
   }
 
   body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-back-button {
