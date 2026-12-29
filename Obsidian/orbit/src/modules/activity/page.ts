@@ -4,7 +4,7 @@ import { files, Refusal, type Context, type Draw, type Item, type Name, type Of 
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -18,7 +18,7 @@ interface Row { readonly id: string; readonly whole: string | null; readonly lin
 const LOOKED = 5_000, REST = 1_000, STEP = 100, FULL = 30, FILLS = 4, NEAR = 900;
 const words = {
   title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
-  when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
+  when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], shut: ["全部收起", "Collapse all"], unfold: ["全部展开", "Expand all"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
   concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
   many: ["“{title}”等 {n} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], on: ["{what} · {where}", "{what} · {where}"], untitled: ["没有标题", "Untitled"],
@@ -160,9 +160,12 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
         { id: "activity.concerns", label: words.concerns, checked: Boolean(concerns), section: "change", onPress: () => change({ concerns: !concerns }) },
         ...team ? [{ id: "activity.own", label: words.own, checked: Boolean(own), section: "change" as const, onPress: () => change({ own: !own }) }] : [],
         { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), icon: id === group.peek() ? "check" : undefined, onPress: () => { group.value = id; } }))) },
+        ...heads.length > 1 ? [folds()] : [],
         { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
       ];
     };
+    const placeNow = () => `activity.${group.peek()}`;
+    const folds = (): Line => { const all = headings(ground.host, placeNow(), heads.map(one => one.id)); return { id: "activity.fold", label: all.shut ? words.unfold : words.shut, section: "change", onPress: () => { all.turn(all.shut); } }; };
     const narrowed = (): Words | null => {
       const { period = "all", who: by = [], what = [], where, concerns } = filters.value, typed = search.value.trim();
       const parts: Words[] = [

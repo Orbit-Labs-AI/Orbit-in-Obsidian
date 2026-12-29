@@ -32,15 +32,16 @@ class Reading {
   failed: { readonly error: unknown } | null = null;
   readonly #git: VaultHistory;
   readonly #tells: (path: string) => boolean;
-  readonly #whose: (author: Author, self: Author | null) => Who;
+  readonly #whose: (author: Author, writer: Author | null) => Who;
   readonly #stop = new AbortController();
   /** Where the notes of older commits lie today. */
   readonly #names = new Map<string, string>();
   #commits: AsyncIterator<VaultCommit> | undefined;
-  #self: Author | null = null;
+  /** As whom Git writes on this computer. */
+  #writer: Author | null = null;
   #turn: Promise<unknown> = Promise.resolve();
 
-  constructor(head: string, git: VaultHistory, tells: (path: string) => boolean, whose: (author: Author, self: Author | null) => Who) { this.head = head; this.#git = git; this.#tells = tells; this.#whose = whose; }
+  constructor(head: string, git: VaultHistory, tells: (path: string) => boolean, whose: (author: Author, writer: Author | null) => Who) { this.head = head; this.#git = git; this.#tells = tells; this.#whose = whose; }
 
   /** One after the other: two questions at once would take the commits away from each other. */
   until(enough: () => boolean): Promise<void> {
@@ -48,7 +49,7 @@ class Reading {
       if (this.failed) throw this.failed.error;
       try {
         while (!this.done && !enough()) {
-          if (!this.#commits) { this.#self = await this.#git.self(this.#stop.signal); this.#commits = this.#git.commits(this.head, null, this.#stop.signal)[Symbol.asyncIterator](); }
+          if (!this.#commits) { this.#writer = await this.#git.self(this.#stop.signal); this.#commits = this.#git.commits(this.head, null, this.#stop.signal)[Symbol.asyncIterator](); }
           for (let n = 0; n < CHUNK && !this.done; n++) {
             const next = await this.#commits.next();
             if (next.done) this.done = true; else this.#add(next.value);
@@ -60,7 +61,7 @@ class Reading {
     return turn;
   }
   #add({ id, at: when, author, changes }: VaultCommit): void {
-    const wrote = new Date(when).toISOString(), at = this.low !== null && wrote > this.low ? this.low : wrote, who = this.#whose(author, this.#self);
+    const wrote = new Date(when).toISOString(), at = this.low !== null && wrote > this.low ? this.low : wrote, who = this.#whose(author, this.#writer);
     this.low = at;
     const today = changes.map(({ path }) => this.#names.get(path) ?? path);
     for (const [n, { path, was, before, after }] of changes.entries()) {
@@ -95,9 +96,9 @@ export class Commits implements HappenedSource {
 
   #end(): void { this.#reading?.end(); this.#reading = null; }
   /** His own by the address under which Git writes here or by the one that GitHub gave him; the others by the login in that address where Orbit knows it, or else by the name as it is written. */
-  readonly #whose = ({ name, email }: Author, self: Author | null): Who => {
+  readonly #whose = ({ name, email }: Author, writer: Author | null): Who => {
     const login = /^(?:\d+\+)?([^@+]+)@users\.noreply\.github\.com$/i.exec(email.trim())?.[1], person = login && personOfLogin(login);
-    if (self && email.toLowerCase() === self.email.toLowerCase() || person && this.#things.isMine(person)) return { person: this.#context.me, own: true };
+    if (writer && email.toLowerCase() === writer.email.toLowerCase() || person && this.#things.isMine(person)) return { person: this.#context.me, own: true };
     return { person: person && this.#things.knows(person) ? person : GIT + [...(name.trim() || email.trim() || "?")].slice(0, 80 - GIT.length).join(""), own: false };
   };
 

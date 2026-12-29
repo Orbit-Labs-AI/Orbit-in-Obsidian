@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Group } from "../../src/ui/entries.ts";
+import { folding, headings } from "../../src/ui/folds.ts";
+import type { Host } from "../../src/ui/host.ts";
 import { outline, pathOf, standing, type Folds, type Line, type Shape } from "../../src/ui/outline.ts";
 import { ugly, type Task } from "./gallery/ugly.ts";
 
@@ -105,4 +107,20 @@ test("the last facts keep their column longest, and the name keeps what it needs
   const widths = [180, 96, 128, 112];
   assert.deepEqual([1200, 800, 700, 560, 480, 400].map(room => standing(widths, room, 330, 16)), [4, 3, 2, 1, 1, 0]);
   assert.equal(standing([], 1000, 330, 16), 0);
+});
+
+test("whoever shares a place folds together, also all headings at once, and a visit keeps to itself", () => {
+  const kept = new Map<string, unknown>(), host = { keep: { read: (key: string) => kept.get(key), write: (key: string, value: unknown) => { kept.set(key, value); return true; } } } as unknown as Host;
+  const list = folding(host, "tasks"), rows: Row[] = [{ id: "1", project: "a" }, { id: "2", project: "b" }];
+  const seen = () => outline(shape(rows, { group: row => row.project ?? null, groups }), list.folds.peek()).filter(line => line.kind === "row").map(line => line.id);
+  assert.equal(headings(host, "tasks", ["a", "b"]).shut, false);
+  headings(host, "tasks", ["a", "b"]).turn(false);
+  assert.deepEqual([seen(), headings(host, "tasks", ["a", "b"]).shut], [[], true]);
+  list.set("group\na", true);
+  assert.deepEqual([seen(), headings(host, "tasks", ["a", "b"]).shut], [["1"], false]);
+  headings(host, "tasks", ["a", "b"]).turn(true);
+  assert.deepEqual([seen(), headings(host, "tasks", []).shut], [["2", "1"], false]);
+  const visit = folding(host, "visit:x");
+  visit.set("group\na", false);
+  assert.deepEqual([folding(host, "visit:x").folds.peek().size, [...kept.keys()]], [0, ["rows:tasks"]]);
 });

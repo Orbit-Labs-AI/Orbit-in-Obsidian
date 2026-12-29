@@ -35,7 +35,8 @@ export type Folds = ReadonlyMap<string, boolean>;
 /** Fewer finished rows of a level than this stay where they are. */
 const GATHER = 3;
 const OTHERS: Group = { id: "", name: ["其他", "Other"] };
-const groupKey = (id: string) => `group\n${id}`, restKey = (parent: string | null, said: Words | null) => `rest\n${parent ?? ""}${said ? `\n${said[1]}` : ""}`;
+export const groupKey = (id: string): string => `group\n${id}`;
+const restKey = (parent: string | null, said: Words | null) => `rest\n${parent ?? ""}${said ? `\n${said[1]}` : ""}`;
 
 /** A key of its own for every row, also when two have the same ID, so that none is lost. */
 export function keysOf<T>(rows: readonly T[], id: (row: T) => string): readonly string[] {
