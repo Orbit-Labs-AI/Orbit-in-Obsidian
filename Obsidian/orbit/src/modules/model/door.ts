@@ -77,10 +77,13 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       if (!open.length) return;
       const done = Promise.allSettled(open.map(answer => answer.close()));
       if (caller.signal.aborted) return;
-      await Promise.race([
-        done,
-        new Promise<void>(resolve => caller.signal.addEventListener("abort", () => resolve(), { once: true })),
-      ]);
+      const stop = new AbortController(), raced = AbortSignal.any([caller.signal, stop.signal]);
+      try {
+        await Promise.race([done, new Promise<void>(resolve => { raced.onabort = () => resolve(); })]);
+      } finally {
+        raced.onabort = null;
+        stop.abort();
+      }
     } finally {
       draining--;
     }
