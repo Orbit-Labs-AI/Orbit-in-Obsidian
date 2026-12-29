@@ -27,6 +27,7 @@ export function withModel(start: (send: (event: WorkerEvent) => void) => (comman
   const answers = new Map<string, "asked" | "begun" | "over">();
   const command = start(event => {
     if (event.kind === "read" || event.kind === "used") return;
+    if (event.kind === "abort") answers.set(event.exchangeId, "over");
     if (event.kind !== "send") return tell(event);
     const { callId, exchangeId, model, body } = event;
     answers.set(exchangeId, "asked");
