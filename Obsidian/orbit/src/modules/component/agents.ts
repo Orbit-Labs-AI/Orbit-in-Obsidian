@@ -83,7 +83,7 @@ export function createNotesDoor(context: Context): { readonly door: NotesDoor; s
     door: {
       async read(file: string, eye: Eye): Promise<NoteText> {
         const notes = current ?? await ready.promise;
-        if (eye.signal.aborted) throw new Refusal("cancelled", words("Cancelled.", "已取消。"));
+        if (eye.signal.aborted) throw new Refusal("cancelled", words("Canceled.", "已取消。"));
         return context.work.run({ lane: "now", signal: eye.signal }, turn => notes.read({ file }, turn));
       },
     },

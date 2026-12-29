@@ -87,8 +87,8 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
           const first = holds.values().next().value;
           const waiting = dirty.size + Number(recorder.more);
           const says = first ? heldReasons[first] : host.mixed() ? {
-            en: "Saved the files on this computer. Other devices may still have changes.",
-            zh: "已保存这台电脑上的文件，其他设备仍可能有改动。",
+            en: "Saved the files on this device. Other devices may still have changes.",
+            zh: "已保存这台设备上的文件，其他设备仍可能有修改。",
           } : null;
           show({ phase: waiting ? "working" : "settled", cause: null, says, waiting });
           if (recorder.more) return 0;
