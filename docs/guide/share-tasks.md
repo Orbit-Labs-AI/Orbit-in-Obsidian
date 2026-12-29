@@ -34,6 +34,8 @@ If a task belongs to a note, you must also be able to edit that note. Moving it 
 
 ## Know whom to ask about a project
 
-In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead**; today, the **Lead** (along with maintainers, and the creator for updates and archiving) holds the rights to edit, archive, change people on, or delete and restore the project.
+When you create a project, you become its **Lead**. The lead and maintainers can edit, archive or unarchive it. Only they can change the lead or **Project members**, delete the project or restore it from the trash.
+
+If you hand over a project you created, you can still edit, archive or unarchive it. If it has no lead, anyone on the team can do those three things. Only a maintainer can then name a lead, change members, delete the project or restore it from the trash. Being listed as a project member grants no management rights.
 
 In a team, only maintainers can link folders or add, remove or reorder GitHub repositories.
