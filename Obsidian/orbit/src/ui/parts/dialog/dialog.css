@@ -237,7 +237,7 @@
   }
 
   .orbit-dialog[data-short] .orbit-dialog-inside {
-    overflow: auto;
+    overflow: hidden auto;
     scroll-padding-block: 8px;
   }
 

@@ -39,6 +39,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
+import { anyLeafShown } from "./visibility.ts";
 import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
@@ -235,8 +236,7 @@ export class Shell extends Component {
         const declared = this.#declared.get(view);
         if (!declared) return false;
         const type = (view.data as ViewData).type;
-        return [typeOf(declared), ...type ? [type] : []].some(name =>
-          this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
+        return anyLeafShown(this.#plugin.app.workspace, [typeOf(declared), ...type ? [type] : []]);
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
       watchSurfaces: hear => { this.#surfaceHears.add(hear); return () => { this.#surfaceHears.delete(hear); }; },
