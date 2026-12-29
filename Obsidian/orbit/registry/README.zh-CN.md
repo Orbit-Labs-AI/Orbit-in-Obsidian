@@ -7,7 +7,7 @@
 - `modules.jsonl`：已登记的模块 ID、双语名称、职责、分区、批次和默认依赖。
 - `words.jsonl`：共享词汇表、禁用词、混用配对、日常例外短语以及仅限团队的词语。
 - `origins.txt`：冻结的 1,270 条旧版调研与功能盘点来源键。
-- `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（499 条）与旧个人版（285 条）9 类已发布键。
+- `released-team.txt` 与 `released-personal.txt`：冻结的旧团队版（504 条）与旧个人版（285 条）9 类已发布键。
 - `old/<module>.jsonl`：按模块拆分的来源映射与退役说明，按 `old` 键排序，避免并行分支合并时在单一文件冲突。
 - `old.jsonl`：可选的共享来源/退役文件（各模块拆分到 `old/` 目录后保持为空）。
 

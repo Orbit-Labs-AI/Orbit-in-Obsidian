@@ -43,7 +43,7 @@ test("what has to follow an act happens once, wherever the program ends in betwe
   context.diagnostic(`${steps} places to end the program`);
 });
 
-test("after a restart nobody acts before all files are read, in whatever order the disk names them", async () => {
+test("after a restart nobody acts before all files are read, in whatever order the disk names them", { tags: ["store.collection-readiness"] }, async () => {
   for (let seed = 1; seed <= 40; seed++) {
     const world = new World(seed), mac = new Device(world, [...modules, listener("rule", { fact: completed, from: "here" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
     await mac.open();
