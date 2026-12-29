@@ -6,14 +6,18 @@ import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/doo
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
 import { Refusal, type Context, type Item, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
-import { askingIn, isConfirmed, questionFor, withQuestion, type Reading } from "./question.ts";
+import { askingIn, isConfirmed, questionFor, sentOf, withQuestion, type Reading } from "./question.ts";
 import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
 
 const MOST_READ = 60_000;
+/** Bytes by which the question may still grow, while the door waits, through what somebody types beside it. */
+const ROOM = 4_000;
 const PATIENCE = 5_000;
 const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
 const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 
+/** `leaves`: asked at once before the text goes out, whether it may go as it is. */
+interface Question { readonly text: string; leaves(): boolean }
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;
 function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
@@ -57,7 +61,7 @@ export class Program implements Driver {
     if (!may.yes) throw cannot("rule", may.says);
     try {
       const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
-      const there = new Set<Key>(), reading = await this.#read(as, ask, line => !!there.add(line)), isPosted = !askingIn(ask) || reading.said !== null;
+      const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
       if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
       this.#there.set(ask, there);
       return { model, thinking: level, account, destination, seal };
@@ -69,7 +73,7 @@ export class Program implements Driver {
 
   async run(handoff: Handoff): Promise<Why | null> {
     const { ask, as, signal } = handoff, there = this.#there.get(ask), newer = new Set<Key>();
-    const read = (): Promise<Reading> => { newer.clear(); return this.#read(as, ask, line => there?.has(line) || !newer.add(line)); };
+    const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); });
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
@@ -78,8 +82,15 @@ export class Program implements Driver {
       const reading = await read();
       if (!isConfirmed(ask, reading)) return { why: "changed" };
       if (!mayBoth(me, handoff)) return { why: "rule" };
-      if (draft) draft.read(reading.packet); else draft = answers.begin(handoff, reading.packet);
-      return { text: questionFor(ask, reading.packet) };
+      const { packet } = reading;
+      return {
+        text: questionFor(ask, packet),
+        leaves() {
+          if (!reading.isCurrent() || !as.may(sendQuestion, { request: handoff.request, run: handoff.run }).yes) return false;
+          if (draft) draft.read(sentOf(packet)); else draft = answers.begin(handoff, sentOf(packet));
+          return true;
+        },
+      };
     }, whole => draft?.say(whole));
     if ("why" in ended) return ended.why;
     if (!draft) return "no-answer";
@@ -96,19 +107,23 @@ export class Program implements Driver {
     await start();
   }
 
-  async #read(as: Speaker, ask: Ask, takes: (line: Key) => boolean): Promise<Reading> {
-    const asking = askingIn(ask);
+  async #read(as: Speaker, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
+    const asking = askingIn(ask), packer = await this.#packer();
     let said: string | null = null;
-    const packet = await (await this.#packer()).pack(as, ask, MOST_READ, ({ key, text }) => {
-      if (key !== asking) return takes(key);
-      said = text.slice(text.indexOf("\n") + 1);
-      return true;
+    const packet = await packer.pack(as, ask, MOST_READ, () => {
+      const isTaken = takes();
+      said = null;
+      return ({ key, text }) => {
+        if (key !== asking) return isTaken(key);
+        said = text.slice(text.indexOf("\n") + 1);
+        return true;
+      };
     });
-    return { packet, said };
+    return { packet, said, isCurrent: () => packer.isCurrent(packet) };
   }
 
-  /** `question` is asked anew for each request that is about to leave, and what it gives leaves at once. */
-  async #ask(handoff: Handoff, question: (me: Speaker) => Promise<Ended>, say: (whole: string) => void): Promise<Ended> {
+  /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
+  async #ask(handoff: Handoff, question: (me: Speaker) => Promise<Question | { readonly why: Why }>, say: (whole: string) => void): Promise<Ended> {
     const { request, run, terms: { seal, model, thinking }, ask: { digest: revision }, signal } = handoff, { work } = this.#context;
     let now: Talk | undefined, leaving = "";
     const door = await this.#door();
@@ -119,14 +134,18 @@ export class Program implements Driver {
     if (typeof answer === "string") return { why: answer };
     const send = async (event: Extract<Taken, { kind: "send" }>): Promise<void> => {
       leaving = event.exchangeId;
-      const next = await work.run({ lane: "now", signal }, async me => {
-        const asked = await question(me);
-        return "why" in asked ? asked.why : withQuestion(event, run, asked.text);
-      }).catch((error: unknown): Why => {
+      const compose = () => work.run({ lane: "now", signal }, question).catch((error: unknown) => {
         if (!(error instanceof Refusal)) this.#report(error);
-        return error instanceof Refusal ? "changed" : "unavailable";
+        return { why: error instanceof Refusal ? "changed" : "unavailable" } as const;
       });
-      if (typeof next === "string") now?.stop(next); else if (leaving === event.exchangeId) answer.take(next);
+      const first = await compose();
+      if ("why" in first) return now?.stop(first.why);
+      if (leaving !== event.exchangeId) return;
+      answer.take({ ...event, bytes: withQuestion(event, run, first.text).bytes + ROOM }, async () => {
+        const next = await compose();
+        if ("why" in next) { now?.stop(next.why); throw cannot("over"); }
+        return () => next.leaves() ? withQuestion(event, run, next.text).body : null;
+      });
     };
     const take = (event: Taken): void => {
       if (event.kind === "send") return void send(event);

@@ -133,9 +133,16 @@ export type WorkerStreamReply =
   | { readonly kind: "end"; readonly exchangeId: string }
   | { readonly kind: "no"; readonly exchangeId: string; readonly reason: HostRefusalReason };
 
+/**
+ * The body as it leaves. The door asks for it when nothing else is left to wait for, and calls what it gets right before the network opens, with nothing
+ * awaited in between: null means that something has changed just now, so it asks again. If it throws, nothing leaves and the reservation is given back.
+ */
+export type LastBody = () => Promise<() => string | null>;
+
 export interface ModelAnswer {
   readonly route: ModelRoute;
-  take(event: WorkerModelSend | WorkerStreamRead | WorkerModelUsed | { readonly kind: "abort"; readonly exchangeId: string }): void;
+  /** A `send` leaves only with `last`. Its `bytes` are the most that the body may have in the end; the cost is reserved for that many. */
+  take(event: WorkerModelSend | WorkerStreamRead | WorkerModelUsed | { readonly kind: "abort"; readonly exchangeId: string }, last?: LastBody): void;
   close(): Promise<void>;
 }
 export interface ModelWanted { readonly model?: string | undefined; readonly level?: string | undefined }

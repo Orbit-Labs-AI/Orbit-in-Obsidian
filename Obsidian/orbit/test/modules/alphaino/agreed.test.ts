@@ -6,6 +6,7 @@ import { commentOf, comments, createComment, deleteComment, replyTo, type Commen
 import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
+import { tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
 import { piece } from "./door.ts";
@@ -203,6 +204,22 @@ test("a reply that comes while the run waits, while the worker opens or while th
   doesNotMatch(await answers(lab, request, 3), /LATE/);
   deepStrictEqual(seen.map(({ state, unread }) => [state, unread]), [["answered", 3]]);
 });
+test("a newer reply that is deleted again before the answer is written isn't counted", { tags: ["agent.progress"] }, async () => {
+  const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), { thread } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle);
+  lab.door.play = out => { out.say("Blue."); };
+  await lab.send(request);
+  await lab.until("it is sent", () => lab.door.sent.length === 1);
+  const { comment } = (await lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50)).out, turns = lab.notes.origins.length;
+  pane.composing = true;
+  try {
+    lab.door.sent[0]!.end();
+    await lab.until("the note is read at the end", () => lab.notes.origins.length > turns);
+    await remove(lab, comment, 50);
+  } finally { pane.composing = false; }
+  await answers(lab, request, 0);
+});
 test("a line of the thread that is deleted while the worker opens isn't sent, and the question is", { tags: ["agent.offer", "agent.once"] }, async () => {
   const { lab, request, first } = await posted(new Rules());
   await opening(lab, request, () => remove(lab, first, 50));
@@ -232,6 +249,95 @@ test("a question about a whole note goes out at the first press while somebody t
   const out = await answers(lab, request);
   match(out, /More text elsewhere/);
   doesNotMatch(out, /typed later/);
+});
+
+/** Holds the reading at a note that is being typed into with an input method, once the worker is ready; the rest has been read by then. */
+async function composing(lab: Harbour, request: NewRequest, pane: { composing: boolean }, meanwhile: () => unknown): Promise<void> {
+  let turns = 0;
+  await opening(lab, request, () => { turns = lab.notes.origins.length; pane.composing = true; });
+  try {
+    await lab.until("the note is read", () => lab.notes.origins.length > turns);
+    await meanwhile();
+    await lab.pass(200);
+    strictEqual(lab.door.sent.length, 0);
+  } finally { pane.composing = false; }
+}
+const wholeNote = async (lab: Harbour, path = NOTE) => { const { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path }))).out; return { file, pane: lab.notes.open(path), handle: here({ to: "file", file }) }; };
+for (const [what, meanwhile] of Object.entries(lost)) test(`a question that ${what} while a note is still being read for it isn't sent`, { tags: ["agent.offer", "agent.once"] }, async () => {
+  const rules = new Rules(), lab = await harbour([rules.part]), { file, pane, handle } = await wholeNote(lab), { thread, first } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle);
+  await composing(lab, request, pane, () => meanwhile(lab, rules, thread, first));
+  await endsAs(lab, request, "changed");
+});
+test("a paragraph that is deleted while another note is still being read goes out as little as a deleted line", { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const lab = await harbour(), other = "Notes/Tide.md";
+  lab.notes.files.set(other, "Low at noon.\n");
+  const one = await wholeNote(lab), two = await wholeNote(lab, other), { thread, first } = await discussed(lab, one.file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), one.handle, { ...two.handle, why: "chosen" });
+  await composing(lab, request, two.pane, async () => {
+    one.pane.type({ from: one.pane.text.indexOf(REST), to: one.pane.text.indexOf(REST) + REST.length, insert: "Now it is typed." });
+    await remove(lab, first, 50);
+  });
+  const out = await answers(lab, request);
+  doesNotMatch(out, /typed later|old paint/);
+  match(out, /Now it is typed[^]*Low at noon|Low at noon[^]*Now it is typed/);
+});
+test("a task beside the question that is renamed while a note is still being read goes out with its new name", { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), task = await taskIn(lab), { thread } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), { ...about(task), why: "chosen" }, { ...handle, why: "chosen" });
+  await composing(lab, request, pane, () => lab.soon(lab.orbit.me.call(updateTask, { tasks: [task], set: { title: "Paint the pier" } }, { expect: lab.orbit.me.get(tasks, task)!.$.revision }), 50));
+  const out = await answers(lab, request);
+  match(out, /Paint the pier/);
+  doesNotMatch(out, /Paint the quay/);
+});
+
+test("a question that is deleted while a note is still being read for the last time isn't sent", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), { thread } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle), asks = Promise.withResolvers<number>();
+  lab.door.before = () => { asks.resolve(lab.notes.origins.length); pane.composing = true; };
+  try {
+    await lab.send(request);
+    const turns = await lab.soon(asks.promise, 200);
+    await lab.until("the note is read once more", () => lab.notes.origins.length > turns);
+    await remove(lab, asking, 50);
+  } finally { pane.composing = false; }
+  await endsAs(lab, request, "changed");
+});
+
+const instants: Record<string, (lab: Harbour, rules: Rules, at: { readonly task: Key; readonly first: CommentKey; type(was: string, now: string): void }) => unknown> = {
+  "a line is deleted": (lab, _, { first }) => remove(lab, first, 50),
+  "somebody types in the note": (_lab, _rules, { type }) => type(REST, "Now it is typed."),
+  "the task gets another name": (lab, _, { task }) => lab.soon(lab.orbit.me.call(updateTask, { tasks: [task as TaskKey], set: { title: "Paint the pier" } }, { expect: lab.orbit.me.get(tasks, task as TaskKey)!.$.revision }), 50),
+};
+async function atTheDoor(meanwhile: (lab: Harbour, rules: Rules, at: Parameters<(typeof instants)[string]>[2]) => unknown) {
+  const rules = new Rules(), lab = await harbour([rules.part]), { file, pane, handle } = await wholeNote(lab), task = await taskIn(lab), { thread, first } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle, { ...about(task), why: "chosen" });
+  lab.door.between = () => meanwhile(lab, rules, { task, first, type: (was, now) => { pane.type({ from: pane.text.indexOf(was), to: pane.text.indexOf(was) + was.length, insert: now }); } });
+  await lab.send(request);
+  return { lab, request };
+}
+for (const [what, meanwhile] of Object.entries(instants)) test(`when ${what} between the last reading and the moment at which the request leaves, everything is read again`, { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const { lab, request } = await atTheDoor(meanwhile), out = await answers(lab, request);
+  strictEqual(lab.door.asked, 2);
+  strictEqual([/old paint/, /typed later/, /Paint the quay/].filter(old => old.test(out)).length, 2, "only what changed is no longer there");
+});
+test("what the question doesn't rest on may change up to the last moment", { tags: ["agent.offer"] }, async () => {
+  const { lab, request } = await atTheDoor(async lab => { await taskIn(lab); await wholeNote(lab, "Notes/Tide.md").catch(() => undefined); });
+  await answers(lab, request);
+  strictEqual(lab.door.asked, 1);
+});
+for (const [what, why, meanwhile] of [
+  ["the question is deleted", "changed", lab => remove(lab, asking, 50)],
+  ["the agent loses the right to read", "changed", (_, rules) => { rules.denies = forbids(readDiscussion, "agent"); }],
+  ["the agent loses the right to send", "rule", (_, rules) => { rules.denies = forbids(sendQuestion, "agent"); }],
+] as const satisfies readonly (readonly [string, Why, Meanwhile])[]) test(`when ${what} between the last reading and the moment at which the request leaves, it stays here`, { tags: ["agent.offer", "agent.once"] }, async () => {
+  const { lab, request } = await atTheDoor((lab, rules, { first }) => (meanwhile as Meanwhile)(lab, rules, "thread:none", first));
+  await endsAs(lab, request, why);
 });
 
 /** Has the model ask for a tool that isn't there, so that the worker sends a second time. */

@@ -55,6 +55,7 @@ export const contextLimits = {
 export const contextRefusals = {
   invalid: { zh: "请求无效或与摘要不符", en: "The request is invalid or does not match its digest" },
   "too-long": { zh: "请求及上下文包所需的字数超过限额", en: "The request and its packet cannot fit the character limit" },
+  changed: { zh: "要读取的内容一直在变化，没有读完", en: "What was to be read kept changing, so it could not be read as a whole" },
 } as const satisfies Record<string, Words>;
 
 export const contextSource = shape({
@@ -94,9 +95,13 @@ export const contextPacket = shape({
 });
 export type ContextPacket = Of<typeof contextPacket>;
 
-/** `takes` is asked about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
+/** What gives this is asked at the beginning of each reading, the function about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
+export type Takes = () => (line: Discussion["lines"][number]) => boolean;
 export interface Packer {
-  pack(as: Speaker, ask: Ask, limit: number, takes?: (line: Discussion["lines"][number]) => boolean): Promise<ContextPacket>;
+  /** All of a packet stood at one moment: what changes while it is composed is read again. */
+  pack(as: Speaker, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
+  /** Whether everything that this packet was made of still stands as it was read and may still be read. Answers at once. */
+  isCurrent(packet: ContextPacket): boolean;
 }
 
 export const packer = point<Record<never, never>, Packer>({

@@ -8,7 +8,7 @@ import { offer, Orbit, switchModule, updateSettings, type AnyOperation } from ".
 import { modules as own } from "../../../src/modules/index.ts";
 import { createLeavingController } from "../../../src/platform/services/leaving.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
-import { listsModels } from "../../kit/models.ts";
+import { listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -71,7 +71,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     const answer = await world.finish(got.door!.open({ request, model, level: NEON.level, seal: terms.seal, signal, reply: message => { said.push(message); } }));
     const send = (more: Partial<WorkerModelSend> = {}) => {
       const body = more.body ?? bodyOf(answer.route.longest), exchangeId = more.exchangeId ?? `exchange-${++serial}`;
-      answer.take({ kind: "send", callId: "call", exchangeId, handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), ...more, body });
+      passOn(answer, { kind: "send", callId: "call", exchangeId, handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), ...more, body });
       return exchangeId;
     };
     const no = () => said.flatMap(one => one.kind === "no" ? [one.reason] : []);

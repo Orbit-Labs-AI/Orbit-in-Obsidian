@@ -5,14 +5,14 @@ import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } fro
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
 import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listModels, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
-import { offer, Orbit, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
+import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { formats } from "../../../src/modules/model/transport.ts";
 import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
-import { listsModels } from "../../kit/models.ts";
+import { listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -73,7 +73,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     const answer = await world.finish(got.door!.open({ request, model, level: NEON.level, seal: terms.seal, signal, reply: message => { said.push(message); } }));
     const send = (more: Partial<WorkerModelSend> = {}) => {
       const body = more.body ?? bodyOf(answer.route.longest), exchangeId = more.exchangeId ?? `exchange-${++serial}`;
-      answer.take({ kind: "send", callId: "call", exchangeId, handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), ...more, body });
+      passOn(answer, { kind: "send", callId: "call", exchangeId, handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), ...more, body });
       return exchangeId;
     };
     const no = () => said.flatMap(one => one.kind === "no" ? [one.reason] : []);
@@ -104,7 +104,7 @@ test("the program's own request goes to the address that was agreed, with the ke
   let post: (command: Command) => void;
   const answer = await it.world.finish(it.got.door!.open({ request, model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: message => post(message) }));
   post = createWorker({
-    send: event => { events.push(event); if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event); },
+    send: event => { events.push(event); if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") passOn(answer, event); },
     open: async () => new MemoryStorage(), own: async (_name, use) => { await use(true); },
   });
   const seen = (kind: WorkerEvent["kind"]) => events.some(one => one.kind === kind), draft = () => events.flatMap(one => one.kind === "draft" ? [one.text] : []).join("");
@@ -180,6 +180,32 @@ test("thinking fits into what is left of an answer on every turn, with room for 
   await it.settle();
   deepStrictEqual([run.no(), it.providers.answers.length], [["answer-full"], 2]);
   strictEqual(it.rows().reduce((sum, row) => sum + row.written, 0), 14_500);
+});
+
+const lasts: Record<string, { last?: (turn: number, body: string) => string | null; asked: number; no: readonly string[]; sent: number }> = {
+  "it has changed twice just before": { last: (turn, body) => turn < 3 ? null : body, asked: 3, no: [], sent: 1 },
+  "it never comes to rest": { last: () => null, asked: 20, no: ["changed"], sent: 0 },
+  "it is taken back": { last: () => { throw new Refusal("changed", "Taken back"); }, asked: 1, no: ["changed"], sent: 0 },
+  "it has grown beyond what was reserved": { last: (_, body) => body + " ".repeat(100), asked: 1, no: ["changed"], sent: 0 },
+  "it is another kind of request": { last: () => "{}", asked: 1, no: ["changed"], sent: 0 },
+  "nobody gives it": { asked: 0, no: ["not-allowed"], sent: 0 },
+};
+for (const [when, { last, asked, no, sent }] of Object.entries(lasts)) test(`the door asks for the body when nothing is left to wait for; when ${when}, ${sent ? "the last one leaves" : "nothing leaves and nothing is spent"}`, { tags: ["model.disclosure", "model.cost-limit"] }, async t => {
+  const it = await open(t), { answer, no: said } = await it.begun(), body = bodyOf(answer.route.longest), seen: string[] = [];
+  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body }, last && (async () => {
+    seen.push(it.rows().map(({ cost, counted }) => `${cost! > 0} ${counted}`).join());
+    return () => last(seen.length, body);
+  }));
+  await it.settle();
+  deepStrictEqual([seen, said(), it.providers.answers.length], [Array.from({ length: asked }, () => "true false"), no, sent]);
+  strictEqual(it.rows().filter(({ cost, counted }) => cost! > 0 || !counted).length, sent, "what didn't leave is given back");
+});
+
+test("Stop while the body is asked for keeps it here and gives the reservation back", { tags: ["agent.stop", "model.cost-limit"] }, async t => {
+  const it = await open(t), stop = new AbortController(), { answer, no } = await it.begun("request:one", stop.signal), body = bodyOf(answer.route.longest);
+  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body }, async () => { stop.abort(); return () => body; });
+  await it.settle();
+  deepStrictEqual([it.providers.answers.length, no(), it.rows().map(({ cost, counted }) => [cost, counted])], [0, ["stopped"], [[0, true]]]);
 });
 
 test("a request of another kind than the one that was opened isn't sent and costs nothing", { tags: ["model.disclosure", "model.longest-answer"] }, async t => {
@@ -367,7 +393,7 @@ test("an answer with zero or incomplete counts keeps its reservation through the
     let post!: (command: Command) => void;
     const answer = await it.world.finish(it.got.door!.open({ request, model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: message => post(message) }));
     post = createWorker({
-      send: event => { events.push(event); if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event); },
+      send: event => { events.push(event); if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") passOn(answer, event); },
       open: async () => new MemoryStorage(), own: async (_name, use) => { await use(true); },
     });
     const seen = (kind: WorkerEvent["kind"]) => events.some(one => one.kind === kind);
@@ -524,7 +550,7 @@ test("a program that is gone ends its stream, and closing says so", { tags: ["mo
     request: "request:one", model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: () => { throw new Error("the worker is gone"); },
   }));
   const body = bodyOf(100);
-  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body });
+  passOn(answer, { kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body });
   await it.until(() => it.providers.answers[0]?.left === true, "the end of the stream");
   await it.settle();
   await rejects(it.world.finish(answer.close()), /the worker is gone/);
@@ -564,7 +590,7 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
       post = createWorker({
         send: event => {
           events.push(event);
-          if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event);
+          if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") passOn(answer, event);
         },
         open: async () => new MemoryStorage(),
         own: async (_name, use) => { await use(true); },
@@ -650,7 +676,7 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
             ? JSON.stringify({ model: "claude-opus-5-6", messages: [{ role: "user", content: "Next" }], max_tokens: spec.longest, stream: true })
             : JSON.stringify({ model: "gpt-5.4", input: [{ role: "user", content: [{ type: "input_text", text: "Next" }] }], max_output_tokens: spec.longest, stream: true, store: false });
         const api = spec.provider === "google" ? "google-generative-ai" : spec.provider === "anthropic" ? "anthropic-messages" : "openai-responses";
-        second.take({
+        passOn(second, {
           kind: "send", callId: "c2", exchangeId: "ex-2", handle: second.route.handle, model: second.route.model, api,
           headers: spec.provider === "anthropic" ? { "anthropic-version": "2023-06-01" } : {}, bytes: sizeOf(dummyBody), body: dummyBody,
         });
@@ -681,7 +707,7 @@ test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget 
   }));
   const sendAnth = (bodyObj: object, headers: Readonly<Record<string, string>> = { "anthropic-version": "2023-06-01" }, exId = `a-${anthNo.length}-${Math.random()}`) => {
     const body = JSON.stringify(bodyObj);
-    anthAns.take({ kind: "send", callId: "c", exchangeId: exId, handle: anthAns.route.handle, model: anthAns.route.model, api: "anthropic-messages", headers, bytes: sizeOf(body), body });
+    passOn(anthAns, { kind: "send", callId: "c", exchangeId: exId, handle: anthAns.route.handle, model: anthAns.route.model, api: "anthropic-messages", headers, bytes: sizeOf(body), body });
   };
   const validAnth = { model: "claude-haiku-4-5", messages: [{ role: "user", content: "Hi" }], max_tokens: 2_000, stream: true, thinking: { type: "enabled", budget_tokens: 1_500 } };
   sendAnth({ ...validAnth, fallbacks: [{ model: "claude-opus-5-6" }] });
@@ -730,7 +756,7 @@ test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget 
   }));
   const sendOai = (bodyObj: object, exId = `o-${oaiNo.length}-${Math.random()}`) => {
     const body = JSON.stringify(bodyObj);
-    oaiAns.take({ kind: "send", callId: "c", exchangeId: exId, handle: oaiAns.route.handle, model: oaiAns.route.model, api: "openai-responses", headers: {}, bytes: sizeOf(body), body });
+    passOn(oaiAns, { kind: "send", callId: "c", exchangeId: exId, handle: oaiAns.route.handle, model: oaiAns.route.model, api: "openai-responses", headers: {}, bytes: sizeOf(body), body });
   };
   const validOai = { model: "gpt-5.4", input: [{ role: "user", content: [{ type: "input_text", text: "Hi" }] }], max_output_tokens: 100, stream: true, store: false };
   sendOai({ ...validOai, tools: [{ type: "web_search" }] });
@@ -779,7 +805,7 @@ test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget 
     post = createWorker({
       send: event => {
         events.push(event);
-        if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event);
+        if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") passOn(answer, event);
       },
       open: async () => new MemoryStorage(),
       own: async (_name, use) => { await use(true); },

@@ -28,7 +28,7 @@ function vaultOf(notes: MemoryPages): Files {
 }
 export const packetPart = (packet: () => ContextPacket, points: readonly [typeof packer] | readonly [] = []): Module => {
   const of = contract({ id: "standinpacket", points, gives: [give(packer, { id: "standinpacket.packet", feature: "context.pack", data: {} })] });
-  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standinpacket.packet": { pack: async () => packet() } } })) }) };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "standinpacket.packet": { pack: async () => packet(), isCurrent: () => true } } })) }) };
 };
 
 class Disk extends MemoryStorage {

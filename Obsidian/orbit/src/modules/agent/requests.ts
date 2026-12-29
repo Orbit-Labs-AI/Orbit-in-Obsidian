@@ -1,7 +1,7 @@
 import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
-import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, trim } from "./admission.ts";
 
@@ -54,15 +54,16 @@ export class Runs {
 
   #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
 
-  /** A preview is planned after its own look. A save keeps the time of its preview, so it is older than its look or meets that preview here, and then the run gets the ask of that very preview. Previews leave first: none pushes out a question that is being saved. */
+  /** A preview is planned after its own look. A save keeps the time of its preview, so it is older than its look or meets that preview here, and then the run gets the ask of that very preview. Previews leave first: none pushes out a question that is being saved. A press whose preview is gone can't say any more what was shown, so the person looks at the terms again. */
   take(request: NewRequest, planned: number, looked: number, permit?: Permit): RunKey {
-    const run = this.#runOf(request, planned), had = this.#asked.get(run);
+    const run = this.#runOf(request, planned), had = permit ? undefined : this.#asked.get(run), saves = !!permit || !!had || planned < Math.floor(looked);
+    if (saves && !had && !permit) throw new Refusal("plan-changed", stops.changed);
     this.#asked.delete(run);
     if (this.#asked.size === PLACES) {
       const all = [...this.#asked], [first] = all.find(([, one]) => !one.sent) ?? all[0]!;
       this.#asked.delete(first);
     }
-    this.#asked.set(run, { ask: had?.ask ?? request.ask, planned, permit, sent: !!had || planned < Math.floor(looked) });
+    this.#asked.set(run, { ask: had?.ask ?? request.ask, planned, permit, sent: saves });
     return run;
   }
 
