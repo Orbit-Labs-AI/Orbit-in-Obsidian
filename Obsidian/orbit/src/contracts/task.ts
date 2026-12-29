@@ -1,8 +1,9 @@
 import { dated } from "./calendar.ts";
+import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
+  collection, command, contract, digest, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
@@ -151,6 +152,7 @@ export const taskRights = {
   split: rule("task.split", "may", ["edits"], open),
   move: rule("task.move", "may", ["edits"]),
   update: rule("task.update", "may", ["edits"]),
+  editDescription: rule("task.edit-description", "may", ["edits"]),
   assign: rule("task.assign", "may", ["edits"]),
   giveBack: rule("task.assign", "may", ["self"], [...all, "archived"]),
   plan: rule("task.update", "may", ["edits"], ["backlog"]),
@@ -273,11 +275,22 @@ export const splitTask = operation({
 const change = patch(tasks, ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
 
       "start", "due", "estimate"], { zh: "只写要改的；列表写加入和移除", en: "Only what changes; of lists what is added and removed" });
+const unreadDescription: Name = {
+  zh: "说明超过了预览长度。替换全文前请先用 task.get-description 读取全文并传回 digest；添加或勾选步骤、修改一处文字请用 task.edit-description。",
+  en: "The description is longer than the preview. Read it whole with task.get-description first and pass back its digest to replace it, or use task.edit-description to add/tick a step or change one passage.",
+};
+const passageNotFound: Name = { zh: "说明中没有恰好出现一次的对应文字", en: "The passage does not stand exactly once in the description" };
 export const updateTask = operation({
   ...authority("update"), feature: "task.edit", does: "write",
   name: { zh: "修改任务", en: "Change a task" },
-  what: { zh: "修改字段，或安排、开始、放回、退回。Agent 不能开始还在等待的任务。", en: "Changes fields, or plans, starts, puts off or sends back. An agent can't start a task that still waits." },
-  input: shape({ tasks: which, set: maybe(change), status: maybe(one(["backlog", "todo", "in-progress"])), reason }),
+  what: { zh: "修改字段，或安排、开始、放回、退回。替换超过 4,000 字的说明时须附带 task.get-description 给出的 digest。Agent 不能开始还在等待的任务。", en: "Changes fields, or plans, starts, puts off or sends back. Replacing a description longer than 4,000 characters requires the digest from task.get-description. An agent can't start a task that still waits." },
+  input: shape({
+    tasks: which,
+    set: maybe(change),
+    descriptionDigest: maybe(text(40, { zh: "task.get-description 返回的 digest；替换超过 4,000 字的说明时必须提供", en: "The digest returned by task.get-description; required when replacing a description longer than 4,000 characters" })),
+    status: maybe(one(["backlog", "todo", "in-progress"])),
+    reason,
+  }),
   output: written,
   writes: [writes(tasks, {
     fields: ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
@@ -285,12 +298,46 @@ export const updateTask = operation({
       "start", "due", "estimate"],
     only: { status: ["backlog", "todo", "in-progress"] },
   })],
-  refuses: { untitled, circle, closed, hidden, waiting: stillWaits },
+  refuses: { untitled, circle, closed, hidden, waiting: stillWaits, unread: unreadDescription },
   says: says({ zh: "修改任务", en: "Change" }),
   replaces: [
     "team/orbit-identity/operation/task.update", "team/orbit-identity/operation/task.link", "team/orbit-identity/operation/task.unlink",
     "personal/orbit-personal/operation/task.update", "personal/orbit-personal/operation/task.link", "personal/orbit-personal/operation/task.unlink",
   ],
+});
+
+const descriptionEdit = either(
+  shape({
+    do: one(["add-step"]),
+    text: text(limits.passage, { zh: "新清单步骤的文字", en: "Words of the new checklist step" }),
+    done: maybe(flag({ zh: "是否已勾选；不写为未勾选", en: "Whether it is ticked; false without it" })),
+  }),
+  shape({
+    do: one(["tick-step"]),
+    step: text(limits.passage, { zh: "要勾选或取消勾选的清单步骤", en: "The checklist step to tick or untick" }),
+    done: maybe(flag({ zh: "true 勾选，false 取消；不写则切换", en: "true to tick, false to untick; toggles without it" })),
+  }),
+  shape({
+    do: one(["replace"]),
+    find: text(limits.passage, { zh: "说明中恰好出现一次的原文", en: "Exact passage that stands once in the description" }),
+    text: text(limits.words, { zh: "替换后的文字", en: "Words to put in its place" }),
+  }),
+);
+export type DescriptionEdit = Of<typeof descriptionEdit>;
+
+export const editDescription = operation({
+  ...authority("editDescription"), feature: "task.description", does: "write",
+  name: { zh: "修改任务的说明", en: "Edit the description of a task" },
+  what: { zh: "在不替换全文的情况下添加清单步骤、勾选步骤或修改一处文字；无需先读取长说明全文。", en: "Adds or ticks a checklist step or replaces one passage without replacing the whole description; needs no whole-text read." },
+  input: shape({
+    task: key("task", { zh: "哪一个任务", en: "Which task" }),
+    edits: list(descriptionEdit, 50, { zh: "按顺序执行的说明修改", en: "Description edits applied in order" }),
+    reason,
+  }),
+  output: written,
+  writes: [writes(tasks, { fields: ["description"] })],
+  refuses: { "step-changed": splitTask.refuses!["step-changed"]!, "passage-not-found": passageNotFound },
+  says: ({ task: key, reason: words }, language, nameOf) => says({ zh: "修改任务说明", en: "Edit description of" })({ tasks: [key], ...(words !== undefined && { reason: words }) }, language, nameOf),
 });
 
 export const moveTask = operation({
@@ -458,7 +505,13 @@ export const getTask = operation({
     task, revision: text<Revision>(1_600, { zh: "看到的版本；修改时作为 expect 交回", en: "What was seen; give it back as expect with a change" }),
 
     fields: orNull(shape({
-      title, description: shape({ text: text(limits.firstWords), more: flag({ zh: "还有，用 task.get-description", en: "There is more: task.get-description" }) }), status: one(statuses), priority,
+      title,
+      description: orNull(text(limits.firstWords, { zh: "说明全文；超过 4,000 字时为 null，只给 descriptionPreview", en: "Whole description; null when longer than 4,000 characters, see descriptionPreview" })),
+      descriptionPreview: orNull(shape({
+        start: text(limits.firstWords, { zh: "说明的开头，不是全文；完整说明用 task.get-description 读取", en: "Only the beginning of the description, not the whole text; read the whole text with task.get-description" }),
+        length: whole(0, limits.description, { zh: "说明全文的总字符数", en: "Total length of the whole description in characters" }),
+      }, { zh: "仅在说明超过 4,000 字时给出开头和总长度", en: "Only the beginning and total length, given when the description exceeds 4,000 characters" })),
+      status: one(statuses), priority,
       start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000, tasks.fields.estimate.says)), repeat: orNull(repeat), archived: flag(), created: orNull(moment()), private: flag(),
     })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
@@ -482,7 +535,12 @@ export const getDescription = operation({
   name: { zh: "读取任务的说明", en: "Read the description of a task" },
   what: { zh: "给出说明全文；两人改了同一处时，两种写法都给出。", en: "The whole description; where two people changed the same words, both versions." },
   input: shape({ task: key("task", { zh: "哪一个任务", en: "Which task" }) }),
-  output: shape({ text: text(limits.description), revision: text<Revision>(1_600), clashes: list(shape({ mine: text(limits.description), theirs: text(limits.description) }), 100) }),
+  output: shape({
+    text: text(limits.description),
+    digest: text(40, { zh: "说明全文的校验值；用 task.update 替换长说明时作为 descriptionDigest 交回", en: "Digest of the whole description; pass back as descriptionDigest when replacing a long description with task.update" }),
+    revision: text<Revision>(1_600),
+    clashes: list(shape({ mine: text(limits.description), theirs: text(limits.description) }), 100),
+  }),
 });
 
 const value = either(text(300), number(-1e9, 1e9), flag(), orNull(text(0)));
@@ -574,12 +632,12 @@ export class TieSources {
     return (key: string) => byKind.get(key.split(":", 1)[0]!)?.(key);
   }
 
-  watch(stay: Stay, refresh: () => void): Stop {
+  watch(watch: Watch, refresh: () => void): Stop {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
-      if (stay.signal.aborted) { this.#changes.delete(bind); return; }
-      stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
+      if (watch.signal.aborted) { this.#changes.delete(bind); return; }
+      stops = [...this.#sources.values()].flatMap(source => source.watch?.(watch, refresh) ?? []);
       refresh();
     };
     this.#changes.add(bind);
@@ -591,8 +649,7 @@ export class TieSources {
 export interface TieSource {
   read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
   forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
-  /** Without this the source is read again only when a task changes. */
-  watch?(stay: Stay, refresh: () => void): Stop;
+  watch?(watch: Watch, refresh: () => void): Stop;
 }
 export const ties = point<{ readonly kind: "decision" | "review" | "github" }, TieSource>({ id: "task.ties", eager: true, feature: "task.prerequisites", name: { zh: "任务可以等待什么", en: "What a task can wait for" } });
 
@@ -625,7 +682,7 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 }
 
 export const defaultDue = setting({
-  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", at: "general/basics", order: 50,
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", agent: "may", at: "general/basics", order: 50,
   name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
   what: { zh: "新建任务未填写截止日期时默认设为几天后，创建时可改或清空；设为 0 则不默认设置，子任务不会自动带上。", en: "Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves." },
   words: [
@@ -657,7 +714,7 @@ export const taskItem = on.item({
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", unit: workingDays, write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
     askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
-    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
+    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision, was }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") }, ...(was !== undefined && { descriptionDigest: digest(was) }) }, [revision]) }),
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
     related: on.field(f.related, { name: taskFields.related, in: "rows" }),
     editing: on.field(f.editing, { name: taskFields.editing, in: "advanced", for: "team", empty: { zh: "整个团队", en: "The whole team" }, write: ({ key, revision }, editing) => act(setPermission, { tasks: [key], editing: editing ?? "team" }, [revision]) }),
@@ -723,7 +780,7 @@ export const taskModule = contract({
 
   needs: [detailModule], collections: [tasks], reads: [projects], settings: [defaultDue],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
     listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, updateTask,
   },
@@ -738,6 +795,7 @@ export const taskModule = contract({
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
+    give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {
@@ -752,8 +810,8 @@ export const taskModule = contract({
     "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "undo-kept": { zh: "说明后来又改过，所以保留了子任务“{title}”，步骤没有丢。", en: "The description was changed since, so the subtask “{title}” stays and its step isn't lost." }, "made-task": { zh: "已转为任务", en: "Now a task" },
   },
   skill: {
-    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。先创建不重复的任务，再用 task.set-repeat 请求同意；更改或结束重复、取消、跳过、重新打开、归档、删除和恢复也要先得到同意。",
-    en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Create without a repeat, then ask with task.set-repeat. Changing or ending a repeat, canceling, skipping, reopening, archiving, deleting and restoring need a yes first.",
+    zh: "先用 task.get 看任务，修改时把 revision 作为 expect 交回。说明超过 4,000 字时 task.get 只给 descriptionPreview 开头：要替换全文须先用 task.get-description 读取并传回 digest，添加或勾选步骤、修改一处文字则用 task.edit-description。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。先创建不重复的任务，再用 task.set-repeat 请求同意；更改或结束重复、取消、跳过、重新打开、归档、删除和恢复也要先得到同意。",
+    en: "Read a task with task.get and give its revision back as expect when you change it. When a description exceeds 4,000 characters, task.get returns only descriptionPreview: read it whole with task.get-description and pass back its digest to replace it, or use task.edit-description to add or tick a step or change one passage. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Create without a repeat, then ask with task.set-repeat. Changing or ending a repeat, canceling, skipping, reopening, archiving, deleting and restoring need a yes first.",
   },
 });
 

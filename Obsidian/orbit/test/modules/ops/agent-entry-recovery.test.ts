@@ -394,7 +394,7 @@ test("everyday task, comment and configuration operations keep agent restriction
   await assert.rejects(world.finish(run.call(agree, { question: q.key }, { press: orbit.press() })), { code: "person-only" });
   await world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() }));
   const reopened = await world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone, plan: q.plan.seal }));
-  await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "person-only" });
+  await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "not-allowed" });
   const agentTask = await world.finish(run.call(createTask, { title: "Agent work" }));
   assert.equal((await world.finish(orbit.me.call(undo, { act: agentTask.act! }))).out.undone, 1);
   await assert.rejects(world.finish(run.call(undo, { act: made.act! })), { code: "person-only" });

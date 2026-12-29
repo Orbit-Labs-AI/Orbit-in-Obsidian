@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -600,13 +601,27 @@ test("judgeAll aggregates multiple journeys from one pair booking", () => {
   assert.match(all.verdict.reason, /offline/);
 });
 
-test("seed.ts pins all ten dev.23 plugins directly against commit 2d147f669 (quality-18)", () => {
+const dev23Folders = {
+  "orbit-identity": "orbit-identity",
+  "orbit-board": "orbit-board",
+  "orbit-decisions": "orbit-decisions",
+  "orbit-comments": "orbit-comments",
+  "orbit-notify": "orbit-notify",
+  "orbit-sync": "orbit-sync",
+  "orbit-projects": "orbit-projects",
+  "orbit-tweet-card": "tweet-card",
+  "orbit-split-explorer": "split-explorer",
+  "orbit-diagrams": "diagrams",
+};
+
+test("seed.ts pins all ten dev.23 plugins from commit 2d147f669 (quality-18)", () => {
+  assert.equal(DEV23_COMMIT, "2d147f669");
+  assert.deepEqual(DEV23_PLUGINS, dev23Folders);
   const checkout = resolve(import.meta.dirname, "../../../../..");
+  if (!existsSync(join(checkout, ".git"))) return;
   const source = execFileSync("git", ["-C", checkout, "show", `${DEV23_COMMIT}:Obsidian/orbit-collab-core/plugins.mjs`], { encoding: "utf8" });
-  assert.equal(Object.keys(DEV23_PLUGINS).length, 10);
-  for (const [id, folder] of Object.entries(DEV23_PLUGINS)) {
-    assert.match(source, new RegExp(`"${id}":\\s*"${folder}"`));
-  }
+  const entries = source.matchAll(/^\s*"([^"]+)":\s*"([^"]+)"/gm);
+  assert.deepEqual(Object.fromEntries(Array.from(entries, ([, id, folder]) => [id, folder])), dev23Folders);
 });
 
 test("core-58 post-edit sync honesty: offline fails with core-58 and still reports words-kept separately", () => {

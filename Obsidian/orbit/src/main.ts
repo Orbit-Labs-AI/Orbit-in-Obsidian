@@ -206,7 +206,7 @@ export default class OrbitPlugin extends Plugin {
       });
       const diagrams = this.#diagrams = createObsidianDiagramAdapter({
         app: this.app,
-        getLanguage: () => services.surroundings.service.language,
+        getLanguage: () => shell.host.language.peek(),
         clipboard: services.clipboard,
       });
       diagrams.start();
@@ -289,7 +289,6 @@ export default class OrbitPlugin extends Plugin {
 
   async checkDiagrams(target: string) {
     if (this.running) return (await this.running.orbit.me.call(checkDiagrams, { target })).out;
-    if (this.#diagrams) return this.#diagrams.host.check(target);
     throw new Error("Diagrams has not started.");
   }
 

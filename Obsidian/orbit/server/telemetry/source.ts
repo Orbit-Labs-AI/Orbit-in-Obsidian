@@ -23,7 +23,8 @@ export class Places {
     try {
       const map = JSON.parse(await readFile(this.#builds + "/" + version + ".map", "utf8")) as SourceMapPayload;
       const lines = new Map(map.sources.map((name, i) => [name ?? "", (map.sourcesContent[i] ?? "").split("\n")]));
-      this.#maps.set(version, { find: new SourceMap(map), lines });
+      const find = new SourceMap({ ...map, mappings: map.mappings + ";" });
+      this.#maps.set(version, { find, lines });
     } catch { /* shown as "main.js:1:623" */ }
   }
 
@@ -31,7 +32,7 @@ export class Places {
     const map = this.#maps.get(version);
     if (!map) return "main.js:" + frame;
     const [line, column] = frame.split(":").map(Number) as [number, number], found = map.find.findEntry(line - 1, column - 1);
-    if (!("originalSource" in found) || typeof found.originalSource !== "string") return "?";
+    if (!("originalSource" in found) || typeof found.originalSource !== "string" || found.generatedLine !== line - 1) return "?";
     const text = map.lines.get(found.originalSource)?.[found.originalLine]?.trim() ?? "";
     return found.originalSource.replace(/^(\.\.\/)+/, "") + (text && " " + (text.length > 120 ? text.slice(0, 119) + "…" : text));
   };

@@ -4,6 +4,7 @@ import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   Button, component, derived, EmptyState, FailedState, find, h, list, LoadingState, Page, PlainField, s, Segmented, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
+import type { BoardCache } from "../cache.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
@@ -123,7 +124,7 @@ const BoardPage = component({
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around) => {
-  const board = new Board(surface, device, ui)
+export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) => {
+  const board = new Board(surface, device, ui, cache)
   return () => h(BoardPage, { board })
 }
