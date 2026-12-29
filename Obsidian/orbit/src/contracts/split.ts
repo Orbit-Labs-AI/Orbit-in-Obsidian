@@ -90,7 +90,19 @@ export interface NoteMeta {
   readonly tags: readonly string[];
 }
 
+export interface ExplorerItem { readonly path: string; readonly children?: readonly ExplorerItem[] }
+export interface NativeLists {
+  readonly area: HTMLElement;
+  readonly root: ExplorerItem;
+  find(path: string): ExplorerItem | null;
+  attach(ids: readonly PaneId[], includes: (id: PaneId, item: ExplorerItem) => boolean): {
+    readonly panes: readonly { readonly head: HTMLElement; readonly body: HTMLElement; collapse(): void }[];
+    refresh(folders?: ReadonlySet<string>): void;
+    close(): void;
+  };
+}
 export interface SplitHostAdapter {
+  explorer?(mount: (lists: NativeLists) => () => void, unavailable: () => void): () => void;
   readonly configDir: string;
   readonly storeRoot: string;
   readonly currentMemberFolder?: string;
@@ -101,6 +113,7 @@ export interface SplitHostAdapter {
   noteMeta(path: string): NoteMeta | null;
   readLegacyRules?(): Promise<string | null>;
   watchLegacyRules?(changed: () => void): () => void;
+  watchMeta?(changed: (path: string) => void): () => void;
   createFile?(path: string, kind: "note" | "folder"): Promise<string>;
   isPrivatePath?(path: string): boolean;
   isProtectedPath?(path: string): boolean;
@@ -454,7 +467,7 @@ export const togglePane = operation({
   id: "split.toggle-pane", feature: "split.collapse-panes", does: "write", agent: "may", silent: true,
   name: { zh: "收起或展开分栏", en: "Collapse or expand pane" },
   what: { zh: "在本机收起、展开或调整指定分栏的高度占比。", en: "Collapses, expands, or resizes a pane's height weight on this device." },
-  input: shape({ pane: paneIdText, collapsed: maybe(flag()), weight: maybe(number(0, 100)) }),
+  input: shape({ pane: paneIdText, collapsed: maybe(flag()), weight: maybe(number(0, 100)), weights: maybe(layoutFields.weights) }),
   output: shape({ pane: paneIdText, collapsed: flag() }),
   writes: [writes(deviceState, { create: true, fields: ["collapsed", "weights"] })],
 });

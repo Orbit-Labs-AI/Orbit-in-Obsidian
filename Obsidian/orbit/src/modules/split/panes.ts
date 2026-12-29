@@ -1,5 +1,4 @@
 import type { FileSection, FolderEntry, PaneConfig, PaneId } from "../../contracts/split.ts";
-import { parentOf } from "../../shared/paths.ts";
 import { protectedPath } from "./hidden.ts";
 
 export const FOLDED_ROW_HEIGHT = 36;
@@ -263,7 +262,8 @@ export function resolveNewItemFolder(input: {
   readonly isProtected?: (path: string) => boolean;
   readonly allowVaultRoot: boolean;
   readonly currentMemberFolder?: string;
-}): string {
+  readonly fallback?: () => readonly string[];
+}): string | null {
   const archiveLow = input.archiveFolder.replace(/^\/+|\/+$/g, "").toLowerCase();
   const isBlocked = (folder: string): boolean => {
     if (!folder) return !input.allowVaultRoot;
@@ -274,16 +274,10 @@ export function resolveNewItemFolder(input: {
     return false;
   };
 
-  const candidates = [
-    input.requestedFolder?.replace(/^\/+|\/+$/g, "") ?? "",
-    input.activeScope?.replace(/^\/+|\/+$/g, "") ?? "",
-    ...input.paneFolders.map(entry => entry.path.replace(/^\/+|\/+$/g, "")),
-    input.currentMemberFolder?.replace(/^\/+|\/+$/g, "") ?? "",
-    "",
-  ];
-  for (const candidate of candidates) {
-    if (candidate === "" && !input.allowVaultRoot) continue;
-    if (!isBlocked(candidate)) return candidate;
+  for (const path of [input.requestedFolder, input.activeScope, ...input.paneFolders.map(f => f.path), input.currentMemberFolder]) {
+    const candidate = path?.replace(/^\/+|\/+$/g, "");
+    if (candidate && !isBlocked(candidate)) return candidate;
   }
-  return input.allowVaultRoot ? "" : (parentOf(input.currentMemberFolder ?? "") || "");
+  if (input.allowVaultRoot) return "";
+  return input.fallback?.().find(path => !isBlocked(path)) ?? null;
 }

@@ -411,6 +411,17 @@ test("legacy startup, edits and deletion replace only legacy rules and never rew
   assert.equal((await inspect("Mine/me.md")).section, "agent");
 });
 
+test("one divider gesture preserves all folds and writes both sizes together", { tags: ["split.keyboard-resize", "split.collapse-panes"] }, async () => {
+  const { world, orbit } = await openSplit();
+  await world.finish(orbit.me.call(togglePane, { pane: "middle", collapsed: true }));
+  await world.finish(orbit.me.call(togglePane, { pane: "upper", weights: { upper: 37, agent: 63 } }));
+  const { panes } = (await world.finish(orbit.me.call(listPanes, {}))).out;
+  assert.deepEqual(panes.map(p => [p.pane.id, p.collapsed]), [["upper", false], ["middle", true], ["agent", false]]);
+  const { weights } = [...orbit.me.all(deviceState)][0]!;
+  assert.equal(weights.upper, 37);
+  assert.equal(weights.agent, 63);
+});
+
 test("reassigning a top-level folder moves both folder and contents regardless of pane order", { tags: ["split.manage-panes"] }, async () => {
   const { world, orbit } = await openSplit();
   const folders = [{ path: "Notes", icon: "folder" }];
@@ -634,6 +645,22 @@ test("deleting the old file while closed removes its assignments on reopen witho
   assert.equal((await inspect("Notes/a.md")).kind, null);
   assert.equal((await inspect("Other/a.md")).section, "agent");
   await world.finish(orbit.close());
+});
+
+test("New note here in Archive uses an eligible sibling in the same pane, not the root", { tags: ["split.new-item-routing"] }, async () => {
+  const { world, orbit, mem } = await openSplit({
+    files: { "Archive/2025/a.md": "", "Notes/current.md": "", "Temp/log.md": "" },
+    host: { topFolders: () => ["Archive", "Notes", "Temp"] },
+  });
+  const create = () => world.finish(orbit.me.call(createInPane, { kind: "note", folder: "Archive/2025" }));
+  await create();
+  assert.ok(mem.map.has("Notes/Untitled.md"));
+  await world.finish(orbit.me.call(updatePane, { action: "update", pane: "upper", folders: [
+    { path: "Archive", icon: "folder" }, { path: "Temp", icon: "folder" },
+  ] }));
+  await create();
+  assert.ok(mem.map.has("Temp/Untitled.md"));
+  assert.ok(!mem.map.has("Untitled.md"));
 });
 
 test("repeated New note or New folder creates a fresh item without overwriting an existing one", { tags: ["split.new-item-routing"] }, async () => {

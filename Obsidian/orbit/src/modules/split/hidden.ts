@@ -108,7 +108,7 @@ export function visibilityOf(
       return { visible: false, hiddenBy: "dot-off" };
     }
   }
-  if (kind && section === "human" && input.hasAgentPane && !isKindRevealed(input.reveals, kind, pane, path)) {
+  if (!folder && kind && section === "human" && input.hasAgentPane && !isKindRevealed(input.reveals, kind, pane, path)) {
     return { visible: false, hiddenBy: "collapsed-kind" };
   }
   return { visible: true, hiddenBy: "shown" };

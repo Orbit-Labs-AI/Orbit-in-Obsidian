@@ -11,6 +11,7 @@ import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
 import { revealKey } from "./hidden.ts";
+import { mountSidebar } from "./sidebar.ts";
 import { mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
 function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
@@ -68,6 +69,11 @@ export default implement(splitModule, async context => {
   });
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
   engine.pendingLegacy = await readLegacy();
+  if (host?.explorer && context.has(screens)) mountSidebar(engine, context.use(screens), host.explorer);
+  if (host?.watchMeta) context.defer(host.watchMeta(path => {
+    engine.classifier.forgetPath(path);
+    engine.notify("place", [path]);
+  }));
 
   context.hear(filesChanged, async (change, caller) => {
     for (const file of change.files) {
@@ -246,18 +252,23 @@ export default implement(splitModule, async context => {
         async run({ pane, kind, folder, name }) {
           const resolved = engine.resolve(context);
           const dState = engine.readDeviceState(context);
-          const targetPane = pane
-            ? (resolved.visible.find(p => p.id === pane) ?? resolved.visible.find(p => p.id === resolved.catchAllId)!)
-            : resolved.visible.find(p => p.id === resolved.catchAllId)!;
+          engine.syncClassifier(context);
+          const owner = (path: string) => resolved.paneFor(path, engine.classifier.sectionOf(path, true), true);
+          const target = pane ?? (folder ? owner(folder) : resolved.catchAllId);
+          const targetPane = resolved.visible.find(p => p.id === target) ?? resolved.visible.find(p => p.id === resolved.catchAllId)!;
           const targetFolder = resolveNewItemFolder({
             ...(folder !== undefined ? { requestedFolder: folder } : {}),
             activeScope: dState.scope[targetPane.id] ?? null,
             paneFolders: targetPane.folders,
             archiveFolder: "Archive",
             configDir: engine.configDir(),
-            isProtected: p => engine.isProtected(p),
-            allowVaultRoot: context.workspace.kind === "solo",
+            isProtected: p => engine.isProtected(p) || !vaultFiles?.get(p)?.folder || owner(p) !== targetPane.id,
+            fallback: () => engine.topFolders(),
+            allowVaultRoot: !folder && targetPane.id === resolved.catchAllId && context.workspace.kind === "solo",
             ...(context.workspace.kind === "team" && host?.currentMemberFolder ? { currentMemberFolder: host.currentMemberFolder } : {}),
+          });
+          if (targetFolder === null) throw new Refusal("missing", {
+            zh: "请先在这一栏选择可写的文件夹。", en: "Choose a writable folder in this pane first.",
           });
           const itemName = name?.trim() || "Untitled";
           if (/[/\\]/.test(itemName) || itemName === "." || itemName === "..") {
@@ -469,13 +480,13 @@ export default implement(splitModule, async context => {
         return { visible: nextVisible };
       },
 
-      togglePane(tx, { pane, collapsed, weight }) {
+      togglePane(tx, { pane, collapsed, weight, weights }) {
         const rec = engine.ensureDeviceState(tx);
         const current = Boolean(rec.collapsed[pane]);
-        const nextCollapsed = collapsed ?? (weight === undefined ? !current : current);
+        const nextCollapsed = collapsed ?? (weight === undefined && !weights ? !current : current);
         tx.change(deviceState, context.device, {
           collapsed: { [pane]: nextCollapsed },
-          ...(weight !== undefined && { weights: { [pane]: weight } }),
+          ...(weights || weight !== undefined) && { weights: { ...weights, ...weight !== undefined && { [pane]: weight } } },
         });
         return { pane, collapsed: nextCollapsed };
       },
