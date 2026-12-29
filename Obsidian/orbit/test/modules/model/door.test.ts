@@ -56,11 +56,16 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
   await press(choose, { model, level: NEON.level });
   await press(chooseAccount, { account });
   await press(updateSettings, { for: "device", set: { "model.month-limit": month } });
-  if (longest) await press(updateSettings, { for: "person", set: { "model.longest-answer": longest } });
+  await press(updateSettings, { for: "person", set: { "model.longest-answer": longest } });
   const ask = async (seal?: string) => (await world.finish(here.orbit.me.call(status, { ...(seal !== undefined && { seal }) }))).out;
   const { terms } = await ask();
   ok(terms);
-  if (consent) await press(createConsent, { account, model, notice: terms.notice });
+  const agree = async (input: { readonly account: typeof account; readonly model: string; readonly notice: string }) => {
+    const preview = await world.finish(here.orbit.me.call(createConsent, input, { dry: true }));
+    ok(preview.plan);
+    return world.finish(here.orbit.me.call(createConsent, input, { press: here.orbit.press(), plan: preview.plan.seal }));
+  };
+  if (consent) await agree({ account, model, notice: terms.notice });
   const rows = () => [...here.orbit.me.all(exchanges)].map(({ written, cost, counted }) => ({ written, cost, counted }));
   let serial = 0;
   const begun = async (request: `request:${string}` = "request:one", signal = new AbortController().signal) => {
@@ -74,7 +79,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     const no = () => said.flatMap(one => one.kind === "no" ? [one.reason] : []);
     return { answer, said, send, no, text: () => new TextDecoder().decode(Buffer.concat(said.flatMap(one => one.kind === "bytes" ? [one.bytes] : []))) };
   };
-  return { here, world, web, vault, providers, got, press, ask, settle, until, begin, begun, rows, account, terms };
+  return { here, world, web, vault, providers, got, press, agree, ask, settle, until, begin, begun, rows, account, terms };
 }
 type Opened = Awaited<ReturnType<typeof open>>;
 const known = (exchangeId: string, { read = 12, written = 0, cost = null as number | null } = {}): WorkerModelUsed => ({
@@ -206,7 +211,7 @@ test("at whatever moment consent goes, no request leaves after it", { tags: ["mo
   it.here.orbit.me.live(consents, {}, rows => { agreed = rows.some(one => one.notice === terms.notice); });
   it.web.setHandler((request, signal) => { sent++; if (!agreed) late.push(moment); return it.providers.answer(request, signal); });
   for (; moment < 40; moment++) {
-    if (!agreed) await it.press(createConsent, { account, model: NEON.model, notice: terms.notice });
+    if (!agreed) await it.agree({ account, model: NEON.model, notice: terms.notice });
     const { answer, send, no } = await it.begun(`request:${moment}`);
     const go = () => it.here.orbit.me.call(deleteConsent, { account }, { press: it.here.orbit.press() }), before = (20 - moment) * 4;
     let gone: PromiseLike<unknown> | undefined;

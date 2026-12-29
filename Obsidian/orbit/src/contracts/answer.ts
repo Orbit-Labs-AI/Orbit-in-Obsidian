@@ -2,6 +2,8 @@ import {
   collection, either, flag, give, key, list, maybe, one, operation, orNull, point, shape, text, writes, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Words,
 } from "../kernel/index.ts";
 import type { Handoff, Why } from "./agent.ts";
+import type { ContextPacket } from "./context.ts";
+import { noteEdit } from "./docmodel.ts";
 import type { RequestKey } from "./mention.ts";
 
 const LONGEST = 1_000_000;
@@ -40,6 +42,7 @@ export const drawsOnPrivate: Words = { zh: "回答用到了私密内容，写入
 
 const states = {
   writing: { zh: "正在写入", en: "Being written" },
+  undoing: { zh: "正在撤销", en: "Being taken back" },
   kept: { zh: "已保留", en: "Kept" },
   placed: { zh: "已写入", en: "In its place" },
   dropped: { zh: "已丢弃", en: "Thrown away" },
@@ -47,7 +50,9 @@ const states = {
 } as const;
 const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
-const content = { text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80), drew: flag() };
+const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: list(passage, 200) }));
+export type Inverse = Of<typeof inverse>;
+const content = { inverse: maybe(orNull(inverse)), text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80), drew: flag() };
 
 export const answers = collection({
   id: "agent.answers",
@@ -134,18 +139,19 @@ export const keepAnswer = operation({
   name: { zh: "保留回答", en: "Keep an answer" },
   what: { zh: "只由 Orbit 自己记录：写入之前先保留，没有写入就说明原因，写入之后只留下结果。", en: "Recorded only by Orbit itself: kept before it is written, with the reason if it was not; once it stands in its place, only that stays." },
   input: shape({ request, as: shape({ ...content, to: orNull(placement), why: orNull(one(keptWhys)), says: orNull(says), press: orNull(text(80)), answer: orNull(item) }) }),
-  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session", "drew", "press", "answer"] })],
+  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session", "drew", "press", "answer", "inverse"] })],
   refuses: { "not-allowed": answerRefusals["not-allowed"] },
 });
 
 export interface Draft {
   readonly text: string;
+  read(packet: ContextPacket): void;
   say(whole: string): void;
   finish(): Promise<Why | null>;
 }
 export type TakeBack = (press: Gesture | undefined) => Promise<void>;
 export interface Answering {
-  begin(handoff: Handoff): Draft;
+  begin(handoff: Handoff, packet?: ContextPacket): Draft;
   follow(request: RequestKey, show: (whole: string | null) => void): Stop;
   undoing(request: RequestKey, caller: Speaker): Promise<TakeBack | null>;
 }

@@ -12,7 +12,6 @@ const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
 const words = shape({ zh: text(1_000), en: text(1_000) });
 
-
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
   fields: { model: modelName, name: text(120), level: maybe(level) },
@@ -34,8 +33,9 @@ export const exchanges = collection({
   fields: {
     request: maybe(key("request")), account: maybe(account), day: text(10), model: modelName,
     read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: whole(0, most), counted: flag(),
+    pending: maybe(text(80)),
   },
-  quiet: ["read", "reread", "cacheWrite", "written", "cost", "counted"],
+  quiet: ["read", "reread", "cacheWrite", "written", "cost", "counted", "pending"],
 });
 
 export const longestAnswer = setting({
@@ -194,10 +194,11 @@ export const settleRequest = operation({
   name: { zh: "记下一次请求的实际用量", en: "Record what a request really used" },
   what: { zh: "把预留的最高用量换成服务商报告的用量；没有发出的请求记为零。", en: "Replaces the most that was reserved by what the provider counted, or by nothing if the request never left." },
   input: shape({
-    request: key("request"), exchange,
+    request: maybe(key("request")), exchange: maybe(exchange), row: maybe(key("exchange")),
+    sending: maybe(flag()),
     used: orNull(shape({ read: whole(0, most), reread: whole(0, most), cacheWrite: whole(0, most), written: whole(0, most), cost: orNull(whole(0, most)) })),
   }),
-  writes: [writes(exchanges, { fields: ["read", "reread", "cacheWrite", "written", "cost", "counted"] })],
+  writes: [writes(exchanges, { fields: ["read", "reread", "cacheWrite", "written", "cost", "counted", "pending"] })],
   refuses: { "not-allowed": onlyOrbit },
 });
 
@@ -212,7 +213,7 @@ export const modelModule = contract({
   gives: [
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
-    give(supplies, { id: "model.used", feature: "model.cost-limit", data: {} }),
+    give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),
   ],
   skill: {
     zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",

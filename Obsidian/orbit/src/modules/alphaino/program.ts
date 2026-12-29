@@ -78,7 +78,7 @@ export class Program implements Driver {
       const reading = await read();
       if (!isConfirmed(ask, reading)) return { why: "changed" };
       if (!mayBoth(me, handoff)) return { why: "rule" };
-      draft ??= answers.begin(handoff);
+      if (draft) draft.read(reading.packet); else draft = answers.begin(handoff, reading.packet);
       return { text: questionFor(ask, reading.packet) };
     }, whole => draft?.say(whole));
     if ("why" in ended) return ended.why;
