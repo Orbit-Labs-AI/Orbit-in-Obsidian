@@ -94,12 +94,14 @@ export class PdfPreview {
     const life = this.#life.child(), drawn = new Map<number, HTMLCanvasElement>(), busy = new Set<number>(), near = new Set<number>();
     const pages = view.createElement("div");
     pages.className = "orbit orbit-export-pages";
+    pages.setAttribute("role", "list");
     pages.style.visibility = "hidden";
     pages.style.setProperty("--orbit-export-wide", `${Math.round(wide * 1.15)}px`);
     pages.style.setProperty("--orbit-export-ratio", String(base.width / base.height));
     const slots = Array.from({ length: pdf.numPages }, (_, index) => {
       const slot = view.createElement("div"), number = view.createElement("button"), page = index + 1;
       slot.className = "orbit orbit-export-page";
+      slot.setAttribute("role", "listitem");
       slot.dataset.page = String(page);
       number.className = "orbit orbit-export-number";
       number.type = "button";

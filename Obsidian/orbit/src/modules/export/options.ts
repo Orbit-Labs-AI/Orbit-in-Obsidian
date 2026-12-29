@@ -51,7 +51,7 @@ export const more: readonly Group[] = [
   ] },
   { id: "content", title: ["内容和配色", "Content and colours"], lines: [
     { key: "theme", name: ["配色", "Colours"], choices: { light: ["浅色", "Light"], dark: ["深色", "Dark"], app: ["与应用一致", "As in the app"] } },
-    { key: "pageBackground", name: ["使用主题的背景色", "Background colour of the theme"] },
+    { key: "pageBackground", name: ["使用主题的背景色", "Background colour of the theme"], note: ["不打开时，浅色页面是白纸；深色页面总有深色背景。", "Without it light pages are white paper; dark pages always have their dark ground."] },
     { key: "includeTitle", name: ["以文件名为标题", "File name as title"] },
     { key: "showProperties", name: ["显示笔记属性", "Properties of the note"] },
     { key: "expandCallouts", name: ["展开折叠的标注", "Open folded callouts"] },

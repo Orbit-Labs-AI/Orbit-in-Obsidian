@@ -640,7 +640,7 @@ export class PrintDocument {
     let pageCss =
       "@page{size:" + mm(geom.width) + " " + mm(geom.pageHeight)
       + ";margin:" + [geom.top, geom.right, geom.bottom, geom.left].map(mm).join(" ") + ";"
-      + (settings.pageBackground ? "background:" + probe("var(--background-primary)") + ";" : "");
+      + (settings.pageBackground || this.doc!.body.classList.contains("theme-dark") ? "background:" + probe("var(--background-primary)") + ";" : "");
     const edges: readonly [string, "header" | "footer"][] = [["top", "header"], ["bottom", "footer"]];
     const aligns: readonly [string, "Left" | "Center" | "Right"][] = [["left", "Left"], ["center", "Center"], ["right", "Right"]];
     for (const [edge, prefix] of edges) {

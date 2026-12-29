@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: Readonly<PdfSettings> = Object.freeze({
   zoomMode: "manual",
   scale: 100,
   theme: "light",
-  pageBackground: true,
+  pageBackground: false,
   includeTitle: true,
   showProperties: false,
   outline: true,

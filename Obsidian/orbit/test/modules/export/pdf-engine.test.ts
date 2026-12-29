@@ -52,6 +52,20 @@ describe("the standalone PDF print engine", () => {
     } finally { job.destroy(); world.dispose(); }
   });
 
+  it("prints light pages on white paper unless the ground of the theme is asked for, and dark pages always on theirs", { tags: ["export.pdf-paper", "export.pdf-dialog"] }, async () => {
+    const { world, job } = await mountedNote("<p>正文</p>");
+    const hasGround = async (more: Partial<typeof DEFAULT_SETTINGS>) => {
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, ...more }));
+      return [...job.preparedPage().document.querySelectorAll("style")].some(({ textContent }) => /@page\{[^}]*background:/.test(textContent ?? ""));
+    };
+    try {
+      job.prepare();
+      assert.deepEqual([await hasGround({}), await hasGround({ pageBackground: true })], [false, true]);
+      job.preparedPage().document.body.classList.add("theme-dark");
+      assert.equal(await hasGround({}), true);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
   it("exposes the fully laid out page to a native printer only until the job closes", { tags: ["export.pdf-engine"] }, async () => {
     const { world, job, page } = await mountedNote("<h1>标题</h1><p>正文</p><table><tr><td>单元格</td></tr></table>");
     try {
