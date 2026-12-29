@@ -130,7 +130,7 @@ export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["t
 /** For the modules whose own things lie on this device; each names it in `uses` of its `take-over`. */
 export const oldDevice = service<OldDevice>("transfer.old-device", noOld, "named");
 /** A key that the old version keeps in the key store of the system, by its old name. Read once, after a press, for `forge` alone. */
-export const oldSecret = service<{ get(id: string): Promise<string | null | undefined> }>("transfer.old-secret", {
+export const oldSecret = service<{ get(id: string): Promise<string | null> }>("transfer.old-secret", {
   zh: "此设备上没有旧版保存的密钥。", en: "The old version keeps no key on this device.",
 }, ["forge"]);
 

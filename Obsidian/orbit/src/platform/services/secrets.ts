@@ -74,7 +74,7 @@ export function oldGitHubKey(backend: Pick<SecretBackend, "getSecret">) {
   return {
     async get(id: string) {
       if (!/^orbit-projects-github-[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(id)) throw new Refusal("invalid", "Invalid GitHub login.");
-      try { return backend.getSecret(id) || undefined; }
+      try { return backend.getSecret(id) || null; }
       catch { throw secretError(); }
     },
   };

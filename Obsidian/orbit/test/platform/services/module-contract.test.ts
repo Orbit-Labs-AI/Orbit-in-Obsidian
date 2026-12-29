@@ -203,7 +203,7 @@ test("only forge can read a legacy GitHub key, and the login is never interprete
     await assert.rejects(api.get(id), { code: "invalid" });
   assert.equal(names.length, 0);
   assert.equal(await api.get("orbit-projects-github-alice"), "synthetic");
-  assert.equal(await api.get("orbit-projects-github-missing"), undefined);
+  assert.equal(await api.get("orbit-projects-github-missing"), null);
   await assert.rejects(api.get("orbit-projects-github-locked"), error => !String(error).includes("unrelated secret"));
   await world.finish(orbit.close());
 });
