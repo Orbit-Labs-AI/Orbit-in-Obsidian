@@ -160,14 +160,6 @@ export const goes = [
   { kind: "operation", id: "transfer.stop", gate: "asks", zone: "core", instead: "Change to agent may with Undo; takeover is resumable without loss." },
   { kind: "operation", id: "transfer.update-remark", gate: "asks", zone: "core", instead: "Change to agent may with Undo; reversible device-local remark status." },
 
-  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
-  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
-  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.mounted.actions", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", instead: "Drop shown: true and per-call dry-run confirmation; start own agent on Send while model.create-consent and limits gate once." },
   { kind: "operation", id: "agent.keep-answer", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },

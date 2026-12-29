@@ -21,8 +21,9 @@ import {
   type SidebarSnapshot,
   type StartupEntry,
 } from "../../../src/contracts/layout.ts";
-import { offer, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { offer, Orbit, Refusal, settingsParts, statusItems, undo, ways, type Line, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
+import { undoLayout } from "../../../src/modules/layout/feedback.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import {
   closedCoreTabs,
@@ -36,7 +37,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 function fakeScreens(getOrbit: () => Orbit): Screens {
   return {
-    host: { language: { value: "en", peek: () => "en" } as never, report: () => {}, life: { ended: false } as never } as never,
+    host: { home: { host: { life: { ended: true } } }, language: { value: "en", peek: () => "en" } as never, report: () => {}, life: { ended: false } as never } as never,
     stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
     pressed: () => undefined,
     here: {} as never,
@@ -285,6 +286,52 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
 });
 
 describe("team sidebars (non-destructive offers, concurrent publishes, exact Undo)", { tags: ["layout.team-sidebars"] }, () => {
+  it("a team layout is in Settings and the palette, never a waiting item in the status bar", async () => {
+    const world = new World(), fake = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const { orbit } = await bootDevice(world, fake, { workspace: { kind: "team", name: "Crew" } });
+    const commands: string[] = [], status: string[] = [], settings: Line[] = [];
+    orbit.me.items(ways, items => commands.push(...items.filter(item => item.data.kind === "command").map(item => item.data.invokes.id)));
+    orbit.me.items(statusItems, items => status.push(...items.map(item => item.id)));
+    orbit.me.items(settingsParts, items => items.find(item => item.id === "layout.window")?.code?.(orbit.me, lines => settings.push(...lines)));
+    await world.finish(orbit.still());
+    assert.ok(commands.includes("layout.open-offers"));
+    assert.ok(settings.some(line => line.kind === "act" && "by" in line.act && line.act.by.id === "layout.open-offers"));
+    assert.ok(!status.includes("layout.offers-status"));
+  });
+
+  it("Undo restores just the affected panes and never discards tabs opened afterwards", () => {
+    const before = { main: ["a"], right: ["inbox"], active: "a" }, after = { ...before, main: ["b"], active: "b" };
+    assert.deepEqual(undoLayout(before, after, { ...after, right: ["inbox", "files"] }), { ...before, right: ["inbox", "files"] });
+    assert.equal(undoLayout(before, after, { ...after, main: ["b", "c"] }), null);
+  });
+
+  it("an agent changes the window and the startup list without approval; each shared edit has its own Undo", async () => {
+    const world = new World(), fake = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const { orbit } = await bootDevice(world, fake, { workspace: { kind: "team", name: "Crew" }, role: "maintainer" });
+    const agent = orbit.as({ person: orbit.person, agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
+    const start = await world.finish(agent.call(setStartupViews, { scope: "team", entries: [{ kind: "view", target: "graph", place: "tab" }] }));
+    assert.equal(start.out.count, 1);
+    await world.finish(orbit.me.call(undo, { act: start.act! }));
+    assert.deepEqual((await world.finish(orbit.me.call(openStartupViews, { scope: "team" }))).out.opened, []);
+    const layout = await world.finish(agent.call(publishTeamLayout, { sidebars: sampleSnapshot("New") }));
+    const offers = async () => (await world.finish(orbit.me.call(listTeamLayouts, {}))).out.offers;
+    const previous = JSON.stringify(fake.getLayout());
+    const firstOffer = (await offers())[0]!;
+    const removed = await world.finish(agent.call(deleteTeamLayout, { id: layout.out.id, expectedDigest: layout.out.digest }, { expect: [firstOffer.revision] }));
+    assert.equal((await offers()).length, 0);
+    await world.finish(orbit.me.call(undo, { act: removed.act! }));
+    assert.equal((await offers())[0]!.id, layout.out.id);
+    await world.finish(agent.call(applyTeamLayout, {}));
+    assert.notEqual(JSON.stringify(fake.getLayout()), previous);
+    await world.finish(agent.call(restorePreviousSidebars, {}));
+    assert.equal(JSON.stringify(fake.getLayout()), previous);
+    await world.finish(agent.call(resetSidebarDefaults, {}));
+    const next = await world.finish(agent.call(publishTeamLayout, { sidebars: sampleSnapshot("Another") }));
+    assert.equal((await offers())[0]!.id, next.out.id);
+    await world.finish(orbit.me.call(undo, { act: next.act! }));
+    assert.equal((await offers()).length, 0);
+  });
+
   it("shows concurrent publishes side by side, checks expected digest on delete, guards apply, and Undo restores exact prior layout", async () => {
     const world = new World(23);
     const fake = createFakeWorkspaceHost({ hasStoredWorkspace: true });
@@ -297,6 +344,7 @@ describe("team sidebars (non-destructive offers, concurrent publishes, exact Und
       note: "Writing setup",
     }, { press: orbit.press() }))).out;
 
+    await world.finish(world.pause(1));
     const offerB = (await world.finish(orbit.me.call(publishTeamLayout, {
       sidebars: sampleSnapshot("Offer B", "bookmarks"),
       note: "Review setup",
@@ -308,11 +356,10 @@ describe("team sidebars (non-destructive offers, concurrent publishes, exact Und
     assert.equal(listed.offers.length, 2);
     assert.deepEqual(listed.offers.map(o => o.id).sort(), [offerA.id, offerB.id].sort());
 
-    await assert.rejects(
-      () => world.finish(orbit.me.call(applyTeamLayout, {}, { press: orbit.press() })),
-      (e: unknown) => e instanceof Refusal && e.reason === "multiple-offers",
-    );
 
+    const newest = (await world.finish(orbit.me.call(applyTeamLayout, {}))).out;
+    assert.equal(newest.templateId, offerB.id);
+    await world.finish(orbit.me.call(restorePreviousSidebars, {}));
     const offerBInfo = listed.offers.find(o => o.id === offerB.id)!;
     await assert.rejects(
       () => world.finish(orbit.me.call(deleteTeamLayout, { id: offerB.id, expectedDigest: offerB.digest }, { press: orbit.press() })),
@@ -343,7 +390,7 @@ describe("team sidebars (non-destructive offers, concurrent publishes, exact Und
     assert.equal(applied.applied, true);
     assert.equal(applied.backupSaved, true);
     assert.equal(applied.startupOpened, 1);
-    assert.equal(fake.getEditorsSaved(), 1);
+    assert.equal(fake.getEditorsSaved(), 3);
     assert.equal((fake.getLayout().left as { width: number }).width, 315, "keeps own left width");
     assert.equal((fake.getLayout().left as { collapsed: boolean }).collapsed, true, "keeps own collapsed state");
     assert.equal((fake.getLayout().right as { width: number }).width, 420, "keeps own right width");
@@ -480,7 +527,8 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     assert.equal(offers[0]!.paths.includes("Private/secret.md"), false);
     assert.ok(JSON.stringify(offers[0]).length <= 2048);
 
-    const appended = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: offers[0]!.snapshotKey }, { press: b.orbit.press() }))).out;
+    const agent = b.orbit.as({ person: b.orbit.person, agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
+    const appended = (await world.finish(agent.call(openDeviceTabs, { snapshotKey: offers[0]!.snapshotKey }))).out;
     assert.equal(fakeB.getLastOpenMode(), "append");
     assert.deepEqual(appended, { opened: 1, skippedMissing: 1 });
     assert.deepEqual(fakeB.getOpenPaths(), ["Notes/b.md", "Notes/a.md"]);

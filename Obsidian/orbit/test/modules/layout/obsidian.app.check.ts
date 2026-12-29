@@ -161,8 +161,12 @@ step("alone: the dialog says in one sentence what will stand here, then shows th
   for (const [dark, width] of [[false, 1100], [true, 760], [true, 360]] as const) await checkDialogLayout(`solo-tabs-${dark ? "dark" : "light"}-${width}`, width, dark, true);
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
   await settle();
+  const before = await hand.run(() => (window as any).app.workspace.getLeavesOfType("markdown").map((leaf: any) => leaf.view.file?.path));
   await hand.press("open them beside mine", "Open alongside");
   await hand.until("the dialog has closed and the message counts", () => !document.querySelector(".orbit-dialog") && /Opened 2 notes; 1 more are not on this device/.test(document.body.innerText));
+  await hand.press("undo the opened tabs", "Undo");
+  await hand.until("the same tabs are back", before => JSON.stringify((window as any).app.workspace.getLeavesOfType("markdown").map((leaf: any) => leaf.view.file?.path)) === JSON.stringify(before), before);
+  await hand.until("the handoff can be opened again", () => document.querySelector<HTMLElement>(".status-bar")?.innerText.includes("Studio Mac"));
 });
 
 for (const language of ["en", "zh"] as const) step(`team ${language}: one offer stands in the middle with its sketch, the other by its name; Apply shows the window, Undo restores it exactly`, async () => {
@@ -191,9 +195,13 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
         offer("offer-review", 9, "bob", "Review setup", side(240, ["file-explorer"]), side(280, ["bookmarks"]), []),
       ] });
     });
-    await hand.until("the status bar says that offers wait", words => document.querySelector<HTMLElement>(".status-bar")?.innerText.includes(words), zh ? "2 个窗口布局" : "2 window layouts");
-
-    await openByMenu(zh ? "窗口布局和标签页" : "Window layout and tabs");
+    const notice = zh ? "团队新布局：Writing setup" : "New team layout: Writing setup";
+    await hand.until("one line about the newest layout", words => document.body.innerText.includes(words), notice);
+    assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".status-bar")?.innerText ?? ""), /window layout|窗口布局/i);
+    await hand.picture(`team-${language}-notice`);
+    await hand.run(() => (window as any).app.commands.executeCommandById("orbit:layout.open-offers"));
+    await hand.until("the command opens the layout dialog", () => Boolean(document.querySelector(".orbit-dialog")));
+    await settle();
     const says = await dialogSays();
     assert.match(says, zh ? /^Writing setup[^]*，alice ?给了团队这个窗口布局/ : /^Writing setup[^]*Offered to the team by alice, /);
     assert.doesNotMatch(says, /digest|bob/, "nothing that only the program understands, and one offer at a time");
@@ -225,6 +233,7 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
       await hand.until("the former layout is back", before => JSON.stringify((({ left, right }) => ({ left, right }))((window as any).app.workspace.getLayout())) === before, before);
       await session.relaunch();
       await ready();
+      assert.ok(!await hand.run(words => document.body.innerText.includes(words), notice), "no repeat on restart");
       assert.equal(await handedOn(), alone, "in a team no open tab goes into the shared log, also not after leaving and starting again");
     } else await closeDialogs();
   }

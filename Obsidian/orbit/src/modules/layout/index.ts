@@ -1,14 +1,15 @@
 import {
   applyTeamLayout, deleteTeamLayout, deviceState, dialogOffers, dismissTeamLayout, layoutHost, layoutModule,
-  openDeviceTabs, openOffers, publishTeamLayout, resetTextWidth, restorePreviousSidebars, saveDeviceState, saveTabHandoff,
+  openDeviceTabs, openOffers, offersPart, publishTeamLayout, resetTextWidth, restorePreviousSidebars, saveDeviceState, saveTabHandoff,
   setStartupViews, settingTextWidthDefault, startupConfig, statusOffers, statusTextWidth, tabHandoff, teamTemplate,
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TeamOffer,
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { implement, leaving, Refusal, updateSettings, views, ways, type Speaker, type Stay } from "../../kernel/index.ts";
-import { counted, fill, screens, type Words } from "../../ui/index.ts";
+import { fill, screens, type Words } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
-import { drawLayoutOffers, tabsName, waiting } from "./offers.ts";
+import { layoutFeedback } from "./feedback.ts";
+import { availableOffers, drawLayoutOffers, layoutNotice, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
 import { sideTabs } from "./panels.ts";
 import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
@@ -45,7 +46,10 @@ export default implement(layoutModule, (context, caller) => {
   let person: Stay | undefined;
   /** `caller` speaks for the start alone. What comes after it is an act of the person, for as long as the module stands. */
   const mine = (): Speaker => ui ? person ??= ui.stay(context.signal) : caller;
-  const writeDevice = async (patch: Record<string, unknown>, actor: Speaker = mine()) => { await actor.call(saveDeviceState, patch as never); };
+  const writeDevice = async (patch: Record<string, unknown>, actor: Speaker = mine()) => {
+    const expect = actor.by.agent && context.get(deviceState, context.device)?.$.revision;
+    await actor.call(saveDeviceState, patch as never, expect ? { expect } : undefined);
+  };
   const currentTextWidth = (): ResolvedTextWidth => resolveTextWidth(context, activeNoteWidth);
 
   const inWords = ([zh, en]: Words) => context.say({ zh, en });
@@ -90,6 +94,7 @@ export default implement(layoutModule, (context, caller) => {
     await host?.saveEditors?.();
   };
 
+  const changed = layoutFeedback(context, ui, host, mine, checkGuards);
   const syncRibbon = () => { const dev = readDevice(); host?.applyRibbonPrefs?.(dev.ribbonOrder, dev.ribbonHidden); };
 
   const startupOf = (scope: "person" | "team"): readonly StartupEntry[] =>
@@ -200,8 +205,7 @@ export default implement(layoutModule, (context, caller) => {
 
   const listOffers = (): TeamOffer[] => {
     if (!inTeam) return [];
-    const dismissed = new Set(readDevice().dismissedTeamTemplates);
-    return [...context.all(teamTemplate)].filter(row => !dismissed.has(row.id)).map(row => ({
+    return availableOffers([...context.all(teamTemplate)], readDevice().dismissedTeamTemplates).map(row => ({
       id: row.id, revision: row.$.revision, note: row.note ?? null, digest: row.digest,
       publishedBy: row.publishedBy ?? null, publishedAt: row.publishedAt ?? null,
       hasSidebars: Boolean(row.sidebars), startupCount: row.startupViews.length,
@@ -220,10 +224,9 @@ export default implement(layoutModule, (context, caller) => {
       applyTeamLayout: {
         run: async (input, turn) => {
           if (!desktop) throw new Refusal("phone-unsupported", applyTeamLayout.refuses!["phone-unsupported"]!);
-          const templates = [...context.all(teamTemplate)];
-          if (!templates.length) throw new Refusal("no-template", applyTeamLayout.refuses!["no-template"]!);
-          const chosen = input.templateId ? templates.find(row => row.id === input.templateId) : templates.length === 1 ? templates[0] : undefined;
-          if (!chosen) throw new Refusal(templates.length > 1 && !input.templateId ? "multiple-offers" : "no-template", applyTeamLayout.refuses![templates.length > 1 && !input.templateId ? "multiple-offers" : "no-template"]!);
+          const previous = readDevice();
+          const chosen = input.templateId ? context.get(teamTemplate, input.templateId) : availableOffers([...context.all(teamTemplate)], previous.dismissedTeamTemplates)[0];
+          if (!chosen) throw new Refusal("no-template", applyTeamLayout.refuses!["no-template"]!);
           await checkGuards();
           const currentLayout = host?.getWorkspaceLayout?.() ?? null;
           const backup = currentLayout ? captureSidebars(currentLayout, true) : null;
@@ -237,6 +240,7 @@ export default implement(layoutModule, (context, caller) => {
           }
           const startupOpened = input.openTeamStartup && chosen.startupViews.length ? (await runStartupList(chosen.startupViews)).length : 0;
           await writeDevice({ dismissedTeamTemplates: [...new Set([...readDevice().dismissedTeamTemplates, chosen.id])] }, turn);
+          changed(layoutNotice("applied", chosen), currentLayout, { priorSidebars: previous.priorSidebars, dismissedTeamTemplates: previous.dismissedTeamTemplates });
           return { applied: true, templateId: chosen.id, backupSaved: Boolean(backup), startupOpened };
         },
       },
@@ -263,8 +267,10 @@ export default implement(layoutModule, (context, caller) => {
           if (!record) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const mode = input.mode ?? "append";
           if (mode === "replace") await checkGuards();
+          const layout = host?.getWorkspaceLayout?.() ?? null, { lastAppliedTabsAt } = readDevice();
           const result = host?.openMarkdownTabs ? await host.openMarkdownTabs(record.paths, record.active ?? null, mode) : { opened: record.paths.length, skippedMissing: 0 };
           await writeDevice({ lastAppliedTabsAt: record.savedAt ?? new Date(context.now()).toISOString() }, turn);
+          changed(openedNotice(result), layout, { lastAppliedTabsAt });
           return result;
         },
       },
@@ -283,7 +289,14 @@ export default implement(layoutModule, (context, caller) => {
         else tx.create(teamTemplate, values, { key: id });
         return { published: true, id, digest: digestValue, leftOut };
       },
-      resetSidebarDefaults: { run: async (_input, turn) => applySidebarDefaults(true, turn) },
+      resetSidebarDefaults: {
+        run: async (_input, turn) => {
+          const layout = host?.getWorkspaceLayout?.() ?? null, { seededRightTabs, keptCoreTabs } = readDevice();
+          const result = await applySidebarDefaults(true, turn);
+          changed(["已重置侧边栏。", "Reset the sidebar."], layout, { seededRightTabs, keptCoreTabs });
+          return result;
+        },
+      },
       resetTextWidth: {
         run: async (_input, turn) => {
           await turn.call(updateSettings, { set: { [settingTextWidthDefault.id]: null }, for: "device" });
@@ -298,6 +311,7 @@ export default implement(layoutModule, (context, caller) => {
           const currentLayout = host?.getWorkspaceLayout?.() ?? null;
           if (currentLayout && host?.changeWorkspaceLayout) await host.changeWorkspaceLayout(restoreExactSidebars(currentLayout, backup));
           await writeDevice({ priorSidebars: null }, turn);
+          changed(restoredNotice, currentLayout, { priorSidebars: backup });
           return { restored: true };
         },
       },
@@ -363,13 +377,13 @@ export default implement(layoutModule, (context, caller) => {
     },
     gives: {
       [dialogOffers.id]: drawLayoutOffers({ device: context.device, host, act: async (operation, input, { event }) => { const press = ui?.pressed(event); await mine().call(operation, input, press ? { press } : undefined); } }),
+      [offersPart.id]: (_stay, show) => show([{ kind: "act", id: openOffers.id, act: { by: openOffers, input: {}, name: dialogOffers.name, icon: "layout-panel-left" } }]),
       [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
         const tell = () => {
-          const { offers, tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [...context.all(teamTemplate)], [...context.all(tabHandoff)]);
-          const words = offers.length ? counted(offers.length, "个窗口布局", "window layout", "window layouts") : tabs[0] && tabsName(tabs[0]);
-          show({ words: words ? inWords(words) : "" });
+          const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], [...context.all(tabHandoff)]);
+          show({ words: tabs[0] ? inWords(tabsName(tabs[0])) : "" });
         };
-        for (const kind of [deviceState, teamTemplate, tabHandoff]) stay.live(kind, {}, tell);
+        for (const kind of [deviceState, tabHandoff]) stay.live(kind, {}, tell);
       },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
         textWidthShow = show;
