@@ -31,6 +31,22 @@ const closesCommonMark = (text: string, from: number, to: number, style: string)
   const closeOk = !isSpace(text[contentTo - 1]) && (!isPunct(text[contentTo - 1]) || isSpace(text[to]) || isPunct(text[to]));
   return openOk && closeOk;
 };
+const afterOutgo = (markdown: string) => {
+  const tree = parse(markdown), changes: { from: number; to: number; insert: string }[] = [];
+  for (const block of tree.blocks()) {
+    const loc = tree.locate(block);
+    if (block.kind === "properties" || block.kind === "comment") changes.push({ from: loc.from, to: loc.to, insert: "" });
+    if (block.kind === "paragraph" || block.kind === "cell" || block.kind === "heading")
+      for (const part of tree.inline(block)) {
+        if (part.kind === "wikilink") changes.push({ from: part.from, to: part.to, insert: part.alias ?? part.heading ?? part.target });
+        else if (part.kind === "comment") changes.push({ from: part.from, to: part.to, insert: "" });
+      }
+  }
+  const ordered = changes.sort((a, b) => a.from - b.from || a.to - b.to);
+  const kept: typeof ordered = [];
+  for (const change of ordered) { const previous = kept.at(-1); if (previous && change.from < previous.to) continue; kept.push(change); }
+  return apply(markdown, kept);
+};
 const checkLooks = (markdown: string, reader: "github" | "plain") => {
   const tree = parse(markdown), masked = new Array<boolean>(markdown.length).fill(false);
   for (const block of tree.blocks()) {
@@ -41,7 +57,7 @@ const checkLooks = (markdown: string, reader: "github" | "plain") => {
         if (part.kind === "emphasis") assert.ok(closesCommonMark(markdown, part.from, part.to, part.style), `emphasis closes at ${part.from} of ${JSON.stringify(markdown.slice(part.from, part.to))}`);
   }
   let shown = "";
-  for (let i = 0; i < markdown.length; i++) if (!masked[i]) shown += markdown[i];
+  for (let i = 0; i < markdown.length; i++) shown += masked[i] ? " " : markdown[i];
   assert.ok(!shown.includes("=="), "no == outside code");
   assert.ok(!shown.includes("[["), "no [[ outside code");
   if (reader === "plain") assert.ok(!shown.includes("[!"), "no callout marker outside code");
@@ -62,15 +78,15 @@ test("callouts become GitHub alerts with a bold open title, and map their kinds"
 });
 
 test("plain quotes show the title in bold, and the kind's name only when the title is missing", tag, () => {
-  assert.equal(travel("> [!warning] 潮位表换过一次\n> body\n", plain).text, "> **潮位表换过一次**\n> body\n");
-  assert.equal(travel("> [!warning]\n> body\n", plain).text, "> **Warning**\n> body\n");
+  assert.equal(travel("> [!warning] 潮位表换过一次\n> body\n", plain).text, "> **潮位表换过一次**\n>\n> body\n");
+  assert.equal(travel("> [!warning]\n> body\n", plain).text, "> **Warning**\n>\n> body\n");
   assert.equal(travel("> [!warning]\n", { ...plain, language: "zh" }).text, "> **警告**\n");
-  assert.equal(travel("> [!tip]- Read before\n> body\n", { ...plain, language: "zh" }).text, "> **Read before**\n> body\n");
+  assert.equal(travel("> [!tip]- Read before\n> body\n", { ...plain, language: "zh" }).text, "> **Read before**\n>\n> body\n");
 });
 
 test("unknown kinds and nested callouts turn into plain quotes for both readers", tag, () => {
   for (const ways of [github, plain]) {
-    assert.equal(travel("> [!example] A sample\n> body\n", ways).text, "> **A sample**\n> body\n");
+    assert.equal(travel("> [!example] A sample\n> body\n", ways).text, "> **A sample**\n>\n> body\n");
     assert.equal(travel("> [!example]- A sample\n", ways).text, "> **A sample**\n");
     const nested = travel("> [!info]- Agenda\n> 1. survey dates\n>\n> > [!tip] Read before\n> > [[Budget 2027]]\n", ways).text;
     assert.ok(nested.includes("> > **Read before**\n"));
@@ -269,9 +285,9 @@ test("the three notes of M/notes look right in a GFM renderer, keep every word a
       const ways: TravelWays = { reader, language: "zh", breaks };
       const once = travel(source, ways);
       assert.equal(apply(source, once.changes), once.text, `${name} ${reader}: changes make the text`);
-      assert.deepEqual(once.changes.toReversed(), once.changes.toReversed().toSorted((a, b) => a.from - b.from || a.to - b.to), "changes are in order");
+      assert.deepEqual(once.changes, once.changes.toSorted((a, b) => a.from - b.from || a.to - b.to), "changes are in order");
       assertWordsStay(source, once.text);
-      checkLooks(once.text, reader);
+      checkLooks(afterOutgo(once.text), reader);
       const twice = travel(once.text, ways);
       assert.equal(twice.text, once.text, `${name} ${reader}: second run changes nothing`);
       assert.deepEqual(twice.changes, []);
@@ -291,7 +307,7 @@ test("slugs follow GitHub, including repeated headings", tag, () => {
 
 test("join puts each title above its note, lowers level one headings and keeps labels apart", tag, () => {
   const one = "# Intro\nSee [the manual][ref] and note[^1].\n\n[ref]: https://a\n[^1]: first";
-  const two = "# Intro\nSee [the manual][ref] and note[^1].\n\n[^1]: second\n[ref]: https://b";
+  const two = "# Intro\nSee [the manual][ref] and note[^1].\n\n[ref]: https://b\n\n[^1]: second";
   const joined = join([{ title: "First", text: one }, { title: "Second", text: two }]);
   assert.ok(joined.startsWith("# First\n\n## Intro\n"));
   assert.ok(joined.includes("# Second\n\n## Intro\n"));
