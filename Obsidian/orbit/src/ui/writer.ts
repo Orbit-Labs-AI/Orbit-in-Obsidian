@@ -37,6 +37,7 @@ export class Writer {
   readonly failure: Signal<{ readonly error: unknown } | null>;
   /** The save on its way has not answered for long. */
   readonly silent = signal(false);
+  readonly restored = signal(false);
   readonly #draft: Draft<{ value: string }>;
   readonly #clock: Clock;
   #way: Way;
@@ -60,6 +61,7 @@ export class Writer {
     this.#clock = clock;
     this.#draft = new Draft("plain", { value: value.peek() }, keep, clock);
     this.words = this.#draft.fields.value;
+    this.restored.value = this.#draft.restored;
     this.failure = this.#draft.failure;
   }
 
@@ -96,6 +98,7 @@ export class Writer {
 
   /** With a time it is stored by itself once nothing more was typed for so long. An input method that still composes says in which field. */
   type(value: string, after = 0, composing?: object, act?: Event) {
+    this.restored.value = false;
     if (composing) this.compose(composing); else this.#before = null;
     this.failure.value = null;
     this.words.value = value;
@@ -123,7 +126,8 @@ export class Writer {
   /** Stores the words as soon as that is possible. `again`, as Enter does, takes what stands there, and also sends what is stored already. */
   ask(again = false, act?: Event) {
     this.#stop();
-    if (again) this.#before = null;
+    if (this.restored.peek() && !again) return;
+    if (again) { this.#before = null; this.restored.value = false; }
     if (this.words.edit.peek()) this.#wants ??= { act };
     else if (!again || this.#draft.busy.peek()) return;
     this.#next(again, act);
@@ -134,6 +138,7 @@ export class Writer {
     const { words } = this;
     this.#stop();
     this.#chosen = false;
+    this.restored.value = false;
     this.#wants = this.#pressed = this.#before = null;
     this.failure.value = null;
     words.drop();
@@ -143,6 +148,7 @@ export class Writer {
   /** The person has seen what others wrote and stays with his words. */
   insist(by: object) {
     this.words.insist();
+    this.restored.value = false;
     this.#chosen = this.#draft.busy.peek();
     if (!this.#way.save && this.#mayGo()) this.value.value = this.words.peek();
     this.release(by);
@@ -211,7 +217,7 @@ export class Writer {
     this.#following?.();
     this.#following = null;
     this.#draft.flush();
-    this.#way.left(!waits ? null : failure.peek() ? "refused" : words.overtaken.peek() ? "overtaken" : "unfit", this);
+    this.#way.left(!waits || this.restored.peek() ? null : failure.peek() ? "refused" : words.overtaken.peek() ? "overtaken" : "unfit", this);
     if (!words.edit.peek() && writers.get(value) === this) writers.delete(value);
   }
 }

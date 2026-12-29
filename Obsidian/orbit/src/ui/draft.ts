@@ -21,7 +21,6 @@ type Edit<T = Plain> = {
 export type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
 export const isDraftField = (value: unknown): value is Field<Plain> => value instanceof Field;
 
-const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const sameEdit = (a: Edit | null | undefined, b: Edit | null | undefined) => same(a ? [a.value, a.since, a.sent] : null, b ? [b.value, b.since, b.sent] : null);
 const isIn = (values: readonly unknown[], one: unknown) => values.some(value => same(value, one));
@@ -150,22 +149,19 @@ export class Draft<V extends Values> {
   readonly #names: readonly Name<V>[];
   readonly #key: string;
   readonly #keep: Keep;
-  readonly #clock: Clock;
   readonly #refused = signal(false);
   /** What the device holds of each field, as far as this draft has read or written it. */
   readonly #known = new Map<string, Edit>();
-  #waiting: (() => void) | null = null;
 
-  constructor(key: string, start: V, keep: Keep, clock: Clock) {
+  constructor(key: string, start: V, keep: Keep, _clock: Clock) {
     this.#key = `draft:${key}`;
     this.#keep = keep;
-    this.#clock = clock;
     this.#names = Object.keys(start);
     const held = this.#read(), all = () => this.#names.map(name => [name, this.fields[name]] as const);
     this.fields = Object.fromEntries(this.#names.map(name => {
       const found = editIn(held, name);
       if (found) this.#known.set(name, found);
-      return [name, new Field(start[name] as Plain, found, () => this.#later())];
+      return [name, new Field(start[name] as Plain, found, () => this.#touch())];
     })) as unknown as { [K in keyof V]: Field<V[K]> };
     this.values = computed(() => Object.fromEntries(all().map(([name, field]) => [name, field.value])) as unknown as V);
     this.changed = computed(() => all().some(([, field]) => field.edit.value !== null));
@@ -176,7 +172,7 @@ export class Draft<V extends Values> {
     });
     this.unkept = computed(() => this.#refused.value && this.changed.value);
     this.restored = this.changed.peek();
-    if (this.#names.some(name => this.#known.has(name) && !this.fields[name].edit.peek())) this.#later();
+    if (this.#names.some(name => this.#known.has(name) && !this.fields[name].edit.peek())) this.#touch();
   }
 
   /** Only what the member has typed. */
@@ -238,8 +234,6 @@ export class Draft<V extends Values> {
    * typed new words into it here, or if the device still holds what this draft put there.
    */
   flush() {
-    this.#waiting?.();
-    this.#waiting = null;
     const changed = this.#names.map(name => ({ name, edit: this.fields[name].edit.peek(), known: this.#known.get(name) ?? null })).filter(({ edit, known }) => !sameEdit(edit, known));
     if (!changed.length) return;
     const held = this.#read();
@@ -254,8 +248,9 @@ export class Draft<V extends Values> {
     return this.#names.every(name => sameEdit(editIn(held, name), this.#known.get(name)));
   }
 
-  #later() {
-    this.#waiting ??= this.#clock.after(KEEP_AFTER_MS, () => { this.#waiting = null; this.flush(); });
+  #touch() {
+    try { this.flush(); }
+    catch (error) { this.#refused.value = true; this.failure.value = { error }; }
   }
 
   #read(): Held {
