@@ -112,7 +112,7 @@ interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, for
 export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
-export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
+export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -350,7 +350,7 @@ export class Orbit {
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (service !== agentEntry && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
-    return service === agentEntry && !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
+    return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -735,8 +735,10 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
+        const readPrivate = (turn: Caller, life: AbortSignal) =>
+          this.#gate.look(turn.by, life, from ? this.#gate.moduleReads(() => [turn]).observe : reads.observe).readPrivate;
         const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
-          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life })) : provider as T;
+          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life, readPrivate: readPrivate(turn, life) })) : provider as T;
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
           const turn = from ? source(from) : caller, life = both(turn);

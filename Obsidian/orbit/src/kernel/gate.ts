@@ -321,7 +321,7 @@ export class Gate {
       let hidden = false, external = false;
       for (const turn of turns()) {
         if (!turn.run) {
-          if (name === privateContent && turn.by.agent || turn.observe?.(name, id) === false) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id) === false) hidden = true;
         } else if (this.#private(name, id, turn.run)) {
           if (turn.run.shared) hidden = true;
           else external ||= !!turn.external;
