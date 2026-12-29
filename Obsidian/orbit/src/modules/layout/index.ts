@@ -4,6 +4,7 @@ import {
   setStartupViews, settingTextWidthDefault, startupConfig, statusTextWidth, tabHandoff, teamTemplate,
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TeamOffer,
 } from "../../contracts/layout.ts";
+import { pagePrivacy } from "../../contracts/document.ts";
 import { implement, leaving, Refusal, updateSettings, ways, type Speaker, type Stay } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
@@ -11,8 +12,8 @@ import { drawLayoutOffers } from "./offers.ts";
 import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
 import {
-  applyTeamToLayout, captureSidebars, closedCoreTabs, DEFAULT_RIGHT_TABS, hasGhostLeaf, keptAfterActive,
-  keptAfterLayout, planDefaultRightTab, refusesSideLeaf, restoreExactSidebars, sanitizeTabPaths, snapshotDigest, validStartupEntry,
+  applyTeamToLayout, captureSidebars, closedCoreTabs, DEFAULT_RIGHT_TABS, forTeam, hasGhostLeaf, keptAfterActive,
+  keptAfterLayout, planDefaultRightTab, refusesSideLeaf, restoreExactSidebars, sanitizeTabPaths, snapshotDigest, startupForTeam, validStartupEntry,
 } from "./workspace.ts";
 
 const EMPTY_DEVICE = {
@@ -28,7 +29,8 @@ const handoffKey = (personId: string, deviceId: string) => `${personId}--${devic
 export default implement(layoutModule, (context, caller) => {
   const host = context.has(layoutHost) ? context.use(layoutHost) : undefined;
   const ui = context.has(screens) ? context.use(screens) : undefined;
-  const desktop = host?.desktop ?? true;
+  const desktop = host?.desktop ?? true, inTeam = context.workspace.kind === "team";
+  const isShared = (path: string) => pagePrivacy(context.workspace, path) === "shared";
   let activeNoteWidth: number | null = null;
   let allWays: readonly DeclaredWay[] = [];
   let publishSerial = 0;
@@ -80,6 +82,10 @@ export default implement(layoutModule, (context, caller) => {
 
   const syncRibbon = () => { const dev = readDevice(); host?.applyRibbonPrefs?.(dev.ribbonOrder, dev.ribbonHidden); };
 
+  const startupOf = (scope: "person" | "team"): readonly StartupEntry[] =>
+    (scope === "person" && inTeam ? context.get(deviceState, context.device)?.ownStartup : undefined)
+      ?? context.get(startupConfig, scope === "team" ? "team" : personStartupKey(context.me))?.entries ?? [];
+
   const runStartupList = async (entries: readonly StartupEntry[]): Promise<string[]> => {
     const opened: string[] = [];
     for (const entry of entries) if (validStartupEntry(entry) && await host?.openStartupEntry?.(entry)) opened.push(entry.target);
@@ -87,9 +93,9 @@ export default implement(layoutModule, (context, caller) => {
   };
 
   const flushTabHandoff = async (actor: Speaker = caller) => {
-    if (!host?.getOpenMarkdownTabs) return;
+    if (!host?.getOpenMarkdownTabs || !actor.may(saveTabHandoff).yes) return;
     const raw = host.getOpenMarkdownTabs();
-    const clean = sanitizeTabPaths(raw.paths, raw.active, path => host.isPrivatePath?.(path) ?? false, 40);
+    const clean = sanitizeTabPaths(raw.paths, raw.active, path => !isShared(path), 40);
     const prev = context.get(tabHandoff, handoffKey(context.me, context.device));
     if (prev && JSON.stringify(prev.paths) === JSON.stringify(clean.paths) && (prev.active ?? null) === clean.active) return;
     await actor.call(saveTabHandoff, { deviceName: host.deviceName ?? context.device, form: desktop ? "computer" : "phone", paths: [...clean.paths], active: clean.active });
@@ -174,17 +180,15 @@ export default implement(layoutModule, (context, caller) => {
     syncTextWidthVisuals(false);
     syncRibbon();
     if (desktop && !storedWorkspace) await applySidebarDefaults(false, actor);
-    const ownStartup = context.get(startupConfig, personStartupKey(context.me))?.entries ?? [];
-    if (ownStartup.length) await runStartupList(ownStartup);
-    if (!storedWorkspace && !readDevice().startupSeeded && context.workspace.kind === "team") {
-      const teamStartup = context.get(startupConfig, "team")?.entries ?? [];
-      if (teamStartup.length) await runStartupList(teamStartup);
+    await runStartupList(startupOf("person"));
+    if (!storedWorkspace && !readDevice().startupSeeded && inTeam) {
+      await runStartupList(startupOf("team"));
       await writeDevice({ startupSeeded: true }, actor);
     }
   });
 
   const listOffers = (): TeamOffer[] => {
-    if (context.workspace.kind !== "team") return [];
+    if (!inTeam) return [];
     const dismissed = new Set(readDevice().dismissedTeamTemplates);
     return [...context.all(teamTemplate)].filter(row => !dismissed.has(row.id)).map(row => ({
       id: row.id, revision: row.$.revision, note: row.note ?? null, digest: row.digest,
@@ -193,6 +197,7 @@ export default implement(layoutModule, (context, caller) => {
     }));
   };
   const listPendingTabs = () => {
+    if (inTeam) return [];
     const lastApplied = readDevice().lastAppliedTabsAt ?? "";
     return [...context.all(tabHandoff)]
       .filter(row => row.person === context.me && row.device !== context.device && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied))
@@ -256,16 +261,16 @@ export default implement(layoutModule, (context, caller) => {
         run: async () => { if (ui) await ui.open(dialogOffers); return { opened: Boolean(ui) }; },
       },
       openStartupViews: {
-        run: async input => ({ opened: await runStartupList(context.get(startupConfig, input.scope === "team" ? "team" : personStartupKey(context.me))?.entries ?? []) }),
+        run: async input => ({ opened: await runStartupList(startupOf(input.scope ?? "person")) }),
       },
       publishTeamLayout: (tx, input) => {
         if (hasGhostLeaf(input.sidebars)) throw new Refusal("ghost-leaf", publishTeamLayout.refuses!["ghost-leaf"]!);
-        const startupViews = input.startupViews ?? [], digestValue = snapshotDigest(input.sidebars, startupViews);
+        const { kept: startupViews, leftOut } = startupForTeam(input.startupViews ?? [], isShared), sidebars = forTeam(input.sidebars), digestValue = snapshotDigest(sidebars, startupViews);
         const id = input.id ?? `offer-${context.device}-${context.now()}-${++publishSerial}`;
-        const values = { sidebars: input.sidebars, startupViews, ...(input.note !== undefined ? { note: input.note } : {}), digest: digestValue, publishedBy: context.me, publishedAt: tx.now };
+        const values = { sidebars, startupViews, ...(input.note !== undefined ? { note: input.note } : {}), digest: digestValue, publishedBy: context.me, publishedAt: tx.now };
         if (tx.get(teamTemplate, id)) tx.change(teamTemplate, id, values);
         else tx.create(teamTemplate, values, { key: id });
-        return { published: true, id, digest: digestValue };
+        return { published: true, id, digest: digestValue, leftOut };
       },
       resetSidebarDefaults: { run: async (_input, turn) => applySidebarDefaults(true, turn) },
       resetTextWidth: {
@@ -308,14 +313,24 @@ export default implement(layoutModule, (context, caller) => {
         return { visibleCount: orderRibbonEntries(allWays, input.order, input.hidden).length };
       },
       setStartupViews: (tx, input) => {
-        if (input.scope === "team" && (context.workspace.kind !== "team" || !caller.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes)) {
+        if (input.scope === "team" && (!inTeam || !caller.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes)) {
           throw new Refusal("maintainer-only", setStartupViews.refuses!["maintainer-only"]!);
         }
         for (const entry of input.entries) if (!validStartupEntry(entry)) throw new Refusal("invalid-entry", setStartupViews.refuses!["invalid-entry"]!);
+        if (input.scope === "person" && inTeam) {
+          if (tx.get(deviceState, context.device)) tx.change(deviceState, context.device, { ownStartup: input.entries });
+          else tx.create(deviceState, { ...EMPTY_DEVICE, ownStartup: input.entries }, { key: context.device });
+          return { count: input.entries.length, leftOut: [] };
+        }
+        const { kept: entries, leftOut } = input.scope === "team" ? startupForTeam(input.entries, isShared) : { kept: input.entries, leftOut: [] };
+        if (leftOut.length && !entries.length) {
+          const { zh, en } = setStartupViews.refuses!["not-shared"]!, names = input.entries.map(entry => entry.target);
+          throw new Refusal("not-shared", { zh: `${zh}（${names.join("、")}）`, en: `${en} (${names.join(", ")})` });
+        }
         const owner = input.scope === "team" ? "team" : personStartupKey(context.me);
-        if (tx.get(startupConfig, owner)) tx.change(startupConfig, owner, { entries: input.entries });
-        else tx.create(startupConfig, { entries: input.entries }, { key: owner });
-        return { count: input.entries.length };
+        if (tx.get(startupConfig, owner)) tx.change(startupConfig, owner, { entries });
+        else tx.create(startupConfig, { entries }, { key: owner });
+        return { count: entries.length, leftOut };
       },
       setTextWidth: {
         run: async (input, turn) => {
