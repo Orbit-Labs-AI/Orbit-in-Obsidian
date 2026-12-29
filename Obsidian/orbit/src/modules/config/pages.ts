@@ -109,7 +109,8 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "sync."
+          "sync.",
+          "obsidian-sync."
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"

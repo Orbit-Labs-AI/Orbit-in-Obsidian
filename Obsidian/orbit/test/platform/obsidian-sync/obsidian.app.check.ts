@@ -9,16 +9,26 @@ if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
 async function resources(host: { cdp: any; eval: any }) {
   await host.cdp.send("HeapProfiler.collectGarbage");
+  await new Promise(r => setTimeout(r, 100));
+  await host.cdp.send("HeapProfiler.collectGarbage");
   const { metrics } = await host.cdp.send("Performance.getMetrics");
-  const counts = await host.eval(() => ({
-    head: document.head.childElementCount,
-    body: document.body.childElementCount,
-    globals: Object.getOwnPropertyNames(window),
-  }));
+  const counts = await host.eval(() => {
+    const syncInst = (window as any).app?.internalPlugins?.plugins?.sync?.instance;
+    const syncListeners = syncInst?._ && typeof syncInst._ === "object"
+      ? Object.values(syncInst._).reduce((sum: number, list: any) => sum + (Array.isArray(list) ? list.length : 0), 0)
+      : 0;
+    return {
+      head: document.head.childElementCount,
+      body: document.body.childElementCount,
+      dom: document.querySelectorAll("*").length,
+      syncListeners,
+      globals: Object.getOwnPropertyNames(window),
+    };
+  });
   for (const key of ["Nodes", "JSEventListeners"]) {
     counts[key] = metrics.find((m: { name: string; value: number }) => m.name === key).value;
   }
-  return counts as { head: number; body: number; globals: string[]; Nodes: number; JSEventListeners: number };
+  return counts as { head: number; body: number; dom: number; syncListeners: number; globals: string[]; Nodes: number; JSEventListeners: number };
 }
 
 async function verifyAdapterAndLeakFree(
@@ -29,19 +39,26 @@ async function verifyAdapterAndLeakFree(
   await host.cdp.send("Performance.enable");
   await host.eval(async () => {
     const { plugins } = (window as any).app;
+    const cur = plugins.plugins.orbit;
     if (plugins.enabledPlugins.has("orbit")) {
-      const cur = plugins.plugins.orbit;
+      await plugins.disablePluginAndSave("orbit");
+    } else if (cur) {
       await plugins.disablePlugin("orbit");
-      await cur?.close?.();
     }
+    await cur?.close?.();
+    await plugins.enablePlugin("orbit");
+    const warm = plugins.plugins.orbit;
+    await warm?.ready;
+    await plugins.disablePlugin("orbit");
+    await warm?.close?.();
   });
   const before = await resources(host);
 
-  const turns = 3;
-  let lastSnapshot: any = null;
-  for (let turn = 0; turn < turns; turn++) {
-    lastSnapshot = await host.eval(async () => {
-      const { plugins } = (window as any).app;
+  const turns = 4;
+  const lastSnapshot = await host.eval(async (count: number) => {
+    const { plugins } = (window as any).app;
+    let last: any = null;
+    for (let turn = 0; turn < count; turn++) {
       await plugins.enablePlugin("orbit");
       const current = plugins.plugins.orbit;
       await current?.ready;
@@ -56,7 +73,7 @@ async function verifyAdapterAndLeakFree(
         available: svc.borrowed.available,
         missing: svc.borrowed.missing,
       };
-      const result = {
+      last = {
         mobile: Boolean((window as any).app.isMobile),
         phone: document.body.classList.contains("is-phone"),
         state,
@@ -68,18 +85,20 @@ async function verifyAdapterAndLeakFree(
       };
       await plugins.disablePlugin("orbit");
       await current.close();
-      if (plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
-        throw new Error("orbit stayed loaded after disable");
+      if (current.running || current._loaded || current._children?.length || plugins.plugins.orbit || plugins.enabledPlugins.has("orbit")) {
+        throw new Error(`orbit stayed loaded after disable: running=${Boolean(current.running)} loaded=${Boolean(current._loaded)} children=${current._children?.length ?? 0} inPlugins=${Boolean(plugins.plugins.orbit)} inEnabled=${plugins.enabledPlugins.has("orbit")}`);
       }
-      return result;
-    });
-  }
+    }
+    return last;
+  }, turns);
 
   const after = await resources(host);
   const leakedGlobals = after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name));
   assert.deepEqual(leakedGlobals, [], `${mode}: leaked globals`);
-  for (const key of ["head", "body", "Nodes", "JSEventListeners"] as const) {
-    assert.ok(after[key] <= before[key] + 2, `${mode}: ${key} grew from ${before[key]} to ${after[key]}`);
+  assert.equal(after.syncListeners, before.syncListeners, `${mode}: Obsidian Sync listeners leaked (${before.syncListeners} -> ${after.syncListeners})`);
+  console.log(`${mode} resources: before=${JSON.stringify({ head: before.head, body: before.body, dom: before.dom, Nodes: before.Nodes, JSEventListeners: before.JSEventListeners, syncListeners: before.syncListeners })} after=${JSON.stringify({ head: after.head, body: after.body, dom: after.dom, Nodes: after.Nodes, JSEventListeners: after.JSEventListeners, syncListeners: after.syncListeners })}`);
+  for (const key of ["head", "body", "dom", "Nodes", "JSEventListeners"] as const) {
+    assert.ok(after[key] <= before[key], `${mode}: ${key} grew from ${before[key]} to ${after[key]}`);
   }
 
   assert.equal(lastSnapshot.mobile, mode === "phone");
@@ -127,6 +146,7 @@ async function verifySettingsLine(
     ? "打开 Obsidian Sync 设置"
     : "Open Obsidian Sync settings";
 
+  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "sync" });
@@ -134,6 +154,8 @@ async function verifySettingsLine(
 
   await hand.until(`${mode}/${lang}: sync status line visible`, words => document.body.innerText.includes(words), expectedText);
   await hand.until(`${mode}/${lang}: open sync settings button visible`, words => document.body.innerText.includes(words), expectedBtn);
+  const brokenText = await hand.run(() => document.body.innerText.includes("This part could not be shown") || document.body.innerText.includes("这一部分没有显示出来"));
+  assert.equal(brokenText, false, `${mode}/${lang}: settings page must have zero broken component placeholders`);
 
   for (const dark of [false, true]) {
     await hand.run(isDark => {
@@ -159,6 +181,10 @@ async function verifySettingsLine(
     }
   }
 
+  if (mode === "desktop" && lang === "en") {
+    await hand.press("open Obsidian Sync settings button", expectedBtn);
+    await hand.until("Obsidian Sync tab opened", () => (window as any).app.setting.activeTab?.id === "sync");
+  }
   await hand.run(() => { (window as any).app.setting.close(); });
   console.log(`${mode}/${lang}: verified truthful Sync and backup settings line in light & dark with zero overflow`);
 }
@@ -170,11 +196,13 @@ const session = await openOrbitApp({
 });
 
 try {
+  await session.launch({ enableOrbit: true });
   const hand = new Hand(
     (method, params) => session.host.cdp!.send(method, params),
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
 
+  await pastFirstPage(hand);
   await verifyAdapterAndLeakFree(session.host, hand, "desktop");
   await verifySettingsLine(session, hand, "desktop", "en");
 
@@ -204,6 +232,7 @@ try {
     (method, params) => session.host.cdp!.send(method, params),
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
+  await pastFirstPage(handPhone).catch(() => {});
   await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
   await verifySettingsLine(session, handPhone, "phone", "zh");
 

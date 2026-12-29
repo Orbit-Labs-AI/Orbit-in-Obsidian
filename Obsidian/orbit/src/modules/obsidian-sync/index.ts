@@ -14,11 +14,13 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
     const act = report.canEnableOtherTypes
       ? {
           by: enableObsidianSyncOtherTypes,
+          input: {},
           name: { zh: "开启“同步所有其他文件类型”", en: "Turn on “Sync all other types”" },
         }
       : report.canOpenSettings
         ? {
             by: openObsidianSyncSettings,
+            input: {},
             name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
           }
         : undefined;
@@ -34,6 +36,7 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
         id: "obsidian-sync.open-settings-action",
         act: {
           by: openObsidianSyncSettings,
+          input: {},
           name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
           icon: "settings",
         },
@@ -56,6 +59,7 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
       id: "obsidian-sync.setup-action",
       act: {
         by: openObsidianSyncSettings,
+        input: {},
         name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
         icon: "settings",
       },

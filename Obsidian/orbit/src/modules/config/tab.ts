@@ -285,7 +285,10 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     const partsHere = [
       ...(page.parts ?? []).map(id => partsById.get(id)).filter((p): p is SettingsPartItem => Boolean(p)),
       ...(partsByPlace.get(page.id) ?? []),
-      ...page.groups.flatMap(g => (g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p))),
+      ...page.groups.flatMap(g => [
+        ...(g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p)),
+        ...(partsByPlace.get(`${page.id}/${g.id}`) ?? []),
+      ]),
     ];
     const here = [
       ...options.modules.flatMap(({ settings = [] }) => settings).filter(one => one.at?.split("/")[0] === page.id && matchesWhen(one.when, env)).map(({ id }) => id),
