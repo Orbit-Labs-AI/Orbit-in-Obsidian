@@ -360,7 +360,7 @@ test("a pane that was closed is let go: nothing calls it any more, and no refres
     const hear = (why: "picked" | "closed"): void => waiting.code.onPicks({ pane, note: NOTE, where: "note", why, picks: why === "closed" ? [] : [pick], refresh: () => { calls++; } });
     hear("picked");
     waiting.code.waiting({ pane, note: NOTE, pick, paragraph: { from: 0, to: 0, text: "" }, text: () => { reads++; return note.text; } });
-    assert.equal(timers.size, 1);
+    assert.equal(timers.size, 2, "one draws the box at once, one after the typing rests");
     if (early) unwatch();
     hear("closed");
     if (!early) unwatch();
