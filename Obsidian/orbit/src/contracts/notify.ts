@@ -263,7 +263,7 @@ export const notifyModule = contract({
   settings: [agents, comments, decisions, mentions, reviews, systemBanners, tasks],
   gives: [mobileBanners],
   skill: {
-    zh: "使用者说没有收到通知时，用 notify.check 查明原因，再把办法告诉他。不要替他发送测试横幅，只有他自己知道有没有看到。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
-    en: "When the person says that he gets no notifications, find the reason with notify.check and tell him what helps. Don’t send a test banner for him: only he knows whether he saw it. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
+    zh: "使用者没有收到横幅时，先请他查看收件箱和设备上的横幅设置。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
+    en: "If a banner is missing, suggest checking the Inbox and the banner settings on this device. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
   },
 });
