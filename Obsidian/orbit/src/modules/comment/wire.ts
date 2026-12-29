@@ -76,9 +76,9 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const keyFor = async (path: string, ui: Screens): Promise<FileKey> => {
     await register.ready;
-    const existing = register.now?.keyOf(path);
+    if (register.now?.privacy(path) !== "shared") throw new Refusal("private", commentRefusals.private);
+    const existing = register.now.keyOf(path);
     if (existing) return existing;
-    if (classifyTarget(context.workspace, register.now, null) !== "shared") throw new Refusal("private", commentRefusals.private);
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 

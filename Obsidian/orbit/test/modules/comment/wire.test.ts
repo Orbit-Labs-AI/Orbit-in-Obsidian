@@ -38,11 +38,13 @@ import {
   offer,
   Refusal,
   switchModule,
+  updateSettings,
   type Json,
   type Key,
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -152,6 +154,7 @@ interface HarnessOptions {
   readonly withUi?: boolean;
   readonly initialNote?: OpenNote | null;
   readonly withAnchors?: boolean;
+  readonly withGuard?: boolean;
   readonly onOpen?: (input: Json | undefined) => void;
 }
 
@@ -256,7 +259,8 @@ async function createHarness(options: HarnessOptions = {}) {
     lines: () => [],
   });
 
-  const modules: Module[] = [...servicesKit.modules, docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
+  const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+  const modules: Module[] = [...servicesKit.modules, ...options.withGuard ? [guard] : [], docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -519,6 +523,29 @@ const operationsIn = (log: Record<string, string | undefined>) => Object.values(
   .filter(line => line.startsWith("{"))
   .flatMap(line => (JSON.parse(line) as { op?: string }).op ?? []);
 const team = { kind: "team", name: "Harbour Team" } as const;
+
+test("a team can start a discussion only after the register classifies the path and stops writing as soon as that decision lapses", { tags: ["comment.write", "comment.reply"] }, async t => {
+  const h = await createHarness({ workspace: team, withGuard: true, initialNote: { path: NOTE_A, selected: false } });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit, register = await h.getRegister();
+  const choose = (folder: string | null) => h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
+  await assert.rejects(h.world.finish(me.call(openNew, {})), { reason: "private" });
+  assert.equal(register.keyOf(NOTE_A), undefined);
+  await choose("");
+  assert.equal(register.privacy(NOTE_A), "shared");
+  await h.world.finish(me.call(openNew, {}));
+  const item = register.keyOf(NOTE_A);
+  assert.ok(item);
+  const { out } = await h.world.finish(me.call(createComment, { on: { item }, text: "On the team page" }));
+  assert.equal(me.get(comments, out.comment)?.$.private, false);
+  await choose(null);
+  const before = await h.commonLog();
+  await assert.rejects(h.world.finish(me.call(replyTo, { thread: out.thread, text: "No longer confirmed" })), { reason: "private" });
+  assert.deepEqual(await h.commonLog(), before);
+});
 
 test("a workspace that is not confirmed as one person's refuses a note without a key before any write, on opening, sending and trying again", async () => {
   const h = await createHarness({ seed: 28, workspace: team, initialNote: { path: NOTE_A, selected: false } });
