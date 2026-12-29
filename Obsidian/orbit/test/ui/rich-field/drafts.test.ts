@@ -9,10 +9,10 @@ import { Writing, Writings } from "../../../src/ui/rich-field/drafts.ts";
 import type { Draft, DraftKey } from "../../../src/ui/rich-field/types.ts";
 import { deferred, FakeClock, FileDraftStore, MemoryDraftStore } from "./test-standins.ts";
 
-test("Writing writes the first touch immediately, coalesces within 250ms, and flushes on demand", async () => {
+test("Writing writes each touch without a timer pause, coalesces edits while a write is in flight, and flushes on demand", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
-  const key: DraftKey = ["comment", "debounce"];
+  const key: DraftKey = ["comment", "immediate"];
   const writing = new Writing(store, key, clock);
   await writing.load(() => {});
 
@@ -20,19 +20,32 @@ test("Writing writes the first touch immediately, coalesces within 250ms, and fl
   writing.touch();
   await clock.flushMicrotasks();
   assert.equal((await store.get(key))?.text, "H");
-  const putsAfterFirst = store.events.filter(event => event.startsWith("put:end:")).length;
-  assert.equal(putsAfterFirst, 1);
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 1);
+  assert.equal(clock.pendingCount, 0);
 
+  writing.text = "Hi";
+  writing.touch();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(key))?.text, "Hi");
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 2);
+  assert.equal(clock.pendingCount, 0);
+
+  const held = store.holdNextPut();
   writing.text = "He";
+  writing.touch();
+  await clock.flushMicrotasks();
+  writing.text = "Hel";
   writing.touch();
   writing.text = "Hello";
   writing.touch();
-  await clock.advance(200);
-  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 1);
-
-  await clock.advance(50);
   assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 2);
+  assert.equal(clock.pendingCount, 0);
+
+  held.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 4);
   assert.equal((await store.get(key))?.text, "Hello");
+  assert.equal(clock.pendingCount, 0);
 
   writing.text = "Hello world";
   writing.touch();
@@ -52,12 +65,14 @@ test("editor.composer: late acknowledgement never confirms later typing, even on
   writing.text = "Later";
   writing.touch();
   const edited = clock.now();
+  const heldNext = store.holdNextPut();
   held.resolve();
   await clock.flushMicrotasks();
   assert.notEqual(writing.kept, "kept");
   assert.equal((await store.get(key))?.text, "First");
   store.failPuts("device full");
-  await clock.advance(300);
+  heldNext.resolve();
+  await clock.flushMicrotasks();
   await assert.rejects(writings.flush());
   assert.equal(writing.kept, "only here");
   store.failPuts(null);
@@ -74,16 +89,17 @@ test("editor.composer: flush answers only here if later typing is pending when t
   writing.text = "First";
   writing.touch();
   await clock.flushMicrotasks();
-  writing.text = "Second";
-  writing.touch();
   const held = store.holdNextPut();
+  writing.text = "Second";
   const result = writing.flush();
   await clock.flushMicrotasks();
+  const heldNext = store.holdNextPut();
   writing.text = "Third";
   writing.touch();
   held.resolve();
   assert.equal(await result, "only here");
   assert.equal((await store.get(key))?.text, "Second");
+  heldNext.resolve();
   assert.equal(await writing.flush(), "kept");
   assert.equal((await store.get(key))?.text, "Third");
 });

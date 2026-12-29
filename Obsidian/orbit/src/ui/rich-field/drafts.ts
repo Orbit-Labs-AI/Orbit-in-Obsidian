@@ -3,7 +3,6 @@ import { forcedOf, lapsedOf, picksOf } from "./picks.ts";
 import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
 
-const PAUSE_MS = 250;
 const RETENTION_DAYS = 90;
 const DAY_MS = 86_400_000;
 
@@ -64,8 +63,6 @@ export class Writing {
   #editedAt: number | string | undefined;
   #confirmed: Draft | undefined;
   #writingLoop: Promise<void> | undefined;
-  #pauseCancel: (() => void) | undefined;
-  #pauseWake: (() => void) | undefined;
   #queue: Promise<void> = Promise.resolve();
   #forgetGen = 0;
   #loadVersion = 0;
@@ -209,18 +206,8 @@ export class Writing {
     this.#writingLoop ??= this.#writeLoop();
   }
 
-  #cancelPause(): void {
-    const cancel = this.#pauseCancel;
-    this.#pauseCancel = undefined;
-    cancel?.();
-    const wake = this.#pauseWake;
-    this.#pauseWake = undefined;
-    wake?.();
-  }
-
   stopPendingTimer(): void {
     this.#due = false;
-    this.#cancelPause();
   }
 
   async #writeLoop(): Promise<void> {
@@ -229,14 +216,6 @@ export class Writing {
         this.#due = false;
         await this.#enqueueSave(this.#forgetGen, false);
         if (!this.mine && !this.#due) break;
-        await new Promise<void>(resolve => {
-          this.#pauseWake = resolve;
-          this.#pauseCancel = this.#clock.after(PAUSE_MS, () => {
-            this.#pauseCancel = undefined;
-            this.#pauseWake = undefined;
-            resolve();
-          });
-        });
       }
     } finally {
       this.#writingLoop = undefined;
@@ -322,7 +301,6 @@ export class Writing {
     this.mergedNotice = false;
     this.mine = true;
     this.#due = false;
-    this.#cancelPause();
     await this.#enqueueSave(this.#forgetGen, false);
     return false;
   }
@@ -350,7 +328,6 @@ export class Writing {
     this.restoredSending = undefined;
     this.mergedNotice = false;
     this.#due = false;
-    this.#cancelPause();
     await this.#enqueueSave(this.#forgetGen, true);
   }
 }
