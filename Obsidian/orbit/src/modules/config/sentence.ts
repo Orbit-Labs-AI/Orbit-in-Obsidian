@@ -13,6 +13,12 @@ export interface SettingEnv {
   readonly activeModules?: ReadonlySet<string> | undefined;
 }
 
+export const SCOPES: Readonly<Record<"device" | "person" | "team", Name>> = {
+  device: { zh: "仅这台设备", en: "This device" },
+  person: { zh: "你的所有设备", en: "All your devices" },
+  team: { zh: "整个团队", en: "The whole team" },
+};
+
 export const toWords = (name: Name): Words => [name.zh, name.en];
 export const sayName = (name: Name, language: Language): string => name[language];
 
@@ -176,9 +182,10 @@ export function optionsOf(setting: Setting, env?: SettingEnv): readonly ChoiceIt
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   if (kind === "flag") {
     const normalId = setting.normal ? "on" : "off";
-    return (["on", "off"] as const).map(id => {
-      const entry = says[id];
-      const label: Words = entry ? [braceWord(entry.zh), braceWord(entry.en)] : id === "on" ? ["开启", "On"] : ["关闭", "Off"];
+    const sides = setting.optionWhat && normalId === "off" ? ["off", "on"] as const : ["on", "off"] as const;
+    return sides.map(id => {
+      const entry = says[id], own = setting.optionName?.[id];
+      const label: Words = own ? toWords(own) : entry ? [braceWord(entry.zh), braceWord(entry.en)] : id === "on" ? ["开启", "On"] : ["关闭", "Off"];
       return { id, label, isDefault: id === normalId };
     });
   }
@@ -200,7 +207,10 @@ export function optionsOf(setting: Setting, env?: SettingEnv): readonly ChoiceIt
 
 export function shortValueOf(setting: Setting, value: Json, mod = "⌘"): Words {
   const kind = settingKind(setting);
-  if (kind === "flag") return value ? ["开", "On"] : ["关", "Off"];
+  if (kind === "flag") {
+    const own = setting.optionName?.[value ? "on" : "off"];
+    return own ? toWords(own) : value ? ["开", "On"] : ["关", "Off"];
+  }
   if (kind === "one") {
     const type = setting.type as { readonly options?: Readonly<Record<string, Name>> };
     const opt = type.options?.[String(value)];
@@ -250,11 +260,38 @@ function formatDay(at: number, language: Language): string {
   return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
 }
 
-export function lockWords(explain: SettingExplain): Words | undefined {
+export { settingLockAllowed as canLockValue } from "../../kernel/index.ts";
+
+export function lockWords(
+  explain: SettingExplain,
+  options?: { readonly canUnlock?: boolean; readonly value?: Words },
+): Words | undefined {
   if (!explain.locked) return undefined;
   const wrote = explain.wrote;
   const raw = wrote?.by.name;
   const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
+  if (options?.canUnlock) {
+    const val = options.value;
+    if (who && val) {
+      return [
+        `维护者 ${who} 已为团队锁定为「${val[0]}」`,
+        `Maintainer ${who} locked this for the team to “${val[1]}”`,
+      ];
+    }
+    if (val) {
+      return [
+        `已为团队锁定为「${val[0]}」`,
+        `Locked for the team to “${val[1]}”`,
+      ];
+    }
+    if (who) {
+      return [
+        `维护者 ${who} 已为团队锁定这项设置`,
+        `Maintainer ${who} locked this setting for the team`,
+      ];
+    }
+    return ["这项设置已为团队锁定", "Locked for the team"];
+  }
   if (who && wrote?.at) {
     return [
       `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请对方修改`,
@@ -321,15 +358,30 @@ export function matchesWhen(when: When | undefined, env: SettingEnv): boolean {
   return true;
 }
 
+const COMMON_READING: Readonly<Record<string, string>> = {
+  么: "me", 其: "qi", 区: "qu", 单: "dan", 南: "nan", 合: "he", 夹: "jia", 尺: "chi", 屏: "ping", 嵌: "qian",
+  底: "di", 弹: "tan", 强: "qiang", 折: "zhe", 提: "ti", 期: "qi", 派: "pai", 浅: "qian", 粘: "zhan", 系: "xi",
+  络: "luo", 缩: "suo", 行: "xing", 说: "shuo", 读: "du", 调: "tiao", 转: "zhuan", 适: "shi", 齐: "qi",
+};
+const ALT_READING: Readonly<Record<string, string>> = {
+  行: "hang", 重: "zhong", 调: "diao", 长: "zhang", 弹: "dan", 省: "xing", 藏: "zang",
+};
+
 export function aliasesOf(setting: Pick<Setting, "name" | "what" | "words" | "replaces">): readonly string[] {
   const out = new Set([setting.what.zh, setting.what.en]);
   for (const { zh, en } of [setting.name, ...setting.words ?? []]) {
     if (zh) out.add(zh);
     if (en) out.add(en);
     for (const word of zh.match(/\p{Script=Han}+/gu) ?? []) {
-      const syllables = Array.from(word, char => readingsOf(char)[0] ?? char);
-      out.add(syllables.join(""));
-      out.add(syllables.map(one => one[0]).join(""));
+      const chars = Array.from(word);
+      const primary = chars.map(char => COMMON_READING[char] ?? readingsOf(char)[0] ?? char);
+      out.add(primary.join(""));
+      out.add(primary.map(one => one[0]).join(""));
+      if (chars.some(char => char in ALT_READING)) {
+        const alt = chars.map((char, i) => ALT_READING[char] ?? primary[i]!);
+        out.add(alt.join(""));
+        out.add(alt.map(one => one[0]).join(""));
+      }
     }
   }
   for (const old of setting.replaces ?? []) {

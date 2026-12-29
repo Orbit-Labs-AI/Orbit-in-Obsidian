@@ -39,6 +39,8 @@ test("core-51: focused editor beforeinput produces typed origin while unfocused 
     export class MarkdownView { constructor(file, containerEl, data) { this.file = file; this.containerEl = containerEl; this.data = data; } }
     export const apiVersion = "1.16.2";
     export class Notice {}
+    export class TFile {}
+    export class TFolder {}
     export const Platform = { isMobile: false, isDesktop: true, isMacOS: true, isWin: false, isIosApp: false, isAndroidApp: false };
     export const resolveSubpath = () => null;
     export const parseYaml = () => ({});

@@ -9,14 +9,14 @@
 {"old":"split/split.hidden-items","to":"split.hidden-items"}
 {"old":"split/split.hidden-types-newest-first","to":"split.hidden-extensions-and-sort"}
 {"old":"split/split.human-agent-sections","to":"split.sections"}
-{"old":"split/split.iconic-compat","to":"split.iconic-icons"}
+{"old":"split/split.iconic-compat","why":"This file-list integration is not available yet. 分栏尚未接入这项文件列表功能。"}
 {"old":"split/split.incremental-refresh","to":"split.incremental-refresh"}
 {"old":"split/split.inspect-item","to":"split.inspect-path"}
 {"old":"split/split.keyboard-resize-a11y","to":"split.keyboard-resize"}
 {"old":"split/split.legacy-header-controls","why":"Removed in Personal 0.0.6 when adopting the shared core; replaced by the pane options right-click menu and Obsidian's built-in tree search."}
 {"old":"split/split.logs-and-agent-notes-view","to":"split.logs-and-agent-notes"}
 {"old":"split/split.mark-logs-and-agent-notes","to":"split.mark-logs-and-agent-notes"}
-{"old":"split/split.member-folders","to":"split.member-folders"}
+{"old":"split/split.member-folders","why":"This file-list integration is not available yet. 分栏尚未接入这项文件列表功能。"}
 {"old":"split/split.move-section","to":"split.move-section","why":"Unifies Team rule writes and Personal workspace property writes: vaults whose notes carry the workspace property today keep getting it written, while new vaults follow the kernel store design."}
 {"old":"split/split.move-to-picker","to":"split.move-to-folder"}
 {"old":"split/split.new-item-routing","to":"split.new-item-routing"}
@@ -24,7 +24,7 @@
 {"old":"split/split.paste-and-import","to":"split.paste-and-import"}
 {"old":"split/split.private-history-redaction","to":"split.section-history"}
 {"old":"split/split.public-api-events","to":"split.api"}
-{"old":"split/split.reveal-in-pane","to":"split.reveal-in-pane"}
+{"old":"split/split.reveal-in-pane","why":"This file-list integration is not available yet. 分栏尚未接入这项文件列表功能。"}
 {"old":"split/split.rules-git-collab","why":"Vault section rules move from the .split-explorer dot-file into per-device kernel store collections that merge cleanly without Git text conflicts or needing 'Keep both sides'; split.section-rules keeps reading .split-explorer as long as an older device writes it."}
 {"old":"split/split.section-rules","to":"split.section-rules"}
 {"old":"split/split.three-pane-layout","to":"split.three-panes"}

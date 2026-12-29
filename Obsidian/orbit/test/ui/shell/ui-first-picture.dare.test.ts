@@ -29,7 +29,7 @@ function page(t: TestContext) {
   };
   const show = (options: {
     optedIn?: boolean; previous?: LastPicture; load?: Promise<LastPicture | null>; storing?: Promise<void>;
-    draw?: (el: HTMLElement) => void; person?: string;
+    draw?: (el: HTMLElement) => void | Promise<void>; person?: string;
   } = {}) => {
     const what = view({
       id: "sample.today", name: { en: "Today", zh: "今天" }, feature: "ui.initial-view", place: "main", icon: "list",
@@ -38,8 +38,8 @@ function page(t: TestContext) {
     const sample = contract({ id: "sample", gives: [what] });
     const module: Module = { of: sample, load: async () => ({ default: implement(sample, () => ({
       gives: { "sample.today": (screen: Screen) => {
-        if (options.draw) options.draw(screen.el);
-        else screen.el.textContent = "Live tasks";
+        if (options.draw) return options.draw(screen.el);
+        screen.el.textContent = "Live tasks";
       } },
     })) }) };
     const device = new Device(world, [module], options.person ?? "alice");
@@ -191,6 +191,29 @@ describe("a tab's last picture never outlives its source", { tags: ["ui.initial-
     await tab.load();
     assert.match(place.textContent ?? "", /Live tasks/);
     delayed.resolve(old("<p>Old tasks</p>"));
+    await paint(pictureLimits.stalledMs);
+    assert.match(place.textContent ?? "", /Live tasks/);
+    assert.doesNotMatch(place.textContent ?? "", /Old tasks|Try again/);
+  });
+
+  it("a delayed cold read resolving during an asynchronous draw cannot displace live rows or linger", async t => {
+    const { show, paint, place } = page(t);
+    const delayed = Promise.withResolvers<LastPicture>();
+    const started = Promise.withResolvers<void>();
+    const drawing = Promise.withResolvers<void>();
+    const tab = show({
+      load: delayed.promise,
+      draw: el => { el.textContent = "Live tasks"; started.resolve(); return drawing.promise; },
+    });
+    const loading = tab.load();
+    await started.promise;
+    assert.match(place.textContent ?? "", /Live tasks/);
+    delayed.resolve(old("<p>Old tasks</p>"));
+    await paint();
+    assert.match(place.textContent ?? "", /Live tasks/);
+    assert.doesNotMatch(place.textContent ?? "", /Old tasks/);
+    drawing.resolve();
+    await loading;
     await paint(pictureLimits.stalledMs);
     assert.match(place.textContent ?? "", /Live tasks/);
     assert.doesNotMatch(place.textContent ?? "", /Old tasks|Try again/);

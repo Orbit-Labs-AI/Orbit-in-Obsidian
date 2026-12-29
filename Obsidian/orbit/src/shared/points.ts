@@ -1,4 +1,17 @@
 type Stop = () => void;
+
+export class Bindings<K extends object, V> {
+  readonly #entries = new WeakMap<K, V>();
+
+  bind(key: K, value: V): Stop {
+    this.#entries.set(key, value);
+    return () => {
+      if (this.#entries.get(key) === value) this.#entries.delete(key);
+    };
+  }
+
+  get(key: K) { return this.#entries.get(key); }
+}
 interface Lifetime {
   readonly aborted: boolean;
   addEventListener(type: "abort", listener: Stop, options: { once: true }): void;

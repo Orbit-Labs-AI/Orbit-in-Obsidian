@@ -916,6 +916,64 @@ function slots(links: readonly IndexedLink[], current: readonly IndexedLink[]) {
   };
 }
 
+export function linkMatchesTarget(app: App, source: string, raw: string, expected: string, fileCard = false): boolean {
+  if (fileCard) return normalizeVaultPath(raw) === normalizeVaultPath(expected);
+  let target: string | undefined;
+  if (raw.startsWith("[[") || raw.startsWith("![[")) {
+    const start = raw.startsWith("!") ? 3 : 2;
+    const end = raw.endsWith("]]") ? raw.length - 2 : raw.length;
+    const body = raw.slice(start, end);
+    target = body.split("|", 1)[0]!.split("#", 1)[0]!;
+  } else {
+    const match = /\]\(\s*(<[^>\n]*>|[^\s\[\]]*?)(?=\s*(?:["'][^\n]*["'])?\)$)/.exec(raw);
+    if (match) {
+      const token = match[1]!;
+      const inside = token.startsWith("<") ? token.slice(1, -1) : decodeURI(token);
+      target = inside.split("#", 1)[0]!;
+    }
+  }
+  if (!target) return false;
+  return destination(app, source, target) === expected;
+}
+
+export function revertRepairedText(
+  app: App,
+  moves: readonly LinkMove[],
+  remembered: readonly RememberedNote[],
+  fromPath: string,
+  text: string,
+): { readonly text: string; readonly links: readonly { readonly before: string; readonly after: string; readonly card?: string; readonly key?: string }[] } | null {
+  const note = remembered.find(item => item.path === fromPath);
+  if (!note?.links.length) return null;
+  const forward = movedPaths(moves);
+  const path = forward(note.path);
+  const candidates = note.links
+    .filter(kept => isTextRef(kept.reference) && !kept.card)
+    .map(kept => {
+      const target = forward(kept.target);
+      const written = kept.fileCard ? target : spellPath(app, note.path, path, kept, target);
+      const after = written === undefined ? undefined : respell(kept, written);
+      return { kept, after, ref: kept.reference as TextLinkReference };
+    })
+    .filter((item): item is { kept: RememberedLink; after: string; ref: TextLinkReference } =>
+      Boolean(item.after && item.after !== item.kept.reference.original))
+    .sort((a, b) => a.ref.position.start.offset - b.ref.position.start.offset);
+  if (!candidates.length) return null;
+  let out = "", cursor = 0, delta = 0;
+  const links: { readonly before: string; readonly after: string }[] = [];
+  for (const { kept, after, ref } of candidates) {
+    const start = ref.position.start.offset + delta;
+    const end = start + after.length;
+    if (start < cursor || text.slice(start, end) !== after) return null;
+    out += text.slice(cursor, start) + kept.reference.original;
+    cursor = end;
+    delta += after.length - kept.reference.original.length;
+    links.push({ before: kept.reference.original, after });
+  }
+  out += text.slice(cursor);
+  return { text: out, links };
+}
+
 export async function updateLinks(
   app: App, moves: readonly LinkMove[], options: UpdateLinksOptions,
 ): Promise<UpdateLinksResult> {

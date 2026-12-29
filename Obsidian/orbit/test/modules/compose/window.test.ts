@@ -45,7 +45,7 @@ test("the split dialog names the number of chosen sections in its one act", { ta
   for (const [language, words] of [["en", "Split into 30 notes"], ["zh", "拆成 30 篇笔记"]] as const) {
     const { el } = await open(t, { as: "split", path: "Plans/Long.md" }, language);
     assert.equal(el.querySelector(".orbit-setting-sheet-act [data-tone=main]")?.textContent?.trim(), words);
-    assert.equal(el.querySelectorAll("[data-tone=main]").length, 1);
+    assert.equal(el.querySelectorAll("button[data-tone=main]").length, 1);
   }
 });
 
@@ -53,7 +53,7 @@ test("the join dialog keeps the chosen order above the picker, removes by its ve
   for (const [language, act, remove] of [["en", "Join 5 notes", "Remove"], ["zh", "合并 5 篇笔记", "移出"]] as const) {
     const { el } = await open(t, { as: "join", paths: five }, language);
     assert.equal(el.querySelector(".orbit-setting-sheet-act [data-tone=main]")?.textContent?.trim(), act);
-    assert.equal(el.querySelectorAll("[data-tone=main]").length, 1);
+    assert.equal(el.querySelectorAll("button[data-tone=main]").length, 1);
     const named = (one: Element) => one.getAttribute("aria-label") || one.textContent?.trim() || "";
     const buttons = [...el.querySelectorAll("button")].map(named);
     assert.equal(buttons.filter(text => text === remove).length, 5);
