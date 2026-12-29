@@ -20,7 +20,7 @@ Explains what needs attention and what you can do.
 
 ## Settings
 
-### Team guide note (`system.guide-note`)
+### Guide note (`system.guide-note`)
 
 Vault note containing your team's custom guide, linked directly from Orbit's built-in guide. Leave blank to show the built-in guide only.
 

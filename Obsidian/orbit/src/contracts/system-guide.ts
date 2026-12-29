@@ -22,7 +22,7 @@ export const guideNote = setting({
   level: "advanced",
   agent: "may",
   normal: "",
-  name: {"zh":"团队指南笔记","en":"Team guide note"},
+  name: { zh: "指南笔记", en: "Guide note" },
   what: {"zh":"指定仓库中团队自建的完整协作指南笔记路径，Orbit 内置指南中将提供直达链接。留空则仅展示内置指南。","en":"Vault note containing your team's custom guide, linked directly from Orbit's built-in guide. Leave blank to show the built-in guide only."},
   says: {"none":{"zh":"团队{没有自己的指南}，只用内置指南。","en":"The team {has no guide of its own}, only the built-in one."},"some":{"zh":"团队自己的指南是{<text>}。","en":"The team's own guide is {<text>}."}},
   words: [{"zh":"指南 手册 新手 引导 帮助 入门","en":"guide handbook onboarding help manual team docs"},{"zh":"怎么给新人加团队手册链接","en":"link team onboarding manual"}],
