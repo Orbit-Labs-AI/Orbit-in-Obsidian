@@ -156,7 +156,10 @@ const ipadSteps: TouchStep[] = [
   ["iPad hardware keyboard, pointer click, and Pencil-as-finger work", async hand => {
     await hand.command("board.open");
     await hand.until("board has a task row", () => document.querySelector('.orbit-list-line[data-kind="row"] .orbit-list-words'));
-    const pt = await hand.point("board row", () => document.querySelector('.orbit-list-line[data-kind="row"] .orbit-list-words'));
+    const pt = await hand.run(() => {
+      const rect = document.querySelector('.orbit-list-line[data-kind="row"] .orbit-list-words')!.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
     await ipadSession.host.cdp!.send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
     await ipadSession.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
     await hand.until("pointer click opens task dialog", () => document.querySelector(".orbit-dialog"));
