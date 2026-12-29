@@ -255,7 +255,7 @@
 | `request` | `key(request)` | 是 | — |
 | `run` | `key(run)` | 是 | — |
 | `to` | `enum: publishing \| answered \| failed` | 是 | — |
-| `why` | `enum (15) \| null` | 是 | — |
+| `why` | `enum (32) \| null` | 是 | — |
 | `answer` | `string (<= 400) \| null` | 是 | — |
 | `unread` | `integer (0..1000000)` | 是 | — |
 

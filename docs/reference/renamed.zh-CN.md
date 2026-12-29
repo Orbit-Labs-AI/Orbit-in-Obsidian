@@ -85,6 +85,9 @@
 | `personal/orbit-personal/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/document.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/document.delete` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/document.normalize` | 操作 | [`property.tidy`](property.zh-CN.md) | — |
+| `personal/orbit-personal/operation/document.normalizeAll` | 操作 | [`property.tidy-all`](property.zh-CN.md) | — |
+| `personal/orbit-personal/operation/document.undoNormalize` | 操作 | [`property.undo-tidy`](property.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
@@ -99,7 +102,11 @@
 | `personal/orbit-personal/operation/task.unlink` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `personal/orbit-personal/operation/task.update` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `personal/orbit-personal/operation/workspace.query` | 操作 | [`task.list`](task.zh-CN.md) | — |
+| `personal/orbit-personal/property/Agent` | 属性 | [`Agent`](property.zh-CN.md) | — |
+| `personal/orbit-personal/property/Types` | 属性 | [`Types`](property.zh-CN.md) | — |
+| `personal/orbit-personal/property/added` | 属性 | [`added`](property.zh-CN.md) | — |
 | `personal/orbit-personal/property/editor-width` | 属性 | [`editor-width`](layout.zh-CN.md) | — |
+| `personal/orbit-personal/property/updated` | 属性 | [`updated`](property.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | 记录 | [`decision.decisions`](decision.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
@@ -112,6 +119,7 @@
 | `personal/orbit-personal/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `personal/orbit-personal/setting/textWidthDefault` | 设置 | [`layout.text-width-default`](layout.zh-CN.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | 设置 | [`layout.status-bar-entries`](layout.zh-CN.md) | — |
+| `personal/orbit-personal/setting/watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `personal/orbit-projects/command/bind-folder` | 命令 | 已停用 | 在项目的弹窗里，或文件夹的菜单里。 |
 | `personal/orbit-projects/command/open-projects` | 命令 | [`project.open`](project.zh-CN.md) | — |
 | `personal/orbit-projects/command/publish-note` | 命令 | [`forge.publish-note`](forge.zh-CN.md) | — |
@@ -157,6 +165,7 @@
 | `team/orbit-board/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
+| `team/orbit-board/setting/watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/view/orbit-board` | 视图 | [`board.main`](board.zh-CN.md) | — |
 | `team/orbit-comments/command/comment-document` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
 | `team/orbit-comments/command/comment-selection` | 命令 | [`comment.open-new`](comment.zh-CN.md) | — |
@@ -201,6 +210,7 @@
 | `team/orbit-diagrams/view/settings:orbit-diagrams` | 视图 | 已停用 | — |
 | `team/orbit-identity/command/archive-document` | 命令 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/command/create-attributed-note` | 命令 | 已停用 | 每篇新笔记都记下作者。 |
+| `team/orbit-identity/command/create-attributed-note` | 命令 | [`document.create`](document.zh-CN.md) | — |
 | `team/orbit-identity/command/normalize-all-document-properties` | 命令 | 已停用 | 设置，维护，整理所有笔记的属性。 |
 | `team/orbit-identity/command/normalize-document-properties` | 命令 | [`property.tidy`](property.zh-CN.md) | — |
 | `team/orbit-identity/command/open-access` | 命令 | [`access.open`](access.zh-CN.md) | — |
@@ -232,7 +242,14 @@
 | `team/orbit-identity/operation/comment.thread` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/document.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.author` | 操作 | [`property.update-people`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.authors` | 操作 | [`property.update-people`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.create` | 操作 | [`document.create`](document.zh-CN.md) | — |
 | `team/orbit-identity/operation/document.delete` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.normalize` | 操作 | [`property.tidy`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.normalizeAll` | 操作 | [`property.tidy-all`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.owner` | 操作 | [`property.hand-over`](property.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.reviewers` | 操作 | [`property.update-people`](property.zh-CN.md) | — |
 | `team/orbit-identity/operation/identity.get` | 操作 | [`identity.get`](identity.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/lifecycle.log` | 操作 | [`lifecycle.result`](lifecycle.zh-CN.md) | — |
@@ -247,7 +264,14 @@
 | `team/orbit-identity/operation/task.unlink` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/task.update` | 操作 | [`task.update`](task.zh-CN.md) | — |
 | `team/orbit-identity/operation/workspace.query` | 操作 | [`task.list`](task.zh-CN.md) | — |
+| `team/orbit-identity/property/Agent` | 属性 | [`Agent`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/Author` | 属性 | [`Author`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/Owner` | 属性 | [`Owner`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/Reviewer` | 属性 | [`Reviewer`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/Types` | 属性 | [`Types`](property.zh-CN.md) | — |
+| `team/orbit-identity/property/added` | 属性 | [`added`](property.zh-CN.md) | — |
 | `team/orbit-identity/property/editor-width` | 属性 | [`editor-width`](layout.zh-CN.md) | — |
+| `team/orbit-identity/property/updated` | 属性 | [`updated`](property.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | 记录 | [`comment.threads`](comment.zh-CN.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | 记录 | [`identity.devices`](identity.zh-CN.md) | — |
 | `team/orbit-identity/setting/access.enforce` | 设置 | [`access.enforce-rules`](access.zh-CN.md) | — |
@@ -331,7 +355,10 @@
 | `team/orbit-sync/command/pause-sync` | 命令 | [`sync.pause`](sync.zh-CN.md) | — |
 | `team/orbit-sync/command/resume-sync` | 命令 | [`sync.resume`](sync.zh-CN.md) | — |
 | `team/orbit-sync/command/sync-now` | 命令 | [`sync.run`](sync.zh-CN.md) | — |
+| `team/orbit-sync/event/orbit-sync:changed` | 信号 | [`sync.changed`](sync.zh-CN.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | 操作 | [`guard.deletions`](guard.zh-CN.md) | — |
+| `team/orbit-sync/operation/sync.now` | 操作 | [`sync.now`](sync.zh-CN.md) | — |
+| `team/orbit-sync/operation/sync.status` | 操作 | [`sync.status`](sync.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | 记录 | [`layout.team-template`](layout.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
@@ -526,6 +553,16 @@
 | `content/export.publish-page` | [`export.publish-pr`](export.zh-CN.md) |
 | `content/export.publish-record` | [`export.publish-record`](export.zh-CN.md) |
 | `content/export.published-list` | [`export.published-list`](export.zh-CN.md) |
+| `content/property.edit-credit` | [`property.edit-credit`](property.zh-CN.md) |
+| `content/property.model` | [`property.model`](property.zh-CN.md) |
+| `content/property.normalize-all` | [`property.normalize-all`](property.zh-CN.md) |
+| `content/property.normalize-note` | [`property.normalize-note`](property.zh-CN.md) |
+| `content/property.people-fields` | [`property.people-fields`](property.zh-CN.md) |
+| `content/property.safe-edit` | [`property.safe-edit`](property.zh-CN.md) |
+| `content/property.tidy-choices` | [`property.tidy-choices`](property.zh-CN.md) |
+| `content/property.transfer-owner` | [`property.transfer-owner`](property.zh-CN.md) |
+| `content/property.type-names` | [`property.type-names`](property.zh-CN.md) |
+| `content/property.undo` | [`property.undo`](property.zh-CN.md) |
 | `discuss/access.comment-moderation` | [`access.admin-threads`](access.zh-CN.md) |
 | `discuss/agent.notification-attribution` | [`agent.notification-attribution`](agent.zh-CN.md) |
 | `discuss/anchor.cached-locations` | [`anchor.restart`](anchor.zh-CN.md) |
@@ -893,6 +930,15 @@
 | `identity/policy.edit-verdict` | [`ops.edit-verdict`](ops.zh-CN.md) |
 | `identity/presence.editing-identity` | [`sync.presence-editing`](sync.zh-CN.md) |
 | `identity/project.binding-role` | [`project.binding`](project.zh-CN.md) |
+| `identity/property.change-authors` | [`property.change-authors`](property.zh-CN.md) |
+| `identity/property.change-reviewers` | [`property.change-reviewers`](property.zh-CN.md) |
+| `identity/property.net-author` | [`property.edit-credit`](property.zh-CN.md) |
+| `identity/property.normalize-current` | [`property.normalize-note`](property.zh-CN.md) |
+| `identity/property.normalize-many` | [`property.normalize-all`](property.zh-CN.md) |
+| `identity/property.owner-transfer` | [`property.transfer-owner`](property.zh-CN.md) |
+| `identity/property.people-circles` | [`property.people-fields`](property.zh-CN.md) |
+| `identity/property.people-model` | [`property.model`](property.zh-CN.md) |
+| `identity/property.solo-credits` | [`property.model`](property.zh-CN.md) |
 | `identity/review.people` | [`review.flow`](review.zh-CN.md) |
 | `identity/review.solo-verdict` | [`review.approve`](review.zh-CN.md) |
 | `identity/store.profile-state` | [`store.account-state`](store.zh-CN.md) |
@@ -970,6 +1016,8 @@
 | `kernel/policy.agent-access` | [`ops.check-access`](ops.zh-CN.md) |
 | `kernel/policy.kernel-admin-override` | [`ops.admin-receipt`](ops.zh-CN.md) |
 | `kernel/project.bridge-bindings` | [`project.binding`](project.zh-CN.md) |
+| `kernel/property.bridge-normalize` | [`property.normalize-note`](property.zh-CN.md) |
+| `kernel/property.bridge-undo` | [`property.undo`](property.zh-CN.md) |
 | `kernel/review.bridge-personal` | [`review.approve`](review.zh-CN.md) |
 | `kernel/review.bridge-round` | [`review.request`](review.zh-CN.md) |
 | `kernel/review.bridge-timeline` | [`review.trajectory`](review.zh-CN.md) |
@@ -1094,6 +1142,7 @@
 | `settings/layout.team-startup-views` | [`layout.startup-views`](layout.zh-CN.md) |
 | `settings/layout.text-width` | [`layout.text-width`](layout.zh-CN.md) |
 | `settings/lifecycle.archive-restore-menus` | [`lifecycle.archive`](lifecycle.zh-CN.md) |
+| `settings/property.personal-normalize-commands` | [`property.normalize-all`](property.zh-CN.md) |
 | `settings/split.commands-and-menus` | [`split.pane-options`](split.zh-CN.md) |
 | `settings/sync.commands` | [`sync.control-commands`](sync.zh-CN.md) |
 | `settings/system.getting-started-guide` | [`system.getting-started-guide`](system.zh-CN.md) |

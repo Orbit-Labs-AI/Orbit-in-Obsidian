@@ -19,6 +19,30 @@ Tasks as Today, list, table and columns.
 
 ## Operations
 
+### Copy a link to the view (`board.copy-link`)
+
+Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `clipboard` |
+| Feature | `board.visit-view` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `of` | `string (<= 40)` | No | What is shown: task, decision or review; tasks without it |
+| `start` | `string (<= 200)` | No | The key of a saved view, or one that is always there: today, all, mine, agents |
+| `view` | `object` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `link` | `string (<= 100000)` | Yes | The link to the view |
+
 ### Save a view (`board.create-view`)
 
 Keeps layout, filters, groups and order under a name.
@@ -84,7 +108,7 @@ In a team, deletes a personal view that is kept on this device only.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `board.shared-views` |
 
 #### Input
@@ -113,7 +137,7 @@ Deletes this way of looking; the tasks in it stay.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `board.shared-views` |
 
 #### Input
@@ -232,7 +256,7 @@ Puts a task into another column or place, or below another task: one act, one st
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person or agent |
 | Feature | `board.drag-groups` |
 
 #### Input
@@ -254,6 +278,7 @@ Puts a task into another column or place, or below another task: one act, one st
 | --- | --- |
 | `archived` | It is archived; take it out of the archive first |
 | `no-change` | It is here already |
+| `person-only` | Moving a card to Done finishes or accepts the task and can only be done by a person. |
 
 ### Open the board (`board.open`)
 
@@ -272,6 +297,7 @@ Opens the board, with a view or filters if you like, for this visit only.
 | `of` | `string (<= 40)` | No | What is shown: task, decision or review; tasks without it |
 | `start` | `string (<= 200)` | No | The key of a saved view, or one that is always there: today, all, mine, agents |
 | `view` | `object` | No | How it looks this time |
+| `person` | `string (<= 80)` | No | Only the tasks of this person |
 
 #### Answer
 
@@ -336,7 +362,7 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `board.shared-views` |
 
 #### Input
@@ -372,3 +398,4 @@ Renames it, or keeps how it looks now. Only what changes; clear and drop take th
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `board.list` | Read the board | `board.list` | The groups, items and counts of a view, exactly as a person sees them. |
+| `board.visit-view` | A visit to a view | `board.copy-link` | Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved. |

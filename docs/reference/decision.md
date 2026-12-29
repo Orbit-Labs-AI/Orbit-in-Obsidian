@@ -41,12 +41,12 @@ Only for votes in which one option can be chosen.
 
 ### Carry it out (`decision.apply`)
 
-Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome.
+Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome.
 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only; preview required; Team space |
+| Rights | Person or agent; Team space |
 | Feature | `decision.apply` |
 
 #### Input
@@ -55,6 +55,7 @@ Makes the changes that follow in one step: starts, cancels or gives out tasks an
 | --- | --- | --- | --- |
 | `decision` | `key(decision)` | Yes | Which decision |
 | `review` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
+| `checks` | `array<object> (<= 300)` | No | Task title, state and affected fields as seen before acting |
 | `start` | `array<string> (<= 100)` | No | — |
 | `cancel` | `array<string> (<= 100)` | No | — |
 | `assign` | `array<object> (<= 100)` | No | — |
@@ -74,6 +75,7 @@ Makes the changes that follow in one step: starts, cancels or gives out tasks an
 | `decided` | This decision has been made. Reopen it before making changes. |
 | `not-owner` | Only the owner can do that. |
 | `not-voting` | It isn't open for votes |
+| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
 
 ### Archive a decision (`decision.archive`)
@@ -83,7 +85,7 @@ Puts decisions out of sight. They stay readable, remind nobody and hold up no ta
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `decision.archive` |
 
 #### Input
@@ -117,9 +119,11 @@ Settles on one option, on several or on words of one's own, with the reason. Tas
 | `review` | `string (<= 100000)` | No | The decision revision shown for confirmation |
 | `outcome` | `array<string (<= 40)> (<= 20)` | No | The options that were chosen |
 | `words` | `string (<= 200)` | No | A decision that is none of the options |
+| `apply` | `object` | No | What is carried out with it: related tasks to start, cancel or give out, and new ones |
+| `preparedBy` | `object` | No | Names the decider’s agent when it prepared the answer, or null for the decider in person |
+| `preparedVersion` | `string (<= 40)` | No | — |
 | `reason` | `string (<= 10000)` | No | The reason |
 | `again` | `date \| null` | No | The day on which to look again whether it still holds |
-| `apply` | `object` | No | What is carried out with it: related tasks to start, cancel or give out, and new ones |
 
 #### Answer
 
@@ -138,16 +142,17 @@ Settles on one option, on several or on words of one's own, with the reason. Tas
 | `nothing-chosen` | Choose an option or write what you decided |
 | `replaced` | This decision has been replaced. Open its successor instead. |
 | `reworded` | The question or an option has changed. Read it before you choose. |
+| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
 
 ### Correct the wording (`decision.correct`)
 
-Mends a slip without changing the meaning: votes go on counting. What has been decided has to be reopened first. Only a person does this.
+Corrects a slip without changing the meaning. Only a person can keep existing votes. An agent can correct before a ballot is cast or use decision.reword to ask anew.
 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only; Team space |
+| Rights | Person or agent; Team space |
 | Feature | `decision.wording` |
 
 #### Input
@@ -169,6 +174,7 @@ Mends a slip without changing the meaning: votes go on counting. What has been d
 
 | Code | Meaning |
 | --- | --- |
+| `ballots-cast` | People have voted. Say whether this is only a correction, or a new question that everybody answers again. |
 | `competing` | There are two versions of the question or an option. Choose one first. |
 | `decided` | This decision has been made. Reopen it before making changes. |
 | `no-option` | There is no such option |
@@ -249,7 +255,7 @@ Moves decisions to the trash, from where they can be restored. Tasks no longer w
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `decision.delete` |
 
 #### Input
@@ -284,6 +290,7 @@ The question, its options with their points, background, outcome and reason, and
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `proposal` | `object` | No | — |
 | `poll` | `object` | No | — |
 | `decision` | `key(decision)` | Yes | — |
 | `revision` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
@@ -409,6 +416,49 @@ No input.
 | --- | --- | --- | --- |
 | `shown` | `enum: here \| offered` | Yes | — |
 
+### Prepare a decision (`decision.propose`)
+
+Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `decision.outcome` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `review` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
+| `outcome` | `array<string (<= 40)> (<= 20)` | No | The options that were chosen |
+| `words` | `string (<= 200)` | No | A decision that is none of the options |
+| `apply` | `object` | No | What is carried out with it: related tasks to start, cancel or give out, and new ones |
+| `reason` | `string (<= 10000)` | Yes | Why to choose this answer |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `archived` | Restore this decision from the archive first. |
+| `changed` | The record changed. Review it before confirming. |
+| `competing` | There are two versions of the question or an option. Choose one first. |
+| `decided` | This decision has been made. Reopen it before making changes. |
+| `no-option` | There is no such option |
+| `nothing-chosen` | Choose an option or write what you decided |
+| `replaced` | This decision has been replaced. Open its successor instead. |
+| `reworded` | The question or an option has changed. Read it before you choose. |
+| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `unrelated` | Choose a task related to this decision or waiting for it. |
+
 ### Decide again (`decision.reopen`)
 
 Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again. A vote opens again; what was never voted on goes back to a draft.
@@ -451,7 +501,7 @@ Brings decisions back out of the trash, or out of the archive when they aren't i
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `decision.delete` |
 
 #### Input
@@ -473,7 +523,7 @@ Really changes the question, the options or how one answers. Everybody votes aga
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only; Team space |
+| Rights | Person or agent; Team space |
 | Feature | `decision.wording` |
 
 #### Input
@@ -517,7 +567,7 @@ Opens a draft for votes. The voters see it at once.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation; Team space |
+| Rights | Person or agent; Team space |
 | Feature | `decision.start-end` |
 
 #### Input

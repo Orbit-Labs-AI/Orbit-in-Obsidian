@@ -27,7 +27,7 @@ It is over and leaves pickers and groups; its tasks stay as they are.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `project.end` |
 
 #### Input
@@ -44,7 +44,7 @@ It is over and leaves pickers and groups; its tasks stay as they are.
 
 ### New project (`project.create`)
 
-Ask before reusing a name. An agent creates a project directly in a personal workspace; in a team, naming its owner as project lead requires one confirmation.
+Creates a project without merging duplicate names; every change can be undone. In a team workspace it names the user as project lead without granting rights.
 
 | Property | Value |
 | --- | --- |
@@ -92,7 +92,7 @@ Puts it into the trash, from where it comes back for 30 days; tasks keep its key
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `project.end` |
 
 #### Input
@@ -218,7 +218,7 @@ Brings it back out of the trash, or out of the archive when it isn't in the tras
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `project.end` |
 
 #### Input
@@ -240,7 +240,7 @@ Says whom to ask and who works on it; gives nobody a right.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation; Team space |
+| Rights | Person or agent; Team space |
 | Feature | `project.people` |
 
 #### Input

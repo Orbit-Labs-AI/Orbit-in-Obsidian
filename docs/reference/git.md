@@ -9,7 +9,7 @@ Commits, pulls, merges and pushes, as sync method or as live backup, with worktr
 | Module | `git` |
 | Needs | [`guard`](guard.md), `host`, [`sync`](sync.md) |
 | Availability | — |
-| Platforms | 24 not stated |
+| Platforms | 27 different ([details](platforms.md)) |
 
 ## Settings
 

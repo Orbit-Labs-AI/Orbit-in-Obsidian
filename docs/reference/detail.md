@@ -13,6 +13,29 @@ Opens any item in one dialog, the same from everywhere.
 
 ## Operations
 
+### Copy link (`detail.copy-link`)
+
+Returns a link to the item and puts it in the clipboard for a person; with a place it opens there.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `clipboard` |
+| Feature | `detail.link` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | `string (<= 400)` | Yes | Which one, such as task:it12bhwxblp5xmmv |
+| `at` | `string (<= 400)` | No | Where in it: a part, or one thing in a part, such as comments or comments/comment:7f3k |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `link` | `string (<= 100000)` | Yes | The link to the item |
+
 ### Throw away a new item that isn’t created yet (`detail.drop-blank`)
 
 Takes an empty page off this device.
@@ -145,3 +168,9 @@ Shows the empty page of a new item. Nothing is written before the person creates
   }
 }
 ```
+
+## Plain features
+
+| Feature | Name | Declarations | Description |
+| --- | --- | --- | --- |
+| `detail.link` | A link to a place in an item | `detail.copy-link` | Returns a link to the item and puts it in the clipboard for a person; with a place it opens there. |

@@ -85,6 +85,9 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
 | `personal/orbit-personal/operation/document.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/document.delete` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/document.normalize` | Operation | [`property.tidy`](property.md) | — |
+| `personal/orbit-personal/operation/document.normalizeAll` | Operation | [`property.tidy-all`](property.md) | — |
+| `personal/orbit-personal/operation/document.undoNormalize` | Operation | [`property.undo-tidy`](property.md) | — |
 | `personal/orbit-personal/operation/lifecycle.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
@@ -99,7 +102,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `personal/orbit-personal/operation/task.update` | Operation | [`task.update`](task.md) | — |
 | `personal/orbit-personal/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
+| `personal/orbit-personal/property/Agent` | Property | [`Agent`](property.md) | — |
+| `personal/orbit-personal/property/Types` | Property | [`Types`](property.md) | — |
+| `personal/orbit-personal/property/added` | Property | [`added`](property.md) | — |
 | `personal/orbit-personal/property/editor-width` | Property | [`editor-width`](layout.md) | — |
+| `personal/orbit-personal/property/updated` | Property | [`updated`](property.md) | — |
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | Record | [`decision.decisions`](decision.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
@@ -112,6 +119,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `personal/orbit-personal/setting/textWidthDefault` | Setting | [`layout.text-width-default`](layout.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | Setting | [`layout.status-bar-entries`](layout.md) | — |
+| `personal/orbit-personal/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `personal/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
 | `personal/orbit-projects/command/open-projects` | Command | [`project.open`](project.md) | — |
 | `personal/orbit-projects/command/publish-note` | Command | [`forge.publish-note`](forge.md) | — |
@@ -157,6 +165,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
+| `team/orbit-board/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `team/orbit-board/view/orbit-board` | View | [`board.main`](board.md) | — |
 | `team/orbit-comments/command/comment-document` | Command | [`comment.open-new`](comment.md) | — |
 | `team/orbit-comments/command/comment-selection` | Command | [`comment.open-new`](comment.md) | — |
@@ -201,6 +210,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-diagrams/view/settings:orbit-diagrams` | View | Retired | — |
 | `team/orbit-identity/command/archive-document` | Command | [`lifecycle.archive`](lifecycle.md) | — |
 | `team/orbit-identity/command/create-attributed-note` | Command | Retired | Every new note records its author. |
+| `team/orbit-identity/command/create-attributed-note` | Command | [`document.create`](document.md) | — |
 | `team/orbit-identity/command/normalize-all-document-properties` | Command | Retired | Settings, Maintenance, Tidy the properties of all notes. |
 | `team/orbit-identity/command/normalize-document-properties` | Command | [`property.tidy`](property.md) | — |
 | `team/orbit-identity/command/open-access` | Command | [`access.open`](access.md) | — |
@@ -232,7 +242,14 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
 | `team/orbit-identity/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
 | `team/orbit-identity/operation/document.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
+| `team/orbit-identity/operation/document.author` | Operation | [`property.update-people`](property.md) | — |
+| `team/orbit-identity/operation/document.authors` | Operation | [`property.update-people`](property.md) | — |
+| `team/orbit-identity/operation/document.create` | Operation | [`document.create`](document.md) | — |
 | `team/orbit-identity/operation/document.delete` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `team/orbit-identity/operation/document.normalize` | Operation | [`property.tidy`](property.md) | — |
+| `team/orbit-identity/operation/document.normalizeAll` | Operation | [`property.tidy-all`](property.md) | — |
+| `team/orbit-identity/operation/document.owner` | Operation | [`property.hand-over`](property.md) | — |
+| `team/orbit-identity/operation/document.reviewers` | Operation | [`property.update-people`](property.md) | — |
 | `team/orbit-identity/operation/identity.get` | Operation | [`identity.get`](identity.md) | — |
 | `team/orbit-identity/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.log` | Operation | [`lifecycle.result`](lifecycle.md) | — |
@@ -247,7 +264,14 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/task.update` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
+| `team/orbit-identity/property/Agent` | Property | [`Agent`](property.md) | — |
+| `team/orbit-identity/property/Author` | Property | [`Author`](property.md) | — |
+| `team/orbit-identity/property/Owner` | Property | [`Owner`](property.md) | — |
+| `team/orbit-identity/property/Reviewer` | Property | [`Reviewer`](property.md) | — |
+| `team/orbit-identity/property/Types` | Property | [`Types`](property.md) | — |
+| `team/orbit-identity/property/added` | Property | [`added`](property.md) | — |
 | `team/orbit-identity/property/editor-width` | Property | [`editor-width`](layout.md) | — |
+| `team/orbit-identity/property/updated` | Property | [`updated`](property.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | Record | [`identity.devices`](identity.md) | — |
 | `team/orbit-identity/setting/access.enforce` | Setting | [`access.enforce-rules`](access.md) | — |
@@ -331,7 +355,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/command/pause-sync` | Command | [`sync.pause`](sync.md) | — |
 | `team/orbit-sync/command/resume-sync` | Command | [`sync.resume`](sync.md) | — |
 | `team/orbit-sync/command/sync-now` | Command | [`sync.run`](sync.md) | — |
+| `team/orbit-sync/event/orbit-sync:changed` | Signal | [`sync.changed`](sync.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | Operation | [`guard.deletions`](guard.md) | — |
+| `team/orbit-sync/operation/sync.now` | Operation | [`sync.now`](sync.md) | — |
+| `team/orbit-sync/operation/sync.status` | Operation | [`sync.status`](sync.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | Record | [`layout.team-template`](layout.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
 | `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
@@ -526,6 +553,16 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/export.publish-page` | [`export.publish-pr`](export.md) |
 | `content/export.publish-record` | [`export.publish-record`](export.md) |
 | `content/export.published-list` | [`export.published-list`](export.md) |
+| `content/property.edit-credit` | [`property.edit-credit`](property.md) |
+| `content/property.model` | [`property.model`](property.md) |
+| `content/property.normalize-all` | [`property.normalize-all`](property.md) |
+| `content/property.normalize-note` | [`property.normalize-note`](property.md) |
+| `content/property.people-fields` | [`property.people-fields`](property.md) |
+| `content/property.safe-edit` | [`property.safe-edit`](property.md) |
+| `content/property.tidy-choices` | [`property.tidy-choices`](property.md) |
+| `content/property.transfer-owner` | [`property.transfer-owner`](property.md) |
+| `content/property.type-names` | [`property.type-names`](property.md) |
+| `content/property.undo` | [`property.undo`](property.md) |
 | `discuss/access.comment-moderation` | [`access.admin-threads`](access.md) |
 | `discuss/agent.notification-attribution` | [`agent.notification-attribution`](agent.md) |
 | `discuss/anchor.cached-locations` | [`anchor.restart`](anchor.md) |
@@ -893,6 +930,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/policy.edit-verdict` | [`ops.edit-verdict`](ops.md) |
 | `identity/presence.editing-identity` | [`sync.presence-editing`](sync.md) |
 | `identity/project.binding-role` | [`project.binding`](project.md) |
+| `identity/property.change-authors` | [`property.change-authors`](property.md) |
+| `identity/property.change-reviewers` | [`property.change-reviewers`](property.md) |
+| `identity/property.net-author` | [`property.edit-credit`](property.md) |
+| `identity/property.normalize-current` | [`property.normalize-note`](property.md) |
+| `identity/property.normalize-many` | [`property.normalize-all`](property.md) |
+| `identity/property.owner-transfer` | [`property.transfer-owner`](property.md) |
+| `identity/property.people-circles` | [`property.people-fields`](property.md) |
+| `identity/property.people-model` | [`property.model`](property.md) |
+| `identity/property.solo-credits` | [`property.model`](property.md) |
 | `identity/review.people` | [`review.flow`](review.md) |
 | `identity/review.solo-verdict` | [`review.approve`](review.md) |
 | `identity/store.profile-state` | [`store.account-state`](store.md) |
@@ -970,6 +1016,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/policy.agent-access` | [`ops.check-access`](ops.md) |
 | `kernel/policy.kernel-admin-override` | [`ops.admin-receipt`](ops.md) |
 | `kernel/project.bridge-bindings` | [`project.binding`](project.md) |
+| `kernel/property.bridge-normalize` | [`property.normalize-note`](property.md) |
+| `kernel/property.bridge-undo` | [`property.undo`](property.md) |
 | `kernel/review.bridge-personal` | [`review.approve`](review.md) |
 | `kernel/review.bridge-round` | [`review.request`](review.md) |
 | `kernel/review.bridge-timeline` | [`review.trajectory`](review.md) |
@@ -1094,6 +1142,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/layout.team-startup-views` | [`layout.startup-views`](layout.md) |
 | `settings/layout.text-width` | [`layout.text-width`](layout.md) |
 | `settings/lifecycle.archive-restore-menus` | [`lifecycle.archive`](lifecycle.md) |
+| `settings/property.personal-normalize-commands` | [`property.normalize-all`](property.md) |
 | `settings/split.commands-and-menus` | [`split.pane-options`](split.md) |
 | `settings/sync.commands` | [`sync.control-commands`](sync.md) |
 | `settings/system.getting-started-guide` | [`system.getting-started-guide`](system.md) |

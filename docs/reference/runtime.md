@@ -9,7 +9,7 @@ Reads what each module declares and starts or stops modules in the order of thei
 | Module | `runtime` |
 | Needs | — |
 | Availability | — |
-| Platforms | 9 not stated |
+| Platforms | 9 all |
 
 ## Operations
 

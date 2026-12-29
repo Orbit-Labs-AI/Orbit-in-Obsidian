@@ -10,29 +10,30 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | --- | --- | ---: |
 | `ask-first` | — | 0 |
 | `cancelled` | — | 0 |
-| `changed` | — | 6 |
+| `changed` | — | 14 |
 | `conflict` | Choose between the competing values before approving this record. | 1 |
 | `deleted` | — | 8 |
-| `failed` | — | 1 |
+| `failed` | Orbit could not save this private file. | 1 |
 | `forbidden` | rights cannot be checked | 1 |
+| `full` | There is not enough storage space on this device to save this file. Free space and try again. | 1 |
 | `incomplete` | Part of this record is missing. Wait for it before deciding. | 0 |
-| `invalid` | — | 2 |
+| `invalid` | Expected file bytes. | 2 |
 | `loop` | — | 0 |
-| `missing` | The record is not here. | 9 |
-| `not-allowed` | Several runs are active. Try again when one finishes. | 7 |
+| `missing` | The record is not here. | 10 |
+| `not-allowed` | Several runs are active. Try again when one finishes. | 9 |
 | `not-saved` | — | 0 |
 | `off` | Orbit cannot check what may be shared yet. | 3 |
 | `on-its-way` | — | 5 |
 | `over` | This operation ended. | 13 |
 | `person` | — | 0 |
-| `person-only` | — | 2 |
+| `person-only` | — | 5 |
 | `plan-changed` | The plan changed or expired. Review it again. | 0 |
 | `private` | Orbit cannot check access again. Change the record directly instead of undoing this action. | 16 |
 | `read-only` | — | 0 |
 | `reused` | — | 2 |
 | `stale` | — | 7 |
 | `stopped` | — | 1 |
-| `too-large` | — | 0 |
+| `too-large` | This file is larger than 20 MB and cannot be attached. | 0 |
 | `too-long` | — | 1 |
 | `too-many` | — | 3 |
 | `uncertain` | This may have happened; check before trying again. | 3 |
@@ -49,9 +50,11 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `answer-full` | [`model.reserve-request`](model.md) | This answer has used all the tokens that one answer may have. |
 | `archived` | [`board.move-card`](board.md) | It is archived; take it out of the archive first |
 | `archived` | [`decision.conclude`](decision.md) | Restore this decision from the archive first. |
+| `archived` | [`decision.propose`](decision.md) | Restore this decision from the archive first. |
 | `archived` | [`decision.reopen`](decision.md) | Restore this decision from the archive first. |
 | `archived` | [`decision.update`](decision.md) | Restore this decision from the archive first. |
 | `at-work` | [`alphaino.delete-chat`](alphaino.md) | AlphainO is still working in this chat; stop it first |
+| `ballots-cast` | [`decision.correct`](decision.md) | People have voted. Say whether this is only a correction, or a new question that everybody answers again. |
 | `being-undone` | [`agent.confirm-answer`](agent.md) | This answer is being taken back |
 | `being-undone` | [`agent.drop-answer`](agent.md) | This answer is being taken back |
 | `being-undone` | [`agent.place-answer`](agent.md) | This answer is being taken back |
@@ -64,11 +67,20 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `busy` | [`docmodel.patch`](docmodel.md) | The note cannot be changed at this moment. |
 | `changed` | [`decision.apply`](decision.md) | The record changed. Review it before confirming. |
 | `changed` | [`decision.object`](decision.md) | The record changed. Review it before confirming. |
+| `changed` | [`decision.propose`](decision.md) | The record changed. Review it before confirming. |
 | `changed` | [`docmodel.patch`](docmodel.md) | The block was changed after it was read. |
 | `changed` | [`model.create-consent`](model.md) | The recipient, account, key or price has just changed. Please read it again. |
+| `changed` | [`property.continue-tidy`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.hand-over`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.tidy`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.tidy-all`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.undo-tidy`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.update`](property.md) | This note changed a moment ago. Try again |
+| `changed` | [`property.update-people`](property.md) | This note changed a moment ago. Try again |
 | `changed` | [`review.approve`](review.md) | This note changed since you looked at it. Check what changed before deciding. |
 | `changed` | [`review.send-back`](review.md) | This note changed since you looked at it. Check what changed before deciding. |
 | `changed-since-seen` | [`layout.delete-team-layout`](layout.md) | That team layout offer changed and no longer matches what you expected to delete. |
+| `character` | [`document.create`](document.md) | A title can’t contain \ / : * ? " < > \|, which some devices refuse in file names. |
 | `circle` | [`decision.update`](decision.md) | A decision can't replace itself |
 | `circle` | [`task.create`](task.md) | The task would wait for itself |
 | `circle` | [`task.move`](task.md) | The task would wait for itself |
@@ -85,6 +97,7 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `closed` | [`task.update`](task.md) | The task is closed; reopen it first |
 | `competing` | [`decision.conclude`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `competing` | [`decision.correct`](decision.md) | There are two versions of the question or an option. Choose one first. |
+| `competing` | [`decision.propose`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `competing` | [`decision.reopen`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `competing` | [`decision.reword`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `competing` | [`decision.update`](decision.md) | There are two versions of the question or an option. Choose one first. |
@@ -96,6 +109,7 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `decided` | [`decision.conclude`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `decided` | [`decision.correct`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `decided` | [`decision.create`](decision.md) | This decision has been made. Reopen it before making changes. |
+| `decided` | [`decision.propose`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `decided` | [`decision.reword`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `decided` | [`decision.update`](decision.md) | This decision has been made. Reopen it before making changes. |
 | `deleted` | [`alphaino.add-answer`](alphaino.md) | This chat was deleted, so nothing was written; your words are still here |
@@ -114,6 +128,8 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `empty` | [`alphaino.update-chat`](alphaino.md) | A title needs at least one letter |
 | `empty` | [`comment.create`](comment.md) | Nothing is written yet |
 | `empty` | [`comment.reply`](comment.md) | Nothing is written yet |
+| `empty` | [`document.create`](document.md) | Enter a title. |
+| `ending` | [`document.create`](document.md) | A title can’t end in a period or a space, which Windows refuses. |
 | `failed` | [`ui.set-look`](ui.md) | The files could not be written, or Obsidian did not put the theme on. Nothing has changed. |
 | `folder` | [`review.approve`](review.md) | Only notes can be reviewed, not folders. |
 | `folder` | [`review.open`](review.md) | Only notes can be reviewed, not folders. |
@@ -145,13 +161,26 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `invalid` | [`mention.store-sending`](mention.md) | A request doesn’t match its digest |
 | `invalid-entry` | [`layout.set-startup-views`](layout.md) | Startup list contains an invalid view type or file path. |
 | `late` | [`agent.stop-request`](agent.md) | The answer is already being written, so it can’t be stopped |
+| `left` | [`property.continue-tidy`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.hand-over`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.tidy`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.tidy-all`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.undo-tidy`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.update`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left` | [`property.update-people`](property.md) | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
+| `left-alone` | [`document.create`](document.md) | Orbit creates no notes in this folder. You can change the excluded folders in the settings. |
 | `level` | [`model.choose`](model.md) | Choose a thinking level that this model offers. |
 | `limit` | [`agent.create-request`](agent.md) | Another request is being worked on, or the limit is reached |
+| `long` | [`document.create`](document.md) | The title is too long. Shorten it. |
 | `look-again` | [`identity.confirm-device`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
 | `look-again` | [`identity.link-records`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
 | `look-again` | [`identity.remove-device`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
 | `look-again` | [`identity.trust-device`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
 | `look-again` | [`identity.unlink-records`](identity.md) | Another device of yours says that it isn’t yours any more. Look at that first |
+| `look-again` | [`property.continue-tidy`](property.md) | This look is over. Look again |
+| `look-again` | [`property.list-changes`](property.md) | This look is over. Look again |
+| `look-again` | [`property.tidy-all`](property.md) | This look is over. Look again |
+| `look-again` | [`property.undo-tidy`](property.md) | This look is over. Look again |
 | `maintainer-only` | [`layout.set-startup-views`](layout.md) | Only team maintainers can update the team startup list. |
 | `maintainers-only` | [`board.update-view`](board.md) | A maintainer decides which view the team sees first, and there is none yet |
 | `managed` | [`docmodel.patch`](docmodel.md) | Orbit keeps this part of the note by itself. |
@@ -163,6 +192,7 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `missing` | [`editor.delete-draft`](editor.md) | That draft does not exist. |
 | `missing` | [`graph.explain`](graph.md) | This task is no longer here |
 | `missing` | [`mention.open-name`](mention.md) | This name is no longer available here. |
+| `missing` | [`mention.show-place`](mention.md) | The original passage could not be found. |
 | `missing` | [`sync.status`](sync.md) | There is no such file. |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.md) | No tab handoff record found for that device. |
 | `missing-template` | [`layout.delete-team-layout`](layout.md) | The team layout offer to delete was not found. |
@@ -184,7 +214,9 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `no-answer` | [`agent.place-answer`](agent.md) | This answer is in its place already, or no longer on this device |
 | `no-answer` | [`agent.view-answer`](agent.md) | This answer is in its place already, or no longer on this device |
 | `no-backup` | [`layout.restore-previous-sidebars`](layout.md) | No previous sidebar backup is stored on this device. |
+| `no-block` | [`embed.get`](embed.md) | This kind of item has no live block. |
 | `no-change` | [`board.move-card`](board.md) | It is here already |
+| `no-folder` | [`document.create`](document.md) | There is no such folder. |
 | `no-home` | [`agent.create-request`](agent.md) | This agent isn’t on this device |
 | `no-kind` | [`board.create-view`](board.md) | No module that shows it is on |
 | `no-kind` | [`board.list`](board.md) | No module that shows it is on |
@@ -195,6 +227,15 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `no-note` | [`docmodel.get`](docmodel.md) | There is no such note. |
 | `no-note` | [`docmodel.get-outline`](docmodel.md) | There is no such note. |
 | `no-note` | [`docmodel.patch`](docmodel.md) | There is no such note. |
+| `no-note` | [`embed.list`](embed.md) | There is no such note. |
+| `no-note` | [`property.continue-tidy`](property.md) | There is no such note |
+| `no-note` | [`property.get`](property.md) | There is no such note |
+| `no-note` | [`property.hand-over`](property.md) | There is no such note |
+| `no-note` | [`property.tidy`](property.md) | There is no such note |
+| `no-note` | [`property.tidy-all`](property.md) | There is no such note |
+| `no-note` | [`property.undo-tidy`](property.md) | There is no such note |
+| `no-note` | [`property.update`](property.md) | There is no such note |
+| `no-note` | [`property.update-people`](property.md) | There is no such note |
 | `no-note` | [`review.approve`](review.md) | This note cannot be found. |
 | `no-note` | [`review.open`](review.md) | This note cannot be found. |
 | `no-note` | [`review.reopen`](review.md) | This note cannot be found. |
@@ -204,6 +245,7 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `no-notes` | [`export.open`](export.md) | There are no notes to export. |
 | `no-option` | [`decision.conclude`](decision.md) | There is no such option |
 | `no-option` | [`decision.correct`](decision.md) | There is no such option |
+| `no-option` | [`decision.propose`](decision.md) | There is no such option |
 | `no-option` | [`decision.reword`](decision.md) | There is no such option |
 | `no-option` | [`decision.update`](decision.md) | There is no such option |
 | `no-option` | [`decision.vote`](decision.md) | There is no such option |
@@ -212,11 +254,20 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `no-passage` | [`comment.add-passage`](comment.md) | The passage that was chosen isn’t on this device any more; choose it again |
 | `no-passage` | [`comment.create`](comment.md) | The passage that was chosen isn’t on this device any more; choose it again |
 | `no-passage` | [`comment.set-selection`](comment.md) | The passage that was chosen isn’t on this device any more; choose it again |
+| `no-person` | [`property.hand-over`](property.md) | Nobody is known by that name. Choose a member |
+| `no-person` | [`property.update-people`](property.md) | Nobody is known by that name. Choose a member |
 | `no-place` | [`agent.confirm-answer`](agent.md) | There is no certain place for it; you can copy the answer |
 | `no-place` | [`agent.drop-answer`](agent.md) | There is no certain place for it; you can copy the answer |
 | `no-place` | [`agent.place-answer`](agent.md) | There is no certain place for it; you can copy the answer |
 | `no-place` | [`board.list`](board.md) | The last item of the page before is gone; read from the beginning |
 | `no-place` | [`detail.open-new`](detail.md) | The empty page has no place for this |
+| `no-properties` | [`property.continue-tidy`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.hand-over`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.tidy`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.tidy-all`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.undo-tidy`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.update`](property.md) | This workspace writes no properties into notes |
+| `no-properties` | [`property.update-people`](property.md) | This workspace writes no properties into notes |
 | `no-reason` | [`review.send-back`](review.md) | Say what should change when you request changes. |
 | `no-review` | [`review.reopen`](review.md) | This note has no review yet. |
 | `no-review` | [`review.revise`](review.md) | This note has no review yet. |
@@ -230,12 +281,17 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `no-view` | [`board.list`](board.md) | This view can't be found |
 | `no-view` | [`board.open`](board.md) | This view can't be found |
 | `no-view` | [`detail.open`](detail.md) | No module that shows it is on |
+| `no-way-back` | [`property.continue-tidy`](property.md) | The way back could not be saved, so no note was changed |
+| `no-way-back` | [`property.tidy-all`](property.md) | The way back could not be saved, so no note was changed |
+| `no-way-back` | [`property.undo-tidy`](property.md) | The way back could not be saved, so no note was changed |
 | `not-a-voter` | [`decision.vote`](decision.md) | You aren't among the voters |
 | `not-allowed` | [`agent.confirm-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.drop-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.keep-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`agent.place-answer`](agent.md) | Only Orbit itself records this |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.md) | Only Orbit itself records this |
+| `not-allowed` | [`logs.record-incident`](logs.md) | Only Orbit itself records program log entries. |
+| `not-allowed` | [`logs.record-run`](logs.md) | Only Orbit itself records program log entries. |
 | `not-allowed` | [`model.reserve-request`](model.md) | Only Orbit itself records use, when it sends a request. |
 | `not-allowed` | [`model.settle-request`](model.md) | Only Orbit itself records use, when it sends a request. |
 | `not-approved` | [`review.reopen`](review.md) | Only an approved note can be reopened. |
@@ -263,8 +319,11 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `not-yours` | [`comment.delete`](comment.md) | Only the author or the owner of the agent that wrote it can delete or restore this |
 | `not-yours` | [`comment.delete-thread`](comment.md) | Only the author or the owner of the agent that wrote it can delete or restore this |
 | `not-yours` | [`comment.restore`](comment.md) | Only the author or the owner of the agent that wrote it can delete or restore this |
+| `not-yours` | [`property.hand-over`](property.md) | Only the owner of this note or a maintainer can hand it over |
 | `nothing-chosen` | [`decision.conclude`](decision.md) | Choose an option or write what you decided |
+| `nothing-chosen` | [`decision.propose`](decision.md) | Choose an option or write what you decided |
 | `nothing-chosen` | [`decision.vote`](decision.md) | Choose an option or write what you decided |
+| `nothing-to-undo` | [`property.undo-tidy`](property.md) | There is no tidying to take back |
 | `off` | [`task.create`](task.md) | Private storage isn't available yet. Nothing was written. |
 | `off` | [`task.split`](task.md) | Private storage isn't available yet. Nothing was written. |
 | `off` | [`ui.set-look`](ui.md) | This version of Obsidian doesn't let Orbit change the theme; it is chosen in its settings. |
@@ -313,8 +372,11 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `past` | [`decision.reword`](decision.md) | The deadline has passed |
 | `past` | [`decision.start`](decision.md) | The deadline has passed |
 | `past` | [`decision.update`](decision.md) | The deadline has passed |
+| `person-only` | [`board.move-card`](board.md) | Moving a card to Done finishes or accepts the task and can only be done by a person. |
 | `person-only` | [`comment.forget-selection`](comment.md) | Only a person chooses in the window |
 | `person-only` | [`comment.set-selection`](comment.md) | Only a person chooses in the window |
+| `person-only` | [`logs.clear-incidents`](logs.md) | Only the person in the window can clear local error logs. |
+| `person-only` | [`logs.clear-runs`](logs.md) | Only the person in the window can clear local run traces. |
 | `phone-unsupported` | [`layout.apply-team-layout`](layout.md) | Desktop sidebar templates do not apply on phones. |
 | `private` | [`anchor.create`](anchor.md) | Private notes can’t keep passages yet, so that nothing leaves this device |
 | `private` | [`anchor.move`](anchor.md) | Private notes can’t keep passages yet, so that nothing leaves this device |
@@ -334,15 +396,21 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `private` | [`document.ensure-key`](document.md) | Orbit cannot safely register this file. Check where the file is stored and who shares it. |
 | `provider` | [`auth.create-account`](auth.md) | Orbit can't connect to this provider with an API key yet. |
 | `replaced` | [`decision.conclude`](decision.md) | This decision has been replaced. Open its successor instead. |
+| `replaced` | [`decision.propose`](decision.md) | This decision has been replaced. Open its successor instead. |
 | `replaced` | [`decision.reopen`](decision.md) | This decision has been replaced. Open its successor instead. |
+| `reserved` | [`document.create`](document.md) | Windows reserves this name. Choose another title. |
 | `reused` | [`agent.create-request`](agent.md) | The agent already has this request; it can’t be changed |
 | `reused` | [`docmodel.patch`](docmodel.md) | The key belongs to another call. |
 | `reworded` | [`decision.conclude`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.correct`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.object`](decision.md) | The question or an option has changed. Read it before you choose. |
+| `reworded` | [`decision.propose`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.reword`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `reworded` | [`decision.vote`](decision.md) | The question or an option has changed. Read it before you choose. |
 | `rule` | [`agent.create-request`](agent.md) | Your settings don’t allow this request |
+| `running` | [`property.continue-tidy`](property.md) | Orbit is tidying already |
+| `running` | [`property.tidy-all`](property.md) | Orbit is tidying already |
+| `running` | [`property.undo-tidy`](property.md) | Orbit is tidying already |
 | `same-option` | [`decision.correct`](decision.md) | This option is there already |
 | `same-option` | [`decision.create`](decision.md) | This option is there already |
 | `same-option` | [`decision.reword`](decision.md) | This option is there already |
@@ -371,10 +439,14 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `taken` | [`board.update-view`](board.md) | A view has this name already |
 | `taken` | [`comment.create`](comment.md) | Another comment stands under this key. Nothing was written, and your words are still here |
 | `taken` | [`comment.reply`](comment.md) | Another comment stands under this key. Nothing was written, and your words are still here |
+| `taken` | [`document.create`](document.md) | This folder already has a note with this title. |
 | `taken` | [`identity.link-records`](identity.md) | Another device already goes by this ID. Don’t say yes to it |
 | `taken` | [`identity.remove-device`](identity.md) | Another device already goes by this ID. Don’t say yes to it |
 | `taken` | [`identity.trust-device`](identity.md) | Another device already goes by this ID. Don’t say yes to it |
 | `taken` | [`identity.unlink-records`](identity.md) | Another device already goes by this ID. Don’t say yes to it |
+| `task-changed` | [`decision.apply`](decision.md) | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `task-changed` | [`decision.conclude`](decision.md) | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `task-changed` | [`decision.propose`](decision.md) | A related task changed or is no longer available. Review the updated effects before deciding. |
 | `today` | [`board.create-view`](board.md) | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `today` | [`board.update-view`](board.md) | Today is a page of its own and can't be saved as a view; use list, table or columns |
 | `too-deep` | [`task.create`](task.md) | Eight levels at most |
@@ -391,6 +463,13 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `uncertain` | [`agent.confirm-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.drop-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
 | `uncertain` | [`agent.place-answer`](agent.md) | The answer may already be there. Check the original place or copy the answer. |
+| `unclear` | [`property.continue-tidy`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.hand-over`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.tidy`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.tidy-all`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.undo-tidy`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.update`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
+| `unclear` | [`property.update-people`](property.md) | It is not certain how the properties of this note are meant, so they stay as they are |
 | `undo-uncertain` | [`agent.confirm-answer`](agent.md) | The answer may still be in the note. Check the original place or copy the answer. |
 | `undo-uncertain` | [`agent.drop-answer`](agent.md) | The answer may still be in the note. Check the original place or copy the answer. |
 | `undo-uncertain` | [`agent.place-answer`](agent.md) | The answer may still be in the note. Check the original place or copy the answer. |
@@ -421,6 +500,7 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `unready` | [`model.create-consent`](model.md) | The list of models can't be read now. |
 | `unrelated` | [`decision.apply`](decision.md) | Choose a task related to this decision or waiting for it. |
 | `unrelated` | [`decision.conclude`](decision.md) | Choose a task related to this decision or waiting for it. |
+| `unrelated` | [`decision.propose`](decision.md) | Choose a task related to this decision or waiting for it. |
 | `unsaved-draft` | [`layout.apply-team-layout`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.open-device-tabs`](layout.md) | Unsaved text is open outside a note; save or close it first. |
 | `unsaved-draft` | [`layout.restore-previous-sidebars`](layout.md) | Unsaved text is open outside a note; save or close it first. |

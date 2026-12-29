@@ -9,7 +9,7 @@
 | 模块 | `git` |
 | 依赖 | [`guard`](guard.zh-CN.md)、`host`、[`sync`](sync.zh-CN.md) |
 | 适用范围 | — |
-| 平台 | 24 未声明 |
+| 平台 | 27 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 设置
 

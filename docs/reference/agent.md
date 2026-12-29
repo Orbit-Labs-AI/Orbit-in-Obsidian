@@ -255,7 +255,7 @@ Recorded only by the run that works on the request.
 | `request` | `key(request)` | Yes | — |
 | `run` | `key(run)` | Yes | — |
 | `to` | `enum: publishing \| answered \| failed` | Yes | — |
-| `why` | `enum (15) \| null` | Yes | — |
+| `why` | `enum (32) \| null` | Yes | — |
 | `answer` | `string (<= 400) \| null` | Yes | — |
 | `unread` | `integer (0..1000000)` | Yes | — |
 

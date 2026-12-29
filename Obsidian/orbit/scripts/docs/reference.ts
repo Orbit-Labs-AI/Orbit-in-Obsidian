@@ -1818,8 +1818,16 @@ function extractModuleDottedIds(text: string, knownModules: ReadonlySet<string>)
   return [...found].sort(cmp);
 }
 
+async function packagedModules(root: string): Promise<ReadonlySet<string>> {
+  const index = await loadModuleFresh<{ readonly modules: readonly { readonly of: { readonly id: string } }[] }>(
+    join(root, "Obsidian", "orbit", "src", "modules", "index.ts"),
+  );
+  return new Set(index.modules.map(m => m.of.id));
+}
+
+/** A contract may land before its module, so its skill is held to what is declared only once the package has the module. */
 export async function checkDeclaredNames(root: string = rootDir): Promise<readonly DocFault[]> {
-  const data = await loadAllData(root);
+  const [data, packaged] = await Promise.all([loadAllData(root), packagedModules(root)]);
   const faults: DocFault[] = [];
 
   const knownModules = new Set<string>([
@@ -1836,7 +1844,7 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
 
   for (const loaded of data.allLoadedContracts) {
     const skill = loaded.contract.skill;
-    if (!skill) continue;
+    if (!skill || !packaged.has(loaded.contract.id)) continue;
     const rawFile = existsSync(join(root, ...loaded.file.split("/")))
       ? readFileSync(join(root, ...loaded.file.split("/")), "utf8")
       : "";

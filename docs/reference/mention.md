@@ -2,16 +2,42 @@
 
 English | [简体中文](mention.zh-CN.md) | [Reference index](README.md)
 
-Turns an @ into a person, an agent or an item, and hands requests to agents.
+Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents.
 
 | Property | Value |
 | --- | --- |
 | Module | `mention` |
 | Needs | [`docmodel`](docmodel.md), [`identity`](identity.md) |
 | Availability | Can be switched off |
-| Platforms | 17 not stated |
+| Platforms | 16 all, 1 different ([details](platforms.md)) |
 
 ## Operations
+
+### List where someone is named (`mention.list`)
+
+Finds paragraphs, list items and table cells in notes where a person, agent or everyone is named, with any linked task.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `mention.places` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `who` | `union (4)` | No | — |
+| `file` | `key(file)` | No | — |
+| `unconverted` | `boolean` | No | — |
+| `limit` | `integer (1..500)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `places` | `array<object> (<= 500)` | Yes | — |
+| `scanned` | `integer (0..100000)` | Yes | — |
 
 ### Open a mentioned identity (`mention.open-name`)
 
@@ -87,6 +113,32 @@ No output.
 | `open` | A request is still open, so the sending stays |
 | `other-person` | This belongs to another person; nothing was sent to the agent |
 
+### Open a referenced paragraph or sentence (`mention.show-place`)
+
+Find the quoted words without changing the note.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `mention.reference` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `block` | `string (<= 1024)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | The original passage could not be found. |
+
 ### Show a hidden request again (`mention.show-request`)
 
 Show a hidden request in its note without sending it again.
@@ -146,3 +198,4 @@ No output.
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `mention.name-button` | Open a name in the text | `mention.open-name` | Show me or a local agent in Identity and devices without asking the agent. |
+| `mention.places` | Where somebody is named | `mention.list` | Finds paragraphs, list items and table cells in notes where a person, agent or everyone is named, with any linked task. |

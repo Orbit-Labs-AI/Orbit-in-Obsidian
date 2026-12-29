@@ -20,6 +20,22 @@ Archives, deletes and restores files together with what belongs to them.
 
 ## Settings
 
+### Days to keep archived files (`lifecycle.archive-days`)
+
+Orbit reminds you to review archived files after this many days (0 keeps them for good).
+
+| Property | Value |
+| --- | --- |
+| Normal | `0` |
+| Type and limits | `integer (0..3650)` |
+| Who may set it | Team (maintainers) |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `0` | Archived files are kept for good. |
+| `10` | Orbit reminds you to clean up archived files after 10 days. |
+
 ### Archive folder (`lifecycle.archive-folder`)
 
 Subfolders are kept, and an archived note can be restored.
@@ -34,6 +50,24 @@ Subfolders are kept, and an archived note can be restored.
 | Value | Sentence |
 | --- | --- |
 | `"Archive"` | Archived notes move to Archive. |
+
+### Attachment lists (`lifecycle.attachment-lists`)
+
+Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them.
+
+| Property | Value |
+| --- | --- |
+| Normal | `[]` |
+| Type and limits | `array<text> (<= 8)` |
+| Who may set it | Team (maintainers) |
+| Level | Advanced |
+| When | Team space |
+
+| Value | Sentence |
+| --- | --- |
+| `[]` | Orbit keeps no attachment list. |
+| 1 item | Orbit keeps the attachment list A. |
+| Multiple items | Orbit keeps … and …. |
 
 ## Operations
 

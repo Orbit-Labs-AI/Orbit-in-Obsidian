@@ -17,6 +17,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`calendar`](calendar.md) | 13 | 11 | 2 | 0 |
 | [`comment`](comment.md) | 26 | 24 | 2 | 0 |
 | `component` | 10 | 0 | 0 | 10 |
+| [`compose`](compose.md) | 13 | 10 | 3 | 0 |
 | [`config`](config.md) | 16 | 0 | 0 | 16 |
 | [`context`](context.md) | 4 | 0 | 0 | 4 |
 | [`decision`](decision.md) | 37 | 0 | 0 | 37 |
@@ -26,37 +27,40 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`docmodel`](docmodel.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.md) | 10 | 0 | 0 | 10 |
 | [`editor`](editor.md) | 10 | 8 | 2 | 0 |
-| `events` | 2 | 0 | 0 | 2 |
+| [`embed`](embed.md) | 11 | 9 | 2 | 0 |
+| `events` | 2 | 2 | 0 | 0 |
 | [`export`](export.md) | 20 | 7 | 13 | 0 |
 | `genui` | 9 | 0 | 0 | 9 |
-| [`git`](git.md) | 24 | 0 | 0 | 24 |
+| [`git`](git.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.md) | 15 | 13 | 2 | 0 |
 | [`guard`](guard.md) | 17 | 0 | 0 | 17 |
 | [`history`](history.md) | 7 | 0 | 0 | 7 |
-| `host` | 7 | 0 | 0 | 7 |
+| `host` | 7 | 4 | 3 | 0 |
 | [`identity`](identity.md) | 20 | 0 | 0 | 20 |
 | [`inbox`](inbox.md) | 33 | 0 | 0 | 33 |
-| `jobs` | 4 | 0 | 0 | 4 |
+| `jobs` | 4 | 3 | 1 | 0 |
 | [`layout`](layout.md) | 8 | 0 | 0 | 8 |
 | [`lifecycle`](lifecycle.md) | 11 | 10 | 1 | 0 |
-| [`mention`](mention.md) | 17 | 0 | 0 | 17 |
+| [`logs`](logs.md) | 6 | 0 | 0 | 6 |
+| [`mention`](mention.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
 | [`model`](model.md) | 10 | 8 | 2 | 0 |
 | [`obsidian-sync`](obsidian-sync.md) | 4 | 0 | 0 | 4 |
-| [`ops`](ops.md) | 9 | 0 | 0 | 9 |
+| [`ops`](ops.md) | 9 | 9 | 0 | 0 |
 | [`project`](project.md) | 12 | 11 | 1 | 0 |
+| [`property`](property.md) | 12 | 0 | 0 | 12 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
-| [`runtime`](runtime.md) | 9 | 0 | 0 | 9 |
+| [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
 | [`split`](split.md) | 26 | 0 | 0 | 26 |
-| [`store`](store.md) | 30 | 0 | 0 | 30 |
+| [`store`](store.md) | 30 | 30 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 0 | 0 | 32 |
 | [`system`](system.md) | 29 | 0 | 0 | 29 |
 | [`task`](task.md) | 52 | 0 | 0 | 52 |
 | [`telemetry`](telemetry.md) | 3 | 0 | 0 | 3 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.md) | 17 | 0 | 0 | 17 |
-| Total | 826 | 229 | 48 | 549 |
+| [`ui`](ui.md) | 17 | 16 | 1 | 0 |
+| Total | 871 | 337 | 86 | 448 |
 
 ## Differences by module
 
@@ -94,6 +98,15 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `comment.margin` | Comments beside the text | Phone | Another way | a press on the marked words or on the small mark beside them opens the thread as a sheet, and the right drawer lists all threads of the note |
 | `comment.write` | Comment on a passage, note or item | Tablet, Phone | Another way | a button at the words that a long press has marked; the shortcuts need a hardware keyboard |
 
+### Block reuse (`compose`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `compose.choose` | Choose where it goes | Tablet, Phone | Another way | chosen on a sheet that stands above the keyboard; no dragging |
+| `compose.drag` | Drag blocks between two notes | Phone | Another way | Move to another note in the menu of the selection |
+| `compose.drag` | Drag blocks between two notes | Tablet | Another way | Move to another note in the menu of the selection |
+| `compose.move` | Move blocks to another note | Tablet, Phone | Another way | chosen on a sheet that stands above the keyboard; no dragging |
+
 ### Diagrams (`diagram`)
 
 | Feature | Name | Platforms | Support | How or why |
@@ -109,6 +122,13 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `editor.paste-in-field` | Paste pictures and web text into a field | Tablet, Phone | Another way | paste from the system menu or insert a picture from the mobile toolbar; file drag-and-drop works only where the system supports it |
 | `editor.submit-keys` | Keys to send and to leave | Tablet, Phone | Another way | — |
+
+### Embedded items (`embed`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `embed.act` | Act on an item in the text | Tablet, Phone | Another way | hold the link for its menu, which is a sheet from below on a phone |
+| `embed.form` | Change how an item is shown | Tablet, Phone | Another way | hold the item for its menu, which is a sheet from below on a phone |
 
 ### Export (`export`)
 
@@ -128,6 +148,38 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `export.pdf-standalone` | Export with every other module off | Tablet, Phone | Another way | use Word without any other modules |
 | `export.word` | Export to Word | Tablet, Phone | Another way | save Word files in the vault instead of a desktop folder |
 
+### Git (`git`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `git.ask-github` | Probe GitHub before fetching | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.auto-cycle` | Automatic Git commit, pull and push | Tablet, Phone | Another way | Use Obsidian Sync or a shared folder to send changes to your computer. Check for its backup receipt here. |
+| `git.busy-files` | Defer pulled files locked by other apps | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.check-interval` | Adaptive and configurable Git check interval | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.commit-message` | Descriptive Git commit titles | Tablet, Phone | Another way | Use Obsidian Sync or a shared folder to send changes to your computer. Check for its backup receipt here. |
+| `git.fast-records` | Fast-track record pushes over Git | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.first-push` | Safe first push on an empty repository | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.fixed-branch` | Pin synced Git branch and upstream | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.gitignore-block` | Manage Orbit block in .gitignore | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.half-moves` | Preserve old path when new name cannot sync | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.idle-cost` | Avoid redundant Git scans while idle | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.interrupted-pull` | Finish an interrupted Git pull | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.letter-case-rename` | Propagate case-only file and folder renames | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.linked-folder` | Leave symlinked folders untouched | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.live-backup` | Live backup with Git | Tablet, Phone | Another way | Use Obsidian Sync or a shared folder to send changes to your computer. Check for its backup receipt here. |
+| `git.name-clash` | Stop pull on case-colliding file names | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.obsidian-git-handover` | Pause and restore Obsidian Git timers | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.own-repository` | Isolate vault Git calls from terminal environment | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.program` | Locate the local Git executable | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.quiet-state` | Batch low-priority internal files into commits | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.renames-known` | Commit known note renames before edits | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.repository-forms` | Support Git worktrees, reftables and empty clones | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.safe-stops` | Stop safely when the Git repository needs attention | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.saved-states` | Browse Git backup versions | Tablet, Phone | Another way | Open Note history for versions kept on this device. Git versions are on your computer. |
+| `git.set-aside-copies` | Save kept copy for untracked files on pull | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.stale-lock` | Remove stale Git index locks | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+| `git.worktrees` | Browse Git worktrees | Tablet, Phone | Not available | Use Git on a computer. Phones and tablets cannot start Git. |
+
 ### Relations (`graph`)
 
 | Feature | Name | Platforms | Support | How or why |
@@ -135,11 +187,32 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `graph.connect-by-line` | Draw a line to relate | Phone | Another way | at a chosen task, Wait for… opens a list of tasks to choose from; there is no room to draw a line |
 | `graph.map` | Dependency graph | Phone | Another way | upright, the way to a goal stands as rows step by step; across, the map itself |
 
+### Host adapter (`host`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `host.atomic-write` | Serialize and atomically replace files | Tablet, Phone | Another way | stages beside the target, moves the old file aside before rename, and keeps local recovery copies |
+| `host.atomic-write` | Serialize and atomically replace files | Windows | Another way | uses local recovery copies where directory sync is unsupported |
+| `host.cli-request` | Send a request from the command line | Tablet, Phone | Not available | command-line operation requests run only on desktop; mobile uses in-app commands and links |
+| `host.safe-fetch` | Check public web addresses | Tablet, Phone | Another way | uses Obsidian requestUrl with explicit user confirmation per URL and reports checks the mobile host cannot perform |
+
+### Scheduler (`jobs`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `jobs.git-budget` | Limit concurrent Git jobs | Tablet, Phone | Not available | Git child processes run only on desktop; mobile vaults sync via Obsidian Sync or shared folders |
+
 ### Archive and delete (`lifecycle`)
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `lifecycle.restore` | Restore a note with what went with it | Tablet, Phone | Another way | — |
+
+### Mention (`mention`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `mention.ask-here` | Ask in a note | Tablet, Phone | Another way | tap Ask beside the waiting name or open the ask box as a sheet from the menu; on a tablet with a keyboard Mod+Enter works too |
 
 ### Statistics (`metrics`)
 
@@ -182,3 +255,9 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `transfer.plugin-takeover` | Switch between Orbit installations on restart | Tablet, Phone | Another way | only Link cards and Diagrams of the old plugins run here and keep no records; Orbit switches them off through the list of Obsidian and starts anew |
 | `transfer.quarantine-unreadable-note` | Quarantine unreadable legacy task notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
 | `transfer.quarterly-task-archive` | Read legacy quarterly archived task notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
+
+### UI kit (`ui`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `ui.move-window` | Preserve view state across window moves and language switches | Tablet, Phone | Not available | Obsidian shows a single window there; a restart and a change of language keep the page as well |

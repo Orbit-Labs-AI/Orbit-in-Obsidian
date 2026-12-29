@@ -44,7 +44,7 @@ Puts tasks out of sight and changes nothing else; name the subtasks that are to 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.archive` |
 
 #### Input
@@ -99,7 +99,7 @@ Canceling ends a repeat. To skip just one occurrence, use task.skip.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.status` |
 
 #### Input
@@ -198,7 +198,7 @@ Moves only the named tasks to the trash, from where they can be restored; their 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.delete` |
 
 #### Input
@@ -524,12 +524,12 @@ Changes parent, project or order; everything below goes along. Below a parent it
 
 ### Reopen a task (`task.reopen`)
 
-A done or canceled task is Todo again; the first completion stays in the history.
+Returns a done or canceled task to Todo and keeps the earlier completion in history. Only a person can reopen accepted work.
 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.status` |
 
 #### Input
@@ -553,7 +553,7 @@ Brings tasks back out of the trash, or out of the archive when they aren't in th
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.delete` |
 
 #### Input
@@ -645,7 +645,7 @@ Make one successor on completion or skip. Use null to stop repeating.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.repeat` |
 
 #### Input
@@ -675,7 +675,7 @@ Cancels this occurrence and makes the next one. The repeat goes on.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `task.repeat` |
 
 #### Input

@@ -7,7 +7,7 @@ The agent that lives in Orbit: reads what the question is about and writes the a
 | Property | Value |
 | --- | --- |
 | Module | `alphaino` |
-| Needs | [`context`](context.md), `logs`, [`model`](model.md), [`ops`](ops.md) |
+| Needs | [`context`](context.md), [`logs`](logs.md), [`model`](model.md), [`ops`](ops.md) |
 | Availability | Can be switched off |
 | Platforms | 12 all, 2 different ([details](platforms.md)) |
 

@@ -7,7 +7,7 @@ Orbit 自带的 Agent：读取提问处的内容，经所选模型写出回答�
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `alphaino` |
-| 依赖 | [`context`](context.zh-CN.md)、`logs`、[`model`](model.zh-CN.md)、[`ops`](ops.zh-CN.md) |
+| 依赖 | [`context`](context.zh-CN.md)、[`logs`](logs.zh-CN.md)、[`model`](model.zh-CN.md)、[`ops`](ops.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 12 全平台，2 有差异（[详情](platforms.zh-CN.md)） |
 

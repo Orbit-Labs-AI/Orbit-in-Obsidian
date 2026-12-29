@@ -212,6 +212,15 @@ function createFixtureRepo(): string {
   );
 
   writeFileSync(
+    join(dir, "Obsidian/orbit/src/modules/index.ts"),
+    [
+      'import { config } from "../contracts/config.ts";',
+      'import { demo } from "../contracts/demo.ts";',
+      "export const modules = [{ of: config }, { of: demo }];",
+    ].join("\n") + "\n",
+  );
+
+  writeFileSync(
     join(dir, "Obsidian/orbit/src/modules/demo/features.ts"),
     [
       "export const features = [",
@@ -481,6 +490,26 @@ describe("reference generator and stale/name checks", () => {
       const guideFaults = await checkDeclaredNames(dir);
       assert.ok(guideFaults.some(f => f.file === "docs/guide/demo.md" && f.message.includes("demo.ghost-op")));
       assert.ok(guideFaults.some(f => f.file === "docs/guide/demo.md" && f.message.includes("config.missing-setting")));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lets a contract land before its module and holds its skill to the declarations once the package has it", async () => {
+    const dir = createFixtureRepo();
+    try {
+      writeFileSync(
+        join(dir, "Obsidian/orbit/src/contracts/later.ts"),
+        'export const later = { id: "later", name: { en: "Later", zh: "以后" }, what: { en: "Comes later.", zh: "以后再来。" }, operations: {}, skill: { en: "Use later.list.", zh: "使用 later.list。" } };\n',
+      );
+      assert.deepEqual(await checkDeclaredNames(dir), []);
+
+      const index = join(dir, "Obsidian/orbit/src/modules/index.ts");
+      writeFileSync(
+        index,
+        'import { later } from "../contracts/later.ts";\n' + readFileSync(index, "utf8").replace("{ of: demo }", "{ of: demo }, { of: later }"),
+      );
+      assert.ok((await checkDeclaredNames(dir)).some(f => f.message.includes("later.list")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
