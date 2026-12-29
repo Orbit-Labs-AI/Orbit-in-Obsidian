@@ -62,6 +62,10 @@ const asked = {
     name: { zh: "按名称", en: "By name" },
   }, { zh: "怎样排列，不写就是最相关的在前", en: "The order; without it the best match first" })),
   reverse: maybe(flag({ zh: "倒过来排", en: "The other way round" })),
+  hops: maybe(whole(0, 2, {
+    zh: "从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 limit",
+    en: "How many steps to go on from the notes that were found: 0 for none (the same when it is not given), 1 or 2. What is reached shares no word with the question, but is bound to a note that was found: by a link between them, a tag they share, a heading of one that names the other, or by nearness in meaning. At most 30 notes are reached; they stand behind what was found directly and don't count toward limit",
+  })),
 };
 /** One search as a person made it. It is kept, opened again and handed to agents in this form. */
 export const question = shape(asked);
@@ -86,6 +90,7 @@ const found = shape({
   version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 `since` 传入", en: "The version of the note in which it was found; pass it to docmodel.get as `since`" })),
   changed: orNull(moment({ zh: "最后修改时间", en: "When it was last changed" })),
   matches: count({ zh: "文字一共匹配几处；0 表示是按意思找到的", en: "How many places match by their words; 0: it was found by its meaning" }),
+  reached: orNull(shape({ zh: text(200), en: text(200) }), { zh: "是怎么找到的，如“由「Delta」链接而来”；问题本身找到的为 null", en: "How it was reached, such as “Linked from Delta”; null when the question found it itself" }),
   places: list(place, limits.places, { zh: "其中的几处", en: "Some of these places" }),
 });
 export type Found = Of<typeof found>;
@@ -447,7 +452,7 @@ export const searchModule = contract({
     way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
   ],
   skill: {
-    zh: "找资料先用 search.find：`words` 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 `file`、`at` 和 `since`（即 `version`）读原文，附件用 search.list-excerpts。被拒绝为 `unsure` 说明笔记已被修改，重新搜索即可。`complete` 为 false 或 `left` 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
-    en: "Begin with search.find: write `words` as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing `file`, `at`, and `version` as `since`; read attachments with search.list-excerpts. If that is refused as `unsure`, the note has changed since: search again. While `complete` is false or `left` isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
+    zh: "找资料先用 search.find：`words` 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 `file`、`at` 和 `since`（即 `version`）读原文，附件用 search.list-excerpts。被拒绝为 `unsure` 说明笔记已被修改，重新搜索即可。`complete` 为 false 或 `left` 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。想找与结果有关、用词却不同的笔记时，加上 `hops: 1` 或 `2`：走出来的笔记在 `reached` 里说明是怎么找到的。",
+    en: "Begin with search.find: write `words` as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing `file`, `at`, and `version` as `since`; read attachments with search.list-excerpts. If that is refused as `unsure`, the note has changed since: search again. While `complete` is false or `left` isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again. To find notes that are bound to the results but use other words, add `hops: 1` or `2`: `reached` says how each of them was reached.",
   },
 });

@@ -3,6 +3,7 @@ import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex, Wanted } from "..
 import { atOnce } from "../../shared/search/types.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
 import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { walk } from "./hops.ts";
 import { itemId, Meaning } from "./meaning.ts";
 import type { VectorStore } from "./vector-store.ts";
 import { wordsSheet } from "./word.ts";
@@ -200,6 +201,8 @@ interface Search {
   readonly results: Results;
   readonly scan: Generator<void>;
   readonly links: (path: string) => readonly string[];
+  /** Goes on from the best finds once the question has been answered; absent when nobody asked for it. */
+  readonly walk: Generator<void, void> | undefined;
   last: number;
   of: number;
   scanned: boolean;
@@ -287,6 +290,7 @@ export function createIndex(worker: Worker) {
       }
       yield;
     }
+    if (search.walk) yield* search.walk;
   }
 
   function start(ask: Ask, words: ReadWords, last = -Infinity) {
@@ -298,7 +302,8 @@ export function createIndex(worker: Worker) {
       return file ? sources.get(file) ?? file.sheet?.links ?? [] : [];
     };
     const results = new Results(ask, worker, words, links, cursors);
-    const search: Search = { ask, words, results, sources, links, awaited: new Set(), scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, paused: false, last };
+    const search: Search = { ask, words, results, sources, links, awaited: new Set(), scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, paused: false, last,
+      walk: ask.input.hops ? walk({ limits: ask.limits, placesOf: worker.placesOf, shelf, answers: results, now: worker.now, near: (id, fits) => meaning.nearTo(id, fits) }, ask.input.hops) : undefined };
     function* scanLater() { yield* scan(search); }
     active.set(ask.ask, search);
     schedule(search);
