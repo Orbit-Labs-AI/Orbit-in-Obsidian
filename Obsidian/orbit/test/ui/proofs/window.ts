@@ -58,13 +58,13 @@ export const windows: readonly Proof[] = [
     assert.equal((await fill(9)).top, put.top);
     await screen.key("Escape");
   } },
-  { name: "on a phone it stands below the clock with round corners and goes on to the lower edge, and what one reads ends above the bar there", async run({ screen }) {
+  { name: "on a phone it stands below the clock with round corners and ends above the bar there, and its ground goes on to the lower edge", async run({ screen }) {
     await screen.size(360, 780, true);
     await screen.run(() => { document.body.classList.add("is-mobile"); for (const [name, value] of [["top", "59px"], ["bottom", "34px"]]) document.body.style.setProperty("--safe-area-inset-" + name, value!); });
     try {
       await (await late(screen))(60);
-      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, reads: dialog.querySelector(".orbit-dialog-body")!.getBoundingClientRect().bottom, sheet: "sheet" in dialog.dataset }; });
-      assert.deepEqual(seen, { top: 59, bottom: 780, reads: 746, sheet: true });
+      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, sheet: "sheet" in dialog.dataset }; });
+      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, sheet: true });
       await screen.key("Escape");
     } finally {
       await screen.run(() => { document.body.classList.remove("is-mobile"); for (const name of ["top", "bottom"]) document.body.style.removeProperty("--safe-area-inset-" + name); });

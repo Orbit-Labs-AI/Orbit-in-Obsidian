@@ -211,13 +211,13 @@ if (scenario === "first") {
     await pane.until("switches again", said, "Thumbnails");
     await inPlace();
     const at = await pane.run(selector => {
-      const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
-      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.getAttribute("aria-checked") };
+      const button = document.querySelectorAll<HTMLInputElement>(selector)[1]!, box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, checked: button.checked };
     }, control);
-    assert.equal(at.checked, "true");
+    assert.ok(at.checked);
     await pane.click(at.x, at.y);
-    await pane.until("a real press works", selector => document.querySelectorAll(selector)[1]?.getAttribute("aria-checked") === "false", control);
-    await pane.until("the page confirms that it is off", said, "Its notes and records are still there.");
+    await pane.until("a real press works", selector => document.querySelectorAll<HTMLInputElement>(selector)[1]?.checked === false, control);
+    await pane.until("the page confirms that it is off", said, "Switched off; its notes and records are still there.");
   });
   step("Obsidian's own search finds a setting and a feature by pinyin", async () => {
     await open();
@@ -370,7 +370,7 @@ if (scenario === "first") {
     await pane.until("what goes with it is named", shows, "Without Link cards, these stop too: Thumbnails.");
     await pane.picture("takes");
     await pane.press("yes", "Switch off");
-    await pane.until("it is off", said, "Its notes and records are still there.");
+    await pane.until("it is off", said, "Switched off; its notes and records are still there.");
     await pane.until("the other one says why", said, "Needs Link cards, which is off.");
     assert.equal(await hand.run(command), false);
     await pane.picture("off");

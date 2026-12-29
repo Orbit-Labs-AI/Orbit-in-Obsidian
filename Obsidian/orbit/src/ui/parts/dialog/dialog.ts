@@ -105,7 +105,7 @@ export const Dialog = component({
   const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
   const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
-  const room = state(roomOf(win.peek())), floor = state(win.peek().innerHeight), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
+  const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
@@ -195,7 +195,6 @@ export const Dialog = component({
   };
   const look = () => {
     room.value = roomOf(win.peek());
-    floor.value = win.peek().innerHeight;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
@@ -259,9 +258,7 @@ export const Dialog = component({
       short = scarce;
     }
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    /** On a phone it goes on behind what Obsidian or the keyboard keeps for itself below. */
-    const under = page.value ? Math.max(0, floor.value - room.value.top - room.value.height) : 0;
-    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high + under), maxHeight: px(most + under), ...under > 0 && { paddingBottom: px(under) }, visibility: placed.value ? "visible" : "hidden" };
+    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, sheet: page.value && room.value.top > 0, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },

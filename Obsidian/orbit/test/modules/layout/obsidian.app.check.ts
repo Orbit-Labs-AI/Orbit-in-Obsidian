@@ -108,7 +108,7 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
     const sign = document.querySelector<HTMLElement>('[data-status-id="layout.text-width-status"]')!;
     return sign.innerText.trim() === "" && /700/.test(sign.getAttribute("aria-label") ?? "");
   });
-  const width = () => document.body.style.getPropertyValue("--file-line-width"), stored = () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700 });
+  const width = () => document.body.style.getPropertyValue("--file-line-width"), stored = () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700, type: { check: (value: unknown) => value } });
   await hand.reach("the sign", sign);
   await hand.until("the slip stands", () => document.querySelector('.orbit-popover input[type="range"]'));
   await hand.picture("width-slip");
@@ -117,7 +117,7 @@ step("bar: the width of the text is a sign whose slip has the slider, commands a
   await hand.until("the note follows the hand", () => document.body.style.getPropertyValue("--file-line-width") === "900px");
   assert.equal(await hand.run(stored), before, "nothing is stored while one drags");
   await hand.run(() => { document.querySelector('.orbit-popover input[type="range"]')!.dispatchEvent(new Event("change", { bubbles: true })); });
-  await hand.until("it is stored when the hand lets go", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700 }) === 900);
+  await hand.until("it is stored when the hand lets go", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.setting({ id: "layout.text-width-default", normal: 700, type: { check: (value: unknown) => value } }) === 900);
   assert.ok(await hand.run(() => !!document.querySelector(".orbit-popover")), "and the slip stays for another try");
   await hand.key("Escape", "Escape", 27);
   await hand.until("the slip has closed", () => !document.querySelector(".orbit-popover"));

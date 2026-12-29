@@ -38,6 +38,15 @@
     border-radius: var(--modal-radius) var(--modal-radius) 0 0;
   }
 
+  /* Its ground goes on behind what Obsidian or the keyboard keeps for itself below. */
+  .orbit-dialog[data-page]::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    block-size: 100vh;
+    background: inherit;
+  }
+
   .orbit-dialog-inside {
     flex: 1 1 auto;
     min-block-size: 0;
