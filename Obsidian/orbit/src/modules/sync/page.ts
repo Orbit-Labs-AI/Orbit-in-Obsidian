@@ -58,17 +58,17 @@ export const page: Draw = (screen, stay) => {
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
     const deletions = (one: Waiting) => h(Disclosure, {
-      key: one.batch, place: "sync:" + one.batch, title: one.direction === "going" ? ["这里删除或退回旧版的文件", "Files deleted or set back here"] : ["别处删除的文件", "Files deleted elsewhere"],
+      key: one.batch, place: "sync:" + one.batch, title: one.earlier ? ["这里退回旧版或删除的文件", "Files set back or deleted here"] : one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"],
       summary: [one.count + " 个", String(one.count)], note: pair(one.says),
     }, list({
       label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
-      more: ({ record }) => record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
+      more: ({ record, earlier }) => earlier ? ["退回到了以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
     }));
     const answers = (one: Waiting) => one.decided
-      ? h(StateMark, { state: "running", label: ["已选择，正在处理", "Chosen, under way"] })
+      ? h(StateMark, { state: "waiting", label: ["已选择，正在处理", "Chosen, under way"] })
       : h(ActionRow, { label: ["怎样处理这些文件", "What to do about these files"] },
-        h(Button, { label: ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
-        h(Button, { label: one.direction === "going" ? ["确认这些改动", "Confirm these changes"] : ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
+        h(Button, { label: one.earlier ? ["采用服务器上的版本", "Use the server's version"] : ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
+        h(Button, { label: one.earlier ? ["发出这些改动", "Send these changes"] : ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
 
     const files = ({ total, files: all }: Held) => {
       const files = waiting.value.length ? all.filter(({ why }) => !together(why)) : all, more = files.length === all.length && offset.value + heldPage < total;

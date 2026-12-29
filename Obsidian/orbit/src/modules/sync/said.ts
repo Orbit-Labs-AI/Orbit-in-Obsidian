@@ -4,7 +4,7 @@ import { fill, type Words } from "../../ui/index.ts";
 import { waysOut } from "./ways-out.ts";
 
 export type Status = Of<typeof syncStatus.output>;
-export type Mark = "synced" | "running" | "waiting" | "failed" | "canceled";
+export type Mark = "synced" | "waiting" | "failed" | "canceled";
 export interface Said { readonly mark: Mark; readonly short: Words; readonly long: Words; readonly asks: boolean }
 
 /** Whose turn it is with a file that isn't in step. */
@@ -31,8 +31,8 @@ export function said(now: Status): Said {
     switch (now.phase) {
       case "settled": return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: now.held ? ["其余内容都已同步。", "Everything else is in step."] : ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
-        ? { mark: "running", short: waits(now.waiting), long: fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(now.waiting) }) }
-        : { mark: "running", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
+        ? { mark: "waiting", short: waits(now.waiting), long: fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(now.waiting) }) }
+        : { mark: "waiting", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
       case "offline": return { mark: "waiting", short: now.waiting ? fill(["离线，{waits}", "Offline, {waits}"], { waits: waits(now.waiting) }) : ["离线", "Offline"], long: now.waiting ? fill(["现在离线，{files}在这里等着发出。", "Offline. {files} waiting here."], { files: files(now.waiting) }) : ["现在离线。", "You are offline."] };
       case "paused": return { mark: "waiting", short: ["同步暂停", "Sync waits"], long: ["同步暂时停下，稍后自动继续。", "Sync waits for a moment and goes on by itself."] };
       case "not-set-up": return { mark: "canceled", short: ["同步未就绪", "Sync isn't ready"], long: ["同步还不能开始。", "Sync can't begin yet."] };
