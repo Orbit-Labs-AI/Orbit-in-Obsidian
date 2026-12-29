@@ -5,7 +5,7 @@ import { surroundings, type Surroundings } from "../../../src/contracts/services
 import {
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
-import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
+import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
@@ -172,4 +172,33 @@ test("held files are never labelled Synced after a completed round", { tags: ["s
   strictEqual(said(status).mark, "waiting");
   deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "quiet" }, "it says so, and calls nobody who has nothing to decide");
   strictEqual(said(now({ waiting: 1 })).mark, "waiting");
+});
+
+test("sync.state renders one state line with said(status).long and mark while Git carries the vault", { tags: ["sync.delivery-status"] }, async t => {
+  const { world, road, orbit } = await open(t);
+  let entry: Item<PageData, Lines> | undefined;
+  orbit.me.items(settingsParts, items => { entry = items.find(one => one.id === "sync.state"); })();
+  ok(entry);
+  let lines: readonly Line[] = [];
+  const stop = (await entry.load())(orbit.me, next => { lines = next; });
+  try {
+    strictEqual(lines.length, 1);
+    strictEqual(lines[0]?.kind, "state");
+    if (lines[0]?.kind === "state") {
+      strictEqual(lines[0].tone, "good");
+      strictEqual(lines[0].says?.en, said(now({})).long[1]);
+      strictEqual(lines[0].act && "by" in lines[0].act ? lines[0].act.by.id : null, "sync.open");
+    }
+    road.state = { ...settled, phase: "working", waiting: 2 };
+    road.tell();
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "busy");
+    road.state = { ...settled, phase: "stopped", cause: "authentication" };
+    road.tell();
+    strictEqual(lines[0]?.kind === "state" ? lines[0].tone : null, "warn");
+    strictEqual(lines[0]?.kind === "state" ? lines[0].says?.en : null, said(now({ phase: "stopped", cause: "authentication" })).long[1]);
+    await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" }));
+    strictEqual(lines.length, 0);
+  } finally {
+    stop?.();
+  }
 });

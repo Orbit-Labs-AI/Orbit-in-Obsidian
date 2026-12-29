@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Orbit, offer, settingsParts, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
+import { Orbit, offer, settingsParts, updateSettings, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
+import { syncModule } from "../../../src/contracts/sync.ts";
 import {
   enableObsidianSyncOtherTypes,
   obsidianSync,
@@ -69,10 +70,11 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     const stopLines = draw(orbit.me, next => { partLines = next; });
 
     const firstBefore: Line | undefined = partLines[0];
-    assert.equal(firstBefore?.kind, "todo");
-    if (firstBefore?.kind === "todo") {
-      assert.match(firstBefore.says.en, /Sync all other types/);
-      assert.match(firstBefore.says.zh, /同步所有其他文件类型/);
+    assert.equal(firstBefore?.kind, "state");
+    if (firstBefore?.kind === "state") {
+      assert.equal(firstBefore.tone, "warn");
+      assert.match(firstBefore.says?.en ?? "", /Sync all other types/);
+      assert.match(firstBefore.says?.zh ?? "", /同步所有其他文件类型/);
       assert.equal(firstBefore.act && "by" in firstBefore.act ? firstBefore.act.by.id : null, "obsidian-sync.enable-other-types");
     }
 
@@ -80,11 +82,11 @@ test("obsidian-sync module renders truthful settings line and updates live when 
 
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
     const firstAfter: Line | undefined = partLines[0];
-    assert.equal(firstAfter?.kind, "says");
-    if (firstAfter?.kind === "says") {
-      const statusPlace = firstAfter.places["status"];
-      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.en : "", /connected and idle on this device/);
-      assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /本机.*已连接/);
+    assert.equal(firstAfter?.kind, "state");
+    if (firstAfter?.kind === "state") {
+      assert.equal(firstAfter.tone, "good");
+      assert.equal(firstAfter.name.en, "Obsidian Sync is connected");
+      assert.equal(firstAfter.name.zh, "Obsidian Sync 已连接");
     }
 
     fake.instance.filter.ignoreFolders = ["Orbit/log"];
@@ -92,9 +94,12 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     fake.emit("status-change");
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });
     const excluded = partLines.slice()[0];
-    assert.ok(excluded?.kind === "todo");
-    assert.match(excluded.says.en, /excludes.*task.*comment/);
-    assert.match(excluded.says.zh, /任务.*评论/);
+    assert.equal(excluded?.kind, "state");
+    if (excluded?.kind === "state") {
+      assert.equal(excluded.tone, "warn");
+      assert.match(excluded.says?.en ?? "", /excludes.*task.*comment/);
+      assert.match(excluded.says?.zh ?? "", /任务.*评论/);
+    }
     await orbit.me.call(openObsidianSyncSettings, {});
     assert.equal(fake.openSettingsCount, 1);
 
@@ -107,13 +112,55 @@ test("obsidian-sync module renders truthful settings line and updates live when 
 });
 
 test("a quiet line for no Sync and for ordinary activity; only a repairable problem gets a warning", { tags: ["obsidian-sync.settings-status"] }, () => {
-  for (const options of [{ vaultId: null }, { syncing: true }, { initial: true }, { pause: true }]) {
+  const expected = [
+    [{ vaultId: null }, "off"],
+    [{ syncing: true }, "busy"],
+    [{ initial: true }, "busy"],
+    [{ pause: true }, "warn"],
+  ] as const;
+  for (const [options, tone] of expected) {
     const fake = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ...options });
     const sync = createObsidianSyncAdapter({ app: fake.app, clock: createFakeClock() });
     const lines = linesFromReport(sync.inspect());
-    assert.equal(lines[0]?.kind, options.pause ? "todo" : "says");
-    if (options.vaultId === null) assert.equal(lines[1]?.kind, "act");
+    assert.equal(lines[0]?.kind, "state");
+    if (lines[0]?.kind === "state") {
+      assert.equal(lines[0].tone, tone);
+      if ("vaultId" in options) assert.equal(lines[0].act && "by" in lines[0].act ? lines[0].act.by.id : null, "obsidian-sync.open-settings");
+    }
     sync.dispose();
+  }
+});
+
+test("obsidian-sync settings line keeps quiet while Git carries the vault", { tags: ["obsidian-sync.settings-status"] }, async () => {
+  const clock = createFakeClock();
+  const fake = createFakeObsidianSyncApp({ enabled: true, vaultId: null });
+  const adapter = createObsidianSyncAdapter({ app: fake.app, clock });
+  const orbit = await Orbit.open(
+    makeHost(clock),
+    [
+      { of: obsidianSyncModule, load: () => import("../../../src/modules/obsidian-sync/index.ts") },
+      { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") },
+    ],
+    {
+      workspace: { kind: "solo", name: "TestVault" },
+      services: [offer<ObsidianSyncAdapter>(obsidianSync, adapter)],
+    },
+  );
+  try {
+    let partLines: readonly Line[] = [];
+    let entry: Item<PageData, Lines> | undefined;
+    orbit.me.items(settingsParts, items => { entry = items.find(item => item.id === "obsidian-sync.state"); })();
+    assert.ok(entry);
+    const stop = (await entry.load())(orbit.me, next => { partLines = next; });
+    assert.equal(partLines.length, 1);
+    await orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" });
+    assert.equal(partLines.length, 0);
+    await orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" });
+    assert.equal(partLines.length, 1);
+    stop?.();
+  } finally {
+    await orbit.close();
+    adapter.dispose();
   }
 });
 

@@ -31,7 +31,7 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {
   return (stay, show) => {
     /** Where Git carries the vault, Obsidian Sync that isn't set up is no news. */
-    const draw = (report: ObsidianSyncReport) => { show(report.phase === "not-set-up" && stay.setting(gitCarries) ? [] : linesFromReport(report)); };
+    const draw = (report: ObsidianSyncReport) => { show((report.phase === "not-set-up" || report.phase === "unknown") && stay.setting(gitCarries) ? [] : linesFromReport(report)); };
     const stop = adapter.watch(draw), stopGit = stay.settings([gitCarries], () => { draw(adapter.inspect()); });
     try { draw(adapter.inspect()); }
     catch (error) { stop(); stopGit(); throw error; }

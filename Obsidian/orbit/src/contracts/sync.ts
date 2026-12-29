@@ -1,5 +1,5 @@
 import {
-  command, contract, flag, give, list, maybe, moment, one, operation, orNull, service, setting, shape, signal, statusItems, text, view, whole,
+  command, contract, flag, give, list, maybe, moment, one, operation, orNull, service, setting, settingsPart, shape, signal, statusItems, text, view, whole,
   type AnyOperation, type Name, type Of, type Service,
 } from "../kernel/index.ts";
 import { guardReasons, type Guard } from "./guard.ts";
@@ -211,6 +211,11 @@ export const syncItem = give(statusItems, {
   id: "sync.status-item", feature: "sync.status-bar",
   data: { id: "sync.status-item", feature: "sync.status-bar", name: { zh: "同步状态", en: "State of sync" }, icon: "refresh-cw", opens: syncPage },
 });
+export const syncState = settingsPart({
+  id: "sync.state", feature: "sync.delivery-status",
+  name: { zh: "Git 同步状态", en: "Git sync status" },
+  icon: "refresh-cw", at: "sync/method", order: 20, when: { device: "computer" },
+});
 
 export const syncModule = contract({
   id: "sync",
@@ -220,7 +225,7 @@ export const syncModule = contract({
   signals: [syncChanged],
   operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
   gives: [
-    command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
+    command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage, syncState,
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
   ],
 });
