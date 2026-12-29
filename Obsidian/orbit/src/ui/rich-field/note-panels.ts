@@ -173,12 +173,10 @@ function buildPanelDecorations(
         if (pick) anchorPos = clamp(pick.to, doc.length);
       }
       const paragraph = paragraphAt(doc, anchorPos);
+      const line = doc.lineAt(paragraph.to);
+      const { at, side } = line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
       ranges.push(
-        Decoration.widget({
-          block: true,
-          side: 1,
-          widget: new NotePanelWidget(ownerId, tracked.spec, note, paragraph),
-        }).range(paragraph.to),
+        Decoration.widget({ block: true, side, widget: new NotePanelWidget(ownerId, tracked.spec, note, paragraph) }).range(at),
       );
     }
   }

@@ -227,6 +227,7 @@ export interface NotePickQuery {
   readonly pane: string;
   readonly pick: Picked;
   readonly paragraph: NoteParagraph;
+  text(): string;
 }
 
 export interface NotePickRun {
@@ -236,9 +237,11 @@ export interface NotePickRun {
   readonly picks: readonly Picked[];
   readonly pick?: Picked;
   readonly how: "button" | "key";
+  readonly at: number;
   readonly event: Event;
   readonly target?: HTMLElement;
   readonly rect?: DOMRect;
+  text(): string;
   refresh(): void;
 }
 

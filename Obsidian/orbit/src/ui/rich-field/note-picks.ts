@@ -1,4 +1,4 @@
-import { Prec, StateEffect, type Extension } from "@codemirror/state";
+import { Prec, StateEffect, Transaction, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { NotePaneId, NotePickAction, NoteParagraph, PicksChangeReason } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
@@ -6,7 +6,7 @@ import { isComposingKey } from "./core.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { Platform, setIcon } from "./internals.ts";
 import { isVimNormalMode, noteInfoOf, paneIdOf, paragraphAt, rectFromCoords } from "./paragraph.ts";
-import { dropPicks, picked, picksChangeReason, picksEqual, picksOf } from "./picks.ts";
+import { addPicks, dropPicks, picked, picksChangeReason, picksEqual, picksOf, pickStands } from "./picks.ts";
 import { fieldLife } from "./ports.ts";
 import type { Picked, Trigger } from "./types.ts";
 
@@ -76,7 +76,7 @@ class PickActionWidget extends WidgetType {
     const doc = view.dom.ownerDocument;
     const button = doc.createElement("button");
     button.type = "button";
-    button.className = "orbit-note-pick-action";
+    button.className = "orbit-note-pick-action clickable-icon";
     button.contentEditable = "false";
     button.tabIndex = 0;
     button.setAttribute("data-orbit-pick-id", this.#pick.id);
@@ -112,6 +112,8 @@ class PickActionWidget extends WidgetType {
         picks: [livePick],
         pick: livePick,
         how: "button",
+        at: livePick.from,
+        text: () => view.state.doc.toString(),
         event,
         target: button,
         rect: button.getBoundingClientRect(),
@@ -141,6 +143,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     runtime.triggers().find(trigger => trigger.id === id);
   const paneRefreshes = new WeakMap<EditorView, () => void>();
   const liveViews = new Set<EditorView>();
+  const left = new Map<string, readonly Picked[]>();
 
   const buildDecorations = (
     view: EditorView,
@@ -166,7 +169,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
       const paragraph = paragraphFor(pick.from);
-      const action = trigger.waiting({ note, pane, pick, paragraph });
+      const action = trigger.waiting({ note, pane, pick, paragraph, text: () => view.state.doc.toString() });
       if (!action) continue;
       ranges.push(
         Decoration.widget({
@@ -204,11 +207,35 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
             this.#updating = false;
           }
         }
+        if (info) this.#return([]);
         liveViews.add(view);
         paneRefreshes.set(view, this.#refresh);
         this.#unregister = runtime.registerPane({
           refresh: this.#refresh,
           clear: this.#clear,
+        });
+      }
+
+      #leave(note: string, had: readonly Picked[]): void {
+        if (!had.length) return;
+        left.set(note, had);
+        this.#tellTriggers(had, [], "closed", note);
+      }
+
+      #return(stale: readonly Picked[]): void {
+        const note = this.#note;
+        if (!stale.length && !left.has(note)) return;
+        Promise.resolve().then(() => {
+          if (!this.#alive || this.#note !== note) return;
+          const { state } = this.#view;
+          const back = (left.get(note) ?? []).filter(pick => pickStands(state.doc, pick));
+          if (back.length) left.delete(note);
+          const still = picksOf(state).filter(pick => stale.some(({ id }) => id === pick.id));
+          if (!still.length && !back.length) return;
+          this.#view.dispatch({
+            effects: [dropPicks.of(still), addPicks.of(back)],
+            annotations: Transaction.addToHistory.of(false),
+          });
         });
       }
 
@@ -281,20 +308,12 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
             const had = this.#lastPicks;
             this.#note = info.note;
             this.#lastPicks = [];
-            if (had.length) this.#tellTriggers(had, [], "closed", prevNote);
-            const stale = picksOf(update.state);
+            this.#leave(prevNote, had);
             this.decorations = Decoration.none;
-            if (stale.length) {
-              Promise.resolve().then(() => {
-                if (!this.#alive) return;
-                const still = picksOf(this.#view.state).filter(p => stale.some(s => s.id === p.id));
-                if (still.length) {
-                  this.#view.dispatch({ effects: dropPicks.of(still) });
-                }
-              });
-            }
+            this.#return(picksOf(update.state));
             return;
           }
+          if (update.docChanged) this.#return([]);
           const forced = update.transactions.some(tr =>
             tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
           );
@@ -322,11 +341,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         liveViews.delete(this.#view);
         paneRefreshes.delete(this.#view);
         this.#unregister();
-        if (this.#lastPicks.length) {
-          const had = this.#lastPicks;
-          this.#lastPicks = [];
-          this.#tellTriggers(had, [], "closed", this.#note);
-        }
+        this.#leave(this.#note, this.#lastPicks);
+        this.#lastPicks = [];
       }
     },
     {
@@ -345,12 +361,13 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     const head = view.state.selection.main.head;
     const paragraph = paragraphAt(view.state.doc, head);
     const pane = paneIdOf(view);
+    const text = (): string => view.state.doc.toString();
     const byTrigger = new Map<Trigger, Picked[]>();
     for (const pick of allPicks) {
       if (pick.from < paragraph.from || pick.to > paragraph.to) continue;
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting || !trigger.act) continue;
-      const action = trigger.waiting({ note: info.note, pane, pick, paragraph });
+      const action = trigger.waiting({ note: info.note, pane, pick, paragraph, text });
       if (!action) continue;
       const list = byTrigger.get(trigger) ?? [];
       list.push(pick);
@@ -371,6 +388,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         paragraph,
         picks: waitingPicks,
         how: "key",
+        at: head,
+        text,
         event,
         ...(rect ? { rect } : {}),
         refresh,
