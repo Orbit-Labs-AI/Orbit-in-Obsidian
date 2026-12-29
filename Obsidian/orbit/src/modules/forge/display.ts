@@ -19,7 +19,7 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
   for (const project of look.all(projects)) if (!project.archived && allows(project.repositories, repo)) return project;
 };
 
-export const urlOf = (repo: string, item: Item) => `https://github.com/${repo}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+export const urlOf = (repo: string, item: Item, host = "github.com") => `https://${host}/${repo}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
 
 export function select(items: readonly Item[], search: string, kind: string, state: string) {
   const terms = search.trim().toLowerCase().split(/\s+/);
