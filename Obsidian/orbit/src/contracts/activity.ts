@@ -8,10 +8,10 @@ export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120,
 
 // What has happened: the one place where it is read
 
-/** Where a change was made. An agent stands in `by`; what no act of Orbit tells is known only by its way into the vault. */
+/** Where a change was made. An agent stands in `by`. An edit of a note is no act of Orbit, so only its way into the vault is known: in a team that is `away` for what came by sync. */
 export const origins = {
   here: { zh: "这台设备", en: "This device" }, mine: { zh: "你的其他设备", en: "Your other devices" },
-  others: { zh: "其他成员", en: "Other members" }, outside: { zh: "Orbit 之外", en: "Outside Orbit" },
+  others: { zh: "其他人", en: "Other people" }, away: { zh: "另一台设备", en: "Another device" }, outside: { zh: "Orbit 之外", en: "Outside Orbit" },
 } as const satisfies Record<string, Name>;
 export type Origin = keyof typeof origins;
 
@@ -61,7 +61,7 @@ export interface HappenedSource {
 /** `tells`: the setting that decides whether notify tells of its lines that concern the person. Without it none of them is told. */
 export const happened = point<{ readonly tells?: Setting<boolean> }, HappenedSource>({ id: "activity.happened", feature: "activity.timeline", name: { zh: "发生过的事", en: "What has happened" } });
 
-/** What the kernel has to give: activity-past moves this into `Archive` (kernel/store/record.ts), so that every look has it. It gives only what the one who asks may see, and an answer that has used it is asked again after each new act. */
+/** What the kernel has to give: task-past (zone work, #6912) moves this into `Archive` (kernel/store/record.ts), so that every look has it. It gives only what the one who asks may see, and an answer that has used it is asked again after each new act. */
 export interface Past {
   past(ask: {
     readonly before?: string; readonly until?: string; readonly most: number;
@@ -110,7 +110,7 @@ export const noteChanged = operation({
   name: { zh: "记下笔记的修改", en: "Note which notes have changed" },
   what: { zh: "在这台设备上按天记下哪些笔记改过、改动从哪里来；不记内容，保留 120 天。", en: "Notes on this device, day by day, which notes have changed and where the change came from. It keeps no text, and nothing for longer than 120 days." },
   input: shape({
-    changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
+    changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
     noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
   }),
   writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["noted"] })],
@@ -176,7 +176,10 @@ export const activityMain = view({
 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into activityModule; the last one removes this.
 
-export const toBuild = { notes: { collections: [noteDays], operations: { noteChanged } } } as const;
+export const toBuild = {
+  /** Notes change while nobody has opened Activity, so its alarms start the module. */
+  notes: { alarms: true, collections: [noteDays], operations: { noteChanged } },
+} as const;
 
 export const activityModule = contract({
   id: "activity", name: { zh: "动态", en: "Activity" }, what: { zh: "按时间列出仓库里发生过的事，标出你上次查看之后的新变化。", en: "Shows what has happened in the vault, one thing after the other, and marks what is new since your last visit." },

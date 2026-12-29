@@ -100,7 +100,6 @@ export const words = {
   who: { zh: "有人", en: "Somebody" }, where: { zh: "一篇笔记", en: "a note" }, open: { zh: "打开", en: "Open" },
   private: { zh: "有一条私密内容等你处理", en: "Something private waits for you" },
   more: { zh: "{first}，另有 {n} 件事", en: "{first}, and {n} more" },
-  away: { zh: "你离开时来了 {n} 件事，都在收件箱里", en: "{n} things came while you were away. They are in the Inbox" },
   reminders: { zh: "今天的提醒", en: "Today’s reminders" },
   refused: { zh: "系统没有显示 Orbit 的横幅。没说出来的事都在收件箱里。", en: "The system showed no banner of Orbit. What it couldn’t say is in the Inbox." },
 } as const satisfies Record<string, Name>;
@@ -110,7 +109,7 @@ export type MatterKey = Key<"matter">;
 export interface Matter {
   /** `matter:` and a digest of where it comes from, its entry, its round and, if it was put off, until when. So what is kept of it names nothing. */
   readonly matter: MatterKey;
-  /** What it comes from. At the first sight of a source, all that it has counts as told. */
+  /** The gift that it comes from, such as `comment.waiting`. When a gift appears that `here` doesn’t know, all that it has counts as told. */
   readonly source: string;
   readonly kind: KindSetting | "always";
   /** What makes one banner together and is quiet for a while after it: the item or note, and who acted. */
@@ -146,7 +145,7 @@ export const told = collection({
   id: "notify.told", feature: "notify.receipts", name: { zh: "已经通知过的事", en: "What has been told" }, place: "device", most: limits.remembered,
   key: { matter: key("matter") }, fields: { group: text(40), at: maybe(moment()) },
 });
-/** One record. While it is missing, this device has never told anything: everything that waits then counts as told. */
+/** One record. While it is missing, this device has never told anything: everything that waits then counts as told. `sources` are the gifts it knows, also those that have nothing. */
 export const here = collection({
   id: "notify.here", feature: "notify.initial-baseline", name: { zh: "这台设备上的通知", en: "Notifications on this device" }, place: "device",
   key: { here: key("here") },
@@ -161,7 +160,7 @@ export const rememberTold = operation({
   what: { zh: "在这台设备上记住哪些事已经通知过。先记住再弹出横幅；系统没有接收时，再把它们去掉。", en: "Remembers on this device what has been told. It is noted before the banner is shown, and taken back if the system refuses it." },
   input: shape({
     told: list(shape({ matter, group: text(40) }), limits.remembered), back: maybe(list(matter, limits.atOnce)),
-    sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收", en: "The system refused it" })),
+    sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
   }),
   writes: [writes(told, { create: true, delete: true, fields: ["group", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
 });
@@ -217,7 +216,7 @@ export const checkLine = settingsPart({ id: "notify.test", feature: "notify.bann
 // How often
 
 export const groupMinutes = setting({
-  id: "notify.group-minutes", feature: "notify.folding", type: whole(5, 240), normal: 30, for: "person", level: "advanced", at: "notify/tuning", order: 10,
+  id: "notify.group-minutes", feature: "notify.folding", type: whole(5, 240), normal: 30, for: "person", level: "advanced", at: "notify/tuning", order: 10, when: { workspace: "team" },
   name: { zh: "同类通知合并间隔", en: "Group repeated alerts for" }, what: { zh: "同一成员在设定时间内对同一篇笔记的连续修改会合并为一条通知。", en: "Combine repeated updates by the same member on one note within this many minutes into one alert." },
   says: { some: { zh: "同一篇笔记在 {<n> 分钟}内的多次修改，只通知我一次。", en: "Several edits of one note within {<n> minutes} make one notification." } },
   words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "别人改一次弹十条通知", en: "getting too many notifications for rapid edits" }],
@@ -239,7 +238,8 @@ export const toBuild = {
 
 export const notifyModule = contract({
   id: "notify", name: { zh: "通知", en: "Notifications" }, what: { zh: "你不在看 Obsidian 时，把等你处理的事用系统横幅告诉你；每件事只说一次。", en: "Tells you with a banner of the system what waits for you while you aren’t looking at Obsidian, and each thing only once." },
-  uses: [banners],
+  /** Nobody opens notify, so only its alarms start it. */
+  alarms: true, uses: [banners],
   collections: [here, told],
   operations: { rememberTold },
   settings: [agents, comments, decisions, mentions, reviews, systemBanners, tasks],
