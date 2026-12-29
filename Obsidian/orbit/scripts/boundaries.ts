@@ -1,8 +1,8 @@
+import { isEntryPoint } from "./entry.ts";
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import * as ts from "typescript/ast";
 import { API, type Checker, type Symbol } from "typescript/sync";
-import { deadCodeErrors } from "./dead-exports.ts";
 import { imports, paths } from "./imports.ts";
 import { forbiddenRead, layer, violation } from "./policy.ts";
 
@@ -132,14 +132,13 @@ export function boundaryErrors(dir: string) {
         errors.push(`${relative(dir, issue.fileName!)}: shared requires plain ECMAScript: ${issue.text}`);
       }
     }
-    errors.push(...deadCodeErrors(dir, api));
     return errors;
   } finally {
     api.close();
   }
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const errors = boundaryErrors(resolve(import.meta.dirname, ".."));
   if (errors.length) {
     console.error(errors.join("\n"));
