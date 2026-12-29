@@ -512,6 +512,38 @@ export const fields: readonly Proof[] = [
     }), ["2026-10-14", "every 2 weeks"]);
     await screen.run(() => { delete (window as unknown as { df?: unknown }).df; });
   } },
+  { name: "scrolling a date slip on touch leaves repeat buttons clear of the sticky footer", async run({ screen }) {
+    await screen.size(1100, 800, true);
+    await screen.run(() => {
+      const simple = orbit.state("2026-10-08"), due = orbit.state("2026-10-08"), time = orbit.state("09:00"), rep = orbit.state("weekly");
+      Object.assign(window, { dfTouch: { due, rep } });
+      orbit.stand("df-touch", () => [
+        orbit.h(orbit.DateField, { label: ["截止日期", "Due date"], value: simple, today: "2026-10-05" }),
+        orbit.h(orbit.DateField, { label: ["例会提醒", "Meeting reminder"], value: due, time, repeat: rep, today: "2026-10-05" }),
+      ], "width:360px;padding:12px");
+    });
+    await screen.rest(50);
+    await screen.click(await screen.at("#df-touch .orbit-date-field-trigger", 1));
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-layer [data-day='2026-10-14']"));
+    await screen.rest(30);
+    const spot = await screen.at(".orbit-layer .orbit-date-field-slip-rep-btn", 6);
+    const clear = await screen.run((spot: { x: number; y: number }) => {
+      const button = document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-date-field-slip-rep-btn")[6]!;
+      const hit = document.elementFromPoint(spot.x, spot.y);
+      return hit === button || button.contains(hit);
+    }, spot);
+    assert.equal(clear, true, "repeat option scrolled into view is not covered by the sticky footer");
+    await screen.click(spot);
+    await screen.rest(30);
+    await screen.click(await screen.at(".orbit-layer .orbit-date-field-slip-foot [data-tone=main]"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => {
+      const df = (window as unknown as { dfTouch: { due: { value: string }; rep: { value: string } } }).dfTouch;
+      return [df.due.value, df.rep.value];
+    }), ["2026-10-14", "every 2 weeks"]);
+    await screen.run(() => { delete (window as unknown as { dfTouch?: unknown }).dfTouch; });
+  } },
   { name: "switch and checkbox leave nothing behind after fifty mounts and respect reduced motion", async run({ screen }) {
     const left = await remains(screen, async () => {
       await screen.run(() => {
@@ -773,6 +805,61 @@ export const fields: readonly Proof[] = [
       await silence.end();
       await screen.run(() => { delete (window as unknown as { busy?: unknown }).busy; });
     }
+  } },
+  { name: "a plain field hands over what the person did to ask for each save, new every time; a slip that closes when it is done stays open under newer words", async run({ screen }) {
+    type Held = { readonly events: Event[]; readonly saves: string[]; readonly answers: { ok(): void; no(): void }[]; readonly name: { peek(): string } };
+    await screen.run(() => {
+      const events: Event[] = [], saves: string[] = [], answers: Held["answers"] = [], name = orbit.state("Mac");
+      orbit.stand("names", () => orbit.h(orbit.Button, { label: ["改名", "Rename"], onPress: from => {
+        const value = orbit.state(name.peek());
+        return orbit.popover({ title: ["新名字", "New name"], head: "heard", draw: close => orbit.h(orbit.PlainField, {
+          label: ["新名字", "New name"], kind: "words", place: "slip", first: true, value, onDone: () => close(),
+          onCommit: (text, event) => new Promise<void>((done, refuse) => { events.push(event!); saves.push(text); answers.push({ ok() { name.value = text; done(); }, no() { refuse(new Error("refused")); } }); }),
+        }) })(from);
+      } }), "padding:20px;height:400px");
+      Object.assign(window, { names: { events, saves, answers, name } });
+    });
+    const slip = ".orbit-popover input";
+    const open = async (text: string) => { await screen.click(await screen.at("#names button")); await screen.rest(40); await screen.run((slip: string) => { document.querySelector<HTMLInputElement>(slip)!.select(); }, slip); await screen.type(text); };
+    const answer = async (how: "ok" | "no") => { await screen.run((how: "ok" | "no") => { (window as unknown as { names: Held }).names.answers.shift()![how](); }, how); await screen.rest(320); };
+    const seen = () => screen.run((slip: string) => {
+      const { events, saves, answers, name } = (window as unknown as { names: Held }).names;
+      return { shown: document.querySelector<HTMLInputElement>(slip)?.value ?? null, saves: saves.splice(0), waiting: answers.length, name: name.peek(), trusted: events.every(one => one.isTrusted), once: new Set(events).size === events.length, by: events.at(-1)?.type, said: document.querySelectorAll(".orbit-toast [data-note]").length };
+    }, slip);
+    const fine = { trusted: true, once: true, said: 0 };
+
+    await open("one");
+    await screen.key("Enter");
+    await answer("no");
+    assert.deepEqual(await seen(), { ...fine, shown: "one", saves: ["one"], waiting: 0, name: "Mac", by: "keydown" }, "refused, and still there");
+    await screen.key("Enter");
+    assert.deepEqual(await seen(), { ...fine, shown: "one", saves: ["one"], waiting: 1, name: "Mac", by: "keydown" }, "a new Enter asks anew");
+    await answer("ok");
+    assert.deepEqual(await seen(), { ...fine, shown: null, saves: [], waiting: 0, name: "one", by: "keydown" }, "stored, and the slip has closed");
+
+    await open("two");
+    await screen.key("Enter");
+    await screen.key("End");
+    await screen.type(" more");
+    await answer("ok");
+    assert.deepEqual(await seen(), { ...fine, shown: "two more", saves: ["two"], waiting: 0, name: "two", by: "keydown" }, "newer words stand there");
+    await screen.click({ x: 600, y: 380 });
+    await answer("ok");
+    const { by, ...left } = await seen();
+    assert.deepEqual(left, { ...fine, shown: null, saves: ["two more"], waiting: 0, name: "two more" }, "a press outside stores them");
+    assert.ok(by === "focusout" || by === "input", by);
+
+    await open("three");
+    await screen.key("Enter");
+    await screen.key("End");
+    await screen.type("!");
+    await screen.click({ x: 600, y: 380 });
+    await answer("ok");
+    await answer("ok");
+    const { by: last, ...gone } = await seen();
+    assert.deepEqual(gone, { ...fine, shown: null, saves: ["three", "three!"], waiting: 0, name: "three!" }, "closed while a save was on its way");
+    assert.ok(last === "focusout" || last === "input", last);
+    await screen.run(() => { delete (window as unknown as { names?: unknown }).names; });
   } },
   { name: "a plain field that is closed and opened while a save is on its way goes on with it, and says in the corner what could not be stored", async run({ screen }) {
     type Bench = { tried: string[]; value: { value: string }; answers: { ok(news?: boolean): void; no(): void }[] };

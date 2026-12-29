@@ -58,6 +58,8 @@ import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
 import { examples as places } from "./parts/places/examples.ts";
+import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
+import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
 import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
@@ -73,6 +75,8 @@ import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "../../src/ui/parts/property-list/property-list.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "../../src/ui/parts/segmented/segmented.ts";
+import { examples as windowSample } from "./parts/window-sample/examples.ts";
+import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
@@ -122,6 +126,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },
+  { group: "actions", declaration: WindowSample.declaration, examples: windowSample },
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
@@ -151,6 +156,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
   { group: "patterns", declaration: Places.declaration, examples: places },
+  { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },

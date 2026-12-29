@@ -124,7 +124,7 @@ test("concurrent options and points survive, and two decisions still offer both 
   const answers = [row.outcome, other.value].map(value => page?.version?.(decision, "outcome", value, a.me));
   assert.deepEqual(answers.sort(), row.options.slice(0, 2).map(one => one.words).sort());
   const input = { of: decisions.id, key: decision, field: "outcome", take: other.wrote.act };
-  await assert.rejects(world.finish(a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent").call(resolveConflict, input, { expect: row.$.revision })), only("person-only"));
+  await assert.rejects(world.finish(a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent").call(resolveConflict, input, { expect: row.$.revision })), only("decided"));
   await a.call(resolveConflict, input, { expect: row.$.revision });
   assert.deepEqual(a.me.get(decisions, decision)!.outcome, other.value);
 });
@@ -202,12 +202,12 @@ test("the rule for Undo and conflict resolution reserves corrections and an exis
   for (const field of ["reason", "options", "points", "question", "replaces", "same"] as const) assert.equal(may(field), false, field);
 });
 
-test("an agent cannot undo an option after a person has answered that wording", { skip: "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" }, async () => {
+test("an agent cannot undo an option after a person has answered that wording", { tags: ["decision.outcome"] }, async () => {
   const { a, decision, world } = await desk();
   const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
   const { act } = await world.finish(agent.call(updateDecision, { decision, options: { add: [{ words: "East" }] } }, { expect: a.me.get(decisions, decision)!.$.revision }));
   await a.decide(decision, 0, "Now");
-  await assert.rejects(world.finish(agent.call(undo, { act: act! }, { expect: a.me.get(decisions, decision)!.$.revision })), only("decided|person-only|ask-first"));
+  await assert.rejects(world.finish(agent.call(undo, { act: act! }, { expect: a.me.get(decisions, decision)!.$.revision })), only("decided"));
   assert.equal((await a.get(decision)).state, "decided");
 });
 
@@ -241,7 +241,7 @@ test("the decision page shows which decisions it follows and can remove a link",
   stop();
 });
 
-test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
+test("the dialog deletes at once, and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
   const { a: { me, call, decide }, world, decision } = await desk();
   let code: ItemCode | undefined;
   me.items(items, all => { code = all.find(one => one.id === "decision.item")?.code; });
@@ -258,14 +258,9 @@ test("the dialog refreshes the consequences of Delete and restores the same ques
     await call(by, input, { expect });
     await world.run();
   };
-  await world.run();
-  assert.equal(step("delete").says?.[1]?.with?.["title"], "Send files");
-  await call(createTask, { title: "Bind the book", prerequisites: [decision] });
-  await world.run();
-  assert.equal(step("delete").says?.length, 3);
   await decide(decision, 1, "Less waste");
   await world.run();
-  assert.equal(step("delete").says?.length, 1);
+  assert.deepEqual([step("delete").words, step("delete").along], [undefined, undefined]);
   await take("delete");
   assert.equal(shown.at(-1)?.fate, "deleted");
   await take("restore");

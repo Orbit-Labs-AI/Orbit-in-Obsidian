@@ -2,7 +2,7 @@ import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type Item
 import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { reasonOf, type Ports } from "./page.ts";
-import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
+import { changed, hasValue, sameDraft, takenByNew, takesNull } from "./rules.ts";
 
 const KEEP_AFTER_MS = 250;
 const said = {
@@ -10,8 +10,9 @@ const said = {
 } satisfies Record<string, Name>;
 type Wait = (ms: number, run: () => void) => () => void;
 
-const given = (values: Values): Values => Object.fromEntries(Object.entries(values).filter(([, value]) => hasValue(value) || value === false));
-const written = (values: Values): string => JSON.stringify(Object.entries(given(values)).sort(([a], [b]) => a < b ? -1 : 1));
+const hasContent = (values: Values): boolean => Object.values(values).some(value => hasValue(value) || value === false);
+const given = (data: ItemData, values: Values): Values => Object.fromEntries(Object.entries(values).filter(([name, value]) => hasValue(value) || value === false || (value === null && takesNull(data, name))));
+const written = (data: ItemData, values: Values): string => JSON.stringify(Object.entries(given(data, values)).sort(([a], [b]) => a < b ? -1 : 1));
 
 export class Blank {
   readonly key: BlankKey;
@@ -45,12 +46,12 @@ export class Blank {
     this.stay = ports.during(this.#end.signal);
     this.values.value = values;
     this.#takes = takenByNew(data, this.stay.workspace.kind);
-    this.#first = kept ? "" : written(values);
+    this.#first = kept ? "" : written(data, values);
     this.#kept = kept;
     this.#wait = wait;
   }
 
-  get touched(): boolean { const now = written(this.values.peek()); return now !== written({}) && now !== this.#first; }
+  get touched(): boolean { const values = this.values.peek(); return hasContent(values) && written(this.data, values) !== this.#first; }
   get title(): string { const name = Object.entries(this.data.fields).find(([, field]) => field.in === "title")![0]; return String(this.values.peek()[name] ?? ""); }
   get missing(): boolean { return this.data.creates!.needs.some(name => !hasValue(typeof this.values.value[name] === "string" ? (this.values.value[name] as string).trim() : this.values.value[name])); }
   may(name: string): boolean { return this.#takes.has(name); }
@@ -97,7 +98,7 @@ export class Blank {
       const failed = await this.#making;
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
-      const values = given(this.values.peek());
+      const values = given(this.data, this.values.peek());
       const { out, act: id } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       this.madeBy = id;

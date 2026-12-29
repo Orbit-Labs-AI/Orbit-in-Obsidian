@@ -1,8 +1,11 @@
-import type { Blocked, Terms } from "../../contracts/model.ts";
-import { digest, type Words } from "../../kernel/index.ts";
+import type { Blocked, consents, Terms } from "../../contracts/model.ts";
+import { digest, type Of, type Words } from "../../kernel/index.ts";
 import { blockedBy, dearestOf, type Plan } from "./selection.ts";
 
-export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string }
+type Read = NonNullable<Of<typeof consents.fields.read>>;
+export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string; readonly read?: Read | null }
+
+export const readOf = ({ destination, accountLabel: label, price, dearest, disclosure }: Terms): Read => ({ destination, label, price, dearest, disclosure });
 
 const cares: Readonly<Record<string, Words>> = {
   google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
@@ -12,14 +15,14 @@ function disclosureOf({ handle, name, providerName, destination }: Plan, price: 
   const place = destination.replace("https://", ""), label = handle.accountLabel, care = cares[handle.providerId];
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
-    ? `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
+    ? `每个 Token 是一小段文字。每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
     : "Orbit 不知道它的价格，所以每月费用上限管不到它。";
   const en = known
-    ? `about $${price.read} for a million tokens read and $${price.written} for a million written${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
+    ? `Each token is a small piece of text. A million tokens cost about $${price.read} to read and $${price.written} to write${dearer ? `, at most $${dearest.read} and $${dearest.written}` : ""}.`
     : "Orbit knows no price for it, so the limit for a month doesn't cover it.";
   return {
-    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费：${zh}${care?.zh ?? ""}`,
-    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays: ${en}${care?.en ?? ""}`,
+    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费。${zh}${care?.zh ?? ""}`,
+    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays. ${en}${care?.en ?? ""}`,
   };
 }
 
@@ -34,15 +37,35 @@ export function termsOf(plan: Plan, month: Terms["month"]): Terms {
   };
 }
 
-export function withheld(terms: Terms, consents: readonly Consent[], seal?: string): Blocked | null {
+/** A yes that was given for other terms: what has changed since. */
+function askedAgain(terms: Terms, read: Read | null | undefined): Words {
+  const now = readOf(terms), same = (part: keyof Read) => JSON.stringify(now[part]) === JSON.stringify(read?.[part]);
+  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, the price, the key or the wording is another one"]
+    : !same("destination") ? [`内容改为发到 ${terms.destination.replace("https://", "")}`, `text now goes to ${terms.destination.replace("https://", "")}`]
+    : !same("price") || !same("dearest") ? ["价格变了", "the price is another one"]
+    : !same("label") ? [`付费的账号改名为“${terms.accountLabel}”`, `the account that pays is now called “${terms.accountLabel}”`]
+    : !same("disclosure") ? ["说明的文字变了，内容会怎样处理写得更清楚", "the wording has changed and says more clearly what happens to your text"]
+    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” has another key, or a detail of its price has changed`];
+  return { zh: `你以前同意过，但在那之后${zh}，所以需要你再看一遍。`, en: `You agreed before, but since then ${en}, so please read it again.` };
+}
+
+export function withheld(terms: Terms, consents: readonly Consent[], seal?: string, usageProblem: "failed" | "absent" = "failed"): Blocked | null {
   if (seal !== undefined && seal !== terms.seal) return blockedBy("changed",
-    "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请看过现在的情况再开始。",
-    "Model, account, key, price or limits have changed since you looked, so nothing was sent. Look at what holds now and start again.");
-  if (!consents.some(({ account, model, notice }) => account === terms.account && model === terms.model && notice === terms.notice)) return blockedBy("consent",
+    "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请先查看新的条件，再重新开始。",
+    "Model, account, key, price or limits changed since you looked, so nothing was sent. Review the new terms and start again.");
+  const given = consents.filter(({ account, model, notice }) => account === terms.account && model === terms.model && notice);
+  if (!given.some(({ notice }) => notice === terms.notice)) return given[0] ? { why: "consent", says: askedAgain(terms, given[0].read) } : blockedBy("consent",
     `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
   if (limit === 0) return null;
-  if (used === null) return blockedBy("usage-off",
-    "Orbit 现在算不出本月用了多少，守不住每月费用上限，所以不会发送。", "Orbit can't tell now what this month has used and couldn't keep to its limit, so nothing is sent.");
+  if (used === null || !Number.isFinite(used) || used < 0) {
+    return usageProblem === "absent"
+      ? blockedBy("usage-off",
+        "这个版本还不能统计本月用量，Orbit 守不住每月费用上限，所以不会发送。请更新版本，或将每月费用上限设为 0（不限制）。",
+        "This version can't track monthly usage yet, so Orbit can't keep to the monthly limit and nothing is sent. Update Orbit, or set the monthly limit to 0 to remove the limit.")
+      : blockedBy("usage-off",
+        "现在读不到本月用量，Orbit 守不住每月费用上限，所以不会发送。请等本月用量可读后再试。",
+        "This month's usage can't be read right now, so Orbit can't keep to the monthly limit and nothing is sent. Try again once monthly usage can be read.");
+  }
   return used >= limit * 1_000_000 ? blockedBy("month-limit", `这台设备已经达到每月 ${limit} 美元的上限。`, `This device has reached its limit of $${limit} for the month.`) : null;
 }

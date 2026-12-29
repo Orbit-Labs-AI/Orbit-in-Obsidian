@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
@@ -9,6 +9,7 @@ export const kinds = {
   settle: { zh: "需要你选定的", en: "To settle", calls: true },
   accept: { zh: "等你验收", en: "To accept", calls: true },
   review: { zh: "等你审阅", en: "To review", calls: true },
+  revise: { zh: "等你修改", en: "To revise", calls: true },
   decide: { zh: "等你决定", en: "To decide", calls: true },
   mention: { zh: "提到了你", en: "Mentions", calls: true },
   answer: { zh: "等你回复", en: "To answer", calls: true },
@@ -18,6 +19,43 @@ export const kinds = {
   update: { zh: "可以更新", en: "Updates", calls: false },
 } as const satisfies Record<string, Name & { readonly calls: boolean }>;
 export type Kind = keyof typeof kinds;
+
+export const boardPanels = {
+  task: ["accept", "assigned", "due"],
+  decision: ["decide"],
+  review: ["review", "revise"],
+  mentions: ["mention"],
+  discussions: ["answer"],
+  notices: ["message"],
+} as const satisfies Record<string, readonly Kind[]>;
+export type BoardPanel = keyof typeof boardPanels;
+export interface PanelCount {
+  readonly waiting: number;
+  readonly unread: number;
+}
+export type BoardPanelCounts = Record<BoardPanel, PanelCount>;
+
+const panelByKind = new Map<Kind, BoardPanel>(
+  (Object.entries(boardPanels) as [BoardPanel, readonly Kind[]][]).flatMap(([panel, all]) => all.map(one => [one, panel] as const)),
+);
+
+export function countForBoard(entries: readonly { readonly kind: Kind; readonly read?: boolean }[]): BoardPanelCounts {
+  const counts: Record<BoardPanel, { waiting: number; unread: number }> = {
+    task: { waiting: 0, unread: 0 },
+    decision: { waiting: 0, unread: 0 },
+    review: { waiting: 0, unread: 0 },
+    mentions: { waiting: 0, unread: 0 },
+    discussions: { waiting: 0, unread: 0 },
+    notices: { waiting: 0, unread: 0 },
+  };
+  for (const one of entries) {
+    const panel = panelByKind.get(one.kind);
+    if (!panel) continue;
+    counts[panel].waiting += 1;
+    if (!one.read) counts[panel].unread += 1;
+  }
+  return counts;
+}
 
 export const limits = { entry: 400, round: 400, title: 300, line: 400, page: 100, most: 10_000, atOnce: 500, laterDays: 30 } as const;
 
@@ -33,6 +71,7 @@ const found = {
   since: orNull(moment({ zh: "从什么时候开始等", en: "Since when it has waited" })), due: orNull(text(10, { zh: "截止日期", en: "The due date" })),
   from: orNull(fromWhom, { zh: "谁在等；个人空间里只写 Agent", en: "Who waits; alone only an agent is named" }),
   revision: orNull(text<Revision>(1_600)),
+  private: flag({ zh: "只有本人能看到", en: "Only the person can see it" }),
 };
 const foundEntry = shape(found);
 export type Found = Of<typeof foundEntry>;
@@ -42,6 +81,13 @@ const listed = shape({
 });
 export type Listed = Of<typeof listed>;
 
+export interface DeadlineChange {
+  readonly value: string;
+  readonly today?: string;
+  readonly clearable?: boolean;
+  readonly set: (due: string) => PromiseLike<unknown>;
+}
+
 /** All that waits now, one matter once. `next`: when the clock alone will change it, such as a day that begins. */
 export interface Waiting { readonly entries: readonly Found[]; readonly next?: string | null }
 export interface WaitingSource {
@@ -49,23 +95,95 @@ export interface WaitingSource {
   opens?(one: Listed): Act;
   steps?(one: Listed, stay: Stay): readonly Step[];
   reply?(one: Listed, stay: Stay): Pick<ComposerOptions, "draft" | "send">;
+  deadline?(one: Listed, stay: Stay): DeadlineChange | null;
 }
 export const waiting = point<Record<never, never>, WaitingSource>({ id: "inbox.waiting", feature: "inbox.open", name: { zh: "等人处理的事", en: "What waits for a person" } });
 
+const readMark = shape({ round: text(limits.round), on: flag() });
+const awayMark = shape({ round: text(limits.round), away: flag(), until: orNull(moment()) });
 export const marks = collection({
   id: "inbox.marks", feature: "inbox.account-marks", name: { zh: "收件箱的标记", en: "Marks of the inbox" },
   key: { mark: key("mark") },
-  fields: { person: text(80), round: text(limits.round), read: flag(), away: flag(), until: maybe(moment()) },
-  quiet: ["person", "round", "read", "away", "until"],
+  fields: {
+    person: text(80),
+    round: maybe(text(limits.round)), read: maybe(flag()), away: maybe(flag()), until: maybe(moment()),
+    readMark: maybe(readMark), awayMark: maybe(awayMark),
+  },
+  quiet: ["person", "round", "read", "away", "until", "readMark", "awayMark"],
   replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
 export type MarkKey = Key<"mark">;
+export type MarkRecord = Rec<typeof marks>;
+export const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): MarkKey =>
+  `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
+
+const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
+  record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)
+    : record && record.round === round && record.read !== null ? record.read : undefined;
+const awayValue = (record: MarkRecord | undefined, round: string): { readonly away: boolean; readonly until: string | null } | undefined =>
+  record?.awayMark ? (record.awayMark.round === round ? { away: record.awayMark.away, until: record.awayMark.until } : undefined)
+    : record && record.round === round && (record.away !== null || record.until !== null) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
+
+export function readMarkState(
+  look: Pick<Eye, "get">,
+  entry: string,
+  round: string,
+  by: By,
+  alone: boolean,
+  personal = false,
+): { readonly read: boolean; readonly away: boolean; readonly until: string | null } {
+  const get = (agent: string | null, asAlone: boolean) => {
+    const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
+    return found && (!personal || found.$.private) ? found : undefined;
+  };
+  const personNow = get(null, alone);
+  const personOld = alone && !personal && by.person ? get(null, false) : undefined;
+  const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
+  const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
+  const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  return { read, away: state.away, until: state.until };
+}
 
 export const clock = collection({
   id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",
   key: { clock: key("clock") }, fields: { rang: maybe(moment()) },
 });
 export const theClock = "clock:inbox" satisfies Key<"clock">;
+
+export const SNAPSHOT_VERSION = 1;
+const snapshotCounts = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) });
+const listOf = one({ waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } });
+export const snapshots = collection({
+  id: "inbox.snapshots", feature: "inbox.cached-view", name: { zh: "收件箱的缓存视图", en: "Cached inbox view" }, place: "device",
+  key: { snapshot: key("snapshot") },
+  fields: {
+    version: whole(1, 1000),
+    person: text(80),
+    workspace: one({ solo: { zh: "个人", en: "Personal" }, team: { zh: "团队", en: "Team" } }),
+    savedAt: maybe(moment()),
+    entries: list(listed, limits.page),
+    all: whole(0, 10_000_000),
+    counts: snapshotCounts,
+  },
+});
+export type SnapshotKey = Key<"snapshot">;
+export type SnapshotRecord = Rec<typeof snapshots>;
+export const snapshotOf = (workspace: "solo" | "team", person: string, of: "waiting" | "away"): SnapshotKey =>
+  `snapshot:${digest(JSON.stringify([SNAPSHOT_VERSION, workspace, workspace === "solo" ? "" : person, of]))}`;
+
+export const saveSnapshot = operation({
+  id: "inbox.save-snapshot", feature: "inbox.cached-view", does: "write", silent: true, agent: "may",
+  name: { zh: "保存收件箱缓存", en: "Save cached inbox view" },
+  what: { zh: "在这台设备上保存最近一次读取的收件箱列表，以便下次打开时立即显示。", en: "Keeps the last inbox list on this device so reopening shows it immediately while fresh data loads." },
+  input: shape({
+    of: listOf,
+    entries: list(listed, limits.page),
+    all: whole(0, 10_000_000),
+    counts: snapshotCounts,
+  }),
+  writes: [writes(snapshots, { create: true, fields: ["version", "person", "workspace", "savedAt", "entries", "all", "counts"] })],
+});
 
 export const ring = operation({
   id: "inbox.ring", feature: "inbox.snooze", does: "write", silent: true, agent: "may",
@@ -86,7 +204,7 @@ export const listWaiting = operation({
   }),
   output: shape({
     entries: list(listed, limits.most), all: whole(0, 10_000_000, { zh: "一共有多少条符合", en: "How many there are in all" }),
-    counts: shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) }),
+    counts: snapshotCounts,
     missing: list(shape({ source: text(100), why: text(2_000) }), 50, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
   }),
   replaces: ["team/orbit-notify/operation/notify.list", "personal/orbit-notify/operation/notify.list", "team/orbit-identity/operation/reminders.list", "personal/orbit-personal/operation/reminders.list"],
@@ -102,6 +220,23 @@ export const countWaiting = operation({
   example: { input: {} },
 });
 
+const panelCount = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000) });
+export const countPanels = operation({
+  id: "inbox.count-panels", feature: "inbox.board-counts", does: "read", agent: "may",
+  name: { zh: "按分类统计收件箱", en: "Count inbox by category" },
+  what: { zh: "按任务、决策、审阅、提及、讨论和留言统计等待处理与未读条目，与看板使用同一规则。", en: "Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, discussions and notices using the same rule as the board." },
+  input: shape({}),
+  output: shape({
+    task: panelCount,
+    decision: panelCount,
+    review: panelCount,
+    mentions: panelCount,
+    discussions: panelCount,
+    notices: panelCount,
+  }),
+  example: { input: {} },
+});
+
 export const updateEntries = operation({
   id: "inbox.update", feature: "inbox.todo-read", does: "write", agent: "may",
   name: { zh: "整理收件箱", en: "Sort the inbox" },
@@ -113,8 +248,9 @@ export const updateEntries = operation({
       shape({ away: flag({ zh: "收起，或放回列表", en: "Put away, or back into the list" }) }),
       shape({ until: moment({ zh: "推迟到什么时候，最多 30 天", en: "Put off until then, 30 days at most" }) }),
     ),
+    private: maybe(flag({ zh: "条目的标记记入私密日志", en: "Keep marks for private entries in the private log" })),
   }),
-  writes: [writes(marks, { create: true, fields: ["round", "read", "away", "until"] })],
+  writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
   refuses: { "wrong-time": { zh: "只能推迟到之后 30 天以内的时间", en: "It can be put off for up to 30 days" } },
   says: ({ entries, set }, language) => {
     const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["推迟", "Put off"];
@@ -143,10 +279,11 @@ export const inboxView = view({
 
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
-  collections: [clock, marks],
-  operations: { countWaiting, listWaiting, openInbox, ring, updateEntries },
+  collections: [clock, marks, snapshots],
+  operations: { countPanels, countWaiting, listWaiting, openInbox, ring, saveSnapshot, updateEntries },
   points: [waiting],
   gives: [
+    way("link", openInbox, { id: "inbox.link" }),
     inboxView,
     command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
       "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),

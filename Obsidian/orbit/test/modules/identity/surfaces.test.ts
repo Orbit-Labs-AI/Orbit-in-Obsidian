@@ -20,7 +20,7 @@ const overviewOf = (seat: Seat, signal: AbortSignal) => new Promise<() => readon
 });
 
 for (const unsigned of [true, false]) {
-  test(`Settings say to a person alone ${unsigned ? "without" : "with"} a key only this device and his agent`, { tags: ["identity.overview"] }, async t => {
+  test(`Settings say to a person alone ${unsigned ? "without" : "with"} a key only this device and his agent`, async t => {
     const mac = await Seat.at("Mac", { language: "en", unsigned });
     const stop = new AbortController();
     t.after(async () => {
@@ -36,7 +36,7 @@ for (const unsigned of [true, false]) {
   });
 }
 
-test("open status bar item and settings overview update live when a second device appears and is confirmed", { tags: ["identity.status", "identity.overview", "identity.devices", "identity.trust"] }, async t => {
+test("open status bar item and settings overview update live when a second device appears and is confirmed", { tags: ["identity.devices", "identity.trust"] }, async t => {
   const mac = await Seat.at("Mac", { language: "en" });
   const pad = await Seat.at("iPad", { form: "tablet", language: "en" });
   t.after(async () => {

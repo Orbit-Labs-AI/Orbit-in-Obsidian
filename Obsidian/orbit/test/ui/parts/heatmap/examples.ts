@@ -1,5 +1,5 @@
 import { createElement } from "preact";
-import type { Example } from "../../../../src/ui/parts/../../../src/ui/component.ts";
+import type { Example } from "../../../../src/ui/component.ts";
 import { Heatmap, type HeatAxis, type HeatCell, type HeatDay } from "../../../../src/ui/parts/heatmap/heatmap.ts";
 
 const yearDays: readonly HeatDay[] = Array.from({ length: 168 }, (_, i) => {

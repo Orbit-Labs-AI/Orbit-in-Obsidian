@@ -52,8 +52,9 @@ export function headKey(kind: Head["kind"], field: string, value: Value) {
   return JSON.stringify([kind, field, value])
 }
 
+/** A row is known by the key of its item. Only another record with the same key gets one of its own; no kind of item is called `item` or `context`. */
 export function itemKey(id: string, occurrence = 0) {
-  return "item:" + occurrence + ":" + id
+  return occurrence ? "item:" + occurrence + ":" + id : id
 }
 
 function axis<T>(field: Field<T> | undefined, totals: () => Count) {

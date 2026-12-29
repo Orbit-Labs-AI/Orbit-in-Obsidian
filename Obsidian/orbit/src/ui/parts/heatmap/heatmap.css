@@ -74,9 +74,40 @@
   .orbit-heatmap-cell[data-level="3"] { fill: color-mix(in srgb, var(--orbit-heat) 72%, var(--orbit-ground)); stroke: none; }
   .orbit-heatmap-cell[data-level="4"] { fill: var(--orbit-heat); stroke: none; }
 
+  .orbit-heatmap-cell[data-state="unmeasured"] {
+    fill: transparent;
+    stroke: var(--orbit-line);
+    stroke-width: 0.75;
+    stroke-dasharray: 2 1.5;
+  }
+
+  .orbit-heatmap-cell[data-instead][data-level="0"] {
+    fill: transparent;
+    stroke: var(--orbit-soft);
+    stroke-width: 0.75;
+    stroke-dasharray: 2 1.5;
+  }
+
+  .orbit-heatmap-cell[data-instead][data-level="1"] { fill: color-mix(in srgb, var(--orbit-soft) 24%, var(--orbit-ground)); stroke: var(--orbit-line); stroke-width: 0.75; }
+  .orbit-heatmap-cell[data-instead][data-level="2"] { fill: color-mix(in srgb, var(--orbit-soft) 45%, var(--orbit-ground)); stroke: var(--orbit-line); stroke-width: 0.75; }
+  .orbit-heatmap-cell[data-instead][data-level="3"] { fill: color-mix(in srgb, var(--orbit-soft) 68%, var(--orbit-ground)); stroke: var(--orbit-line); stroke-width: 0.75; }
+  .orbit-heatmap-cell[data-instead][data-level="4"] { fill: var(--orbit-soft); stroke: none; }
+
+  .orbit-heatmap-cell[data-negative][data-level="1"] { fill: color-mix(in srgb, var(--orbit-warn) 28%, var(--orbit-ground)); stroke: none; }
+  .orbit-heatmap-cell[data-negative][data-level="2"] { fill: color-mix(in srgb, var(--orbit-warn) 52%, var(--orbit-ground)); stroke: none; }
+  .orbit-heatmap-cell[data-negative][data-level="3"] { fill: color-mix(in srgb, var(--orbit-warn) 76%, var(--orbit-ground)); stroke: none; }
+  .orbit-heatmap-cell[data-negative][data-level="4"] { fill: var(--orbit-warn); stroke: none; }
+
+  .orbit-heatmap-cell[data-selected] {
+    stroke: var(--orbit-here);
+    stroke-width: 2;
+    stroke-dasharray: none;
+  }
+
   .orbit-heatmap-cell[data-focus] {
     stroke: var(--orbit-ink);
     stroke-width: 1.75;
+    stroke-dasharray: none;
   }
 
   .orbit-heatmap-nav {
@@ -115,6 +146,12 @@
     font-size: var(--orbit-small);
   }
 
+  .orbit-heatmap-error {
+    color: var(--orbit-crit);
+    font-size: var(--orbit-small);
+    padding-block: 12px;
+  }
+
   .orbit-heatmap-empty,
   .orbit-heatmap-loading {
     padding-block: 12px;
@@ -125,15 +162,50 @@
     user-select: none;
   }
 
+  .orbit-heatmap-matrix-wrap {
+    display: flex;
+    align-items: flex-start;
+    inline-size: 100%;
+  }
+
+  .orbit-heatmap-rows {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding-inline-end: 8px;
+  }
+
+  .orbit-heatmap-row-label {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .orbit-heatmap-scroll {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-x: auto;
+  }
+
   .orbit-heatmap-svg {
     display: block;
-    max-inline-size: 100%;
     block-size: auto;
   }
 
   .orbit-heatmap-tick {
     font-family: var(--font-text);
+    font-size: var(--orbit-small);
     font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-heatmap-table-wrap {
+    overflow: auto;
+    max-block-size: 340px;
   }
 
   .orbit-heatmap-table {
@@ -148,7 +220,26 @@
     padding: 5px 6px;
     border-block-end: 1px solid var(--orbit-line);
     text-align: start;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+  }
+
+  .orbit-heatmap-table thead th {
+    position: sticky;
+    inset-block-start: 0;
+    background: var(--orbit-ground);
+    z-index: 1;
+  }
+
+  .orbit-heatmap-table tbody th {
+    position: sticky;
+    inset-inline-start: 0;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-heatmap-table tr[data-selected] th,
+  .orbit-heatmap-table tr[data-selected] td,
+  .orbit-heatmap-table td[data-selected] {
+    background: var(--orbit-near);
   }
 
   .orbit-heatmap-table th[data-num],

@@ -1,5 +1,5 @@
 import { createElement } from "preact";
-import { state, type Example } from "../../../../src/ui/parts/../../../src/ui/component.ts";
+import { state, type Example } from "../../../../src/ui/component.ts";
 import { BarChart, type BarItem } from "../../../../src/ui/parts/bar-chart/bar-chart.ts";
 
 const folders: readonly BarItem[] = [
@@ -21,6 +21,37 @@ const weeks: readonly BarItem[] = [
   { id: "w4", label: ["第 50 周", "Week 50"], short: ["50周", "W50"], value: 23 },
   { id: "w5", label: ["第 51 周", "Week 51"], short: ["51周", "W51"], value: 28 },
   { id: "w6", label: ["第 52 周", "Week 52"], short: ["52周", "W52"], value: 34 },
+];
+
+const bySource: readonly BarItem[] = [
+  {
+    id: "w49", label: ["第 49 周", "Week 49"], short: ["49周", "W49"], value: 2100,
+    parts: [
+      { id: "human", name: ["成员手写", "Written by members"], value: 1400, tone: "ink" },
+      { id: "agent", name: ["Agent 起草", "Drafted by agents"], value: 700, tone: "ai" },
+    ],
+  },
+  {
+    id: "w50", label: ["第 50 周", "Week 50"], short: ["50周", "W50"], value: 2950,
+    parts: [
+      { id: "human", name: ["成员手写", "Written by members"], value: 1750, tone: "ink" },
+      { id: "agent", name: ["Agent 起草", "Drafted by agents"], value: 1200, tone: "ai" },
+    ],
+  },
+  {
+    id: "w51", label: ["第 51 周", "Week 51"], short: ["51周", "W51"], value: 3400,
+    parts: [
+      { id: "human", name: ["成员手写", "Written by members"], value: 1900, tone: "ink" },
+      { id: "agent", name: ["Agent 起草", "Drafted by agents"], value: 1500, tone: "ai" },
+    ],
+  },
+  {
+    id: "w52", label: ["第 52 周", "Week 52"], short: ["52周", "W52"], value: 3850,
+    parts: [
+      { id: "human", name: ["成员手写", "Written by members"], value: 2250, tone: "ink" },
+      { id: "agent", name: ["Agent 起草", "Drafted by agents"], value: 1600, tone: "ai" },
+    ],
+  },
 ];
 
 const pickedFolder = state<string | undefined>("handbook");
@@ -48,6 +79,16 @@ export const examples: readonly Example[] = [
       bars: weeks,
       selected: pickedWeek.value,
       onPick: item => { pickedWeek.value = item.id; },
+    }),
+  },
+  {
+    name: ["按来源堆叠的每周字数", "Weekly words stacked by source"],
+    shows: ["stacked"],
+    draw: () => createElement(BarChart, {
+      title: ["近四周成员手写与 Agent 起草同步增长", "Member writing and agent drafts grew together over four weeks"],
+      unit: ["字", "words"],
+      orientation: "vertical",
+      bars: bySource,
     }),
   },
   {

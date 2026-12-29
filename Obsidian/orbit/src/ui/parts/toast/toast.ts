@@ -3,12 +3,13 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, roomOf, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
 import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
@@ -50,8 +51,8 @@ export const Toast = component({
   const ask = () => {
     if (!stack.current) return;
     if (corner) {
-      const { fits, fronts, bars } = settleIn(stack.current, ground);
-      changes.watch(fronts);
+      const { fits, fronts, bars, feet } = settleIn(stack.current, ground);
+      changes.watch([...fronts, ...feet]);
       plain.value = fronts.every(front => bars.includes(front));
       most.value = fits < Math.min(shelf.notes.peek().length, cap.peek()) ? fits : cap.peek();
     }
@@ -61,9 +62,9 @@ export const Toast = component({
   /** What goes from under a pointer hears nothing of its leaving. */
   life.own(() => { for (const why of ["pointer", "focus", "dialog"] as const) shelf.hold(why, false); });
   if (corner) {
-    const win = ground.win.peek(), { visualViewport } = win;
-    for (const type of ["resize", "scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
-    if (visualViewport) for (const type of ["resize", "scroll"]) life.on(visualViewport as EventTarget, type, soon);
+    const win = ground.win.peek();
+    watchRoom(win, life, soon);
+    for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
   const come = (event: FocusEvent) => { if (!within(event.relatedTarget)) back = event.relatedTarget as HTMLElement | null; shelf.hold("focus", true); };
@@ -106,7 +107,9 @@ export const Toast = component({
     const { spec: { action }, times, busy, id } = note, { text, tone } = saying(note), name = ui.id(`text-${id}`);
     return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
-      createElement("p", { ...ui.at("text"), id: name }, ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
+      createElement("p", { ...ui.at("text"), id: name },
+        note.spec.detail && !note.failed.value ? createElement(Tooltip, { says: note.spec.detail }, createElement("span", null, ui.say(text))) : ui.say(text),
+        times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
@@ -122,7 +125,7 @@ export const Toast = component({
   };
 });
 
-type Shelves = { readonly corners: Map<Win, Shelf>; readonly feet: Map<Life, { readonly shelf: Shelf; seen(): boolean }> };
+type Shelves = { readonly corners: Map<Win, Shelf>; readonly feet: Map<Life, { readonly ground: Ground; readonly shelf: Shelf; seen(): boolean }> };
 const shelves = new WeakMap<Host, Shelves>();
 function shelvesOf(host: Host): Shelves {
   let all = shelves.get(host);
@@ -160,14 +163,25 @@ function cornerOf(ground: Ground): Shelf {
   return shelf;
 }
 
+function liftFeetToCorner(host: Host, win: Win, corner: Shelf) {
+  for (const foot of shelvesOf(host).feet.values()) {
+    if (foot.ground.win.peek() !== win || !foot.seen() || !foot.shelf.notes.peek().length) continue;
+    for (const moved of foot.shelf.leave()) corner.take(moved);
+  }
+}
+
 /** Makes the last line of a view the place for what happens in it. When the line goes, what still stands there goes to the corner. */
 export function footShelf(ground: Ground, life: Life, seen: () => boolean): Shelf {
   const { feet } = shelvesOf(ground.host), shelf = new Shelf(ground, () => ({ cap: state(1), most: state(1), open: () => life, close: () => {} }));
-  feet.set(ground.view, { shelf, seen });
+  feet.set(ground.view, { ground, shelf, seen });
   life.own(() => {
     if (feet.get(ground.view)?.shelf === shelf) feet.delete(ground.view);
     const left = shelf.leave();
-    if (!ground.host.life.ended) for (const note of left) cornerOf(ground).take(note);
+    if (!ground.host.life.ended && left.length) {
+      const corner = cornerOf(ground);
+      liftFeetToCorner(ground.host, ground.win.peek(), corner);
+      for (const note of left) corner.take(note);
+    }
   });
   return shelf;
 }
@@ -179,14 +193,19 @@ export function untoast(host: Host, key: string, but?: unknown) {
 }
 
 /**
- * Says what has just happened: in the last line of the view, if it has a Foot line and can be seen, else in the corner of its window.
+ * Says what has just happened: in the last line of the view, if it has a Foot line, can be seen and the corner is quiet, else in the corner of its window.
+ * When the corner speaks, any visible foot-line messages in the same window join it so two stacks never lie over each other.
  * `host.home` is there for what happens without a view. It outlives the view that says it.
  */
 export function toast(ground: Ground, spec: ToastSpec): { close: End; readonly open: boolean } {
   const { host } = ground;
   if (host.life.ended) return { close() {}, open: false };
-  const foot = shelvesOf(host).feet.get(ground.view), shelf = foot && !isCovered(ground) && foot.seen() ? foot.shelf : cornerOf(ground);
+  const { corners, feet } = shelvesOf(host), win = ground.win.peek();
+  const existing = corners.get(win), cornerBusy = Boolean(existing && existing.notes.peek().length > 0);
+  const foot = feet.get(ground.view), useFoot = Boolean(foot && !cornerBusy && !isCovered(ground) && foot.seen());
+  const shelf = useFoot ? foot!.shelf : cornerOf(ground);
   if (spec.key !== undefined) untoast(host, spec.key, shelf);
+  if (!useFoot) liftFeetToCorner(host, win, shelf);
   const note = shelf.add(spec);
   return { close: () => note.shelf?.close(note), get open() { return note.shelf !== null; } };
 }
