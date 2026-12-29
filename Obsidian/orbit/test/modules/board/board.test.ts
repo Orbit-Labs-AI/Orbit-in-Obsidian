@@ -162,7 +162,8 @@ test("when a task is due can be filtered by several at once, and what is closed 
   const { items, source, asking: { today } } = reading(data("ugly")), of = (...when: Value[]) => boardRows(items, source, { layout: "table", group: null, levels: false, done: "all", showCanceled: true, filters: { when } }).rows.flatMap(row => row.kind === "item" ? [row.item] : [])
   const open = items.filter(item => item.status !== "done" && item.status !== "canceled"), late = of("overdue"), dated = of("overdue", "today", "week", "later"), bare = of("none")
   deepEqual([late.length, dated.length, bare.length], [open.filter(item => item.due && item.due < today).length, open.filter(item => item.due).length, open.filter(item => !item.due).length])
-  ok(late.length && bare.length && of("overdue", "none").length === late.length + bare.length)
+  ok(dated.length)
+  equal(of("overdue", "none").length, late.length + bare.length)
 })
 
 test("what a new task has when it is begun in a group, a column or a band, and where none can begin", () => {
@@ -170,9 +171,9 @@ test("what a new task has when it is begun in a group, a column or a band, and w
   const begun = (...places: [string, Value][]) => begunIn(places.map(([field, value]) => ({ field, value })), [ada, helper])
   deepEqual(begun(["status", "in-progress"], ["project", "project:guide"]), { status: "in-progress", project: "project:guide" })
   deepEqual([begun(["assignees", "ada/alphaino"]), begun(["parents", "task:book"], ["priority", "high"]), begun(["tags", "print"]), begun(["project", null])], [{ assignees: [helper] }, { parent: "task:book", priority: "high" }, { tags: ["print"] }, {}])
-  deepEqual([begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null])
+  deepEqual([begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["acceptor", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null, null])
   const takes = taskItem.creates!.by.input as { check(value: unknown): { readonly ok: boolean } }
-  for (const places of [["status", "todo"], ["project", "project:guide"], ["priority", "low"], ["parents", "task:book"], ["acceptor", "ada"], ["assignees", "ada"], ["tags", "print"]] as [string, Value][]) ok(takes.check({ title: "One", ...begun(places) }).ok, places[0])
+  for (const places of [["status", "todo"], ["project", "project:guide"], ["priority", "low"], ["parents", "task:book"], ["assignees", "ada"], ["tags", "print"]] as [string, Value][]) ok(takes.check({ title: "One", ...begun(places) }).ok, places[0])
 })
 
 test("a drop is refused before it is let go", () => {

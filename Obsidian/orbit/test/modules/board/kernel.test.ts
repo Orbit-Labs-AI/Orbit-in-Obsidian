@@ -4,7 +4,7 @@ import { boardModule, countWaiting, looks, moveCard, refusals, updateLook } from
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, moveTask, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
@@ -357,7 +357,7 @@ test("in the trash list, Restore brings back a grandchild below a live middle, a
 test("a row goes between two others, below another, to another person and into a heading, each in one act that says before what it does, writes nobody else and is taken back", async () => {
   const { world, orbit, me, make, row } = await desk(Member), ctrl = new AbortController(), stops: (() => void)[] = [], event = {} as Event
   try {
-    const guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, [a, b, c, d] = [await make({ title: "A" }), await make({ title: "B" }), await make({ title: "C", assignees: [{ to: "person", person: "bob" }] }), await make({ title: "D", project: guide })]
+    const guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, [a, b, c, d] = [await make({ title: "A" }), await make({ title: "B" }), await make({ title: "C", assignees: [{ to: "person", person: "bob" }] }), await make({ title: "D" })]
     const board = boardOn(orbit, me, ctrl.signal, stops, { view: { layout: "list", group: null, order: [{ field: "rank" }], levels: true } }), { moves } = new Rows(board)
     await world.run()
     const rows = () => board.shown.peek()!.rows.filter(one => one.kind === "item"), at = (key: TaskKey) => rows().find(one => one.id === key)!, order = () => rows().map(one => one.item.title).join("")
@@ -381,10 +381,12 @@ test("a row goes between two others, below another, to another person and into a
 
     board.set({ order: [{ field: "title" }] })
     deepStrictEqual([await go(c, between(a, b)), order()], [refusals.sorted.en, "ABCD"])
+    await world.finish(me.call(moveTask, { tasks: [d], project: guide }))
+    await world.run()
     board.set({ group: "project" })
     deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
     board.set({ group: "assignees" })
-    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to Me", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }

@@ -266,7 +266,7 @@ test("of several that were chosen, those that would be refused stay out with the
   const seen = new Map([key, closed, moved, above].map(one => [one, alice.get(one).$.revision]));
   await alice.me(cancelTask, { tasks: [closed] });
   seen.set(closed, alice.get(closed).$.revision);
-  await bob.me(updateTask, { tasks: [moved], set: { due: "2027-01-10" } });
+  await bob.me(updateTask, { tasks: [moved], status: "backlog" });
   await meet();
   const before = [key, closed, moved, above].map(one => alice.get(one).$.revision);
   const due = await world.finish(sift(alice.orbit.me, [key, closed, moved], one => act(updateTask, { tasks: [one], status: "in-progress" }, [seen.get(one)!])));

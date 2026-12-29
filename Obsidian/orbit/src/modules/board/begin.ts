@@ -3,7 +3,7 @@ import { taskItem, type Assignee } from "../../contracts/task.ts"
 import { valueOf } from "./tasks.ts"
 
 const starts: Readonly<Record<string, unknown>> = taskItem.creates!.states!.options
-const NAMES: Readonly<Record<string, string>> = { project: "project", priority: "priority", parents: "parent", acceptor: "acceptor" }
+const NAMES: Readonly<Record<string, string>> = { project: "project", priority: "priority", parents: "parent" }
 
 /** What a new task has when it is begun under a heading, in a column, or where a column and a band cross. Null where none can begin: nothing is new and done, and nobody asks in somebody else's name. */
 export function begunIn(places: readonly { readonly field: string; readonly value: Value }[], known: readonly Assignee[]): Readonly<Record<string, unknown>> | null {
