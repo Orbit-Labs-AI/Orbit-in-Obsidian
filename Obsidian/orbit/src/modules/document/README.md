@@ -4,6 +4,8 @@ English | [简体中文](README.zh-CN.md)
 
 When a file’s sharing scope is known, the register gives the file a lasting key (`file:<10 base36>`). It stores that key in the corresponding [Orbit log](../../kernel/store/README.md), not in the note. This applies to Markdown notes, Canvas, PDF, pictures and other attachments.
 
+Vault lookups treat forward and backward slashes alike and collapse repeated separators. A write still rejects an empty path component, and a privacy check treats an ambiguous path as unknown. Note titles omit the final `.md` regardless of case.
+
 ## Contract
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
