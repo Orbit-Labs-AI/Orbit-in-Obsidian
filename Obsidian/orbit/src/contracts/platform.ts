@@ -3,6 +3,13 @@ import type * as services from "./services.ts";
 
 export type HostPlatform = "mac" | "windows" | "linux" | "tablet" | "phone";
 
+export interface HostDevice {
+  readonly platform: HostPlatform;
+  readonly system: Exclude<HostPlatform, "tablet" | "phone"> | "ios" | "android" | "other";
+  readonly form: "computer" | "tablet" | "phone";
+  readonly macKeys: boolean;
+}
+
 type ServiceName = {
   [K in keyof typeof services]: (typeof services)[K] extends Service ? K : never
 }[keyof typeof services];

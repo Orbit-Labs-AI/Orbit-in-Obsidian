@@ -195,14 +195,22 @@ async function testSurroundings(host, desktop) {
       }
       window.app.changeTheme(beforeDark ? "obsidian" : "moonstone");
       await new Promise(r => setTimeout(r, 100));
-      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked };
+      const { form, platform, macKeys } = surroundings.service;
+      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked, form, platform, macKeys };
     } finally {
       plugin.services.bridge.emit = orig;
     }
   }, desktop);
   assert.notEqual(result.beforeDark, result.afterDark);
   assert.ok(result.changesCount >= 1);
-  if (desktop) assert.equal(result.popoutChecked, true);
+  if (desktop) {
+    assert.equal(result.popoutChecked, true);
+    assert.equal(result.form, "computer");
+    assert.equal(result.macKeys, result.platform === "mac");
+  } else {
+    assert.ok(["tablet", "phone"].includes(result.form));
+    assert.equal(result.platform, result.form);
+  }
 }
 
 async function testOpenAnswer(host, serverBase, desktop) {

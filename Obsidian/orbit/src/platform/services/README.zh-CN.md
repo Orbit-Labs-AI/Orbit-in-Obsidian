@@ -36,6 +36,7 @@
 - `net.open` 的正文可以是一个函数。有空余名额并核对过 `signal` 之后，才会调用它一次；从得到正文到发出请求，其间不再等待。必须在最后一刻作出决定的一方，就在这里决定。如果函数抛出拒绝，调用会以这条拒绝结束并带有 `sent: false`，名额随即释放。
 - `net.open` 不跟随跳转。只有未能建立连接时，拒绝结果才带有 `sent: false`；没有此标记，就表示服务器可能已经收到请求。手机在请求开始后无法判断，因此其失败结果不带此标记。
 - 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
+- `surroundings.platform` 决定当前设备可用的方式。`system` 和 `macKeys` 区分 iPad 与 Android 平板；分屏不会改变 `form`。内核将两类移动设备都归为 `phone`。页面、服务与存储共用一个时钟。恢复运行、获得焦点、恢复可见和重新联网等事件接连发生时，时钟在窗口可见后只唤醒一次。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
 - `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
