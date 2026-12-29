@@ -257,7 +257,11 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.until("the reason", shows, "Another request is being worked on");
     await waits(1);
     await states("working");
+    const isOff = () => hand.run((ask: string) => document.querySelector(ask)?.getAttribute("aria-disabled") === "true", ASK);
+    assert.equal(await isOff(), true, "Ask is off beside its reason");
     await pictures("refused");
+    await answer("Nine of them pay.");
+    await hand.until("Ask is on once the other one has answered", (ask: string) => !!document.querySelector(ask + ":not([aria-disabled])"), ASK);
   }],
 ];
 
