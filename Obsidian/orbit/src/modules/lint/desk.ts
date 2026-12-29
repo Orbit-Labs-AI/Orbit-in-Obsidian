@@ -12,7 +12,7 @@ import {
   type NoteRule,
   type NoteRulesCode,
 } from "../../contracts/lint.ts";
-import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Item, type Look, type Of, type Stop, type Words } from "../../kernel/index.ts";
+import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Item, type Key, type Look, type Of, type Stop, type Words } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { areSafeChanges } from "../../shared/markdown/text.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
@@ -247,6 +247,7 @@ export function createDesk(context: Context): LintDesk {
     filterRules: readonly string[] | undefined,
     includeRepairs: boolean,
     version: string | null,
+    task?: Key<"task">,
   ): Promise<{ readonly checked: Checked; readonly tree: MarkdownTree; readonly apiFindings: readonly FoundInNote[] }> => {
     const loaded = await ensureRulesLoaded();
     const quiet = quietSet();
@@ -264,7 +265,7 @@ export function createDesk(context: Context): LintDesk {
       });
       if (!activeIds.length) continue;
       try {
-        const items = await provider.code.check({ path, text }, eye);
+        const items = await provider.code.check({ path, text, ...task && { task } }, eye);
         for (const item of items) {
           if (item.rule !== CONFLICT_RULE) {
             if (allowed && !allowed.has(item.rule)) continue;
@@ -319,7 +320,7 @@ export function createDesk(context: Context): LintDesk {
       if (from && !mayRead(from, eye)) {
         throw new Refusal("no-note", { zh: "没有这篇笔记。", en: "There is no such note." });
       }
-      const { apiFindings } = await runOnText(from, input.text, eye, input.rules, true, null);
+      const { apiFindings } = await runOnText(from, input.text, eye, input.rules, true, null, input.task);
       return {
         notes: apiFindings.length ? [{ path: null, findings: [...apiFindings] }] : [],
         looked: 1,

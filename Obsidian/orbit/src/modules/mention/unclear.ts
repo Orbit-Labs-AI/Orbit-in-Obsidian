@@ -1,5 +1,6 @@
 import type { NoteFinding, NoteRepair, NoteRulesCode } from "../../contracts/lint.ts";
-import { linkTo, type Address, type Meant, type Unclear } from "../../contracts/mention.ts";
+import { tasks } from "../../contracts/task.ts";
+import { sameAddress, type Address, type Unclear } from "../../contracts/mention.ts";
 import type { Eye, Stop, Words } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
@@ -11,23 +12,8 @@ const AT_INNER = /^@(?:{([^{}]+)}|(.+))$/;
 
 function labelOf(address: Address, names: Names): string {
   if (address.to === "everyone") return names.team ? "Everyone" : "";
-  const hit = names.known.find(row =>
-    row.address.to === address.to
-    && (address.to === "person" ? row.address.to === "person" && row.address.person === address.person
-      : address.to === "group" ? row.address.to === "group" && row.address.group === address.group
-      : row.address.to === "agent" && row.address.person === address.person && row.address.agent === address.agent),
-  );
-  if (hit?.names[0]) return hit.names[0];
-  return address.to === "agent" ? address.agent : address.to === "person" ? address.person : address.group;
-}
-
-function unambiguousInsert(address: Address, names: Names): string {
-  const plain = written(address, names);
-  const inner = plain.replace(/^@(?:{(.+)}|(.+))$/, "$1$2");
-  if (address.to === "everyone") return plain;
-  const matched = names.all(inner);
-  if (matched.length === 1) return plain;
-  return `[${labelOf(address, names)}](${linkTo(address)})`;
+  const hit = names.known.find(row => sameAddress(row.address, address));
+  return hit?.names.find(label => names.all(label).length === 1) ?? hit?.names[0] ?? "";
 }
 
 function saysFor(one: Unclear): Words {
@@ -54,7 +40,7 @@ function repairsFor(one: Unclear, names: Names): readonly NoteRepair[] {
         const label = labelOf(addr, names);
         return {
           says: { zh: `改为 ${label}`, en: `Use ${label}` },
-          changes: [{ from: one.from, to: one.to, insert: unambiguousInsert(addr, names) }],
+          changes: [{ from: one.from, to: one.to, insert: written(addr, names) }],
         };
       });
   }
@@ -79,7 +65,7 @@ function repairsFor(one: Unclear, names: Names): readonly NoteRepair[] {
         const label = labelOf(addr, names);
         return {
           says: { zh: `改为 ${label}`, en: `Replace with ${label}` },
-          changes: [{ from: one.from, to: one.to, insert: unambiguousInsert(addr, names) }],
+          changes: [{ from: one.from, to: one.to, insert: written(addr, names) }],
         };
       });
   }
@@ -112,14 +98,6 @@ export function unclearFindings(text: string, names: Names, look: Look, saved?: 
   });
 }
 
-export function unclearInTask(text: string, meant: Meant, names: Names, look: Look): NoteFinding[] {
-  return unclearFindings(text, names, look, spellings(meant, names));
-}
-
-export function unclearInComment(text: string, names: Names, look: Look): NoteFinding[] {
-  return unclearFindings(text, names, look);
-}
-
 export function unclearLintCode(
   names: () => Names,
   lookOf: (eye: Eye) => Look,
@@ -127,7 +105,12 @@ export function unclearLintCode(
 ): NoteRulesCode {
   return {
     check(note, eye) {
-      return unclearFindings(note.text, names(), lookOf(eye));
+      const roster = names(), stored = note.task && eye.get(tasks, note.task)?.names;
+      const meant: Record<string, Address> = {};
+      if (stored) for (const [key, target] of Object.entries(stored)) {
+        if (target.to === "agent" || target.to === "person" || target.to === "group" || target.to === "everyone") meant[key] = target;
+      }
+      return unclearFindings(note.text, roster, lookOf(eye), stored ? spellings(meant, roster) : undefined);
     },
     ...(watch ? { changed: watch } : {}),
   };

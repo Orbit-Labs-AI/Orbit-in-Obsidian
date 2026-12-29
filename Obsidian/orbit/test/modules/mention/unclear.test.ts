@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lintModule, type NoteRepair } from "../../../src/contracts/lint.ts";
+import { checkNotes, type NoteRepair } from "../../../src/contracts/lint.ts";
 import { meantKey, type Address } from "../../../src/contracts/mention.ts";
 import { Names, type Look } from "../../../src/modules/mention/names.ts";
-import { unclearFindings, unclearInComment, unclearInTask } from "../../../src/modules/mention/unclear.ts";
+import type { Eye } from "../../../src/kernel/index.ts";
+import { unclearFindings, unclearLintCode } from "../../../src/modules/mention/unclear.ts";
 
 const ada: Address = { to: "person", person: "ada" };
 const bob1: Address = { to: "person", person: "bob1" };
@@ -29,7 +30,7 @@ const look: Look = {
   },
 };
 
-test("unclear flags several, unknown, gone, coming and broken in notes, comments and tasks with working repairs", { tags: ["mention.unclear"] }, () => {
+test("unclear flags several, unknown, gone, coming and broken in notes, comments and tasks with working repairs", { tags: ["mention.unclear"] }, async () => {
   const roster = new Names([
     { address: ada, names: ["Ada"] },
     { address: bob1, names: ["Bob", "BobOne"] },
@@ -66,9 +67,12 @@ test("unclear flags several, unknown, gone, coming and broken in notes, comments
   assert.ok(found[4]!.repairs && "changes" in found[4]!.repairs[0]! && found[4]!.repairs[0]!.changes[0]!.insert === "Bad link");
 
   const meant = { [meantKey("@Bob", bob1)]: bob1 };
-  assert.deepEqual(unclearInTask("Check @Bob", meant, roster, look), []);
-  assert.equal(unclearInComment("Ask @Bob", roster, look).length, 1);
-  assert.equal(lintModule.id, "lint");
+  const rules = unclearLintCode(() => roster, () => look);
+  const eye = { get: () => ({ names: meant }) } as unknown as Eye;
+  const text = "Check @Bob", task = "task:harbour";
+  assert.equal(checkNotes.input.check({ text, task }).ok, true);
+  assert.deepEqual(await rules.check({ path: null, text, task }, eye), []);
+  assert.equal((await rules.check({ path: null, text }, eye)).length, 1);
 });
 
 test("unclear hides colleagues in solo workspace and flags only own ambiguous agents or broken links", { tags: ["mention.unclear"] }, () => {
