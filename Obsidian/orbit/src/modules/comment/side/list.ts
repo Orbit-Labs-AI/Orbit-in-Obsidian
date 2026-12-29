@@ -68,17 +68,21 @@ export interface ThreadListOptions {
   readonly grouped: boolean;
   readonly places: Live<ReadonlyMap<string, NotePassage>>;
   readonly drafted: Live<ReadonlySet<ThreadKey>>;
+  /** Who works alone need not read his own name on every line; null leaves it out. */
+  nameOf(row: ThreadRow): string | null;
+  /** The first words of what somebody wrote, without the signs of Markdown. */
+  previewOf(text: string): string;
   onOpen(row: ThreadRow): unknown;
   actions(row: ThreadRow): readonly ToolbarAction[];
 }
 
-export function threadList({ label, place, stay, grouped, places, drafted, onOpen, actions }: ThreadListOptions): (rows: readonly ThreadRow[]) => Child {
+export function threadList({ label, place, stay, grouped, places, drafted, nameOf, previewOf, onOpen, actions }: ThreadListOptions): (rows: readonly ThreadRow[]) => Child {
   const passageOf = (row: ThreadRow) => row.passages[0];
   const isLost = (row: ThreadRow) => row.passages.length > 0 && row.passages.every(({ anchor, lost }) => { const now = places.value.get(anchor)?.shown; return now ? saysOf(now).lost === true : lost === true; });
   const entries: Omit<Entries<ThreadRow>, "rows"> = {
     label, place, empty: "",
     id: row => row.thread,
-    name: row => cut(row.first?.start ?? "", NAME),
+    name: row => cut(previewOf(row.first?.start ?? ""), NAME),
     after: row => {
       const said: Words[] = [
         ...drafted.value.has(row.thread) ? [words.draft] : [],
@@ -89,10 +93,10 @@ export function threadList({ label, place, stay, grouped, places, drafted, onOpe
     },
     belongs: row => { const passage = passageOf(row); return passage ? fill(words.quote, { words: cut(drawnQuote(passage.text), PASSAGE) }) : null; },
     facts: [
-      { id: "who", name: words.who, width: 110, draw: row => row.last?.by?.name ?? null },
+      { id: "who", name: words.who, width: 110, draw: nameOf },
       { id: "when", name: words.when, width: 90, end: true, draw: row => row.last?.at ? h(Time, { at: row.last.at }) : null },
     ],
-    more: row => row.comments > 1 && row.last ? cut(row.last.start, LAST) : null,
+    more: row => row.comments > 1 && row.last ? cut(previewOf(row.last.start), LAST) : null,
     ...grouped && { group: (row: ThreadRow) => row.on },
     onOpen, actions,
   };

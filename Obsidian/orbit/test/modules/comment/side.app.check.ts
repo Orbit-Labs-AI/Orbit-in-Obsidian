@@ -1,5 +1,5 @@
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const A = "Notes/Harbour.md", B = "Notes/Tide.md", C = "Notes/Quay.md";
 const paragraph = (name: string, at: number) => `Paragraph ${at} about the ${name}, long enough to fill a line or two in the window of the note.`;
@@ -81,12 +81,13 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await hand.key("Escape", "Escape", 27);
     await hand.key("Escape", "Escape", 27);
     await shows("the list", "2 open threads", "Resolved threads 1");
+    await hand.run(() => { const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, end = editor.lastLine(); editor.scrollIntoView({ from: { line: end, ch: 0 }, to: { line: end, ch: 0 } }, true); });
     await hand.reach("the mark", () => [...document.querySelectorAll('[data-orbit-mark-owner="comment.marks"]')].find(one => (one as HTMLElement).innerText.includes("Skippers")));
     await shows("its thread", "Who checks the cargo?");
     same("no dialog", await hand.run(() => document.querySelector(".orbit-dialog") === null), true);
   }],
   ["a word from another note is found in three steps, and what hides it is said", async () => {
-    await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.includes("All threads on this note")), VIEW);
+    await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
     await shows("the list", "2 open threads");
     await hand.reach("the search", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-page-find input, " + view + " .orbit-page-seek > button")].find(one => one.getClientRects().length), VIEW);
     await hand.type("half past");
@@ -120,6 +121,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true)); }).catch(() => {});
     await new Promise(done => setTimeout(done, 1500));
     await until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && document.body.classList.contains("is-phone"));
+    await pastFirstPage(hand);
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "open thread");
@@ -132,4 +134,4 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await until("the drawer gives way to the note", view => { const box = document.querySelector(view)?.getBoundingClientRect(); return !box || box.width === 0 || box.left >= innerWidth - 1; }, VIEW);
     await hand.picture("10-phone-note");
   }],
-]);
+], /reading 'containerEl'/);

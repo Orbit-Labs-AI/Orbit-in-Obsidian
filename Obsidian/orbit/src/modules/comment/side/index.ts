@@ -1,5 +1,5 @@
 import type { AnchorKey } from "../../../contracts/anchor.ts";
-import { commentModule, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentModule, comments, openNew, reopenThread, resolveThread, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { openItem } from "../../../contracts/detail.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts } from "../../../contracts/editor.ts";
@@ -7,10 +7,11 @@ import type { Draw, Key, Name, Rec } from "../../../kernel/index.ts";
 import type { OpenNote } from "../../../ui/host.ts";
 import {
   AlertBar, asWritten, Button, counted, derived, EmptyState, fill, find, FootLine, h, LoadingState, mount, Page, sentence, state, toast, together,
-  type Child, type Live, type RowStay, type ToolbarAction, type Words,
+  type Child, type Live, type PickerOption, type RowStay, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
 import type { CommentPlace } from "../places.ts";
+import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { words as shared } from "../window/words.ts";
 import { filterOf, wordsOfFilter } from "./filter.ts";
@@ -21,7 +22,7 @@ const words = {
   title: both(commentModule.name), everywhere: ["全部评论", "All comments"], search: both(labels.search), write: shared.placeholder,
   noNote: ["打开一篇笔记，它的讨论会显示在这里", "Open a note, and its threads appear here"], all: ["看全部讨论", "Show all threads"],
   none: both(labels.none), how: both(labels["how-to"]), noneAnywhere: ["还没有评论", "No comments yet"], noneOpen: both(labels["none-open"]),
-  resolved: shared.resolved, back: shared.back, backAll: shared.taskBack, reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
+  resolved: shared.resolved, back: shared.taskBack, reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
   settled: ["讨论已解决", "Thread resolved"], undo: shared.undo, some: ["显示前 {n} 段，共 {all} 段", "The first {n} of {all}"], more: ["再显示一些", "Show more"], again: ["重试", "Try again"],
 } as const satisfies Record<string, Words>;
 
@@ -52,16 +53,27 @@ interface Open { readonly path: string; readonly key: FileKey | null }
 export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw => (screen, stay) => {
   const { host, same, about, show: goTo } = around, { el } = screen;
   mount(host, { ...screen, host, close: () => host.clearDrawers?.(el.ownerDocument.defaultView as Window & typeof globalThis) }, stay, surface => {
-    const { life, ground } = surface, open = state<Open | null>(null), whole = state(false), most = state(PAGE), waited = state<Key | null>(null), seen = state(false);
+    const { life, ground } = surface, open = state<Open | null>(null), whole = state(false), most = state(PAGE), waited = state<Key | null>(null), seen = state(false), nothing = state(false);
     surface.title(words.title);
 
-    const focusIn = (selector: string) => { life.frame(() => { [...el.querySelectorAll<HTMLElement>(selector)].at(-1)?.focus({ preventScroll: true }); }); };
-    const desk = discussionOf({ ...around, onEscape: () => focusIn("[data-entry]") }, surface, { embedded: true }, {
-      backLabel: () => filter.where.value === "everywhere" ? words.backAll : words.back,
+    const intoThread = () => { [...el.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.focus({ preventScroll: true }); };
+    const desk = discussionOf({ ...around, onEscape: intoThread }, surface, { embedded: true }, {
+      backLabel: () => words.back,
       onBack: () => { back(); },
     });
     const { env, passages } = desk;
-    const filter = filterOf(stay, life, screen.look, look => screen.keep?.(look), () => open.peek()?.key ? [open.peek()!.key!] : null, derived(() => nothing.value));
+    const filter = filterOf({
+      stay, life, look: screen.look, keep: look => { screen.keep?.(look); }, empty: nothing, report: error => host.report(error),
+      on: () => { const key = open.peek()?.key; return key ? [key] : null; },
+      people: () => {
+        const identity = resolveIdentity(around.identity), found = new Map<string, PickerOption>();
+        for (const { $: { made } } of stay.all(comments)) {
+          const by = identity?.byline?.(made);
+          if (by?.person && !by.you && !made.by?.agent && !found.has(by.person)) found.set(by.person, { id: by.person, label: env.whoOf(made).words });
+        }
+        return [...found.values()];
+      },
+    });
     const isNote = derived(() => filter.where.value === "note");
 
     const question = derived((): Question | null => {
@@ -74,7 +86,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     const { found, failed, again } = findThreads(stay, life, question);
     /** An answer about another note is none about this one. */
     const answer = derived(() => { const now = found.value, asked = question.value; return now && asked && now.asked.filter.on?.[0] === asked.filter.on?.[0] ? now : null; });
-    const nothing = derived(() => answer.value?.rows.length === 0);
+    life.effect(() => { nothing.value = answer.value?.rows.length === 0; });
     const settled = derived(() => { const key = open.value?.key; return !isNote.value || key === passages.located.value || key === waited.value; });
     const rows = derived(() => { const now = answer.value; return !now ? [] : isNote.value ? inOrderOfText(now.rows, passages.places.value) : now.rows; });
     life.effect(() => { const key = open.value?.key ?? null; return key === null ? undefined : life.after(PLACES_MS, () => { waited.value = key; }); });
@@ -120,7 +132,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     const openThread = (thread: ThreadKey, on: Key, { reply = false, comment = null }: { readonly reply?: boolean; readonly comment?: CommentKey | null } = {}) => {
       desk.show({ on, thread, comment });
       if (on.startsWith("file:") && beside()) bringing.value = thread;
-      if (reply) life.frame(() => env.write()); else focusIn("[data-entry]");
+      life.frame(reply ? env.write : intoThread);
     };
     const back = () => { listOf(); rowStay.focused = true; bringing.value = null; };
     const settle = (row: ThreadRow) => env.attempt(async () => {
@@ -141,7 +153,8 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     ];
     const replies = surface.live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" && row.parts[2] === "reply" && row.parts[1] === stay.me && row.preview.trim() !== "" });
     const drafted = derived(() => new Set(replies.value.map(({ parts }) => parts[3] as ThreadKey)));
-    const listed = (place: string, grouped: boolean) => threadList({ label: words.title, place: `comment.${place}`, stay: rowStay, grouped, places: passages.places, drafted, actions, onOpen: row => openThread(row.thread, row.on) });
+    const nameOf = ({ last }: ThreadRow) => { const by = last?.by; return !by || stay.workspace.kind === "solo" && by.person === stay.me && !by.agent ? null : by.name; };
+    const listed = (place: string, grouped: boolean) => threadList({ label: words.title, place: `comment.${place}`, stay: rowStay, grouped, places: passages.places, drafted, nameOf, previewOf: env.previewOf, actions, onOpen: row => openThread(row.thread, row.on) });
     const ofNote = listed("note", false), ofResolved = listed("resolved", false), ofAll = listed("everywhere", true);
 
     life.on(el, "keydown", event => {
@@ -168,7 +181,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
           return true;
         }
         together(() => { filter.where.value = "note"; desk.show({ ...wanted, on }); whole.value = !wanted.selection; });
-        life.frame(() => env.write());
+        life.frame(env.write);
         return true;
       },
     }));
@@ -211,7 +224,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
       const foot = all && here && rows.value.length < here.all;
       return h(Page, {
         key: "list", title: all ? words.everywhere : open.value ? asWritten(nameOfNote()) : words.title,
-        ...here && some && { says: sentence(filter.on.value ? counted(here.all, "段讨论", "thread", "threads") : count(all ? here.all : rows.value.filter(row => row.state !== "resolved").length), {}) },
+        ...here && some && (rows.value.length > 0 || !filter.on.value) && { says: sentence(filter.on.value ? counted(here.all, "段讨论", "thread", "threads") : count(all ? here.all : rows.value.filter(row => row.state !== "resolved").length), {}) },
         ...some && { find: { label: words.search, value: filter.typed } },
         tools: [
           some && h(Button, { key: "filter", label: wordsOfFilter, icon: "list-filter", onPress: filter.open }),
