@@ -100,13 +100,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
     told.value += 1;
     if (!sent && context.isOn(deliveryModule)) {
       sent = new Map();
-      stay.live(evidence, { where: ({ letter }) => letter.state === "sent" && letter.device === context.device }, rows => {
+      context.defer(stay.live(evidence, { where: ({ letter }) => letter.state === "sent" && letter.device === context.device }, rows => {
         sent = new Map(rows.map(({ letter: { route } }) => [route.request, route]));
-      });
+      }));
     }
     if (!port && context.isOn(agentModule)) {
       port = requestsBy(stay, () => press);
-      stay.live(rows, {}, () => offers.renew());
+      context.defer(stay.live(rows, {}, () => offers.renew()));
     }
     offers.renew();
   });
@@ -189,7 +189,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
   watchPoint(context, requestsView, code => { seen.value = code; });
-  stay.live(putAway, {}, (_, change) => {
+  context.defer(stay.live(putAway, {}, (_, change) => {
     if (change.all) return;
     for (const request of change.came) {
       const row = stay.get(putAway, request);
@@ -199,7 +199,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
         action: { label: words.undo, onPress: () => stay.call(showRequest, { request }, { expect: row.$.revision }) },
       });
     }
-  });
+  }));
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
