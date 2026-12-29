@@ -75,7 +75,7 @@ export const contrast: readonly Proof[] = [
           h(StateMark, { state: "done", label: ["已完成", "Done"] }),
         ),
         e("div", { id: "pair-metric" },
-          h(Metric, { label: ["完成率", "Done"], value: ["60%", "60%"], share: 0.6 }),
+          h(Metric, { label: ["完成率", "Done"], value: ["60%", "60%"], share: 0.6, how: ["已完成占比", "Share done"] }),
         ),
         e("div", { id: "pair-menu" },
           h(Button, { label: ["菜单", "Menu"], onPress: orbit.menu([{ id: "one", label: ["第一项", "First"], onPress: () => {} }, { id: "two", label: ["第二项", "Second"], onPress: () => {} }]) }),
