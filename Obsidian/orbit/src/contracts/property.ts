@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, dialog, flag, give, list, maybe, one, operation, orNull, point, property, service, setting, shape, signal, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Day, Key, Of } from "../kernel/index.ts";
+import { docmodelModule, managedNotes } from "./docmodel.ts";
 
 const PATH = 1_100, HEADING = 200_000, MOST = 500;
 export const RUNS = 50, STEPS = 100;
@@ -257,7 +258,7 @@ export const tidyDialog = dialog({ id: "property.tidy-window", feature: "propert
 export const propertyModule = contract({
   id: "property", name: { zh: "属性", en: "Properties" },
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
-  collections: [runs, parts],
+  needs: [docmodelModule], collections: [runs, parts],
   operations: {
     continueTidy, dropRun, getProperties, handOver, listChanges, openTidy, keepRun, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },
@@ -267,6 +268,7 @@ export const propertyModule = contract({
   points: [propertyReads],
   gives: [
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
+    give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
     command(tidyNote, { icon: "list-checks", needs: "note", replaces: ["team/orbit-identity/command/normalize-document-properties", "personal/orbit-personal/command/normalize-document-properties"] }),
     tidyDialog,
   ],

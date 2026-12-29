@@ -1,0 +1,32 @@
+{"old":"discuss/review.agent-request","to":"review.agent-notice"}
+{"old":"discuss/review.comment-timeline","to":"review.trajectory"}
+{"old":"discuss/review.reminder-routing","to":"review.reminders"}
+{"old":"identity/review.people","to":"review.flow","why":"Unifies Team and Personal review engines into one round-based workflow."}
+{"old":"identity/review.solo-verdict","to":"review.approve","why":"Keeps personal one-click sign-off while routing agent attempts through human confirmation (decision TS-08 B / OC-107)."}
+{"old":"kernel/review.bridge-personal","to":"review.approve","why":"Keeps personal one-click sign-off while routing agent attempts through human confirmation (decision TS-08 B / OC-107)."}
+{"old":"kernel/review.bridge-round","to":"review.request"}
+{"old":"kernel/review.bridge-timeline","to":"review.trajectory"}
+{"old":"split/review.split-pane-list","to":"review.explorer-list","why":"Moves from Split View into Reviews as a pane-mode contribution."}
+{"old":"work/review.agent-notice","to":"review.agent-notice"}
+{"old":"work/review.agent-verdict","why":"Final verdicts stay with people even for one's own agents (decision TS-08 B / OC-107)."}
+{"old":"work/review.approve","to":"review.approve","why":"Keeps personal one-click sign-off while routing agent attempts through human confirmation (decision TS-08 B / OC-107)."}
+{"old":"work/review.changes","to":"review.changes"}
+{"old":"work/review.check","to":"review.check"}
+{"old":"work/review.copy-link","to":"review.copy-link"}
+{"old":"work/review.explorer-list","to":"review.explorer-list","why":"Moves from Split View into Reviews as a pane-mode contribution."}
+{"old":"work/review.flow","to":"review.flow","why":"Unifies Team and Personal review engines into one round-based workflow."}
+{"old":"work/review.follows-page","to":"review.follows-page"}
+{"old":"work/review.in-order","to":"review.in-order"}
+{"old":"work/review.legacy","to":"review.legacy","why":"Belongs in transfer as a legacy reader; kept in review staging because transfer is already frozen in features.ts."}
+{"old":"work/review.line","to":"review.line"}
+{"old":"work/review.line-follows","to":"review.line"}
+{"old":"work/review.list","to":"review.list"}
+{"old":"work/review.new-reviewer","to":"review.new-reviewer"}
+{"old":"work/review.people-decide","to":"review.people-decide"}
+{"old":"work/review.pull-requests","to":"review.pull-requests"}
+{"old":"work/review.reminders","to":"review.reminders"}
+{"old":"work/review.reopen","to":"review.reopen"}
+{"old":"work/review.request","to":"review.request"}
+{"old":"work/review.revised","to":"review.revised"}
+{"old":"work/review.trajectory","to":"review.trajectory"}
+{"old":"work/review.two-devices","to":"review.two-devices"}

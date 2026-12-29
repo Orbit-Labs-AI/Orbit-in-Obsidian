@@ -127,7 +127,7 @@ const apart: Part = async (lab, { check }) => {
   const chosen = await until(now => now.text.includes("whole note"));
   const count = (await lines()).length;
   await lab.picture("selected");
-  check("selected words are never taken for the whole note: the box says so and waits", chosen.draft === null && chosen.text.includes("the words you selected"), chosen);
+  check("selected words are never taken for the whole note: the box says so and waits", chosen.draft === null && chosen.text.includes("Where the selected words stand"), chosen);
   await press("Comment on the whole note");
   check("after the choice one can write", (await until(now => now.draft === "")).draft === "" && (await lines()).length === count, await until(() => true));
 };

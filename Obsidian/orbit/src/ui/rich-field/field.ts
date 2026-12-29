@@ -1,13 +1,14 @@
 import type { App } from "obsidian";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { setLocked, type Core, type CoreOptions } from "./core.ts";
+import { picksChangeReason, picksEqual, picksOf } from "./picks.ts";
 import { bindFrameControl, resolveFrame } from "./frame.ts";
 import { Component, giveUp, look, Platform } from "./internals.ts";
 import type { FieldClock } from "./ports.ts";
 import { nativeCore } from "./native.ts";
 import { plainCore } from "./plain.ts";
 import { registeredTriggers } from "./triggers.ts";
-import type { Field, FieldHost, FieldOptions, Trigger } from "./types.ts";
+import type { Field, FieldHost, FieldOptions, Picked, PicksChangeReason, Trigger } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
 export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string {
@@ -23,15 +24,27 @@ export interface Inner {
   onUpdate?(typed: boolean, update: ViewUpdate): void;
 }
 
+let nextFieldPane = 0;
+
 export class OrbitField extends Component implements Field {
   readonly el: HTMLElement;
   readonly #core: Core;
+  readonly #paneId = "field-pane-" + String(++nextFieldPane);
+  readonly #shape: "line" | "short" | "long";
+  readonly #note: () => string;
+  readonly #triggers: Iterable<Trigger>;
+  readonly #onPicks: ((picks: readonly Picked[], why: PicksChangeReason) => void) | undefined;
+  #lastPicks: readonly Picked[] = [];
   #locked = false;
 
   constructor(host: Pick<FieldHost, "app">, parent: HTMLElement, options: FieldOptions, inner: Inner) {
     super();
     const { app } = host;
     const { shape = "short" } = options;
+    this.#shape = shape;
+    this.#note = noteOf(app, options.note);
+    this.#triggers = inner.triggers ?? registeredTriggers(app);
+    this.#onPicks = options.onPicks;
     this.el = parent.createDiv({ cls: "orbit-field", attr: { "data-shape": shape } });
     const core: CoreOptions = {
       parent,
@@ -41,9 +54,17 @@ export class OrbitField extends Component implements Field {
       enterSends: shape === "line" || options.enter === "send",
       sends: inner.sends ?? false,
       ...(inner.clock ? { clock: inner.clock } : {}),
-      note: noteOf(app, options.note),
+      note: this.#note,
       onChange: (typed, update) => {
         inner.onUpdate?.(typed, update);
+        const nextPicks = picksOf(update.state);
+        if (!picksEqual(this.#lastPicks, nextPicks)) {
+          const prevPicks = this.#lastPicks;
+          this.#lastPicks = nextPicks;
+          const why = picksChangeReason(update.transactions);
+          this.#onPicks?.(nextPicks, why);
+          this.#tellTriggerPicks(prevPicks, nextPicks, why);
+        }
         if (typed) options.onInput?.();
       },
       onSubmit: () => {
@@ -143,7 +164,31 @@ export class OrbitField extends Component implements Field {
     this.#core.search(replace);
   }
 
+  #tellTriggerPicks(prev: readonly Picked[], next: readonly Picked[], why: PicksChangeReason): void {
+    for (const trigger of this.#triggers) {
+      if (!trigger.onPicks) continue;
+      const before = prev.filter(pick => pick.trigger === trigger.id);
+      const after = next.filter(pick => pick.trigger === trigger.id);
+      if (why === "closed" ? before.length > 0 : !picksEqual(before, after)) {
+        trigger.onPicks({
+          where: this.#shape,
+          note: this.#note(),
+          pane: this.#paneId,
+          picks: after,
+          why,
+          refresh: () => {},
+        });
+      }
+    }
+  }
+
   override onunload(): void {
+    if (this.#lastPicks.length) {
+      const prev = this.#lastPicks;
+      this.#lastPicks = [];
+      this.#onPicks?.([], "closed");
+      this.#tellTriggerPicks(prev, [], "closed");
+    }
     this.#core.close();
     this.el.remove();
   }

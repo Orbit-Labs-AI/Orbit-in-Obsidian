@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { parse } from "../../../src/shared/markdown/parser.ts"
 import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts"
-import { plan } from "../../../src/modules/docmodel/patch.ts"
+import { checked, editsOutside, plan } from "../../../src/modules/docmodel/patch.ts"
 import { proveInSource } from "../../../src/modules/docmodel/prove.ts"
 import type { Edit, Where } from "../../../src/modules/docmodel/types.ts"
 import { find, placeOf, spanOf, spotOf } from "../../../src/shared/markdown/place.ts"
@@ -339,4 +339,90 @@ test("split block with inserted middle block and empty/erased cell with swapped 
     assert.ok(!res.ok && res.refused[0]!.why === "words")
     assert.equal(pane.text, "First export!\nFirst export done\n")
   }
+})
+
+/** What stands in the note for a text that was given: only line ends and the blank lines around it may differ. */
+const given = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
+const blocksIn = (text: string) => { const tree = parse(text); return unitsOf(tree).all.map(({ block }) => `${block.kind} ${tree.source(block)}`) }
+
+test("what is given is written as it was given: no number, no sign and no space is changed", { tags: ["docmodel.patch"] }, async () => {
+  const notes = { list: "1. Anna rows\n2. Boats pay\n3. Cranes wait\n", quote: "> 1. Anna rows\n> 2. Boats pay\n> 3. Cranes wait\n", paragraph: "Before.\n\nBoats pay\n\nAfter.\n" }
+  const texts = [
+    "10 boats pay", "2026 was a good year", "2026. was a good year", "On the\n3. of May they pay", "10) boats", "7. Boats pay", "07. Boats pay", "1. Boats pay", "- 12 boats pay", "10. 10 boats pay\n11. 11 cranes wait",
+    "３. 船费", "三、船费", "12 艘船付费", "１２ boats", "0.5 % of 1,000", "\u3000\u3000船费 10 元\u3000", "Boats pay  ", "Boats\u00a0pay\u00a0", "Boats pay \\", "\r\n\r\n10 boats\r\npay\r\n",
+  ]
+  for (const [name, raw] of Object.entries(notes)) for (const text of texts) for (const isOpen of [true, false]) {
+    const host = new MemoryPages(), desk = notesOn(host), tell = `${name}: ${JSON.stringify(text)}`
+    host.files.set(PATH, raw)
+    const pane = isOpen ? host.open(PATH) : null, { tree, version } = await reading(desk), unit = unitsOf(tree).all[1]!.block
+    const done = await desk.patch({ path: PATH, since: version, edits: [{ do: "replace", at: placeOf(tree, FILE, spotOf([unit])), text }], by: AGENT })
+    if (text.startsWith("0.5") && name !== "paragraph") {
+      assert.ok(!done.ok && host.files.get(PATH) === raw, `${tell} would become a part of the item above`)
+      continue
+    }
+    assert.ok(done.ok, `${tell} ${JSON.stringify(done)}`)
+    const now = host.files.get(PATH)!, prefix = name === "quote" ? "> " : "", all = blocksIn(now), wanted = blocksIn(given(text))
+    assert.ok(now.includes(given(text).replaceAll("\n", "\n" + prefix)), `${tell} ${JSON.stringify(now)}`)
+    assert.deepEqual(all.slice(1, 1 + wanted.length), wanted, tell)
+    assert.deepEqual([all[0], all.at(-1), all.length], [blocksIn(raw)[0], blocksIn(raw)[2], wanted.length + 2], tell)
+    if (pane) { pane.undo(); assert.equal(pane.text, raw, tell); continue }
+    const back = await desk.patch({ path: PATH, since: done.version, edits: done.back, by: AGENT })
+    assert.ok(back.ok, tell)
+    assert.deepEqual(blocksIn(host.files.get(PATH)!), blocksIn(raw), tell)
+    if (/^\d+\. [^\n]*$/.test(text) || name === "paragraph") assert.equal(host.files.get(PATH), raw, tell)
+  }
+})
+
+test("words that were selected are replaced as given, with their spaces, also inside an item and a cell", { tags: ["docmodel.patch"] }, () => {
+  for (const [raw, index, was, text] of [["2. Pay 40 boats now\n", 0, "40 ", "10 "], ["2. Pay 40 boats now\n", 0, " 40", " 7."], ["2. Pay 40 boats now\n", 0, "40", "2026. "], ["| a | b |\n| --- | --- |\n| Pay 40 boats | x |\n", 1, "40 ", "10 "]] as const) {
+    const tree = parse(raw), unit = unitsOf(tree).all[index]!.block, block = unit.kind === "row" ? unit.children[0]! : unit, from = raw.indexOf(was)
+    const at = placeOf(tree, FILE, spotOf([block], false, { from, to: from + was.length })), done = plan(tree, [{ do: "replace", at, text }], place => proveInSource(tree, place))
+    assert.ok(!("refused" in done), JSON.stringify([raw, was, done]))
+    assert.equal(done.after.text, raw.replace(was, text))
+    const back = plan(done.after, done.back, place => proveInSource(done.after, place))
+    assert.ok(!("refused" in back) && back.after.text === raw, JSON.stringify([raw, was, back]))
+  }
+})
+
+test("a cell gets its words as given, and what a table would take from them is refused", { tags: ["docmodel.patch"] }, () => {
+  const raw = "| a | b |\n| --- | --- |\n| 2. x | y |\n", tree = parse(raw), at = placeOf(tree, FILE, spotOf([unitsOf(tree).all[1]!.block.children[0]!]))
+  const put = (text: string) => plan(tree, [{ do: "replace", at, text }], place => proveInSource(tree, place))
+  for (const text of ["10 boats", "2026. was good", "10) boats", "三、船", " 40 \r\n"]) { const done = put(text); assert.ok(!("refused" in done) && done.after.text === raw.replace("2. x", text.trim()), text) }
+  for (const text of ["\u300040", "40\u00a0", "4 | 0", "4\r0"]) assert.ok("refused" in put(text), JSON.stringify(text))
+})
+
+test("read again, every block is the text that was given, in random notes", { tags: ["docmodel.patch"] }, () => {
+  const starts = ["", "", "10 ", "2. ", "2026. ", "10) ", "- ", "- 3 ", "三、", "３. ", "\u3000", "007 "], ends = ["", "", "  ", "\u3000", " 5.", "\n", "\r\n\r\n", "\n12. of May", "\r\n\r\n4 more"]
+  let applied = 0
+  for (let run = 0; run < worlds * 20; run++) {
+    const d = dice(seed * 7919 + run), { tree } = new World(d, 10), unit = d.pick(unitsOf(tree).all).block, at = placeOf(tree, FILE, spotOf([unit])), text = d.pick(starts) + sentence(d) + d.pick(ends)
+    const edit = d.pick<Edit>([{ do: "replace", at, text }, { do: "insert", at, where: d.pick(["before", "after", "end"] satisfies Where[]), text }]), done = plan(tree, [edit], place => proveInSource(tree, place))
+    if ("refused" in done) continue
+    applied++
+    const { from, insert } = done.changes[0]!, wanted = blocksIn(given(text)), tell = `run ${run}: ${JSON.stringify(edit)}\n${JSON.stringify(tree.text)}\n${JSON.stringify(done.after.text)}`
+    const again = parse(done.after.text), landed = unitsOf(again).all.filter(({ from: at, to }) => at >= from && to <= from + insert.length).map(({ block }) => `${block.kind} ${again.source(block)}`)
+    assert.deepEqual(landed, wanted, tell)
+  }
+  console.log("texts read again:", applied)
+  assert.ok(applied > worlds * 10)
+})
+
+test("whatever may be written into a note can be said as edits that lead to the same blocks", { tags: ["docmodel.managed-regions"] }, () => {
+  let said = 0
+  for (let run = 0; run < worlds * 20; run++) {
+    const d = dice(seed * 9173 + run), { tree } = new World(d, 10), { from, to } = d.pick(unitsOf(tree).all), at = from + d.below(Math.max(1, to - from)), line = tree.text.indexOf("\n", at) + 1 || tree.text.length
+    const changes = d.pick([
+      [{ from: at, to: Math.min(to, at + d.below(8)), insert: d.pick(["neu", "7", ""]) }], [{ from: line, to: line, insert: d.pick(["- one more\n", "\nA new paragraph.\n\n"]) }],
+      [{ from, to, insert: sentence(d) }], [{ from, to: from + 1, insert: "Q" }, { from: Math.max(from + 1, to - 1), to, insert: "Z" }],
+    ]), wanted = checked(tree, changes, [])
+    if ("refused" in wanted || wanted.after.text === tree.text) continue
+    const edits = editsOutside(tree, changes, []), tell = `run ${run}: ${JSON.stringify(changes)}\n${JSON.stringify(tree.text)}`
+    assert.ok(edits?.length, tell)
+    const done = plan(tree, edits, place => proveInSource(tree, place))
+    assert.ok(!("refused" in done), tell)
+    assert.deepEqual(blocksIn(done.after.text), blocksIn(wanted.after.text), tell)
+    said++
+  }
+  console.log("changes said as edits:", said)
+  assert.ok(said > worlds * 10)
 })

@@ -1,0 +1,79 @@
+import { getBlocks, patchNote } from "../../contracts/docmodel.ts"
+import type { ManagedNotes, ManagedWork, NoteText } from "../../contracts/docmodel.ts"
+import { pages, Refusal } from "../../kernel/index.ts"
+import type { Caller, Files, May } from "../../kernel/index.ts"
+import type { Version } from "../../shared/markdown/place.ts"
+import type { MarkdownTree } from "../../shared/markdown/tree.ts"
+import { asWritten } from "./notes.ts"
+import type { Notes } from "./notes.ts"
+import { unix } from "./patch.ts"
+import type { Edit, Patched } from "./types.ts"
+import { refuse } from "./words.ts"
+
+/** Asked at every turn that hands out a text or writes one. What was allowed a moment ago is no permission. */
+export function mustBeAllowed(may: May, { signal }: Caller) {
+  if (!may.yes) throw new Refusal(may.code, may.says)
+  if (signal.aborted) throw refuse([{ edit: 0, why: "stopped" }], null, "write")
+}
+export function answered(path: string, answer: Patched) {
+  if (!answer.ok) throw refuse(answer.refused, answer.version, "write")
+  return asWritten(path, answer)
+}
+const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
+  path, version, text: tree.text,
+  headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
+})
+
+export interface House {
+  readonly notes: Notes | undefined
+  /** The regions of all modules are at hand afterwards. */
+  ready(): Promise<void>
+  /** Finds the note, and is ready. */
+  noteAt(file: string): Promise<string>
+  keyFor(turn: Caller, module: string, key: string | undefined): string | undefined
+  filesFor(turn: Caller): Files
+}
+
+/** The notes for one module, as long as `isHeld`. */
+export function doorFor(module: string, house: House, isHeld: () => boolean): ManagedNotes {
+  function mayRead(file: string, turn: Caller): Notes {
+    if (!isHeld() || !house.notes) throw new Refusal("off", pages.missing)
+    mustBeAllowed(turn.may(getBlocks, { file }), turn)
+    return house.notes
+  }
+  function mayWork(file: string, { operation, input, turn }: ManagedWork): Notes {
+    if (!operation.id.startsWith(`${module}.`)) throw new Refusal("not-allowed", { en: `"${operation.id}" is no operation of "${module}".`, zh: `“${operation.id}”不是“${module}”的操作。` })
+    mustBeAllowed(turn.may(operation, input), turn)
+    return mayRead(file, turn)
+  }
+  const mayPatch = (file: string, { turn }: ManagedWork, edits: readonly Edit[], since?: Version) => mustBeAllowed(turn.may(patchNote, { file, edits: [...edits], ...(since && { since }) }), turn)
+  const nameOf = ({ operation, input }: ManagedWork) => JSON.stringify([operation.id, input])
+
+  return {
+    async read({ file }, turn) {
+      mayRead(file, turn)
+      const path = await house.noteAt(file), now = await mayRead(file, turn).now(path, turn.by)
+      mayRead(file, turn)
+      if (!now.ok) throw refuse(now.refused, now.version, "read")
+      return inFull(path, now.tree, now.version)
+    },
+    async write({ file, key, undo, make }, work) {
+      mayWork(file, work)
+      const { turn } = work, path = await house.noteAt(file)
+      return answered(path, await mayWork(file, work).write({
+        path, by: turn.by, key: house.keyFor(turn, module, key), module, undo, work: nameOf(work),
+        ask: () => { mayWork(file, work) },
+        askFor: (edits, since) => mayPatch(file, work, edits, since),
+        make: (tree, version) => make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })),
+      }))
+    },
+    async create({ path: asked, key, text: given }, work) {
+      const text = unix(given), path = asked.normalize("NFC"), { turn } = work
+      const ask = () => { const notes = mayWork(asked, work); mayPatch(asked, work, [{ do: "insert", at: "" as never, where: "end", text }]); return notes }
+      ask()
+      if (!/[^/]\.md$/i.test(path)) throw new Refusal("invalid", { en: `The path of a note ends in .md: "${asked}".`, zh: `笔记的路径以 .md 结尾：“${asked}”。` })
+      await house.ready()
+      return answered(path, await ask().create({ path, by: turn.by, key: house.keyFor(turn, module, key), module, work: nameOf(work), text, put: (path, text) => { ask(); return house.filesFor(turn).write(path, null, text) } }))
+    },
+  }
+}

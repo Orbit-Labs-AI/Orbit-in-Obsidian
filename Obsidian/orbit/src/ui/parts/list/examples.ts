@@ -48,7 +48,7 @@ export const entries = (place: string, rows: readonly Task[] = TASKS): ListProps
 });
 const signOf = (task: Task) => createElement(StateMark, { state: task.state, words: "none" });
 const afterOf = (task: Task) => task.comments !== undefined && createElement(Chip, { label: ["条评论", "comments"], icon: "message-square", words: "hidden", count: task.comments });
-const belongsOf = (task: Task): Words => [`属于《${nameOf(task.parent!)}》`, `Part of “${nameOf(task.parent!)}”`];
+const belongsOf = (task: Task, apart: boolean): Words | null => !apart ? null : [`属于《${nameOf(task.parent!)}》`, `Part of “${nameOf(task.parent!)}”`];
 
 type News = { readonly id: string; readonly who: string; readonly agent?: true; readonly what: Words; readonly about: string; readonly at: string; readonly fresh: boolean; readonly day: "today" | "before" };
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
