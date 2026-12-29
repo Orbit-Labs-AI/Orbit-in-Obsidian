@@ -1,9 +1,10 @@
 import { accountStates, checkAccount, connecting, deleteAccount, listAccounts as listKept, newKey, removing, renaming, type AccountLine } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import {
-  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, servers, spending, status,
+  choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, spending, status,
 } from "../../contracts/model.ts";
-import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { AnyOperation, Line, LineWord, Lines, Look, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
+import type { Server } from "./own.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { money, pays } from "./words.ts";
 
@@ -133,7 +134,7 @@ function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof s
   });
 }
 
-export const drawAccounts: Lines = (stay: Stay, show) => {
+export const drawAccounts = (ownServers: (look: Look) => readonly Server[]): Lines => (stay: Stay, show) => {
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
   const search = new Map<SearchWork, Out<typeof status>>();
@@ -143,7 +144,7 @@ export const drawAccounts: Lines = (stay: Stay, show) => {
     const google = ready.payers.accounts.some(one => one.provider === "google");
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
-      const own = [...stay.all(servers)].some(server => server.models.some(model => model.work === work));
+      const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
       return now && (google || own || now.choice) ? [searchAction(work, now)] : [];
     });
     show([...lines, ...controls]);

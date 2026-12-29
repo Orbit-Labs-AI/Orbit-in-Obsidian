@@ -34,11 +34,11 @@ test("changing members on a shared device hides the previous member's server and
   it.here.host = () => ({ ...host(), profile: { prefix: "" } });
   it.here.setup = () => ({ ...setup(), person: "another" });
   await it.begin();
-  ok(!(await it.press(listWays, {})).out.ways.some(way => way.provider === server));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listWays, {}))).out.ways.some(way => way.provider === server));
   await rejects(it.press(checkServer, { server }), code("gone"));
   await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
   await rejects(it.remove(server), code("gone"));
-  ok(!(await it.press(listModels, {})).out.models.some(model => model.provider === server));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listModels, {}))).out.models.some(model => model.provider === server));
 });
 
 test("AlphainO answers with a model on this computer: no account, no key, no catalogue, and the words come as they are written", { tags: ["model.own-server", "model.disclosure", "model.usage"] }, async t => {

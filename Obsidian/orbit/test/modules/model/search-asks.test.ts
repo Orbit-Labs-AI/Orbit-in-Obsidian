@@ -75,6 +75,10 @@ test("Google search needs its own consent and payer, never sends a stale passage
   await it.press(deleteConsent, { account, work: "ranking" });
   strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent");
   strictEqual((await it.ask({ work: "vectors" })).blocked, null);
+  await it.press(choose, { work: "vectors", model: null });
+  await it.press(choose, { work: "vectors", model: vectors.model });
+  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent", "turning off a cloud search must revoke its permission");
+  strictEqual(asks.length, 2, "choosing the same model again did not send another request");
   await it.settle();
   deepStrictEqual(it.rows().filter(row => row.read > 0).map(row => [row.read, row.cost, row.counted]).sort((a, b) => Number(a[0]) - Number(b[0])), [[44, 9, true], [120, 12, true]]);
 });

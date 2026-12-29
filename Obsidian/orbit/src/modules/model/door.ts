@@ -1,6 +1,6 @@
 import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, LastBody, ModelAnswer, ModelApi, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
-import { consents, exchanges, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
+import { choiceFor, choices, consents, exchanges, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, same, type Context, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -211,6 +211,9 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
               if (longest < body.least) throw ended("answer-full");
               cuts.push(context.live(consents, { where: one => one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === terms.work }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
+              }));
+              if (terms.work !== "answers") cuts.push(context.live(choices, { where: one => one.key === choiceFor(terms.work) }, rows => {
+                if (!rows.some(one => one.model === terms.model)) flow.stop.abort(ended("changed"));
               }));
               if (isOwn(terms.provider)) cuts.push(context.live(servers, { where: one => one.key === terms.provider }, rows => {
                 if (!rows.some(one => terms.destination.startsWith(`${one.address}/`))) flow.stop.abort(ended("gone"));

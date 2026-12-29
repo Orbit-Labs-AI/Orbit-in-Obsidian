@@ -131,7 +131,7 @@ export default implement(modelModule, async context => {
     const work = wanted.work ?? "answers", plan = chooser(factsFrom(look, accountsFrom(all, look), catalogue, work), work).plan(wanted);
     if ("why" in plan) return { terms: null, plan: null, blocked: plan };
     const { problem, ...month } = monthFrom(look, all);
-    const terms = termsOf(plan, month);
+    const terms = termsOf(plan, month, look.get(choices, choiceFor(work))?.$.revision);
     return { terms, plan, blocked: withheld(terms, [...look.all(consents)], seal, problem) };
   };
   let keys: Keys | undefined;
@@ -207,7 +207,7 @@ export default implement(modelModule, async context => {
           const plan = chosen.plan({ model, level });
           if ("why" in plan) return refuse(plan.why, plan.says);
           const { problem: _, ...month } = monthFrom(tx, all);
-          const terms = termsOf(plan, month), read = readOf(terms);
+          const terms = termsOf(plan, month, tx.get(choices, choiceFor(work))?.$.revision), read = readOf(terms);
           if (plan.payer.account !== account || terms.notice !== notice) return refuse("changed", createConsent.refuses.changed);
           const own = work === "answers" ? {} : { work }, key = `consent:${digest(JSON.stringify([account, model, ...Object.values(own)]))}` as const;
           if (tx.get(consents, key)) tx.change(consents, key, { notice, read });
@@ -218,11 +218,11 @@ export default implement(modelModule, async context => {
       settleRequest: settle,
       deleteConsent(tx, { account, work }) {
         for (const row of [...tx.all(consents)]) {
-          if (row.account === account && row.notice && (!work || (row.work ?? "answers") === work)) tx.change(consents, row.key, { notice: "" });
+          if (mine(row) && row.account === account && row.notice && (!work || (row.work ?? "answers") === work)) tx.change(consents, row.key, { notice: "" });
         }
       },
     },
-    gives: { "model.accounts": drawAccounts, "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,
+    gives: { "model.accounts": drawAccounts(ownServers), "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),
