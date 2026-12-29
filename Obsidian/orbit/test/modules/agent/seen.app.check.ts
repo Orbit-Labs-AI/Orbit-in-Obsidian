@@ -36,6 +36,7 @@ const ask = async (words: string, button: string) => {
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
   await hand.key("Enter", "Enter", 13);
+  await hand.until("AlphainO picked", (selector: string) => Boolean(document.querySelector<HTMLElement>(selector)?.innerText.includes("@AlphainO")), COMMENT_BOX);
   for (const one of words) await hand.type(one);
   await hand.press(button.toLowerCase(), button);
 };
@@ -147,8 +148,20 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...undo });
     await new Promise(done => setTimeout(done, 900));
     await hand.picture("3-answered");
-    const cut = await hand.run((surface: string) => { const said = [...document.querySelectorAll<HTMLElement>(surface + " .orbit-unfolding-action-words")].find(one => one.textContent === "Undo the answer")!; const { left, top, height } = said.getBoundingClientRect(); return { clip: getComputedStyle(said).clipPath, seen: said.contains(document.elementFromPoint(left + 14, top + height / 2)) }; }, SURFACE);
-    assert.deepEqual(cut, { clip: "inset(0px)", seen: true }, "the words of Undo stand there whole");
+    const cut = await hand.run((surface: string) => {
+      const said = [...document.querySelectorAll<HTMLElement>(surface + " .orbit-unfolding-action-words")].find(one => one.textContent === "Undo the answer")!;
+      const button = said.closest<HTMLElement>("button")!;
+      if (button.dataset.toward === "none") {
+        const hint = [...document.querySelectorAll<HTMLElement>('.orbit-layer[data-kind="hint"]')].find(one => one.textContent?.trim() === "Undo the answer");
+        const box = hint?.getBoundingClientRect();
+        const style = hint && getComputedStyle(hint);
+        const seen = Boolean(button.hasAttribute("data-named") && hint && box && style && box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight && hint.scrollWidth <= hint.clientWidth + 1 && style.visibility === "visible" && parseFloat(style.opacity) > 0.9);
+        return { mode: "hint", seen };
+      }
+      const { left, top, height } = said.getBoundingClientRect();
+      return { mode: "unfold", clip: getComputedStyle(said).clipPath, seen: said.contains(document.elementFromPoint(left + 14, top + height / 2)) };
+    }, SURFACE);
+    assert.deepEqual(cut, cut.mode === "hint" ? { mode: "hint", seen: true } : { mode: "unfold", clip: "inset(0px)", seen: true }, "the words of Undo stand there whole");
     await hand.press("undo", "Undo the answer");
     await hand.until("the answer is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("the pilot"), SURFACE);
     assert.equal(await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)!.innerText.includes("the pilot"), SURFACE), false);
@@ -290,7 +303,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await requestButton("Replace the passage");
     await said("The passage or the answer has changed since you looked");
     await inDialog("and ten of them pay.");
-    await said("Review replacement");
+    await said("Compare and replace");
     assert.equal(await hand.run(shows, "Replace the passage"), false);
     assert.ok((await note()).includes("ten of them pay"));
     await looks("11-decide-changed");
@@ -301,18 +314,18 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await edit("ten of them pay", "the last has not paid");
     await call("detail.open", { item: task });
     await inDialog("and the last has not paid.");
-    await requestButton("Review replacement");
+    await requestButton("Compare and replace");
     await said("Replace what stands there now");
     assert.ok((await note()).includes("the last has not paid"));
     await looks("12-decide-reviewed");
     await edit("the last has not paid", "two have not paid");
     await requestButton("Replace what stands there now");
     await inDialog("and two have not paid.");
-    await said("Review replacement");
+    await said("Compare and replace");
     assert.ok((await note()).includes("two have not paid"));
   }],
   ["what a person has just looked at is replaced by one press, and Undo stands there without another look", async () => {
-    await requestButton("Review replacement");
+    await requestButton("Compare and replace");
     await requestButton("Replace what stands there now");
     await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nNine of twelve boats pay.");
     await said("AlphainO · Answered");
@@ -346,7 +359,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
     await edit(LINE, LINE + HIDDEN);
     await call("detail.open", { item: task });
-    await requestButton("Review replacement");
+    await requestButton("Compare and replace");
     await said("Replace what stands there now");
     const showing = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
     for (const one of HIDDEN.trim().split(/ (?=<|\[|%|\^)/)) assert.ok(showing.includes(one), `not in sight: ${one}`);
@@ -368,8 +381,8 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await edit(LINE, long);
     await standIn("say", long.replace("Boat 30 has paid", "Boat 30 owes"));
     await standIn("finish");
-    await said("Review replacement");
-    await requestButton("Review replacement");
+    await said("Compare and replace");
+    await requestButton("Compare and replace");
     await said("Replace what stands there now");
     const [goes, comes] = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => [one.textContent!, [...one.querySelectorAll("del, ins")].map(mark => mark.textContent!)] as const));
     assert.deepEqual([goes, comes], [[long, ["has paid"]], [long.replace("Boat 30 has paid", "Boat 30 owes"), ["owes"]]]);

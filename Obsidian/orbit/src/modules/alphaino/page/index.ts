@@ -28,9 +28,13 @@ const starting = (now: Shown | null): now is typeof NEW | typeof NEW_TEAM => now
 export interface Wanted { readonly chat: Shown | null; readonly turn?: TurnKey | null; readonly words?: string }
 const NEWEST = 12;
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : asWritten(String(error instanceof Error ? error.message : error));
-const lookOf = (look: unknown): Shown | null => {
+const lookOf = (look: unknown): { readonly chat: Shown | null; readonly view: "chat" | "list" } => {
   const chat = typeof look === "object" && look !== null && "chat" in look ? look.chat : null;
-  return chat === NEW ? NEW : typeof chat === "string" && chat.startsWith("chat:") ? chat as ChatKey : null;
+  const view = typeof look === "object" && look !== null && "view" in look && look.view === "list" ? "list" : "chat";
+  return {
+    chat: chat === NEW ? NEW : typeof chat === "string" && chat.startsWith("chat:") ? chat as ChatKey : null,
+    view,
+  };
 };
 const asksSomebody = (value: string): boolean => { const choice = choiceOf(value); return choice?.target.to === "agent" && choice.ask; };
 
@@ -132,9 +136,8 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     now.field.focus("end");
     now.field.insert(now.field.empty ? text : `\n\n${text}`);
   };
-  const open = (chat: Shown, turn: TurnKey | null = null): void => {
-    together(() => { shown.value = chat; at.value = turn; view.value = "chat"; trouble.value = null; problem.value = null; });
-    screen.keep?.({ chat } satisfies Json);
+  const open = (chat: Shown, turn: TurnKey | null = null, keepView = false): void => {
+    together(() => { shown.value = chat; at.value = turn; if (!keepView) view.value = "chat"; trouble.value = null; problem.value = null; });
   };
   const last = async (): Promise<Shown> => {
     const row = (await stay.call(listChats, { limit: 1 })).out.chats[0];
@@ -149,8 +152,14 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   const known = lookOf(screen.look), page = pages.enter(lead);
   life.own(page.leave);
   for (const type of ["focusin", "pointerdown"] as const) life.on(screen.el, type, page.used, { capture: true, passive: true });
-  if (known) shown.value = known;
-  if (page.first) lead(page.first); else if (!known) void last().then(found => { if (!life.ended && shown.peek() === null) open(found); }, error => { host.report(error); open(NEW); });
+  if (known.view === "list") view.value = "list";
+  if (known.chat) shown.value = known.chat;
+  life.effect(() => {
+    const now = shown.value, current = view.value;
+    if (now === null && current !== "list") return;
+    screen.keep?.({ ...now !== null && { chat: now }, ...current === "list" && { view: "list" } } satisfies Json);
+  });
+  if (page.first) lead(page.first); else if (!known.chat) void last().then(found => { if (!life.ended && shown.peek() === null) open(found, null, view.peek() === "list"); }, error => { host.report(error); open(NEW, null, view.peek() === "list"); });
 
   const wish = derived((): Wish => { const { model = null, thinking = null } = (shown.value === NEW ? next.value[0] : chat.value) ?? {}; return { model: model ?? null, thinking: thinking ?? null }; });
   const along = (parts.along ?? drawAlong)(around, key, derived(() => wish.value.model)), always = derived<readonly Handle[]>(() => chat.value?.about ?? []);

@@ -61,4 +61,12 @@
     gap: 2px;
     max-inline-size: 100%;
   }
+
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern > .orbit-sentence-pattern-place > .orbit-unfolding-action {
+    position: static;
+    inset: auto;
+    display: inline-flex;
+    opacity: 1;
+    background: none;
+  }
 }
