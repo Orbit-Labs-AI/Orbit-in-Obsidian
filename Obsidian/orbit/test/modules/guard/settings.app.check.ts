@@ -43,15 +43,19 @@ try {
       await session.relaunch();
     }
     await pastFirstPage(hand);
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
+    });
+    await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "批量删除时的保护规则" : "protection rules for mass deletions");
     await hand.until("the guard runs", () => (window as any).app.plugins.plugins.orbit.running.orbit.parts()
       .some((part: { id: string; state: string }) => part.id === "guard" && part.state === "running"));
     await hand.run(async () => {
-      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.still();
       orbit.setRole("maintainer");
       await orbit.still();
-      app.vault.setConfig("settingsPopoutWindow", false);
-      await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
     await hand.until("the folder row", name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
       .some(row => row.getClientRects().length > 0 && row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name), rowName);
@@ -62,7 +66,6 @@ try {
       const input = row?.querySelector<HTMLInputElement>("input");
       return Boolean(input && input.value === "" && input.placeholder === placeholder);
     }, rowName, none);
-    await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "批量删除时的保护规则" : "protection rules for mass deletions");
     await stored("");
     await hand.reach("the folder field", name => {
       const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
