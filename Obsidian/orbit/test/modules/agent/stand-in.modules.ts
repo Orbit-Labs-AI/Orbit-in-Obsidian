@@ -26,7 +26,7 @@ export interface StandIn {
 }
 const standIn = contract({ id: "standin", gives: [
   give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } }),
-  give(parts, { id: "standin.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 91, as: "own" } }),
+  give(parts, { id: "standin.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 91, as: "own" } }),
 ] });
 
 /** The program that would answer: the words come from the walk, by `window.standIn`, and the real answer writer puts them in their place. */
