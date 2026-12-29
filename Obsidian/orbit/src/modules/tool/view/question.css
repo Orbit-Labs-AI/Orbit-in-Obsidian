@@ -1,44 +1,19 @@
 @layer orbit.parts {
-
   .orbit-tool-card .orbit-button[data-tone="quiet"] {
     color: var(--orbit-ink);
   }
 
-  .orbit-tool-headline {
-    margin: 0;
-    font-size: var(--orbit-part);
-    font-weight: 600;
-    line-height: 1.4;
-    color: var(--orbit-ink);
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-tool-reason {
-    margin: 0;
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    color: var(--orbit-warn);
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-tool-steps {
+  .orbit-tool-steps,
+  .orbit-tool-card,
+  .orbit-tool-connect {
     display: grid;
     gap: 12px;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
 
-  .orbit-tool-step {
-    display: grid;
-    gap: 6px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-
   .orbit-tool-step-head {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 6px 10px;
     min-inline-size: 0;
   }
@@ -47,13 +22,6 @@
     display: grid;
     gap: 6px;
     padding-inline-start: 26px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-  }
-
-  .orbit-tool-step-detail .orbit-diff {
-    max-inline-size: 100%;
-    min-inline-size: 0;
   }
 
   .orbit-tool-decline-box {
@@ -62,51 +30,14 @@
     min-inline-size: 0;
   }
 
-  .orbit-tool-working {
-    display: grid;
-    gap: 4px;
-    min-inline-size: 0;
-  }
-
-  .orbit-tool-card,
-  .orbit-tool-connect {
-    display: grid;
-    gap: 12px;
-    max-inline-size: 100%;
-    min-inline-size: 0;
-  }
-
   .orbit-tool-command {
     margin: 0;
     padding: 12px 14px;
     border: 1px solid var(--orbit-line);
     border-radius: 8px;
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
     font-family: var(--font-monospace, ui-monospace, SFMono-Regular, Menlo, monospace);
-    font-size: var(--orbit-side);
-    line-height: 1.5;
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
     user-select: all;
-    max-inline-size: 100%;
-    min-inline-size: 0;
-  }
-
-  .orbit-tool-key-note {
-    margin: 0;
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    color: var(--orbit-soft);
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-tool-connected-note {
-    margin: 0;
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    color: var(--orbit-good);
-    overflow-wrap: anywhere;
   }
 
   @media (pointer: coarse) {

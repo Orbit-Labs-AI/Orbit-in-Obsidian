@@ -69,6 +69,11 @@ export function formatValue(
   return clean < 0 && /[1-9]/.test(text) ? `${MINUS}${text}` : text;
 }
 
+export function valueFormatter(language: Language, format: ValueFormat | undefined) {
+  const options = format ? { format } : {};
+  return (value: number | null | undefined, compact = false) => formatValue(value, language, { compact, ...options });
+}
+
 export function formatTicks(
   ticks: readonly number[],
   step: number,

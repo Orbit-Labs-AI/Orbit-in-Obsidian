@@ -5,7 +5,7 @@ import { updateSettings, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { merge } from "../../../src/shared/merge/index.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
-import { World } from "../../kit/world/world.ts";
+import { World, type Cut } from "../../kit/world/world.ts";
 import { VaultDevice } from "../../modules/document/harness.ts";
 import { taskModules } from "../../modules/task/fixture.ts";
 
@@ -22,6 +22,13 @@ export class Desk extends VaultDevice {
     const orbit = await super.open();
     for (const part of ["guard", "decision", "comment"]) await this.world.finish(orbit.part(part).start());
     return orbit;
+  }
+
+  async restart(cut: Cut) {
+    this.cut(cut);
+    this.orbit.host.clock.wait = this.clock.wait;
+    await this.close();
+    await this.open();
   }
 
   comment(file: FileKey, text: string) {
@@ -58,5 +65,3 @@ export async function team(seed: number, size: number, lastWins = false) {
   };
   return { world, desks, hub, meet, file: file!, close };
 }
-
-export type Team = Awaited<ReturnType<typeof team>>;
