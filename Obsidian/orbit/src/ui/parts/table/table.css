@@ -78,7 +78,9 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-table-name[aria-sort] {
+  .orbit-table-name[aria-sort],
+  .orbit-table-line[data-unread] .orbit-table-words,
+  .orbit-table-heading {
     font-weight: 600;
   }
 
@@ -230,12 +232,10 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .orbit-table-line[data-unread] .orbit-table-words,
-  .orbit-table-heading {
-    font-weight: 600;
-  }
 
-  .orbit-table-line:is([data-done], [data-kind="rest"]) {
+
+  .orbit-table-line:is([data-done], [data-kind="rest"]),
+  .orbit-table-cell .orbit-state-mark[data-state="waiting"] {
     color: var(--orbit-soft);
   }
 
@@ -256,9 +256,7 @@
     white-space: nowrap;
   }
 
-  .orbit-table-cell .orbit-state-mark[data-state="waiting"] {
-    color: var(--orbit-soft);
-  }
+
 
   /* A table shows its values. What is empty and what one can do show themselves in the line one points at. */
   .orbit-table-line:not(:hover, :focus-within, [data-chosen]) .orbit-editable-word[data-missing] {
