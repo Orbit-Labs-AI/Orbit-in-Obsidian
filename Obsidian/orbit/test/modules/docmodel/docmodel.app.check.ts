@@ -96,6 +96,26 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok(/118 million tonnes[01]{3}\./.test(both[0]!), both[0]);
     await saved("Twice.md", both[0]!);
   }],
+  ["merge markers: Orbit leaves the note alone; a person types and chooses a version", async () => {
+    const name = "Harbour.md";
+    const conflict = "<<<<<<< HEAD\nOurs\n||||||| base\nBefore\n=======\nTheirs\n>>>>>>> origin/main";
+    const text = "# Harbour\n\n- [ ] Load coal\n\n" + conflict + "\n\n# Leave alone\n\nLast\n";
+    await hand.run(async (name: string, text: string) => { await (window as any).app.vault.create(name, text); }, name, text);
+    await open(name);
+    const { at, since } = await read(name, "Load coal");
+    const no = await call("docmodel.patch", { file: name, since, edits: [{ do: "words", at, find: "[ ]", text: "[x]" }] });
+    assert.equal(no.refused, "in-conflict", no.says);
+    assert.equal(await file(name), text);
+    await put(name, "Last");
+    await hand.type("!");
+    await saved(name, text.replace("Last", "Last!"));
+    await hand.picture("conflict");
+    const outline = (await call("docmodel.get-outline", { file: name })).out;
+    const { section, version } = (await call("docmodel.get", { file: name, at: outline.headings[0].at })).out;
+    await patch(name, version, [{ do: "replace", at: section, text: "# Harbour\n\n- [ ] Load coal\n\nTheirs" }]);
+    await saved(name, text.replace("Last", "Last!").replace(conflict, "Theirs"));
+    await hand.picture("resolved");
+  }],
   ["file bytes: Obsidian's list, quotation and comment commands leave the place of an answer exact", async () => {
     const name = "Formats.md";
     await open(name);
