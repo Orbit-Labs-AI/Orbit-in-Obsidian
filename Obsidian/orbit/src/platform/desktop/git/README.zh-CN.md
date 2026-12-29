@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 > [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审阅。
+> 本开发指南由 Agent 编写，尚待人工审阅。
 
 仅在桌面端代码中导入 [openGit](index.ts)，每个仓库根目录共用一个句柄。Git 2.46 及以上版本提供 `for-each-ref --include-root-refs`，可同时列出 HEAD 和普通引用。Orbit 在 PATH 和标准安装目录中优先检查调用方指定的 Git 路径（例如 obsidian-git 的设置），跳过旧版本，不选用笔记库内的 Git。支持关联工作树、打包引用、reftable、SHA-1 和 SHA-256。指定的程序不存在或无法使用时，检查会停止。清空设置后可自动查找。浅克隆会报 `shallow`，除非设置了 `historyOnly`。[笔记历史](../history/git.ts)会列出并读取已有版本，标注为部分历史，不推断每行的原作者。裸仓库和 Git 目录本身都不是笔记库根目录。
 

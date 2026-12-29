@@ -40,7 +40,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `host.pages` |
+| 权限 | 本人或 Agent；依赖服务 `host.pages` |
 | 所属功能 | `docmodel.excerpt` |
 
 #### 输入
@@ -85,7 +85,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `host.pages` |
+| 权限 | 本人或 Agent；依赖服务 `host.pages` |
 | 所属功能 | `docmodel.read-by-places` |
 
 #### 输入
@@ -138,7 +138,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `host.pages` |
+| 权限 | 本人或 Agent；依赖服务 `host.pages` |
 | 所属功能 | `docmodel.read-by-places` |
 
 #### 输入
@@ -179,7 +179,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 外部操作 |
-| 权限 | 本人或智能体；依赖服务 `host.pages` |
+| 权限 | 本人或 Agent；依赖服务 `host.pages` |
 | 所属功能 | `docmodel.patch` |
 
 #### 输入
