@@ -151,7 +151,7 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await openNote(NOTE, 2);
       await command("alphaino.open-new");
       await chatOpen();
-      await said("“The fee rises with the tide, but nobody has said by how much.”");
+      await said("“The fee rises with the tide, but nobody has said by how much…”");
       await hand.picture("1-passage");
       assert.equal(await hand.run((path: string) => { const { vault } = (window as any).app; return vault.read(vault.getFileByPath(path)) as Promise<string>; }, NOTE), "# Harbour fees\n\nThe fee rises with the tide, but nobody has said by how much.\n\nTwelve boats lie here.\n");
     }],
@@ -166,12 +166,12 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await desk("say", "How much the fee rises.");
       await desk("finish");
       await until("the answer", async () => (await entries()).length === 2);
-      await said("“The fee rises with the tide, but nobody has said by how much.”");
+      await said("“The fee rises with the tide, but nobody has said by how much…”");
       await hand.picture("2-asked");
     }],
     ["its passage is one press away", async () => {
       await openNote("Notes/Tide.md");
-      await hand.press("the passage", "“The fee rises with the tide, but nobody has said by how much.”");
+      await hand.press("the passage", "“The fee rises with the tide, but nobody has said by how much…”");
       await until("the passage is selected in its note", () => hand.run(() => { const { activeEditor } = (window as any).app.workspace; return activeEditor?.file?.path === "Notes/Harbour.md" && activeEditor.editor.getSelection().startsWith("The fee rises"); }));
     }],
     ["words that are not sent yet stay before those of another question, and what they are about stays too", async () => {

@@ -26,11 +26,15 @@ export interface Desk {
 const words = { zh: "替身", en: "Stand-in" };
 const stage = operation({
   id: "agent.stage", feature: "agent.progress", does: "write", silent: true, agent: "asks", name: words, what: words,
-  input: shape({ request: key("request"), on: list(text<Key>(400), 100), state: one(["working", "answered", "failed", "stopped"]), text: text(1_000_000), whole: flag(), act: text(400) }),
-  writes: [writes(requests, { create: true, fields: ["state", "why"] }), writes(answers, { create: true, fields: ["state", "text", "whole", "inverse"] })],
+  input: shape({ request: key("request"), on: list(text<Key>(400), 100), state: one(["working", "answered", "failed", "stopped"]) }),
+  writes: [writes(requests, { create: true, fields: ["state", "why"] })],
+});
+const settle = operation({
+  id: "agent.settle", feature: "agent.progress", does: "write", silent: true, agent: "asks", name: words, what: words,
+  input: shape({ request: key("request"), text: text(1_000_000), whole: flag(), act: text(400) }), writes: [writes(answers, { create: true })],
 });
 const agent = contract({
-  id: "agent", collections: [answers, requests], operations: { stage, stopRequest }, points: [belowAnswer, desk, requestsView],
+  id: "agent", collections: [answers, requests], operations: { settle, stage, stopRequest }, points: [belowAnswer, desk, requestsView],
   gives: [give(desk, { id: "agent.here", feature: "agent.progress", data: {} }), give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} })],
 });
 const sources = contract({ id: "sources", gives: [give(belowAnswer, { id: "sources.read", feature: "alphaino.answer-sources", data: { order: 10 } })] });
@@ -40,7 +44,9 @@ type Work = { readonly request: RequestKey; readonly on: readonly Key[]; text: s
 const open = new Map<RequestKey, Work>(), undos = new Map<RequestKey, ActId>(), tick = state(0);
 const page = globalThis as { desk?: Desk; app?: { plugins: { plugins: { orbit: { running: { orbit: Orbit } } } } } };
 const orbitNow = (): Orbit => page.app!.plugins.plugins.orbit.running.orbit;
-let staged: ((input: { request: RequestKey; on: readonly Key[]; state: "working" | "answered" | "failed" | "stopped"; text: string; whole: boolean; act: string }) => PromiseLike<unknown>) | undefined;
+type Stage = { readonly request: RequestKey; readonly on: readonly Key[]; readonly state: "working" | "answered" | "failed" | "stopped" };
+type Settled = { readonly request: RequestKey; readonly text: string; readonly whole: boolean; readonly act: string };
+let staged: ((input: Stage) => PromiseLike<unknown>) | undefined, settled: ((input: Settled) => PromiseLike<unknown>) | undefined;
 const end = async (request: RequestKey, how: "answered" | "failed" | "stopped", whole: boolean): Promise<void> => {
   const work = open.get(request);
   if (!work) return;
@@ -51,7 +57,8 @@ const end = async (request: RequestKey, how: "answered" | "failed" | "stopped", 
     const done = await run.call(addAnswer, { request, words: work.text, whole });
     if (done.act) { undos.set(request, done.act); act = done.act; }
   }
-  await staged!({ request, on: work.on, state: how, text: work.text, whole, act });
+  await settled!({ request, text: work.text, whole, act });
+  await staged!({ request, on: work.on, state: how });
   for (const tell of work.heard) tell(null);
 };
 const answeringHere: Pick<Answering, "follow" | "undoing"> = {
@@ -83,13 +90,15 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: agent, load: async () => ({ default: implement(agent, context => {
     staged = input => context.use(screens).stay(context.signal).call(stage, { ...input, on: [...input.on] });
+    settled = input => context.use(screens).stay(context.signal).call(settle, input);
     return {
       gives: { "agent.here": { session: "here" }, "agent.requests-here": { draw: drawRequests(answeringHere as Answering, () => ({ host: context.use(screens).host, fields: context.use(fields) })) } },
       operations: {
-        stage(tx, { request, on, state: is, text: said, whole, act }) {
+        stage(tx, { request, on, state: is }) {
           if (!tx.get(requests, request)) tx.create(requests, { state: is, on, digest: "", session: "here", until: "2099-01-01T00:00:00Z", run: request.replace("request:", "run:") as Key<"run"> }, { key: request });
           else tx.change(requests, request, { state: is, ...is === "failed" && { why: "model" } });
-          if (is === "working") return;
+        },
+        settle(tx, { request, text: said, whole, act }) {
           tx.create(answers, { text: said, whole, state: said ? "placed" : "dropped", agent: { id: BUILT_IN, model: null, session: null }, session: "here", drew: false, answer: said ? answerOf(request) : null, inverse: act ? { act, plan: "" } : null }, { key: request });
         },
         stopRequest(tx, { request }) { if (!tx.get(requests, request)) throw new Refusal("late", stopRequest.refuses.late); void Promise.resolve().then(() => end(request, "stopped", false)); },
@@ -108,7 +117,7 @@ export const modules: readonly Module[] = [
       const request = requestKey(sending, to.agent);
       open.set(request, { request, on: [source], text: "", heard: new Set() });
       page.desk!.asked.push({ request, about, wish: to.wish });
-      await staged!({ request, on: [source, ...about.flatMap(({ on }) => on.to === "item" ? [on.item] : [])], state: "working", text: "", whole: false, act: "" });
+      await staged!({ request, on: [source, ...about.flatMap(({ on }) => on.to === "item" ? [on.item] : [])], state: "working" });
     };
     const box: AskingBox = {
       send: (_, __, field) => async (said, { key: sending, picks, lapsed }) => {

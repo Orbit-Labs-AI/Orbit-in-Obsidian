@@ -405,6 +405,10 @@
     gap: 2px;
   }
 
+  .orbit-thread-starters > .orbit-button {
+    margin-inline-start: -10px;
+  }
+
   .orbit-thread[data-look="exchange"] > .orbit-thread-foot {
     border-block-start: 0;
   }

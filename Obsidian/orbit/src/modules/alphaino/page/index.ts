@@ -4,7 +4,7 @@ import {
   type alphainoModule, type Chat, type ChatKey, type Turn, type TurnKey,
 } from "../../../contracts/alphaino.ts";
 import { answers, type KeptAnswer } from "../../../contracts/answer.ts";
-import { drafts, fields, type ComposerHandle } from "../../../contracts/editor.ts";
+import { drafts, fields, type ComposerHandle, type ComposerOptions } from "../../../contracts/editor.ts";
 import { asking, choiceOf, TRIGGER, type AskingField, type Handle, type Name as Named, type Recipient, type RequestKey, type Wish } from "../../../contracts/mention.ts";
 import { privateFiles } from "../../../contracts/services.ts";
 import { Refusal, type Context, type Draw, type Implementation, type Item, type Json, type Stay } from "../../../kernel/index.ts";
@@ -151,7 +151,8 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   });
 
   const write = (now: Shown, onEnter: "send" | "line") => (element: HTMLElement, end: Life) => {
-    const place_ = element.ownerDocument.createElement("div"), others = state(false), asker = box.peek();
+    const place_ = element.ownerDocument.createElement("div"), others = state(false);
+    let ask: ComposerOptions["send"] | null = null;
     const asks: AskingField = {
       source: turnOf,
       about: () => [...always.peek(), ...along.now.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
@@ -164,17 +165,23 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
         if (now === NEW && shown.peek() === NEW) { focus(); open(out.chat); }
       },
     };
-    const send = asker?.send(element, end, asks) ?? (async () => ({ failed: say(words.off) }));
+    /** Whoever asks may come later than the field, which keeps its words and the keyboard meanwhile. */
+    end.effect(() => {
+      const asker = box.value, own = end.child();
+      ask = asker?.send(element, own, asks) ?? null;
+      return () => { ask = null; own.end(); };
+    });
     const made = composer = service(end).composer(element, {
       draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(now === NEW ? words.hint : words.on), sendLabel: say(words.send),
       note: () => { const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
-        const done = await send(text, sending);
+        const done = await ask?.(text, sending) ?? { failed: say(words.off) };
         if ("done" in done) void stay.call(setNext, { chat: now, about: [], files: [] }).then(undefined, error => { host.report(error); });
         return done;
       },
     });
+    element.classList.add("orbit-chat-writing");
     place_.className = "orbit orbit-chat-line";
     element.append(place_);
     end.own(() => { if (composer === made) composer = null; });
@@ -248,7 +255,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     return ready.value !== now ? null : h(Thread, {
       key: now, look: "exchange", place: now, label: fill(words.exchange, { title }), entries: entries.value, announce: words.answered, ...at.value ? { at: at.value } : {},
       empty: { reason: reach === "this-device" ? words.onlyHere : words.empty, starters: starters() },
-      footer: foot(), composer: { key: `${now} ${host.language.value} ${enter} ${box.value ? "" : "off"}`, mount: write(now, enter) },
+      footer: foot(), composer: { key: `${now} ${host.language.value} ${enter}`, mount: write(now, enter) },
     });
   };
   const deleted = (chat: ChatKey): Child => {
