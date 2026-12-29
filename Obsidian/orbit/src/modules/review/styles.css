@@ -53,14 +53,60 @@
     flex: none;
   }
 
+  .orbit-note-top-slot .orbit-action-row > .orbit-sentence-pattern {
+    flex: 0 1 auto;
+    max-inline-size: none;
+  }
+
+  .orbit-note-top-slot .orbit-action-row:has(> .orbit-sentence-pattern[data-size="side"]) > .orbit-sentence-pattern:not([data-size]) {
+    flex: none;
+  }
+
   .orbit-note-top[data-orbit-narrow] .orbit-action-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 8px;
     min-block-size: 44px;
-    gap: 4px 8px;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern {
+    grid-column: 2;
     -webkit-line-clamp: 2;
-    line-height: 1.3;
+    line-height: 1.35;
+  }
+
+  /* Who asks, and below it what is asked: one line each. */
+  .orbit-note-top[data-orbit-narrow] .orbit-action-row:has(> .orbit-sentence-pattern[data-size="side"]) > .orbit-sentence-pattern {
+    -webkit-line-clamp: 1;
+  }
+
+  .orbit-note-top[data-orbit-narrow] .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {
+    grid-row: 1 / span 2;
+  }
+
+  .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-action-row-end {
+    grid-column: 3;
+  }
+
+  /* On a phone Obsidian's own bars lie over the top of a note. There the line is a card above the bar at the bottom, near the thumb, and it is away while one writes. */
+  .is-phone .orbit-note-top {
+    position: absolute;
+    inset-inline: 12px;
+    inset-block-end: calc(var(--navbar-height, 52px) + var(--navbar-bottom-offset, 12px) + 8px);
+    z-index: 2;
+  }
+
+  .is-phone .orbit-note-top-slot > orbit-root:not(:empty) {
+    padding: 8px 8px 8px 16px;
+    border: 1px solid var(--orbit-line);
+    border-radius: 18px;
+    background: var(--menu-background);
+    box-shadow: var(--shadow-s);
+  }
+
+  .is-phone .workspace-leaf-content:has(.cm-focused) > .orbit-note-top {
+    display: none;
   }
 
   .orbit-note-top[data-orbit-old-line] ~ .view-content .callout[data-callout-metadata^="orbit-review-"] {

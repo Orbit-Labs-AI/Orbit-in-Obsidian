@@ -17,7 +17,13 @@ type SettingManager = {
   openPagePath?(tabId: string, path: readonly string[], keepTab?: boolean): unknown;
   scrollToDefinition?(tab: PluginSettingTab, def: unknown): void;
   removeSettingTab?(tab: PluginSettingTab): void;
-  pageStack?: readonly unknown[];
+  pageStack?: readonly { readonly page?: {
+    title: string;
+    readonly tab: PluginSettingTab;
+    readonly pagePath: readonly string[];
+    readonly containerEl: HTMLElement;
+    readonly titlebarEl: HTMLElement;
+  } }[];
 };
 
 type ExtendedRenderDef = SettingDefinitionRender & { id?: string };
@@ -53,7 +59,7 @@ export function createObsidianSettingsTab(
   const active = new Map<HTMLElement, Standing>();
   /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
   let left: Map<HTMLElement, Standing> | null = null;
-  const defsById = new Map<string, SettingDefinitionItem>();
+  const defsById = new Map<string, ExtendedPageDef | ExtendedRenderDef>();
 
   const end = (stop: () => void) => {
     try { stop(); } catch (error) { console.error(error); }
@@ -68,6 +74,8 @@ export function createObsidianSettingsTab(
   const update = () => {
     if (left) return;
     const doc = tab.containerEl.ownerDocument, focused = doc.activeElement;
+    const open = (manager()?.pageStack ?? []).flatMap(({ page }) => page?.tab === tab ? [page] : []);
+    const positions = [tab.containerEl, ...open.map(page => page.containerEl)].map(el => ({ el, top: el.scrollTop }));
     left = new Map();
     try {
       tab.update();
@@ -76,6 +84,15 @@ export function createObsidianSettingsTab(
       left = null;
       for (const { stop } of gone.values()) end(stop);
     }
+    for (const page of open) {
+      const id = page.pagePath.at(-1);
+      const def = id && defsById.get(id);
+      if (!def || !("type" in def) || def.type !== "page" || page.title === def.name) continue;
+      page.title = def.name;
+      const title = page.titlebarEl.querySelector<HTMLElement>(".setting-page-title");
+      if (title) title.textContent = def.name;
+    }
+    for (const { el, top } of positions) if (el.scrollTop !== top) el.scrollTop = top;
     if (focused instanceof (doc.defaultView ?? window).HTMLElement && focused.isConnected && doc.activeElement !== focused) focused.focus({ preventScroll: true });
   };
 

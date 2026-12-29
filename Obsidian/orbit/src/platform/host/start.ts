@@ -71,7 +71,7 @@ export interface PendingIdentity {
 }
 
 interface Options {
-  readonly language: "en" | "zh";
+  readonly language: () => "en" | "zh";
   readonly clock: Clock;
   readonly device: HostDevice;
   readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves"> & Partial<Pick<PagesRuntime, "conflicts">>;
@@ -87,7 +87,7 @@ interface Options {
 async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   const { Modal, ButtonComponent } = await import("obsidian");
   signal.throwIfAborted();
-  const zh = language === "zh";
+  const zh = language() === "zh";
   const modal = new Modal(app);
   modal.setTitle("Obsidian Sync");
   modal.contentEl.createEl("p", { text: zh
@@ -121,7 +121,7 @@ async function location(app: App, tell: Tell, signal: AbortSignal, desktop: bool
 async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
-  const zh = language === "zh", fragment = document.createDocumentFragment();
+  const zh = language() === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
     ? "这台设备的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用这个仓库。关闭提示可下次再选。"
     : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
@@ -148,7 +148,7 @@ async function askContestedIdentity(offer: { device: string; accept(): Promise<b
   const key = "orbit:move:" + offer.device;
   if (sessionStorage.getItem(key)) return;
   sessionStorage.setItem(key, "asked");
-  const zh = options.language === "zh", fragment = document.createDocumentFragment();
+  const zh = options.language() === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
     ? "另一个正在打开的仓库正在使用同一台设备身份。如果要把这份作为独立副本，请使用新的设备身份；如果已关闭另一处，请重试接续。"
     : "Another open vault is currently using this device identity. Use a separate device for this copy, or try again after closing the other window." });
@@ -373,7 +373,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         },
       };
       const host: Running["host"] = {
-        person: { id: "unclaimed", name: options.language === "zh" ? "我" : "Me" },
+        person: { id: "unclaimed", name: options.language() === "zh" ? "我" : "Me" },
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
@@ -485,7 +485,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       },
     }, time, observe);
     const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
-    const who = { id: current.id, name: current.name ?? (options.language === "zh" ? "我" : "Me") };
+    const who = { id: current.id, name: current.name ?? (options.language() === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
       disk, carrier: sync ? forRecords(git ?? carrier, sync) : git ?? carrier,
