@@ -14,75 +14,74 @@ const TIMEOUT_MS = 1500;
 
 export function createObsidianOwnWays(app: App, signal: AbortSignal): OwnWaysController {
   const listeners = new Set<Answer>();
-  const manager = app.fileManager as unknown as {
-    promptForDeletion?: (file: TAbstractFile) => Promise<void> | void;
-  };
-  const original = typeof manager?.promptForDeletion === "function"
-    ? manager.promptForDeletion.bind(manager)
-    : null;
-  let disposed = false;
-  let pending: TAbstractFile[] = [];
-  let scheduled = false;
+  const manager = app.fileManager;
+  const original = manager?.promptForDeletion;
+  const ownsPrompt = manager && Object.hasOwn(manager, "promptForDeletion");
+  const life = new AbortController();
+  const active = AbortSignal.any([signal, life.signal]);
+  type Request = { file: TAbstractFile; result: PromiseWithResolvers<boolean> };
+  let pending: Request[] = [];
 
-  const flush = async () => {
-    scheduled = false;
-    const batch = pending;
-    pending = [];
-    if (!batch.length) return;
-    if (disposed || signal.aborted || !listeners.size) {
-      if (original) for (const file of batch) await original(file);
-      return;
-    }
-    const paths = [...new Set(batch.map(file => normalizeVaultPath(file.path)).filter(Boolean))];
-    if (!paths.length) {
-      if (original) for (const file of batch) await original(file);
-      return;
-    }
+  const claim = async (batch: readonly Request[]) => {
+    if (active.aborted || !listeners.size) return false;
+    const paths = [...new Set(batch.map(({ file }) => normalizeVaultPath(file.path)).filter(Boolean))];
+    if (!paths.length) return false;
     const way: OwnWay = { action: "delete", paths, to: null, asks: true };
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), TIMEOUT_MS);
-    const combined = AbortSignal.any([signal, timeout.signal]);
-    let claimed = false;
+    const combined = AbortSignal.any([active, timeout.signal]);
+    const cancelled = Promise.withResolvers<void>();
+    const stop = () => cancelled.resolve();
+    combined.addEventListener("abort", stop, { once: true });
     try {
       for (const listener of [...listeners]) {
-        const decision = await listener(way, combined);
-        if (decision === "mine") {
-          claimed = true;
-          break;
-        }
+        const decision = await Promise.race([listener(way, combined), cancelled.promise]);
+        if (combined.aborted) return false;
+        if (decision === "mine") return true;
       }
+      return false;
     } catch {
-      claimed = false;
+      return false;
     } finally {
       clearTimeout(timer);
-    }
-    if (!claimed && original) {
-      for (const file of batch) await original(file);
+      combined.removeEventListener("abort", stop);
     }
   };
 
-  if (original) {
-    manager.promptForDeletion = (file: TAbstractFile) => {
-      if (disposed || signal.aborted || !listeners.size) return original(file);
-      pending.push(file);
-      if (!scheduled) {
-        scheduled = true;
-        queueMicrotask(() => { void flush(); });
-      }
-    };
-  }
+  const flush = async () => {
+    const batch = pending;
+    pending = [];
+    const claimed = await claim(batch);
+    for (const { file, result } of batch) {
+      try { result.resolve(claimed ? false : await original.call(manager, file)); }
+      catch (error) { result.reject(error); }
+    }
+  };
+
+  const prompt = (file: TAbstractFile): Promise<boolean> => {
+    if (active.aborted || !listeners.size) return original.call(manager, file);
+    const result = Promise.withResolvers<boolean>();
+    pending.push({ file, result });
+    if (pending.length === 1) queueMicrotask(() => { void flush(); });
+    return result.promise;
+  };
+  if (!active.aborted && typeof original === "function") manager.promptForDeletion = prompt;
 
   const dispose = () => {
-    if (disposed) return;
-    disposed = true;
+    if (life.signal.aborted) return;
+    life.abort();
     listeners.clear();
-    if (original && manager) manager.promptForDeletion = original;
+    signal.removeEventListener("abort", dispose);
+    if (manager?.promptForDeletion === prompt) {
+      if (ownsPrompt) manager.promptForDeletion = original;
+      else Reflect.deleteProperty(manager, "promptForDeletion");
+    }
   };
-  signal.addEventListener("abort", dispose, { once: true });
+  if (!signal.aborted) signal.addEventListener("abort", dispose, { once: true });
 
   const service: OwnWays = {
     watch(answer: Answer): Stop {
-      if (disposed) return () => {};
+      if (active.aborted) return () => {};
       listeners.add(answer);
       return () => { listeners.delete(answer); };
     },
