@@ -14,7 +14,7 @@ const v3 = "---\ntitle: Plan\n---\n# Plan\nEdited outside Obsidian after sign-of
 
 const session = await openOrbitApp({
   name: "review-" + mode,
-  deadlineMs: 95_000,
+  deadlineMs: 120_000,
   seedFiles: {
     "Notes/Plan.md": v1,
     "Notes/ZhPlan.md": v1,
@@ -74,7 +74,7 @@ async function runLanguage(language: "en" | "zh") {
         const { text, overflow, bg } = await hand.run(sel => {
           const el = document.querySelector<HTMLElement>(sel)!;
           const { left, right } = el.getBoundingClientRect();
-          const overflow = [el, ...el.querySelectorAll<HTMLElement>(".orbit-action-row, .orbit-button, .orbit-dialog-body, .orbit-alert-bar")].flatMap(one => {
+          const overflow = [el, ...el.querySelectorAll<HTMLElement>(".orbit-action-row, .orbit-button, .orbit-dialog-body, .orbit-alert-bar, .orbit-diff, .orbit-diff-row")].flatMap(one => {
             const box = one.getBoundingClientRect();
             if (!box.width) return [];
             const scroll = getComputedStyle(one).overflowX === "visible" ? 0 : one.scrollWidth - one.clientWidth;
@@ -98,14 +98,23 @@ async function runLanguage(language: "en" | "zh") {
   }
   await size(1440);
 
+  const noteVisible = (snippet: string) => hand.until("note body visible: " + snippet, snippet => {
+    const content = document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content");
+    if (!content) return false;
+    const box = content.getBoundingClientRect();
+    return box.height > 200 && box.top < window.innerHeight - 100 && content.innerText.includes(snippet);
+  }, snippet);
+
   await openNote("Notes/Other.md");
   await new Promise(done => setTimeout(done, 180));
   assert.equal(await hand.run(sel => !!document.querySelector(sel), lineSel), false);
+  await noteVisible("An unreviewed note.");
 
   await agentCall("review.submit", { path: notePath, note: say("初稿完成", "Initial draft ready") });
   await openNote(notePath);
   await hand.until("review line waiting", (sel, word) =>
     document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("待审阅", "Needs review"));
+  await noteVisible("First draft of the rollout.");
   await matrix("line-waiting", lineSel);
 
   await hand.press("open send-back", say("退回修改", "Send back"));
@@ -137,8 +146,10 @@ async function runLanguage(language: "en" | "zh") {
   await checkState(notePath, "changed");
 
   await hand.press("view changes", say("查看修改", "View changes"));
-  await hand.until("diff door in dialog", word =>
-    document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(word) ?? false, say("差异对比", "comparison"));
+  await hand.until("diff rendered in dialog", word => {
+    const diff = document.querySelector<HTMLElement>(".orbit-dialog .orbit-diff");
+    return !!diff && diff.innerText.includes(word) && diff.innerText.includes("Edited outside Obsidian after sign-off.");
+  }, say("通过时的版本", "Signed-off version"));
   await matrix("dialog-changed", ".orbit-dialog");
 
   await hand.press("sign off again", say("再次确认通过", "Sign off again"));

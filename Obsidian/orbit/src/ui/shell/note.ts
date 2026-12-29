@@ -65,7 +65,7 @@ export function noteTops(app: App, host: Host, life: Life): (setup: NoteTopSetup
     if (!slot || slot.mounted.has(setup)) return;
     const doc = slot.el.ownerDocument;
     const box = doc.createElement("div");
-    box.className = "orbit orbit-root orbit-note-top-slot";
+    box.className = "orbit orbit-note-top-slot";
     slot.el.appendChild(box);
     const win = state((doc.defaultView ?? host.home.win.peek()) as Win);
     const viewLife = life.child();
@@ -82,7 +82,8 @@ export function noteTops(app: App, host: Host, life: Life): (setup: NoteTopSetup
       if (!(leaf.view instanceof MarkdownView) || !leaf.view.file) return;
       active.add(leaf);
       const existing = slots.get(leaf);
-      if (existing && existing.view === leaf.view && existing.el.parentElement === leaf.view.contentEl) {
+      const hostParent = leaf.view.contentEl.parentElement ?? leaf.view.containerEl;
+      if (existing && existing.view === leaf.view && existing.el.parentElement === hostParent) {
         if (existing.path.peek() !== leaf.view.file.path) existing.path.value = leaf.view.file.path;
         for (const setup of drawers) attachDrawer(leaf, setup);
         return;
@@ -90,8 +91,8 @@ export function noteTops(app: App, host: Host, life: Life): (setup: NoteTopSetup
       if (existing) dropSlot(leaf);
       if (!drawers.size) return;
       const el = leaf.view.contentEl.ownerDocument.createElement("div");
-      el.className = "orbit orbit-root orbit-note-top";
-      leaf.view.contentEl.prepend(el);
+      el.className = "orbit orbit-note-top";
+      leaf.view.contentEl.before(el);
       const path = state(leaf.view.file.path);
       slots.set(leaf, { view: leaf.view, el, path, mounted: new Map() });
       for (const setup of drawers) attachDrawer(leaf, setup);

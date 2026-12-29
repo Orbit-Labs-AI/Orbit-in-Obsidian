@@ -111,10 +111,10 @@ function actionsDraw(_context: Context): Draw {
               onPress: ({ event }: From) => run(reopenReview, { review: key }, ["已重新打开审阅", "Review reopened"], event),
             })),
           sendingBack.value && [
-            h(PlainField, { key: "reason-field", kind: "words", first: true, label: ["退回理由", "Reason for sending back"], value: reason, onCommit: () => {} }),
+            h(PlainField, { key: "reason-field", kind: "words", first: true, label: ["退回理由", "Reason for sending back"], value: reason }),
             h(ActionRow, { key: "reason-submit", label: ["确认退回", "Confirm send back"] },
               h(Button, { tone: "main", icon: "undo-2", label: ["确认退回修改", "Confirm send back"], onPress: ({ event }: From) => submitSendBack(event) }),
-              h(Button, { label: ["取消", "Cancel"], onPress: () => { sendingBack.value = false; error.value = null; } })),
+              h(Button, { label: ["取消", "Cancel"], onPress: () => { sendingBack.value = false; reason.value = ""; error.value = null; } })),
           ],
         ];
       };
