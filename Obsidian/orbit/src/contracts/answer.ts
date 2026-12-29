@@ -15,6 +15,8 @@ export const placement = either(
     how: one(["below", "instead"]),
     place: text(4_000),
     since: orNull(text(80)),
+    was: orNull(passage),
+    version: orNull(text(80)),
     parts: list(shape({ at: text(2_000), text: passage }), 200),
   }),
 );
@@ -24,7 +26,9 @@ export type NotePlacement = Extract<Placement, { how: "below" | "instead" }>;
 export const keptWhys = {
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
+  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
   gone: { zh: "找不到提问时的那段原文，回答没有写入", en: "The passage of the question can’t be found, so the answer was not written" },
+  private: { zh: "回答用到了私密内容，这里别人可能看到，所以没有自动写入；是否写入由你决定", en: "It draws on something private, and others may be able to read this place, so it was not written by itself; you decide" },
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
   stopped: { zh: "写入之前已经停止", en: "It was stopped before the answer was written" },
   broken: { zh: "回答写到一半就中断了", en: "It broke off before the answer was finished" },
@@ -32,24 +36,32 @@ export const keptWhys = {
   unclear: { zh: "写入时中断，请先查看原处是否已有回答", en: "It broke off while it was being written; look whether the answer already stands there" },
 } as const satisfies Record<string, Words>;
 export type KeptWhy = keyof typeof keptWhys;
+export const drawsOnPrivate: Words = { zh: "回答用到了私密内容，写入后别人可能看到", en: "It draws on something private, and others may be able to read it there" };
 
-const states = { writing: { zh: "正在写入", en: "Being written" }, kept: { zh: "已保留", en: "Kept" } } as const;
+const states = {
+  writing: { zh: "正在写入", en: "Being written" },
+  kept: { zh: "已保留", en: "Kept" },
+  placed: { zh: "已写入", en: "In its place" },
+  dropped: { zh: "已丢弃", en: "Thrown away" },
+  undone: { zh: "已撤销", en: "Taken back" },
+} as const;
 const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
-const content = { text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80) };
+const content = { text: text(LONGEST), whole: flag(), state: one(states), agent: author, session: text(80), drew: flag() };
 
 export const answers = collection({
   id: "agent.answers",
   feature: "agent.answer-in-note",
-  name: { zh: "还没有写入的回答", en: "Answers that are not in their place" },
+  name: { zh: "回答写到了哪里", en: "What became of the answers" },
   place: "device",
-  most: 200,
   key: { request: key("request") },
   fields: {
     ...content,
     to: maybe(placement),
     why: maybe(one(keptWhys)),
     says: maybe(says),
+    press: maybe(text(80)),
+    answer: maybe(item),
   },
 });
 export type KeptAnswer = Rec<typeof answers>;
@@ -107,10 +119,10 @@ export const dropAnswer = operation({
   silent: true,
   agent: "asks",
   name: { zh: "丢弃保留的回答", en: "Throw a kept answer away" },
-  what: { zh: "从这台设备上删去没有写入的回答。", en: "Takes an answer that was not written off this device." },
+  what: { zh: "从这台设备上删去没有写入的回答，只记下它已丢弃。", en: "Takes an answer that was not written off this device; only that it was thrown away stays." },
   input: shape({ request }),
-  writes: [writes(answers, { delete: true })],
-  refuses: { "being-written": answerRefusals["being-written"] },
+  writes: [writes(answers, { fields: ["text", "state", "why", "to", "says", "press"] })],
+  refuses: { "no-answer": answerRefusals["no-answer"], "being-written": answerRefusals["being-written"] },
 });
 
 export const keepAnswer = operation({
@@ -120,9 +132,9 @@ export const keepAnswer = operation({
   silent: true,
   agent: "asks",
   name: { zh: "保留回答", en: "Keep an answer" },
-  what: { zh: "只由 Orbit 自己记录：写入之前先保留，没有写入就说明原因。", en: "Recorded only by Orbit itself: kept before it is written, with the reason if it was not." },
-  input: shape({ request, as: shape({ ...content, to: orNull(placement), why: orNull(one(keptWhys)), says: orNull(says) }) }),
-  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session"] })],
+  what: { zh: "只由 Orbit 自己记录：写入之前先保留，没有写入就说明原因，写入之后只留下结果。", en: "Recorded only by Orbit itself: kept before it is written, with the reason if it was not; once it stands in its place, only that stays." },
+  input: shape({ request, as: shape({ ...content, to: orNull(placement), why: orNull(one(keptWhys)), says: orNull(says), press: orNull(text(80)), answer: orNull(item) }) }),
+  writes: [writes(answers, { create: true, fields: ["text", "whole", "state", "why", "to", "says", "agent", "session", "drew", "press", "answer"] })],
   refuses: { "not-allowed": answerRefusals["not-allowed"] },
 });
 

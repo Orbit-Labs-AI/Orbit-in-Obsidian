@@ -2,13 +2,17 @@ import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { answering, answers, placeAnswer, viewAnswer, type Answering, type Draft } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
-import { contract, files, implement, offer, pages, Refusal, type FileInfo, type Files, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, implement, offer, operation, pages, Refusal, text as words, type FileInfo, type Files, type Guard, type Key, type Look, type Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { add, base, deskModule, drive, given, notes as records } from "../../kernel/review/desk.ts";
 import { Device } from "../../kit/world/world.ts";
 import type { MemoryPages } from "../docmodel/pages.ts";
 import { Bench, TASK } from "./bench.ts";
 
 export const TEXT = "Twelve labels are missing.";
+export const SECRET = "The offer is 40,000.";
+const inspect = operation({ ...base("inspect"), id: "inspect.title", does: "read", agent: "may", input: given, output: words(300) });
+const inspectModule = contract({ id: "inspect", name: { zh: "查看", en: "Inspect" }, operations: { inspect } });
 type May = Guard["may"];
 
 export class Desk extends Bench {
@@ -23,6 +27,7 @@ export class Desk extends Bench {
     const parts: Module[] = [
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => gate.privacy }) }) },
       { of: access, load: async () => ({ default: implement(access, () => ({ guard: { may: asked => gate.may(asked), sees: () => true } })) }) },
+      deskModule, drive(inspectModule, () => ({ operations: { inspect: async ({ id }: { id: string }, eye: Look) => eye.get(records, id)!.title } })),
       ...more,
     ];
     super({ more: parts });
@@ -62,12 +67,18 @@ export class Desk extends Bench {
     await this.pass();
     return sent;
   }
+  async secret(): Promise<(handoff: Handoff) => Promise<string>> {
+    const { out: { id } } = await this.soon(this.orbit.me.call(add, { title: SECRET })), rows = this.orbit.store.table(records).rows as unknown as Map<string, { shown: unknown }>, row = this.orbit.me.get(records, id)!;
+    rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+    return async ({ as }) => (await as.call(inspect, { id })).out;
+  }
   all() { return [...this.orbit.me.all(comments)]; }
   by(text: string) { return this.all().filter(({ said }) => said.text === text); }
-  kept(sent: NewRequest) { return this.orbit.me.get(answers, sent.ask.request); }
+  became(sent: NewRequest) { return this.orbit.me.get(answers, sent.ask.request); }
+  kept(sent: NewRequest) { const row = this.became(sent); return row?.state === "kept" || row?.state === "writing" ? row : undefined; }
   state(sent: NewRequest) { const row = this.row(sent.ask.request); return [row?.state, row?.why ?? null]; }
   look(sent: NewRequest) { return this.soon(this.orbit.me.call(viewAnswer, { request: sent.ask.request })).then(({ out }) => out); }
   place(sent: NewRequest, seen: string) { return this.soon(this.orbit.me.call(placeAnswer, { request: sent.ask.request, seen }, { press: this.orbit.press() })).then(({ out }) => out.answer); }
 }
 export const refused = (code: string) => (error: unknown) => error instanceof Refusal && error.code === code;
-export const no: May = asked => asked.by.agent ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
+export const no: May = asked => asked.by.agent && !asked.operation.id.startsWith("agent.") ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
