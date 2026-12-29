@@ -32,8 +32,6 @@ const legacyUnimportedFiles = new Set([
 
 const legacyUnusedExports = new Set([
   "src/modules/detail/page.ts:listOf",
-  "src/modules/export/pdf/settings.ts:PLUGIN_KEYS",
-  "src/modules/export/word/images.ts:isImageDataEmpty",
   "src/modules/transfer/commands.ts:LEGACY_DEFAULT_HOTKEYS",
   "src/modules/transfer/plugins.ts:ORBIT_PLUGIN_ID",
 ]);
