@@ -357,3 +357,55 @@ test("quorum extends three times with a counting interval, then the owner is ask
   assert.equal(ended.poll!.extensions, 3);
   assert.equal(ended.poll!.reminder, "decide");
 });
+
+test("concurrent wording corrections on two or three devices keep ballots on wordings that still stand, while reword still asks anew", { tags: ["decision.wording", "decision.vote"] }, async () => {
+  const { a: a1, b, decision, meet, open, start, ask } = await desk({
+    question: "Papar?", options: [{ words: "Apha" }, { words: "Beta" }, { words: "Gama" }], voters: ["ann", "bob", "carol"],
+  });
+  const a2 = await open("ann"), a3 = await open("ann"), c = await open("carol");
+  const sync = async (peers: readonly (typeof a1)[]) => {
+    for (let i = 0; i < 2; i++) for (const p of peers) if (p !== peers[0]) await meet(peers[0]!, p);
+  };
+  await start();
+  await sync([a1, a2, a3, b, c]);
+
+  const sB = await b.get();
+  await b.cast(0, sB);
+  const s1 = await a1.get(), s2 = await a2.get(), s3 = await a3.get();
+  await a1.call(correctWording, { decision, wording: s1.wording, question: "Paper?" }, { expect: s1.revision });
+  await a1.cast(0);
+  await a2.call(correctWording, { decision, wording: s2.wording, options: [{ id: s2.options[0]!.id, words: "Alpha" }] }, { expect: s2.revision });
+  await a3.call(correctWording, { decision, wording: s3.wording, options: [{ id: s3.options[2]!.id, words: "Gamma" }] }, { expect: s3.revision });
+
+  await sync([a1, a2, c]);
+  const mid = await c.get();
+  assert.equal(mid.question, "Paper?");
+  assert.deepEqual(mid.options.map(o => o.words), ["Alpha", "Beta", "Gama"]);
+  await c.cast(1, mid);
+
+  await sync([a1, a2, a3, b, c]);
+  const joined = await a1.get();
+  assert.equal(joined.question, "Paper?");
+  assert.deepEqual(joined.options.map(o => o.words), ["Alpha", "Beta", "Gamma"]);
+  assert.equal(joined.poll!.ballots.length, 3);
+  assert.deepEqual(joined.poll!.excluded, []);
+  assert.deepEqual(joined.poll!.revote, []);
+
+  await a1.call(correctWording, { decision, wording: joined.wording, options: [{ id: joined.options[1]!.id, words: "Beta!" }] }, { expect: joined.revision });
+  const afterThird = await a1.get();
+  assert.equal(afterThird.poll!.ballots.length, 3);
+  assert.deepEqual(afterThird.poll!.excluded, []);
+
+  const second = await ask({ question: "Papar?", options: [{ words: "Apha" }, { words: "Beta" }], voters: ["ann", "bob"] });
+  await a1.call(startVote, { decision: second });
+  await sync([a1, a2, b]);
+  const b2 = await b.get(second);
+  await b.cast(0, b2);
+  const d1 = await a1.get(second), d2 = await a2.get(second);
+  await a1.call(correctWording, { decision: second, wording: d1.wording, options: [{ id: d1.options[0]!.id, words: "Alpha" }] }, { expect: d1.revision });
+  await a2.call(reword, { decision: second, wording: d2.wording, question: "Stone?" }, { expect: d2.revision });
+  await sync([a1, a2, b]);
+  const reworded = await a1.get(second);
+  assert.equal(reworded.poll!.ballots.length, 0);
+  assert.deepEqual(reworded.poll!.revote, ["bob"]);
+});
