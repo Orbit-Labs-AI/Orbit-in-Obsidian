@@ -907,7 +907,8 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } });
+      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: here }); } });
     }
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
     return [

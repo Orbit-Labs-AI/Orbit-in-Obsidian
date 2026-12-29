@@ -1,7 +1,7 @@
 import { Notice, Plugin } from "obsidian";
 import { readLanguage } from "./platform/language.ts";
 import { uiLanguage, type LanguageChoice } from "./contracts/ui.ts";
-import { filesHeld } from "./contracts/guard.ts";
+import { filesHeld, guardModule } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
@@ -262,7 +262,14 @@ export default class OrbitPlugin extends Plugin {
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
         me.settings([uiLanguage], follow);
+        if (modules.some(({ of }) => of.id === guardModule.id)) {
+          const guard = running.orbit.part(guardModule.id);
+          if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
+        }
+        if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
+        if (this.#closing || this.ready !== opening) return;
+        await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
           running.orbit.me.on(filesHeld, items => {
