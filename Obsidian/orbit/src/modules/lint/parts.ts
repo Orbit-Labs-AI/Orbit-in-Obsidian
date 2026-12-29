@@ -1,7 +1,7 @@
 import type { NoteEdit, NoteWritten } from "../../contracts/docmodel.ts";
 import type { CheckedNote, FoundInNote, NoteFinding, NoteRepair } from "../../contracts/lint.ts";
 import type { NoteLinks } from "../../contracts/services.ts";
-import type { Caller, Stop } from "../../kernel/index.ts";
+import type { Caller, Eye, Stop } from "../../kernel/index.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
 
 /** What the rules about links ask of the vault. It is handed in, so that the rules stay pure. */
@@ -30,8 +30,8 @@ export interface Progress { readonly notes: readonly Checked[]; readonly looked:
 export interface Desk {
   /** The findings of a note as it stands, now and again whenever its text has rested, a file has come or gone, or a rule asks for it. All who follow one note share one look. */
   follow(path: string, show: (now: Checked) => void): Stop;
-  /** Every note of a folder, or of the vault with an empty name, until the signal of the caller ends. */
-  through(folder: string, caller: Caller, show: (so: Progress) => void): Promise<void>;
+  /** Every note of a folder, or of the vault with an empty name, until the signal of the eye ends. */
+  through(folder: string, eye: Eye, show: (so: Progress) => void): Promise<void>;
   /** One step of undo in this note. Several findings are mended together or not at all. */
   repair(checked: Checked, repairs: readonly NoteRepair[], caller: Caller): Promise<NoteWritten>;
 }

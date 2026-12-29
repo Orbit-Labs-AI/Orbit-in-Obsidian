@@ -1,7 +1,7 @@
 import {
   collection, command, contract, either, files, flag, give, json, list, maybe, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Caller, Of, Press, Stop, Words } from "../kernel/index.ts";
+import type { Eye, Of, Press, Stop, Words } from "../kernel/index.ts";
 import { docmodelModule, noteEdit } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
 import { noteLinks } from "./services.ts";
@@ -43,8 +43,8 @@ export interface NoteFinding {
   readonly repairs?: readonly NoteRepair[];
 }
 export interface NoteRulesCode {
-  /** Looks at one note and changes nothing. It may wait for records or other notes; `caller` reads what this person may read, and its signal ends once nobody waits for the answer. */
-  check(note: CheckedNote, caller: Caller): readonly NoteFinding[] | Promise<readonly NoteFinding[]>;
+  /** Looks at one note and changes nothing. It may wait for records or other notes; `eye` sees what whoever asked may see, a person or an agent, and its signal ends once nobody waits for the answer. */
+  check(note: CheckedNote, eye: Eye): readonly NoteFinding[] | Promise<readonly NoteFinding[]>;
   /** Tells when earlier answers may no longer hold: for these notes, or with null for all. Those that are open are looked at again. */
   changed?(tell: (paths: readonly string[] | null) => void): Stop;
 }
