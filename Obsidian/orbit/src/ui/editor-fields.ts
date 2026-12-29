@@ -140,7 +140,7 @@ export function createEditorServices(
       const rootScope = (app as InternalApp).scope;
       let modEnterHandler: KeymapEventHandler | undefined;
       if (rootScope) {
-        modEnterHandler = prependScopeHandler(rootScope, ["Mod"], "Enter", event =>
+        modEnterHandler = prependScopeHandler(rootScope, null, null, event =>
           noteHost.handleModEnter(event) ? false : undefined,
         );
       }
