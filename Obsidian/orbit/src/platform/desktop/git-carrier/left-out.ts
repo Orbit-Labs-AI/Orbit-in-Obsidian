@@ -1,5 +1,6 @@
 import { pathPrivacy, portable } from "../../../contracts/guard.ts";
 import type { LeftOut } from "../../../contracts/sync.ts";
+import { isKeptCopy } from "./aside.ts";
 
 export const most = 50 * 1024 * 1024;
 
@@ -9,7 +10,7 @@ export function neverMoves(path: string): LeftOut | null {
   const names = path.split("/");
   if (same(names[0]!) === "collaboration") return "excluded";
   if (names.some(name => name.startsWith("."))) return "hidden";
-  if (/ \(Orbit kept [0-9a-f-]{36}\)(?:\.[^/]*)?$/.test(path)) return "excluded";
+  if (isKeptCopy(path)) return "excluded";
   if (path !== path.normalize("NFC") || Buffer.from(path).toString() !== path || names.some(name => !portable(name))) return "name";
   return null;
 }
