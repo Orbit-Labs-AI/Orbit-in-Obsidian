@@ -43,7 +43,7 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
         if (error instanceof Refusal) throw error;
         throw new Refusal("full", {
           en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
-          zh: "无法在本机保留副本。请检查可用空间后重试。文件尚未替换。",
+          zh: "无法在这台设备上保留副本。请检查可用空间后重试。文件尚未替换。",
         }, { id, cause: error instanceof Error ? error.name : "storage" });
       }
     },

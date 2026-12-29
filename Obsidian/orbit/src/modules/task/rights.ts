@@ -78,8 +78,8 @@ export function whyNotTask(
 ): Name {
   const state = row.archived ? "archived" : row.status;
   if (!taskRights[action].from.includes(state)) {
-    if (row.archived) return { zh: "已归档的任务不能修改，请先取消归档。", en: "Archived tasks can’t be changed. Take it out of the archive first." };
-    if (closed(row)) return { zh: "已关闭的任务不能修改，请先重新打开。", en: "Closed tasks can’t be changed. Reopen it first." };
+    if (row.archived) return { zh: "已归档的任务不能修改，请先取消归档。", en: "An archived task can’t be changed. Take it out of the archive first." };
+    if (closed(row)) return { zh: "已关闭的任务不能修改，请先重新打开。", en: "A closed task can’t be changed. Reopen it first." };
     return solo ? soloWords.unavailable : { zh: "当前状态下不能修改这一项。", en: "This can’t be changed in its current state." };
   }
   if (solo) return soloWords.unavailable;
