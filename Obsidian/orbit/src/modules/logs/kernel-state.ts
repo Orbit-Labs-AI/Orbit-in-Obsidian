@@ -3,7 +3,7 @@ import type { Context, ModuleState, Moment, Name } from "../../kernel/index.ts";
 
 const NAMED = 4;
 const again: Name = { zh: "再试一次", en: "Try again" };
-const nameOf = ({ of }: ModuleState): Name => of.name ?? of.words ?? { zh: of.id, en: of.id };
+const nameOf = ({ of }: ModuleState): Name => of.name ?? { zh: of.id, en: of.id };
 
 function stillWith(names: readonly Name[]): Name {
   if (!names.length) return { zh: "", en: "" };

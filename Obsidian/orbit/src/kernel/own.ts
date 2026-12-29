@@ -52,7 +52,7 @@ export const stopWaiting = operation({ id: "store.stop-waiting", feature: "store
   input: shape({ of: text(160), key: text(200) }), output: shape({ without: list(text(100), 100_000) }),
   says: (input, language) => `${stopName[language]}: ${input.of}/${input.key}` });
 export const own = contract({
-  id: "orbit", fixed: true, words: { en: "Orbit", zh: "Orbit" },
+  id: "orbit", fixed: true, name: { en: "Orbit", zh: "Orbit" },
   collections: [settings, deviceSettings, questions], operations: { undo, resolveConflict, updateSettings, switchModule, agree, stopWaiting },
 });
 
