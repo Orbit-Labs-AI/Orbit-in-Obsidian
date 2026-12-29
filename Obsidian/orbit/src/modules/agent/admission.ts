@@ -1,4 +1,4 @@
-import { BUILT_IN, cannot, isActive, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
 import { isWhole, type asked, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
@@ -19,7 +19,10 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
-  for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) throw cannot("limit");
+  for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) {
+    if (permit) throw new Refusal("busy", reasons.busy);
+    throw cannot("limit");
+  }
 }
 
 /** Which requests have lost their details by this. */

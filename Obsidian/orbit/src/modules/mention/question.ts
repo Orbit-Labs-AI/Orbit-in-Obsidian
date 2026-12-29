@@ -6,7 +6,7 @@ import { words } from "./words.ts";
 const startOf = (starts: Offer["starts"]): Words => starts === "at-once" ? words.atOnce : starts === "after-his-yes" ? words.afterYes : fill(words.startsAt, { at: starts.at });
 const together = (all: readonly Words[]): Words => [all.map(([zh]) => zh).join("\n"), all.map(([, en]) => en).join("\n")];
 
-export const remoteWords = ({ remote }: Remote): Words => fill(words.remote, { agent: remote.name, device: remote.on, payer: remote.payer });
+export const remoteWords = ({ remote }: Remote): Words => fill(remote.mine ? words.remoteMine : words.remote, { agent: remote.name, device: remote.on, payer: remote.payer });
 
 export function questionOf({ content, terms }: Shown, nameOf: (agent: { readonly person: string; readonly agent: string }) => Words): { readonly title: Words; readonly says: Words; readonly items: readonly string[] } {
   const names = terms.map(nameOf);

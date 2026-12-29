@@ -38,10 +38,10 @@ export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<Trig
   };
   return {
     notAfter: new RegExp(`(?!${CJK})[\\p{L}\\p{N}_@/\\\\.+-]`, "u"),
-    find({ query, inside, sends }) {
+    find({ query, inside, sends, asksAgents }) {
       const [note] = inside;
       if (note?.is === "note") return within(note, query);
-      const mine = agents().filter(row => sends || !row.place);
+      const mine = agents().filter(row => !row.place || sends && asksAgents);
       return [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent), ...notes?.find(query) ?? []];
     },
     show(row, line) {

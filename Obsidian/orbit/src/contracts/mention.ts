@@ -1,5 +1,5 @@
 import {
-  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
+  collection, contract, either, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
   type Gesture,
 } from "../kernel/index.ts";
 import { comments, threads } from "./comment.ts";
@@ -70,7 +70,7 @@ export interface Runs {
   readonly account: string;
   readonly destination: string;
 }
-export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80) });
+export const remoteTerms = shape({ ...deviceAddress.fields, on: text(40), name: text(80), payer: text(80), mine: flag() });
 export interface Remote { readonly remote: Of<typeof remoteTerms> }
 export type Offer = (Runs | Remote) & {
   readonly device: string | null;

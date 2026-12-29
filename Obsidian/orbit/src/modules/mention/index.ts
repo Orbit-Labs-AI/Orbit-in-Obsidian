@@ -1,6 +1,6 @@
 import { agentModule, BUILT_IN, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
-import { deliveryModule, evidence, send } from "../../contracts/delivery.ts";
+import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -45,8 +45,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
   only(context, identityReads, code => { identity.value = code; });
   only(context, fileRegister, code => { register.value = code; });
-  context.hear(identityChanged, () => { told.value += 1; offers.renew(); });
-  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
     const reads = identity.value;
@@ -55,8 +53,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     if (!context.isOn(deliveryModule)) return local;
     return [...local, ...reads.places().filter(place => place.mine || context.workspace.kind === "team").map((place): AgentRow => {
       const { agent, person, device } = place;
-      const owner = reads.byline({ by: { person }, device }).name || place.on;
-      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, name: owner + "/" + place.name, can: agent === BUILT_IN };
+      const owner = place.mine ? reads.here().called : reads.byline({ by: { person }, device }).name || place.on;
+      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, name: place.mine ? place.name : owner + "/" + place.name, can: agent === BUILT_IN };
     })];
   });
   const names = derived(() => {
@@ -95,12 +93,16 @@ export function wireMention(context: Context): { readonly around: Around; readon
     offer, me: () => context.me, now: () => context.now(),
     report: error => { context.work.once("terms", "now", () => { throw error; }); },
   });
-  let sent: Set<RequestKey> | undefined;
+  context.hear(identityChanged, () => { told.value += 1; offers.renew(); });
+  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
+  let sent: Map<RequestKey, Route> | undefined;
   if (stay) context.modules(() => {
     told.value += 1;
     if (!sent && context.isOn(deliveryModule)) {
-      sent = new Set();
-      stay.live(evidence, { where: ({ letter }) => letter.state === "sent" && letter.device === context.device }, rows => { sent = new Set(rows.map(row => row.letter.route.request)); });
+      sent = new Map();
+      stay.live(evidence, { where: ({ letter }) => letter.state === "sent" && letter.device === context.device }, rows => {
+        sent = new Map(rows.map(({ letter: { route } }) => [route.request, route]));
+      });
     }
     if (!port && context.isOn(agentModule)) {
       port = requestsBy(stay, () => press);
@@ -148,7 +150,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
       const stop = register.peek()?.watch(changed), over = AbortSignal.any([signal]);
       if (stop) over.onabort = stop;
     },
-    question: async (shown, signal) => ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent)),
+    async question(shown, signal) {
+      const reads = identity.peek(), earlier = sent ? [...sent.values()] : [];
+      if (reads && shown.terms.every(term => "remote" in term && !term.tools.length && earlier.some(({ from, to }) =>
+        reads.isHere(from) && from.person === context.me && to.person === term.person && to.agent === term.agent &&
+        to.device === term.remote.device && to.key === term.remote.key))) return true;
+      return ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent));
+    },
   };
   if (!ui || !stay) return { around };
 

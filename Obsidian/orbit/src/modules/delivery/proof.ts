@@ -1,6 +1,6 @@
 import { cannot } from "../../contracts/agent.ts";
 import { comments, threads, threadOf, type CommentKey } from "../../contracts/comment.ts";
-import { choices, evidence, letter, type Letter, type Route } from "../../contracts/delivery.ts";
+import { choices, evidence, letter, type Aside, type Letter, type Route } from "../../contracts/delivery.ts";
 import type { IdentityReads, Signed } from "../../contracts/identity.ts";
 import { aboutOf, asked, canonical, isWhole, type Ask, type Handle, type RequestKey } from "../../contracts/mention.ts";
 import { digest, type Key, type Look, type Rec, type Tx } from "../../kernel/index.ts";
@@ -63,16 +63,23 @@ export function read(line: string): Letter | null {
   }
 }
 
-export async function verify(identity: IdentityReads, signed: Signed): Promise<Letter | null> {
+type Check = { readonly letter: Letter | null; readonly aside?: Aside };
+export async function verify(identity: IdentityReads, signed: Signed): Promise<Check> {
   const message = read(signed.line);
-  if (!message || signed.key !== message.key) return null;
-  const { state, route: { to, from } } = message;
+  const broken = { letter: null, aside: { why: "broken" } } as const;
+  if (!message || signed.key !== message.key) return broken;
+  const { state, route: { to, from, request, comment } } = message;
+  if (!identity.isHere(to) && !identity.isHere(from) && !identity.owner(from.key)?.mine) return { letter: null };
   const issuer = state === "sent" || state === "stop-requested" ? from : to;
-  if (state !== "stop-requested" && (issuer.device !== message.device || issuer.key !== message.key || state === "sent" && issuer.person !== message.by.person)) return null;
-  if (!identity.isHere(to) && !identity.isHere(from) && !identity.owner(from.key)?.mine) return null;
+  if (state !== "stop-requested" && (issuer.device !== message.device || issuer.key !== message.key || state === "sent" && issuer.person !== message.by.person)) return broken;
   const checked = await identity.verify("delivery", signed);
-  if (!checked.ok || checked.agent !== null || checked.person !== identity.owner(issuer.key)?.person) return null;
-  return message;
+  if (!checked.ok) {
+    if (checked.why === "broken") return broken;
+    if (state !== "sent" || !identity.isHere(to)) return { letter: null };
+    return { letter: null, aside: { why: checked.why === "waiting" ? "waiting" : "untrusted", request, comment, source: signed.key } };
+  }
+  if (checked.agent !== null || checked.person !== identity.owner(issuer.key)?.person) return { letter: null };
+  return { letter: message };
 }
 
 const order = ["sent", "arrived", "stop-requested", "started", "refused", "answered"];

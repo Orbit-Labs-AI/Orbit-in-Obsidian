@@ -1,9 +1,21 @@
 import type { BelowComment } from "../../contracts/comment.ts";
-import { allow, choices, evidence, refusals, stop, type Letter } from "../../contracts/delivery.ts";
-import { identityChanged, type IdentityReads } from "../../contracts/identity.ts";
-import { Refusal, type Draw, type Gesture, type Rec } from "../../kernel/index.ts";
+import { allow, choices, evidence, refusals, setAside, stop, type Letter } from "../../contracts/delivery.ts";
+import { identityChanged, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
+import { Refusal, type Draw, type Gesture, type Lines, type Rec } from "../../kernel/index.ts";
 import { ActionRow, Button, StateMark, Time, asWritten, h, mount, sentence, state, type From, type Words } from "../../ui/index.ts";
 import { choiceOf, decided, eventsOf } from "./proof.ts";
+
+export const showProblems: Lines = (stay, show) => stay.live(setAside, { where: row => !!row.aside }, rows => {
+  const broken = rows.filter(row => row.aside?.why === "broken").length, waiting = rows.length - broken;
+  show([
+    ...broken ? [{ kind: "todo" as const, id: "delivery.broken", says: {
+      zh: `有 ${broken} 条消息格式或签名不符，未接受。`, en: `Messages rejected because the format or signature did not match: ${broken}.`,
+    } }] : [],
+    ...waiting ? [{ kind: "todo" as const, id: "delivery.waiting", says: {
+      zh: `有 ${waiting} 条请求来自未确认或停用的设备。`, en: `Requests from unconfirmed or disabled devices: ${waiting}.`,
+    }, act: { by: openIdentity } }] : [],
+  ]);
+});
 
 const progress = {
   sent: ["已发出，暂无回音", "Sent. Nothing heard yet"],
@@ -20,6 +32,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
   const { on } = screen.input as BelowComment;
   mount(screen.host, screen, stay, ({ live }) => {
     const records = live<Rec<typeof evidence>>(evidence, { where: ({ letter }: Rec<typeof evidence>) => letter.route.comment === on });
+    const held = live<Rec<typeof setAside>>(setAside, { where: ({ aside }: Rec<typeof setAside>) => aside?.comment === on });
     const rules = live(choices), changed = state(0), trouble = state<Words | null>(null);
     stay.on(identityChanged, () => { changed.value++; });
     const act = (work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From) => {
@@ -31,7 +44,18 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
     };
     return () => {
       const identity = who();
-      if (!identity || !records.value.length) return [];
+      if (!identity) return [];
+      if (!records.value.length) {
+        const aside = held.value[0]?.aside;
+        if (!aside) return [];
+        const label: Words = aside.why === "waiting"
+          ? ["请求来自未确认的设备，尚未开始处理。", "A request from an unconfirmed device is waiting."]
+          : ["请求来自未受信任的设备，未接受。", "The request came from a device that isn’t trusted."];
+        return h(ActionRow, { label }, sentence(label, {}), h(Button, {
+          label: aside.why === "waiting" ? ["确认设备", "Confirm device"] : ["查看设备", "Review device"],
+          onPress: act(press => stay.call(openIdentity, aside.source ? { source: aside.source } : {}, { press })),
+        }), trouble.value && sentence(trouble.value, {}));
+      }
       void changed.value;
       void rules.value;
       const device = identity.here().device;
@@ -42,6 +66,8 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
         if (!latest) return [];
         const { state: stage, why, at } = latest;
         const here = identity.isHere(to), peer = identity.owner(here ? from.key : to.key);
+        const own = peer?.mine;
+        const name = here && !own ? identity.byline({ by: { person: from.person }, device: from.device }).name : "";
         const before = stage === "arrived" || stage === "sent";
         const trusted = here && peer?.standing === "alive";
         const ready = trusted && stage === "arrived";
@@ -52,20 +78,23 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
         const decide = (yes: boolean, once: boolean) => act(press => stay.call(allow, {
           key: from.key, agent: to.agent, allow: yes, ...once && { request },
         }, { press }));
-        const label: Words = waiting ? ["等你同意", "Your approval is needed"] : ready ? ["请求已收到", "Request received"] : progress[stage];
+        const label: Words = waiting ? ["等你同意", "Your approval is needed"] : ready ? ["请求已收到", "Request received"]
+          : own && stage === "arrived" ? ["你的另一台设备已收到", "Received on your other device"] : progress[stage];
+        const reason: Words | null = !why ? null : (own || here) && why === "declined" ? ["你拒绝了这次请求", "You declined this request"]
+          : (own || here) && why === "owner-stop" ? ["你停止了这次请求", "You stopped this request"] : [refusals[why].zh, refusals[why].en];
         return [
           h(ActionRow, { key: request, label },
             h(StateMark, { state: mark[stage], label }),
-            peer && sentence(["{name}", "{name}"], { name: asWritten(peer.name) }, "side"),
+            peer && sentence(name ? ["{person}（{device}）", "{person} ({device})"] : ["{device}", "{device}"], { person: asWritten(name), device: asWritten(peer.name) }, "side"),
             h(Time, { at }),
-            why && sentence([refusals[why].zh, refusals[why].en], {}, "side"),
+            reason && sentence(reason, {}, "side"),
             canStop && h(Button, { label: ["撤回", "Withdraw"], onPress: act(press => stay.call(stop, { request, to: { key: to.key, device: to.device } }, { press })) }),
             ready && !waiting && rule === undefined && h(Button, { label: ["撤销许可", "Withdraw approval"], onPress: decide(false, true) }),
             rule !== undefined && h(Button, { label: rule ? ["不再允许此设备", "Stop allowing this device"] : ["重新允许此设备", "Allow this device again"], onPress: decide(!rule, false) })),
           waiting && sentence(["用你的模型账号读取共享讨论和相关内容，并在这里回答。", "Use your model account to read the shared discussion and related material and reply here."], {}),
           waiting && h(ActionRow, { key: "allow:" + request, label },
-            h(Button, { tone: "main", label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
-            h(Button, { label: ["总是允许此设备", "Always allow this device"], onPress: decide(true, false) }),
+            h(Button, { tone: "main", label: ["总是允许此设备", "Always allow this device"], onPress: decide(true, false) }),
+            h(Button, { label: ["仅允许这一次", "Allow once"], onPress: decide(true, true) }),
             h(Button, { label: ["拒绝", "Decline"], onPress: decide(false, true) })),
           trouble.value && sentence(trouble.value, {}),
         ];

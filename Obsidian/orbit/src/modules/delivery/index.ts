@@ -3,12 +3,12 @@ import {
 } from "../../contracts/agent.ts";
 import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
-  choices, deliveryModule, evidence, letters, publish, remember, type Letter, type Route,
+  choices, deliveryModule, evidence, letters, publish, remember, setAside, type Aside, type Letter, type Route,
 } from "../../contracts/delivery.ts";
 import { identityChanged, identityReads, thisDevice, type IdentityReads, type Signed } from "../../contracts/identity.ts";
 import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { implement, Refusal, type Context, type Speaker } from "../../kernel/index.ts";
-import { underComment } from "./view.ts";
+import { showProblems, underComment } from "./view.ts";
 import { choiceOf, decided, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
 
 type Reason = NonNullable<Letter["why"]>;
@@ -25,7 +25,7 @@ export default implement(deliveryModule, context => {
     const { person, device, key } = me();
     return { route, state, at, why, device, key, by: { person } };
   };
-  const pending = new Map<string, Letter>(), signed = new Map<string, Signed>();
+  const pending = new Map<string, Letter | { aside: Aside | null }>(), signed = new Map<string, Signed>();
   const outbox = new Map<string, Letter>(), active = new Map<string, Letter>();
   const incoming = new Set<string>(), verified = new Map<string, Signed>();
   const grants = new Map<RequestKey, { permit: Permit; route: Route; abort: AbortController }>();
@@ -34,12 +34,12 @@ export default implement(deliveryModule, context => {
     const granted = grants.get(ask.request);
     return granted && granted.route.digest === ask.digest && granted.route.until === until && isWhole(ask) ? granted.permit : undefined;
   };
-  const rememberHere = async (caller: Speaker, message: Letter) => {
-    const id = idOf(message);
-    if (context.get(evidence, id)) return;
+  const record = async (caller: Speaker, id: string, message: Letter | { aside: Aside | null }) => {
+    if ("aside" in message ? (context.get(setAside, id)?.aside?.why ?? null) === (message.aside?.why ?? null) : context.get(evidence, id)) return;
     pending.set(id, message);
     try { await caller.call(remember, { id }); } finally { pending.delete(id); }
   };
+  const rememberHere = (caller: Speaker, message: Letter) => record(caller, idOf(message), message);
   const post = async (caller: Speaker, message: Letter) => {
     const id = idOf(message);
     if (!host || !identity?.isHere(message) || message.by.person !== context.me) return;
@@ -64,7 +64,7 @@ export default implement(deliveryModule, context => {
   const valid = (route: Route): Reason | null => {
     const { from, to } = route;
     const sender = identity?.owner(from.key);
-    if (!addressed(route) || sender?.standing !== "alive" || (!sender.mine && sender.person !== from.person) || sender.device !== from.device) return "trust";
+    if (!addressed(route) || sender?.standing !== "alive" || identity?.author({ by: { person: from.person }, device: from.device }) !== sender.person || sender.device !== from.device) return "trust";
     if (!identity?.answers(to.agent)) return "off";
     if (has(route, "stop-requested")) return "stopped";
     if (!decided(context, route)) return "declined";
@@ -107,13 +107,14 @@ export default implement(deliveryModule, context => {
       await receipt("started", null, row.$.made.at);
       if (isActive(row.state)) return;
       if (answered(route, row)) await receipt("answered", null, row.$.last.at);
-      else await receipt("refused", row.state === "stopped" ? "stopped" : valid(route) ?? row.why ?? "not-placed");
+      else await receipt("refused", row.state === "stopped" ? "owner-stop" : valid(route) ?? row.why ?? "not-placed");
       return;
     }
     if (has(route, "started")) return;
     if (!addressed(route)) return receipt("refused", "trust");
     if (!has(route, "arrived")) await receipt("arrived");
-    if (row || has(route, "stop-requested")) return receipt("refused", "stopped");
+    if (has(route, "stop-requested")) return receipt("refused", "stopped");
+    if (row) return receipt("refused", row.state === "stopped" ? "owner-stop" : "changed");
     if (Date.parse(until) <= context.now()) return receipt("refused", "expired");
     const proof = verified.get(idOf(sent));
     if (!proof) return;
@@ -123,7 +124,7 @@ export default implement(deliveryModule, context => {
     if (ask === "changed") return receipt("refused", "changed");
     const decision = decided(context, route);
     if (decision === false) return receipt("refused", "declined");
-    if (!ask || !decision) {
+    if (!ask || !decision || grants.size || busy) {
       context.work.at(until, request, schedule);
       return;
     }
@@ -139,13 +140,18 @@ export default implement(deliveryModule, context => {
         grants.delete(request);
         abort.abort();
         if (!(error instanceof Refusal)) throw error;
+        if (error.code === "busy") {
+          context.work.at(until, request, schedule);
+          if (!busy) schedule();
+          return;
+        }
         const why = error.code === "over" ? "expired" : error.code === "rule" ? "rule" : error.code === "limit" ? "limit" : "unavailable";
         await rememberHere(turn, signAs(route, "refused", now(context), valid(route) ?? why));
       }
     });
   };
 
-  let running = false, changed = false;
+  let running = false, changed = false, busy = false;
   const schedule = () => {
     changed = true;
     if (running || !identity || !host?.key) return;
@@ -157,14 +163,19 @@ export default implement(deliveryModule, context => {
           for (const id of incoming) {
             incoming.delete(id);
             const row = context.get(letters, id);
-            if (!row || row.key === host.key || row.id !== slot(row) || row.$.open.length) continue;
-            const message = await verify(identity, row);
+            if (!row || row.key === host.key) {
+              if (context.get(setAside, id)?.aside) await record(caller, id, { aside: null });
+              continue;
+            }
+            const { letter: message, aside } = row.id !== slot(row) || row.$.open.length
+              ? { letter: null, aside: { why: "broken" } as const } : await verify(identity, row);
+            await record(caller, id, { aside: aside ?? null });
             if (!message) continue;
             if (message.state === "sent" && identity.isHere(message.route.to)) verified.set(idOf(message), row);
             await rememberHere(caller, message);
           }
           for (const message of outbox.values()) await post(caller, message);
-          for (const message of active.values()) await process(caller, message);
+          for (const message of [...active.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) await process(caller, message);
         }
       } finally { running = false; }
     });
@@ -175,7 +186,7 @@ export default implement(deliveryModule, context => {
     schedule();
   });
   context.live(letters, {}, (rows, change) => {
-    for (const id of change.all ? rows.map(row => row.id) : [...change.came, ...change.changed]) incoming.add(id);
+    for (const id of change.all ? rows.map(row => row.id) : [...change.came, ...change.changed, ...change.went]) incoming.add(id);
     schedule();
   });
   context.live(evidence, {}, (rows, change) => {
@@ -191,14 +202,14 @@ export default implement(deliveryModule, context => {
   context.live(choices, {}, reconsider);
   context.live(comments, {}, reconsider);
   context.live(threads, {}, reconsider);
-  context.live(requests, {}, reconsider);
+  context.live(requests, { where: row => isActive(row.state) }, rows => { busy = rows.length > 0; reconsider(); });
   context.items(desk, ([item]) => {
     if (item && !item.code && [...context.all(requests)].some(row => row.from && isActive(row.state))) context.work.once("resume", "soon", async () => { await item.load(); });
   });
 
   return {
     alarms: schedule,
-    gives: { "delivery.below-comment": { draw: underComment(() => identity) }, "delivery.permission": permission },
+    gives: { "delivery.below-comment": { draw: underComment(() => identity) }, "delivery.permission": permission, "delivery.problems": showProblems },
     operations: {
       send(tx, { ask, until, to }) {
         if (!isWhole(ask) || ask.asker !== context.me || ask.to.agent !== BUILT_IN) throw cannot("not-trusted");
@@ -212,8 +223,8 @@ export default implement(deliveryModule, context => {
         };
         if (history(tx, ask.request, context.device).length) throw cannot("reused");
         keep(tx, signAs(route, "sent", tx.now));
-        const payer = identity.byline({ by: { person: place.person }, device: place.device }).name || place.on;
-        return { device: place.device, key: to.key, payer, on: place.on, name: place.name };
+        const payer = place.mine ? identity.here().called : identity.byline({ by: { person: place.person }, device: place.device }).name || place.on;
+        return { device: place.device, key: to.key, payer, on: place.on, name: place.name, mine: place.mine };
       },
       stop(tx, { request, to }) {
         const events = history(tx, request, context.device), route = events[0]?.route;
@@ -231,12 +242,15 @@ export default implement(deliveryModule, context => {
       },
       status({ request }, eye) {
         const events = history(eye, request, context.device), state = events.at(-1)?.state;
-        return { state: !state || state === "sent" ? "unheard" : state, events: events.map(({ state, device, at, why }) => ({ state, device, at, why })) };
+        const aside = events.length ? null : [...eye.all(setAside)].find(item => item.aside?.request === request)?.aside?.why ?? null;
+        return { aside, state: !state || state === "sent" ? "unheard" : state, events: events.map(({ state, device, at, why }) => ({ state, device, at, why })) };
       },
       remember(tx, { id }) {
         const message = pending.get(id);
         if (!message || tx.by.agent) throw cannot("not-trusted");
-        keep(tx, message);
+        if (!("aside" in message)) return keep(tx, message);
+        if (tx.get(setAside, id)) tx.change(setAside, id, message);
+        else if (message.aside) tx.create(setAside, message, { key: id });
       },
       publish(tx, { id }) {
         const proof = signed.get(id);
