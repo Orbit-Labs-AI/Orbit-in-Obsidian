@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
-import { contract, give, implement, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
+import { contract, give, implement, switchModule, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { Home, home } from "./home.ts";
@@ -40,6 +40,17 @@ test("a name that a maintainer entered opens on every device, and one from anybo
     assert.equal(await may(writer), null, what);
     await close();
   }
+});
+
+test("the proof of the maintainers may come and go while Orbit runs", { tags: ["access.maintainers"] }, async () => {
+  const { world, desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } }), turn = async (on: boolean) => { await bob!.press(switchModule, { module: "guard", on, for: "device" }); await world.run(); };
+  await enforce(alice!);
+  await alice!.press(updateRule, rule);
+  await meet();
+  const seen = [await may(bob!)];
+  for (const on of [false, true]) { await turn(on); seen.push(await may(bob!)); }
+  assert.deepEqual(seen, [null, "nobody", null]);
+  await close();
 });
 
 test("what a maintainer entered still counts after he has left, and what he enters then does not", { tags: ["access.maintainers"] }, async () => {

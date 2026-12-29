@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { carryRules, checkAccess, listPlaces, places, protectPlace, setPriority } from "../../../src/contracts/access.ts";
 import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { contract, undo, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, operation, shape, text, undo, type Module } from "../../../src/kernel/index.ts";
 import { Home, home } from "./home.ts";
 
 const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
@@ -84,6 +84,27 @@ test("a rule goes along with a renamed folder and with every folder in it, and a
   assert.equal(await one.write("Diary/New.md"), null);
   await one.protect("Diary", { locked: true });
   assert.deepEqual([await one.write("Diary/New.md", "me"), await one.write("Journal/Today.md", "me")], ["locked", null]);
+  await one.close();
+});
+
+test("a note is locked by its lasting key too, and no key leads a move out of the vault", { tags: ["access.protect", "access.check"] }, async () => {
+  const one = await home(VAULT), { out: { file } } = await one.world.finish(one.agent.call(ensureFile, { path: "Notes/Plan.md" }));
+  assert.deepEqual([one.reads.may({ does: "move", path: file, into: "../Out" }, { person: "me" }).yes, one.reads.may({ does: "move", path: file, into: "Diary" }, { person: "me" }).yes], [false, true]);
+  await one.protect(file, { locked: true });
+  assert.deepEqual([await one.write("Notes/Plan.md", "me"), placesIn(one).map(({ path }) => path)], ["locked", ["Notes/Plan.md"]]);
+  await one.protect(file, { locked: false });
+  assert.equal(await one.write(file, "me"), null);
+  await one.close();
+});
+
+test("a private rule charges nobody else's shared act with having read something private", { tags: ["access.protect"] }, async () => {
+  const outer = operation({ id: "bundle.mark", feature: "bundle.mark", does: "write", agent: "may", name: { en: "Mark", zh: "标记" }, what: { en: "Mark", zh: "标记" }, input: shape({ path: text(200) }), writes: [], with: [setPriority], says: () => "Mark" });
+  const of = contract({ id: "bundle", operations: { outer } }), bundle: Module = { of, load: async () => ({ default: implement(of, () => ({ operations: { outer(tx, { path }) { tx.do(setPriority, { path, priority: "high" }); } } })) }) };
+  const one = await home({ ...VAULT, "Private/Love.md": "Secret.\n" }, { more: [bundle] });
+  await one.press(setPriority, { path: "Notes/Plan.md", priority: "low" });
+  const locking = one.orbit.me.call(protectPlace, { path: "Private", locked: true }, { press: one.orbit.press() }).then(() => one.orbit.me.call(outer, { path: "Notes/Plan.md" }));
+  await one.world.finish(locking);
+  assert.deepEqual([...one.orbit.me.all(places)].map(row => [row.path, row.priority, row.$.private]).sort(), [["Notes/Plan.md", "high", false], ["Private", null, true]]);
   await one.close();
 });
 

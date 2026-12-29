@@ -32,15 +32,18 @@ function carriedTo(path: string, moves: readonly Move[]): string | null {
 }
 
 export function changesOf(context: Context, here: Places, vault: Files | undefined) {
-  function find(asked: string): FileInfo | undefined {
-    const exact = vault?.get(asked.startsWith("file:") ? here.all()?.find(one => one.row.note === asked)?.path ?? "" : cleaned(asked));
-    if (exact || !folderKey(asked)) return exact;
-    for (const one of vault?.all() ?? []) if (isSame(one.path, asked)) return one;
+  function find(path: string): FileInfo | undefined {
+    const exact = vault?.get(cleaned(path));
+    if (exact) return exact;
+    for (const one of vault?.all() ?? []) if (isSame(one.path, path)) return one;
   }
   /** A folder that is gone still has its rule, so that somebody can take it away. */
   function targetOf(asked: string): Target | No {
-    if (!asked.startsWith("file:") && !takesRule(asked)) return noPlace;
-    const found = find(asked), isFolder = found?.folder ?? true, rows = here.at(found?.path ?? asked, isFolder);
+    const at = here.placed(asked);
+    if (at === "not-ready") return notReady;
+    if (at === "outside") return noFile;
+    if (!takesRule(at)) return noPlace;
+    const found = find(at), isFolder = found?.folder ?? true, rows = here.at(found?.path ?? at, isFolder);
     if (!rows) return notReady;
     const path = found?.path ?? rows[0]?.path;
     return path === undefined ? noFile : { path, isFolder, rows };

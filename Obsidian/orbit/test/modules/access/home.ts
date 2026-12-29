@@ -1,4 +1,4 @@
-import { accessModule, accessReads, protectPlace, type AccessReads } from "../../../src/contracts/access.ts";
+import { accessReads, protectPlace, type AccessReads } from "../../../src/contracts/access.ts";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
 import { contract, implement, offer, pages, type AnyOperation, type By, type Call, type Module, type Of, type Operation, type Options, type Origin, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -7,7 +7,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 export const AGENT = { id: "alphaino" } as NonNullable<By["agent"]>;
-interface Options2 { readonly person?: string; readonly team?: boolean; readonly more?: readonly Module[]; readonly only?: readonly string[]; readonly world?: World }
+interface HomeOptions { readonly person?: string; readonly team?: boolean; readonly more?: readonly Module[]; readonly only?: readonly string[]; readonly world?: World }
 
 /** A vault with the real modules on the real kernel: files, notes and one person with his agent. */
 export class Home extends Device {
@@ -16,7 +16,7 @@ export class Home extends Device {
   readonly isTeam: boolean;
   reads!: AccessReads;
 
-  constructor(texts: Readonly<Record<string, string>>, { person = "me", team = false, more = [], only = ["access", "document", "docmodel"], world = new World() }: Options2 = {}) {
+  constructor(texts: Readonly<Record<string, string>>, { person = "me", team = false, more = [], only = ["access", "document", "docmodel"], world = new World() }: HomeOptions = {}) {
     const kit = createTestServices({ clock: new Device(world, []).clock, person });
     const watcher: Module = { of: contract({ id: "watcher" }), load: async () => ({ default: context => { context.items(accessReads, items => { void items[0]?.load().then(code => { this.reads = code; }); }); return {}; } }) };
     super(world, [...kit.modules, ...modules.filter(one => only.includes(one.of.id)), watcher, ...more], person);
@@ -51,9 +51,8 @@ export class Home extends Device {
     await this.world.run();
   }
 }
-export async function home(texts: Readonly<Record<string, string>>, options?: Options2) {
+export async function home(texts: Readonly<Record<string, string>>, options?: HomeOptions) {
   const one = new Home(texts, options);
   await one.open();
   return one;
 }
-export { accessModule };

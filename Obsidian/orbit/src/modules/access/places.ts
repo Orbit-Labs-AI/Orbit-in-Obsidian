@@ -12,6 +12,8 @@ import { Judge, type Facts, type Word, type Writer } from "./judge.ts";
 export interface Located { readonly row: Place; readonly path: string }
 export interface Places {
   readonly reads: AccessReads;
+  /** Where something is that is named by its path or by its lasting key. */
+  placed(path: string): string | "not-ready" | "outside";
   /** Whether an operation may do to files what it says that it does. */
   asked(asked: Asked): May;
   /** Who may say what holds for a place. In a private folder everybody does it for himself. */
@@ -36,17 +38,25 @@ export function placesOf(context: Context): Places {
   const changed = () => { isStale = true; for (const one of [...watching]) one(); };
   /** What another module gives, asked for from the first time that it is needed: whoever sets nothing starts nobody. Null: it is on its way. Undefined: nobody gives it, or he can't. */
   const once = <Code extends { watch(changed: () => void): () => void }>(point: Point<any, Code>) => {
-    let given: Code | null | undefined, isAsked = false;
+    let given: Code | null | undefined, from: Item<any, Code> | undefined, isAsked = false, stop = () => {};
+    const take = (item: Item<any, Code> | undefined, code: Code | null | undefined) => {
+      if (item !== from) return;
+      stop();
+      stop = code?.watch(changed) ?? (() => {});
+      given = code;
+      changed();
+    };
     return () => {
-      if (isAsked) return given;
-      isAsked = true;
-      context.items(point, ([item]) => {
-        if (!item || given !== undefined) return;
-        const take = (code: Code) => { given = code; context.defer(code.watch(changed)); };
-        if (item.code) return take(item.code);
-        given = null;
-        void item.load().then(take, () => { given = undefined; }).then(changed);
-      })();
+      if (!isAsked) {
+        isAsked = true;
+        context.defer(context.items(point, ([item]) => {
+          if (item === from && given !== undefined) return;
+          from = item;
+          take(item, item ? item.code ?? null : undefined);
+          if (item && !given) void item.load().then(code => take(item, code), () => take(item, undefined));
+        }));
+        context.defer(() => stop());
+      }
       return given;
     };
   };
@@ -116,10 +126,9 @@ export function placesOf(context: Context): Places {
   function may(touch: Touch, by: By): PlaceMay {
     const rules = now();
     if (!rules) return no("not-ready");
-    if (rules.isEmpty && !others.length && touch.does !== "look-after" && touch.does !== "hand-over" && touch.path.startsWith("file:")) return yes;
     let real = touch;
     if (touch.does !== "look-after") {
-      const path = placed(touch.path);
+      const path = rules.isEmpty && !others.length && touch.does !== "hand-over" && touch.path.startsWith("file:") ? "" : placed(touch.path);
       if (path === "not-ready" || path === "outside") return no(path);
       real = { ...touch, path };
     }
@@ -137,13 +146,14 @@ export function placesOf(context: Context): Places {
 
   now();
   return {
-    all, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
+    all, placed, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
     at: (path, isFolder) => { const key = folderKey(path); return all()?.filter(one => !one.row.note === isFolder && folderKey(one.path) === key) ?? null; },
     sets(path, isFolder, by) {
       if (by.person === context.me && isPrivate(path, isFolder)) return yes;
       return now()?.sets(path, isFolder, { ...by, ...localRights(context, by) }) ?? no("not-ready");
     },
     asked({ operation, input, by }) {
+      now();
       const one = input === undefined ? undefined : said.get(operation.id);
       for (const touch of one?.places(input) ?? []) {
         const answer = may(touch, by);
