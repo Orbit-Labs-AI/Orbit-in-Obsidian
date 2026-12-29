@@ -1,15 +1,14 @@
-# Orbit in Obsidian
+# Orbit in Obsidian（开发包说明）
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审核。
+本页面向开发者和维护者，说明统一插件包 `orbit`（版本见 [`manifest.json`](manifest.json)）。产品概览、安装方式和使用指南见[仓库 README](../../README.zh-CN.md)。
+
+`orbit` 插件可在 Obsidian `1.15.0` 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。npm 仓库没有 `1.15` 版的类型声明，因此类型检查使用此前发布的 `1.14.4` 版，防止误用新版接口。
 
 启用旧版 Orbit 插件时，统一插件只显示状态栏提示和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。旧版开关在“设置 → 第三方插件”中。如果已手动关闭 Orbit，请在那里重新启用 Orbit，再选择“切回旧版插件”。
 
-`orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
-
-[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
+[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示这台设备的状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
@@ -105,7 +104,7 @@ npm run test:apps
 
 最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
-检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
+检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查包含 `--set all` 的六个双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 

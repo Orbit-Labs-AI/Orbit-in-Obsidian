@@ -25,23 +25,26 @@ export function evidenceFromLog(log: string): Observation | undefined {
 
 function explain(run: Run, row: Result): Evidence {
   const attempt = row.tries?.find(one => one.exit !== 0);
-  const log = attempt ? readFileSync(join(run.output, attempt.log), "utf8") : "";
-  const detail = evidenceFromLog(log);
+  const log = attempt && row.host !== "pair" ? readFileSync(join(run.output, attempt.log), "utf8") : "";
+  const detail = log ? evidenceFromLog(log) : undefined;
   const line = (detail?.at ?? log).match(/test\/[\w./-]+\.ts:\d+/)?.[0];
-  const expected = detail?.expected ?? row.why ?? label(row);
-  const actual = detail ? [detail.message, JSON.stringify(detail.actual)].join(" ") :
-    log.match(/^IMPROVED .+$/m)?.[0] ?? log.split(/\n/).find(one => /^\s+(?:Error: |AssertionError|[^\s]+: )/.test(one))?.trim() ??
-    row.why ?? "No observation recorded";
-  const module = row.file.match(/^test\/(modules\/[^/]+|platform\/[^/]+|ui)\//)?.[1];
+  const expected = row.host === "pair" ? (row.part ? "two Macs: " + row.part : label(row)) : detail?.expected ?? row.why ?? label(row);
+  const actual = row.host === "pair" ? (row.why ?? "No observation recorded") :
+    detail ? [detail.message, detail.actual && JSON.stringify(detail.actual)].filter(Boolean).join(" ") :
+      log.match(/^IMPROVED .+$/m)?.[0] ?? log.split(/\n/).find(one => /^\s+(?:Error: |AssertionError|[A-Za-z_][\w.]*: )/.test(one))?.trim() ??
+      row.why ?? "No observation recorded";
+  const module = (line ?? row.file).match(/^test\/(modules\/[^/]+|platform\/[^/]+|ui)\//)?.[1] ??
+    row.file.match(/^test\/(modules\/[^/]+|platform\/[^/]+|ui)\//)?.[1];
   const view = detail?.actual?.view?.match(/^orbit-([\w-]+)\./)?.[1];
-  const scope = module ? "src/" + module : view ? "src/modules/" + view : row.file;
+  const scope = module ? "src/" + module : view ? "src/modules/" + view : row.host === "pair" ? "src/platform" : row.file;
   const lastChange = execFileSync("git", ["log", "-1", "--format=%h %s", run.commit, "--", scope],
     { cwd: run.dir, encoding: "utf8", timeout: 5000 }).trim();
   const picture = attempt?.pictures.find(one => detail?.name && one.endsWith(detail.name + ".png")) ??
     attempt?.pictures.find(one => one.includes("wrong-")) ?? attempt?.pictures.at(-1);
   const check = /^IMPROVED /m.test(log) && !/^REGRESSION/m.test(log) ||
     /^\s*(?:SyntaxError|Error \[ERR_MODULE_NOT_FOUND\])/m.test(log);
-  const kind = check ? "check" : /lost|is now undefined|clipped|lies over it|overlap|beyond the window|unreachable|\+\s+selection:\s+['"][^'"]+/i.test(expected + " " + actual)
+  const kind = check ? "check" : row.host === "pair" && row.state === "failed" ||
+    /lost|is now undefined|clipped|lies over it|overlap|beyond the window|unreachable|\+\s+selection:\s+['"][^'"]+/i.test(expected + " " + actual)
     ? "person" : "unclassified";
   return { expected, actual, at: line ?? row.file, page: scope, lastChange, kind, ...(picture ? { picture } : {}) };
 }
@@ -58,7 +61,7 @@ export function publish(run: Run) {
     end = Math.max(to, end);
   }
   const details: string[] = [], skipped: string[] = [];
-  const deferred = ["Android emulation"];
+  const deferred = ["Android emulation", "Two-host stress: day-of-work (run separately with --set full)"];
   for (const row of checks) {
     const attempt = row.tries?.at(-1);
     if (!attempt || row.host === "pair") continue;
