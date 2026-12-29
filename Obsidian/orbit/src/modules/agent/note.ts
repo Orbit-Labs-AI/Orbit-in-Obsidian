@@ -1,8 +1,7 @@
 import type { Inverse, NotePlacement, Placement } from "../../contracts/answer.ts";
 import { getBlocks, keepIntent, patchNote, type NoteEdit, type NoteRefused, type NoteWritten } from "../../contracts/docmodel.ts";
 import { digest, Refusal, type Key, type Speaker, type Words } from "../../kernel/index.ts";
-import { parse } from "../../shared/markdown/parser.ts";
-import type { Undo, Way } from "./ways.ts";
+import type { Fate, Undo, Way } from "./ways.ts";
 
 const MOST = 200_000;
 const MOVED: ReadonlySet<string> = new Set(["changed", "unsure", "gone", "stale"]);
@@ -70,8 +69,8 @@ export async function passageAt(caller: Speaker, to: NotePlacement): Promise<Fou
   return over === null ? "unsure" : { ...found, over };
 }
 
-const unsaved: Words = { zh: "还不能确认文件中是否已保存这次更改", en: "It is not clear whether the file saved this change" };
-const stays: Words = { zh: "回答写入之后，它或前后的段落有过修改，因此保留原样", en: "The answer, or the text around it, was changed after it was written, so it stays as it is" };
+const stays: Words = { zh: "无法确认哪些段落仍是当时写入的回答，笔记保持原样。", en: "Orbit can no longer identify the exact answer. The note was not changed." };
+const tooMany: Words = { zh: "撤销需要一次改动太多段落，笔记保持原样。", en: "Undo would change too many paragraphs at once. The note was not changed." };
 const inWords = (error: unknown, moved?: Words): unknown => {
   if (!(error instanceof Refusal)) return error;
   const says = moved && hasMoved(error) ? moved : (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];
@@ -104,10 +103,12 @@ async function undoing(run: Speaker, file: string, { version: since, back }: Not
       await caller.call(patchNote, { file, since, edits, dryRun: true });
       return { file, since, edits };
     };
+    if (back.length > 200) throw new Refusal("changed", tooMany);
     try { return await check(since, [...back]); }
     catch (error) { if (!(error instanceof Refusal && error.code === "unsure")) throw inWords(error, stays); }
     const { version, blocks } = await full(caller), at = uniqueRun(blocks, texts), now = edges(blocks, at, texts.length);
     if (!was || !now || at === undefined || !((was.left && was.left === now.left) || (was.right && was.right === now.right))) throw new Refusal("changed", stays);
+    if (texts.length > 200) throw new Refusal("changed", tooMany);
     return check(version, blocks.slice(at, at + texts.length).map(({ at }, i) => i || only!.do === "remove" ? { do: "remove", at } : { ...only!, at }));
   };
 }
@@ -118,57 +119,34 @@ function editsOf({ how, parts }: NotePlacement, text: string): NoteEdit[] {
   return [...parts.map(({ at, text }): NoteEdit => ({ do: "replace", at, text })), { do: "insert", ...(last && { at: last.at, where: "after" }), text }];
 }
 
-function copies(blocks: readonly Block[], text: string): number {
-  const tree = parse(text), pieces = tree.roots.map(root => tree.source(root));
-  if (!pieces.length) return 0;
-  const encoded = (words: readonly string[]) => words.map(word => JSON.stringify(word)).join("\n");
-  return encoded(blocks.map(block => block.text)).split(encoded(pieces)).length - 1;
-}
-
-export async function withPrior(run: Speaker, to: NotePlacement, text: string): Promise<NotePlacement> {
-  const { out } = await run.call(getBlocks, { file: fileOf(to.place), budget: MOST });
-  if (out.version !== to.version || out.next !== null || out.blocks.some(block => block.cut)) return to;
-  return { ...to, prior: copies(out.blocks, text) };
-}
-
 export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, text: string, key: string): Way | null {
   const undo = "edits" in to, file = undo ? to.file : fileOf(to.place);
   if (!undo && !to.parts.length && (to.how === "instead" || !isWhole(to))) return null;
   const input = undo ? { file, since: to.since, edits: [...to.edits], key } : { file, ...(to.parts.length && to.version !== null && { since: to.version }), edits: editsOf(to, text), key };
   const answer = file.startsWith("file:") ? file as Key : null;
-  const effect = async (run: Speaker, saved?: string): Promise<boolean | null> => {
-    const { out } = await run.call(getBlocks, { file, budget: MOST });
-    if (saved && saved !== out.version || out.next !== null || out.blocks.some(part => part.cut)) return null;
-    if (out.version === (undo ? to.since : to.version)) return false;
-    const count = copies(out.blocks, text);
-    if (undo) return count === 0 ? true : count === 1 ? false : null;
-    if (count === 0) return false;
-    if (to.prior === undefined) return null;
-    return count === to.prior ? false : count === to.prior + 1 ? true : null;
+  const receipt = async (run: Speaker): Promise<Fate> => {
+    try {
+      const { out } = await run.call(patchNote, { ...input, dryRun: true });
+      if (!out.already) return { is: "never" };
+      return out.saved ? { is: "written", answer } : { is: "unclear" };
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      if (error.code === "no-note") return { is: "gone" };
+      if (UNKNOWN.has(error.code)) return { is: "unclear" };
+      if (error.code in patchNote.refuses) return { is: "never" };
+      throw error;
+    }
   };
   return {
     allows: [getBlocks, keepIntent, patchNote],
-    async became(run) {
-      try {
-        const { out } = await run.call(patchNote, { ...input, dryRun: true });
-        if (!out.already || !out.kept) return { is: "never" };
-        if (out.saved) return { is: "written", answer };
-        return { is: out.wrote !== out.version && await effect(run) === false ? "never" : "unclear" };
-      } catch (error) {
-        if (!(error instanceof Refusal)) throw error;
-        if (error.code === "no-note") return { is: "gone" };
-        if (error.code === "conflict" && await effect(run) === false) return { is: "never" };
-        if (UNKNOWN.has(error.code)) return { is: "unclear" };
-        if (error.code in patchNote.refuses) return { is: "never" };
-        throw error;
-      }
-    },
+    became: receipt,
     async put(run) {
       try {
         const { out } = await run.call(patchNote, input);
         if (!out.saved) {
-          const { out: fileNow } = await run.call(patchNote, { file, edits: [] });
-          if (!fileNow.saved || fileNow.version !== out.version && !await effect(run, fileNow.version)) throw new Refusal("uncertain", unsaved);
+          await run.call(patchNote, { file, edits: [] });
+          const saved = await receipt(run);
+          if (saved.is !== "written") return saved;
         }
         return { is: "written", answer, ...!undo && out.back.length && { undo: await undoing(run, file, out) } };
       } catch (error) { throw inWords(error, undo ? stays : undefined); }

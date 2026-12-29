@@ -8,7 +8,7 @@ import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
-import { fileOf, hasMoved, isNote, isStill, isWhole, passageAt, withPrior, wordsOf } from "./note.ts";
+import { fileOf, hasMoved, isNote, isStill, isWhole, passageAt, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
 import { wayTo, type Fate, type Undo, type Way } from "./ways.ts";
 
@@ -199,8 +199,7 @@ export class Answers implements Answering {
     if (typeof now === "string") return wait(now);
     if (!isWhole(to) && !isStill(to, now)) return wait("changed");
     if (now.over !== null) return wait("unsure");
-    const target = { ...to, version: now.version, parts: now.parts };
-    const fresh = { ...kept, to: await this.#context.work.run({ lane: "now" }, from => withPrior(from, target, kept.text)) };
+    const fresh = { ...kept, to: { ...to, version: now.version, parts: now.parts } };
     return to.how === "instead" ? { ...fresh, state: "kept", why: "asks" } : fresh;
   }
 
@@ -325,9 +324,9 @@ export class Answers implements Answering {
     keepAnswer: (tx: Tx, { request }: Of<typeof keepAnswer.input>): void => {
       const as = this.#recording.get(request);
       if (!as || typeof as !== "object") throw refusal("not-allowed");
-      const prior = tx.get(answers, request);
-      if (prior?.state === "dropped" || prior?.state === "undone" || prior?.state === "placed" && as.state !== "undoing") throw refusal("no-answer");
-      if (prior) tx.change(answers, request, as);
+      const current = tx.get(answers, request);
+      if (current?.state === "dropped" || current?.state === "undone" || current?.state === "placed" && as.state !== "undoing") throw refusal("no-answer");
+      if (current) tx.change(answers, request, as);
       else tx.create(answers, as, { key: request });
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
@@ -345,8 +344,7 @@ export class Answers implements Answering {
         const before = this.#kept(request, await this.#ready(request)), { to, seen: now } = await this.#seen(before);
         if (now.seen === null) throw refusal("no-place");
         if (now.seen !== seen || this.#kept(request).$.revision !== before.$.revision) throw refusal("moved");
-        const target = isNote(to) ? await this.#context.work.run({ lane: "now" }, from => withPrior(from, to, before.text)) : to;
-        const kept: Kept = { ...this.#plain(before), to: target, state: "writing", why: null, says: null, press: seen, session: this.#runs.session };
+        const kept: Kept = { ...this.#plain(before), to, state: "writing", why: null, says: null, press: seen, session: this.#runs.session };
         return { answer: await this.#settle(request, kept, { signal: turn.signal, isLive: () => !turn.signal.aborted, from: turn, expect: before.$.revision }) };
       },
     },

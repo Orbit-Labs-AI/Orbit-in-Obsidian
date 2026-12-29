@@ -10,7 +10,7 @@ export type Fate = Written | { readonly is: "never" | "unclear" | "gone" };
 export interface Way {
   readonly allows: readonly Operation[];
   became(run: Speaker): Promise<Fate>;
-  put(run: Speaker, press?: Gesture): Promise<Written>;
+  put(run: Speaker, press?: Gesture): Promise<Fate>;
 }
 
 function threadWay<I, O extends { readonly comment: CommentKey } | { readonly undone: number }>(operation: Operation<I, O>, input: I, key: string, seal?: string): Way {

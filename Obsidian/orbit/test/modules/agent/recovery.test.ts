@@ -115,7 +115,8 @@ for (const words of ["Approved.", "Yes, as stated:\n\n" + LINE + "\n\nTotal due:
   await desk.go();
   await desk.pass(40_000);
   assert.equal(desk.notes.files.get(NOTE), synced);
-  assert.deepEqual([desk.became(sent)?.state, desk.became(sent)?.text], ["kept", words]);
+  assert.deepEqual([desk.became(sent)?.why, desk.became(sent)?.text, (await desk.look(sent)).seen], ["unclear", words, null]);
+  await assert.rejects(desk.place(sent, "again"), refused("uncertain"));
 });
 
 for (const which of ["below", "instead", "start"] as const) test(`Undo refuses a human twin at the boundary: ${which}`, { tags: ["agent.answer-in-note"] }, async () => {

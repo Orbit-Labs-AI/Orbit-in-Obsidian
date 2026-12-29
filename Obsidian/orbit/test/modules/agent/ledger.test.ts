@@ -142,8 +142,8 @@ for (const undo of [false, true]) test(`a closed pane does not prove an unsaved 
   await desk.pass(40_000);
   assert.ok(closed);
   assert.equal(desk.count(), Number(undo));
-  assert.equal(desk.became(sent)?.state, undo ? "placed" : "kept");
-  if (!undo) assert.equal(desk.became(sent)?.text, TEXT);
+  assert.deepEqual([desk.became(sent)?.state, desk.became(sent)?.why], [undo ? "undoing" : "writing", "unclear"]);
+  assert.deepEqual([(await desk.look(sent)).text, (await desk.look(sent)).seen], [TEXT, null]);
 });
 
 test("Undo cannot claim a removal that only the editor accepted", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
