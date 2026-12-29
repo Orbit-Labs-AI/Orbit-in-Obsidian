@@ -4,12 +4,13 @@ import { tasks, updateTask, type TaskKey } from "../../contracts/task.ts";
 import type { Look } from "../../kernel/index.ts";
 import { acceptorOf, type Held } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
+import { belongs } from "./read.ts";
 import { rights } from "./rights.ts";
 import type { Work } from "./work.ts";
 
 /** A task is up to whoever has it, and as long as nobody has it, to whoever will accept it. */
 export const isUpTo = (held: Held, person: string) => held.assignees.length ? held.assignees.some(one => one.to === "person" && one.person === person) : acceptorOf(held) === person;
-const named = (look: Look, key: string | null) => { const name = key && look.nameOf(key); return name && name !== key ? name : null; };
+const named = (look: Look, key: string) => { const name = look.nameOf(key); return name === key ? null : name; };
 
 export const datedTasks = (work: Work): DatedSource => ({
   read(look, { from, to, today, late, undated }) {
@@ -17,10 +18,10 @@ export const datedTasks = (work: Work): DatedSource => ({
     for (const row of index.rows.values()) {
       const day = row.due ?? row.start, over = closed(row), isLate = late && !over && row.due !== null && row.due < today;
       if (row.archived || row.status === "canceled" || (day ? !isLate && (day < from || day > to) : over || !undated)) continue;
-      const project = index.project(row.key);
+      const project = belongs(row, index, look);
       found.push({
         item: row.key, sort: row.due || !row.start ? "due" : "start", day, time: null, title: row.title,
-        under: named(look, row.parent) ?? named(look, project), project, mark: row.status, over,
+        under: (row.parent && named(look, row.parent)) ?? project?.name ?? null, project: project?.key ?? null, mark: row.status, over,
         mine: solo || isUpTo(rights(context, look, look.by, row).held, context.me), revision: row.$.revision,
       });
     }

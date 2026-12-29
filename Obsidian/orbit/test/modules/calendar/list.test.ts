@@ -23,7 +23,7 @@ async function desk(device: Device) {
   const call = <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) => world.finish(orbit.me.call(operation, input, { press: orbit.press(), ...options })).then(done => done.out);
   const task = async (title: string, set: Omit<NewTask, "title"> = {}) => (await call(createTask, { title, ...set })).tasks[0]!;
   const week = async (input: Partial<Of<typeof listDated.input>> = {}) => call(listDated, { from: on(-1), to: on(5), ...input });
-  return { orbit, call, task, week, on };
+  return { world, orbit, call, task, week, on };
 }
 const said = (entries: readonly Listed[], on: (days: number) => Day) => entries.map(({ sort, title, day, over }) => [title, sort, day && [-9, -1, 0, 1, 2, 3, 5].find(days => on(days) === day), ...(over ? ["over"] : [])]);
 
@@ -72,6 +72,19 @@ test("the owner of a task moves it, its start only goes along where it would sta
   await call(updateTask, { tasks: [key], set: { due: on(5) } });
   await assert.rejects(call(again.by, again.input, { expect: again.expect }), only("changed"));
   assert.equal(orbit.me.get(tasks, key)!.due, on(5));
+});
+
+test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
+  const hidden = new Set<string>(), access = contract({ id: "access", words: { zh: "权限", en: "Access" }, guards: true });
+  const guard = { of: access, load: async () => ({ default: implement(access, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) };
+  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules, calendar, guard], "ada"));
+  const { project } = await call(createProject, { name: "Secret harbour" }), parent = await task("Quiet plan", { project });
+  await call(createTask, { title: "Buy rope", parent, due: on(1) });
+  await task("Buy tar", { project, due: on(1) });
+  hidden.add(project).add(parent);
+  const bob = orbit.as({ person: "bob", agent: { id: "alpha" } }, "agent"), { out } = await world.finish(bob.call(listDated, { from: on(0), to: on(5) }));
+  assert.deepEqual(out.entries.map(one => [one.title, one.under, one.project]), [["Buy rope", null, null], ["Buy tar", null, null]]);
+  assert.ok([project, parent, "Secret", "Quiet"].every(words => !JSON.stringify(out).includes(words)));
 });
 
 test("in a team a task is up to whoever has it, and to who accepts it as long as nobody has it", { tags: ["calendar.agent-list"] }, async () => {
