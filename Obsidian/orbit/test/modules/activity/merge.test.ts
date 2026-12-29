@@ -19,7 +19,7 @@ const source = (id: string, lines: readonly Listed[], size = 100): Source => {
 const pages = async (sources: readonly Source[], limit: number, fits: (one: Listed) => boolean = () => true) => {
   const found: Listed[] = [];
   for (let before: string | null = null, turn = 0; turn < 500; turn++) {
-    const { lines, next } = await read(sources, look, { before: before ? spotOf(before) : null, ask: { until: null, record: null, visit: null }, limit, fits, met: () => {}, spent: () => true, late: never, slow: "", why: String });
+    const { lines, next } = await read(sources, look, { before: before ? spotOf(before) : null, ask: { until: null, record: null, visit: null, git: false }, limit, fits, met: () => {}, spent: () => true, late: never, slow: "", why: String });
     found.push(...lines);
     if (!next) return found;
     before = next;

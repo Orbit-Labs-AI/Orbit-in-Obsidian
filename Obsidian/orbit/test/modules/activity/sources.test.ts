@@ -19,11 +19,12 @@ test("a source that is slow, broken or incomplete is named and holds up none of 
   const { me, agent, list } = await desk(world, { more: [
     source("slow", async () => { if (!quickly) await world.pause(5_000); return none; }),
     source("broken", () => { throw new Refusal("off", { zh: "没有网络", en: "There is no network" }); }),
-    source("short", () => ({ ...none, since: behind ? new Date(world.now).toISOString() : "2026-12-29T00:00:00.000Z" })),
+    source("short", () => ({ ...none, since: behind ? new Date(world.now).toISOString() : "2026-12-29T00:00:00.500Z" })),
   ] });
   await me(createTask, { title: "Still here" });
+  await world.run(world.now + 1_000);
   const began = world.now, asked = await list({ soon: true });
-  assert.deepEqual([asked.lines.map(one => one.title), asked.since, asked.partial], [["Still here"], "2026-12-29T00:00:00.000Z", false], "where a record begins nothing is missing");
+  assert.deepEqual([asked.lines.map(one => one.title), asked.since, asked.partial], [["Still here"], "2026-12-29T00:00:00.500Z", false], "where a record begins nothing is missing");
   assert.deepEqual(asked.missing.map(({ source, late }) => [source, late]).sort(), [["broken.news", false], ["slow.news", true]]);
   assert.match(asked.missing.find(one => !one.late)!.why, /没有网络|There is no network/);
   assert.ok(world.now - began < 6_000);
