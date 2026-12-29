@@ -31,7 +31,7 @@ export const Confirm = component({
   name: ["确认", "Confirm"],
   purpose: ["做撤销不能完全收回的事之前问一次：说清会发生什么，按钮就是那个动作。能撤销的直接做，再用短提示给出“撤销”。", "Asks once before something that Undo cannot bring back in full: it says what happens, and its button is that act. What can be undone is done at once, with a Toast that has the Undo."],
   props: { spec: s.own<() => ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>(), busy: s.own<State<boolean>>() },
-  words: { cancel: ["取消", "Cancel"], doing: ["正在进行，不能取消", "Under way, too late to cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["没有完成：{reason}。", "It did not work: {reason}."] },
+  words: { cancel: ["取消", "Cancel"], doing: ["正在执行，无法取消", "In progress; cannot cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["操作未完成：{reason}。", "Could not complete: {reason}."] },
   role: "alertdialog",
   keys: [{ press: "Escape", does: ["取消", "Cancels"] }, { press: "Tab", does: ["在按钮之间移动", "Moves between the buttons"] }],
   states: {
