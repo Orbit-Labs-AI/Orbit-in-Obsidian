@@ -1,7 +1,44 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { collection, contract, text, undo, type Asked, type Collection } from "../../src/kernel/index.ts";
-import { accept, add, drive, erase, notes, rename, split, start, trash, words } from "./review/desk.ts";
+import { collection, contract, resolveConflict, switchModule, text, undo, type Asked, type Collection } from "../../src/kernel/index.ts";
+import { Device, World } from "../kit/world/world.ts";
+import { accept, add, deskModule, drive, erase, notes, rename, split, start, trash, words } from "./review/desk.ts";
+
+for (const reverse of [false, true]) for (const state of ["idle", "off", "failed"] as const) {
+  test(`${reverse ? "undoing a choice" : "choosing a version"} consults its ${state} record owner before writing`, { tags: ["ops.check-access"] }, async () => {
+    const world = new World();
+    let fail = false;
+    const device = new Device(world, [{ of: deskModule.of, load: () => {
+      if (fail) throw new Error("missing owner");
+      return deskModule.load();
+    } }]);
+    const open = await device.open();
+    const { out: { id } } = await world.finish(open.me.call(add, { title: "First" }));
+    const choice = { of: notes.id, key: id, field: "title", take: "shown" };
+    const first = open.me.get(notes, id)!.$.revision;
+    const picked = reverse ? await world.finish(open.me.call(resolveConflict, choice, { expect: first })) : undefined;
+    const expect = open.me.get(notes, id)!.$.revision;
+    if (state === "off") await world.finish(open.me.call(switchModule, { module: "desk", on: false, for: "device" }, { press: open.press() }));
+    await device.close();
+    fail = state === "failed";
+    const orbit = await device.open();
+    const owner = orbit.part("desk");
+    assert.equal(owner.state, state === "off" ? "off" : "idle");
+    const settle = () => picked
+      ? world.finish(orbit.me.call(undo, { act: picked.act! }, { expect, press: orbit.press() }))
+      : world.finish(orbit.me.call(resolveConflict, choice, { expect }));
+    if (state === "idle") {
+      const done = await settle();
+      assert.ok(done.act);
+      assert.equal(owner.state, "running");
+    } else {
+      await assert.rejects(settle(), { code: state });
+      await world.finish(orbit.store.load(notes));
+      assert.equal(orbit.me.get(notes, id)?.$.revision, expect);
+    }
+    await device.close();
+  });
+}
 
 test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
   const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });

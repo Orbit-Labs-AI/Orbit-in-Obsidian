@@ -407,6 +407,24 @@ test("read again, every block is the text that was given, in random notes", { ta
   assert.ok(applied > worlds * 10)
 })
 
+test("multi-edit patches removing or replacing frontmatter always produce an applicable way back", { tags: ["docmodel.patch"] }, () => {
+  const src = "---\ntitle: plan\nowner: Anna\n---\n\n- First item\n- Second item\n\nParagraph body.\n"
+  const tree = parse(src)
+  const [props, list, para] = tree.roots
+  const edits: Edit[] = [
+    { do: "remove", at: placeOf(tree, FILE, spotOf([props!])) },
+    { do: "replace", at: placeOf(tree, FILE, spotOf([list!.children[0]!])), text: "- Updated item" },
+    { do: "remove", at: placeOf(tree, FILE, spotOf([para!])) },
+  ]
+  const made = plan(tree, edits, place => proveInSource(tree, place))
+  assert.ok(!("refused" in made), "multi-edit removing frontmatter should plan cleanly")
+  assert.ok(!made.after.text.startsWith("\n"), "loose removal at offset 0 must not leave a leading blank line")
+  const back = plan(made.after, made.back, place => proveInSource(made.after, place))
+  assert.ok(!("refused" in back), "wayBack must apply cleanly to restore frontmatter")
+  assert.equal(back.after.roots[0]?.kind, "properties")
+  assert.deepEqual(words(back.after), words(tree))
+})
+
 test("whatever may be written into a note can be said as edits that lead to the same blocks", { tags: ["docmodel.managed-regions"] }, () => {
   let said = 0
   for (let run = 0; run < worlds * 20; run++) {

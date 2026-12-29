@@ -173,7 +173,7 @@ abstract class View {
   }
 
   word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, said = inside(this.said(name, this.source.values()[name])), missing = pair(field.empty ?? nameOfField(field, this.workspace));
+    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
@@ -535,10 +535,10 @@ export class BlankView extends View {
       base as Child,
       h(UnfoldingAction, {
         key: `${name}:clear`, icon: "x", label: words.clearDue, words: "icon",
-        onPress: ({ at }: From) => {
+        onPress: ({ at, life }: From) => {
           const place = at.closest(".orbit-sentence-pattern-place"), doc = at.ownerDocument;
           this.blank.change(name, null);
-          queueMicrotask(() => {
+          life.frame(() => {
             const word = place?.querySelector<HTMLElement>(".orbit-editable-word");
             if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
           });
