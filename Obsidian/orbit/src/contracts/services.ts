@@ -215,7 +215,7 @@ export interface Banners {
 export const banners: Service<Banners> = service<Banners>("banners", {
   en: "This device has no banners of the system. Orbit tells you inside Obsidian instead.",
   zh: "这台设备没有系统横幅，Orbit 会在 Obsidian 里告诉你。",
-}, "named");
+}, ["notify"]);
 
 export interface SaveAs {
   save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
