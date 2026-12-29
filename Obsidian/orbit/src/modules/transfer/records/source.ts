@@ -156,7 +156,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
       if (!resolved.has(key)) {
         let file = host.file(path, at);
         if (!file || host.hasMoves?.(path)) {
-          const moved = host.moved(path, at);
+          const moved = host.moved(path, at, file !== null);
           if (moved) {
             if (host.private(moved)) privatePaths.add(path);
             file = host.file(moved, at) ?? file;

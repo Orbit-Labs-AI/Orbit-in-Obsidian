@@ -146,11 +146,13 @@ test("old move chains follow the original document, not the new note at its form
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
     progress() {}, report() {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "D.md" ? "file:later" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");
   equal(scans[1]!.source(one).input.person("me"), "self");
   equal(input.private("A.md"), true);
   equal(input.file("A.md", "2026-09-01T00:00:00Z"), "file:secret");
+  equal(input.file("A.md", "2026-09-04T00:00:00Z"), "file:later");
+  equal(input.file("A.md", "2026-09-05T00:00:00Z"), "file:reused");
 });

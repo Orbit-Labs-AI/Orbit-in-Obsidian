@@ -46,7 +46,7 @@ export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roste
   read(path: string): Promise<string | undefined>;
   file(path: string, at: string): Key<"file"> | null;
   hasMoves?(path: string): boolean;
-  moved(path: string, at: string): string | null;
+  moved(path: string, at: string, stillHere?: boolean): string | null;
   progress(count: Readonly<ImportCount>): void;
   report(result: ImportReport): void;
 }

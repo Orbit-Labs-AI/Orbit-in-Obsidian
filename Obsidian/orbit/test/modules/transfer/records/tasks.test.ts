@@ -6,8 +6,20 @@ import { World } from "../../../kit/world/world.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { listAvailableStores } from "./source.ts";
 import { setup } from "./work.ts";
+import { trackMoves } from "../../../../src/modules/transfer/records/moves.ts";
 
 const keyOf = (id: string): TaskKey => `task:${id}`;
+
+test("an old task still links to the note after two moves that both predate its last edit", { tags: ["document.move-tracking", "task.legacy-records"] }, async t => {
+  const { host, device, orbit, run, reports } = await setup("team-dev23-aged");
+  t.after(() => device.close());
+  Object.assign(host, trackMoves({ ...host }));
+  await run();
+  const id = "a1000000-0000-4000-8000-000000000003";
+  const row = orbit.me.get(tasks, keyOf(id));
+  assert.deepEqual(row?.files, ["file:Docs/最终命名页.md"]);
+  assert.equal(reports.at(-1)?.remarks.some(one => one.id === id && one.is === "link" && one.words === "Drafts/旧草案.md"), false);
+});
 
 test("task records from every historical store reach the real collection with names, titles, dates and rights intact", { tags: ["task.legacy-records", "transfer.import-task-list", "transfer.legacy-task-fields", "transfer.quarterly-task-archive"] }, async () => {
   for (const store of listAvailableStores()) {
