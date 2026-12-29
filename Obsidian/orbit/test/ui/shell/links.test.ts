@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardLink, boardModule } from "../../../src/contracts/board.ts";
+import { boardLink } from "../../../src/contracts/board.ts";
+import { itemLink } from "../../../src/contracts/detail.ts";
 import { contract, flag, implement, json, maybe, operation, Orbit, shape, switchModule, text, way, type Module } from "../../../src/kernel/index.ts";
 import { linkAddress, readLink, registerLinks } from "../../../src/ui/shell/links.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -16,7 +17,7 @@ test("a write or a reach cannot be declared as a link, even where the person can
 });
 
 test("the old board address keeps the task, decision, review or member it named, and never guesses", () => {
-  const read = boardModule.gives[0].data.readOld!;
+  const read = boardLink.data.readOld!;
   assert.deepEqual(read({ task: "a" }, "solo"), { open: "item", item: "task:a" });
   assert.deepEqual(read({ choice: "b" }, "solo"), { open: "item", item: "decision:b" });
   assert.deepEqual(read({ decision: "c" }, "team"), { open: "item", item: "decision:c" });
@@ -31,6 +32,16 @@ test("the old board address keeps the task, decision, review or member it named,
 });
 
 const book = "My vault & 书";
+
+test("the board and an item use the same shell address, with different checked inputs", () => {
+  const board = { start: "all", view: { layout: "columns" } } as const, item = { item: "task:abc", at: "comments" } as const;
+  const address = linkAddress(boardLink, board, book);
+  assert.equal(new URL(address).searchParams.get("open"), "board");
+  assert.deepEqual(readLink(boardLink, address), board);
+  assert.equal(readLink(itemLink, address), null);
+  assert.deepEqual(readLink(itemLink, linkAddress(itemLink, item, book)), item);
+});
+
 const open = operation({ ...spec, agent: "may", does: "read", input: shape({ start: maybe(text(80)), item: maybe(text(80)), view: maybe(shape({ search: text(9000) })), pinned: maybe(flag()) }) });
 const link = way("link", open, { id: "sample.link", replaces: ["team/sample/link/obsidian://sample-old", "personal/sample/link/obsidian://sample-old"] });
 const guarded = operation({ ...spec, id: "sample.guarded", does: "read", input: shape({}) });
