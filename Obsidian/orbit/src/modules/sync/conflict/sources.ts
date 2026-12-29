@@ -24,33 +24,20 @@ function copyOf(path: string) {
   if (Number.isFinite(time) && new Date(time).toISOString() === stamp) return stem + ".md";
 }
 
-async function ancestor(context: Context, candidate: Candidate, caller: Speaker, ours: string, theirs: string) {
+async function ancestor(context: Context, candidate: Candidate, caller: Speaker) {
   if (!context.isOn(historyModule) || ![candidate.path, candidate.from].every(path => caller.may(listVersions, { path }).yes)) return null;
   try {
     const list = async (path: string) => (await caller.call(listVersions, { path, from: ["obsidian-sync"], most: 32 })).out.versions;
     const [here, there] = await Promise.all([list(candidate.path), list(candidate.from)]);
     const shared = here.filter(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
       there.some(other => one.id === other.id && other.source === one.source && one.path === other.path));
-    if (!shared.length) return null;
-    if (![candidate.path, candidate.from].every(path => caller.may(getVersion, { path, version: shared[0]!.id }).yes)) return null;
-    const read = async (path: string, id: string) => (await caller.call(getVersion, { path, version: id })).out.text;
-    let oldest: { id: string; bytes: Uint8Array } | null = null;
-    for (const one of shared) {
-      let a: string, b: string;
-      try {
-        [a, b] = await Promise.all([read(candidate.path, one.id), read(candidate.from, one.id)]);
-      } catch (error) {
-        if (caller.signal.aborted) throw error;
-        if (error instanceof Refusal && historyRefusals.has(error.code)) continue;
-        throw error;
-      }
-      if (a !== b) continue;
-      const bytes = encoder.encode(a);
-      oldest = { id: one.id, bytes };
-      const sum = await checksum(bytes);
-      if (sum !== ours && sum !== theirs) return oldest;
-    }
-    return oldest;
+    if (shared.length !== 1) return null;
+    const base = shared[0]!;
+    if (here.at(-1)?.id !== base.id || there.at(-1)?.id !== base.id) return null;
+    if (![candidate.path, candidate.from].every(path => caller.may(getVersion, { path, version: base.id }).yes)) return null;
+    const read = async (path: string) => (await caller.call(getVersion, { path, version: base.id })).out.text;
+    const [a, b] = await Promise.all([read(candidate.path), read(candidate.from)]);
+    return a === b ? { id: base.id, bytes: encoder.encode(a) } : null;
   } catch (error) {
     if (caller.signal.aborted) throw error;
     if (error instanceof Refusal && historyRefusals.has(error.code)) return null;
@@ -132,7 +119,7 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
       return;
     }
     const trusted = !!moved || files.syncCopy?.(path) === true;
-    const base = trusted ? await ancestor(context, candidate, caller, ours.sum, theirs.sum) : null;
+    const base = trusted ? await ancestor(context, candidate, caller) : null;
     const valid = (created?: FileKey) => {
       key ??= created;
       return allowed() && stillHere();
