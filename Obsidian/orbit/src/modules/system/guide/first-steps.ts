@@ -6,11 +6,12 @@ import { stops } from "./stops.ts";
 
 const words = {
   goOn: ["继续熟悉界面", "Go on looking around"],
+  tour: ["继续导览", "Go on with the tour"],
   seen: ["已看过 {seen}/{total} 处，从上次停下的地方继续。", "{seen} of {total} places seen. It goes on where you stopped."],
 } satisfies Record<string, Words>;
 const pair = ({ zh, en }: Name): Words => [zh, en];
 
-export interface Row { readonly step: Step; readonly done: boolean; readonly name: Words; readonly says: Words }
+export interface Row { readonly step: Step; readonly done: boolean; readonly name: Words; readonly says: Words; readonly does: Words }
 
 /** What somebody can do first in this workspace, and what of it is done. It follows the records, so nothing has to be ticked off. */
 export class FirstSteps {
@@ -55,7 +56,7 @@ export class FirstSteps {
 
   #row(step: Step): Row | undefined {
     const done = step.done ? this.#facts.value.get(step.id) : this.#seen.value.has(step.id);
-    return done === undefined ? undefined : { step, done, name: pair(step.name), says: pair(step.says) };
+    return done === undefined ? undefined : { step, done, name: pair(step.name), says: pair(step.says), does: pair(step.does) };
   }
 
   #tour(step: Step): Row | null {
@@ -63,6 +64,6 @@ export class FirstSteps {
     const here = stops.filter(({ by }) => this.#stay.may(by).yes), total = here.length;
     if (!total) return null;
     const seen = here.filter(({ id }) => this.#seen.value.has(id)).length;
-    return seen && seen < total ? { step, done: false, name: words.goOn, says: fill(words.seen, { seen, total }) } : { ...this.#row(step)!, done: seen === total };
+    return seen && seen < total ? { step, done: false, name: words.goOn, says: fill(words.seen, { seen, total }), does: words.tour } : { ...this.#row(step)!, done: seen === total };
   }
 }

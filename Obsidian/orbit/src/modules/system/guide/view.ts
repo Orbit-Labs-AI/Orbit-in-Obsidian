@@ -1,7 +1,7 @@
 import type { GuideHost } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
 import type { Screen, Stay } from "../../../kernel/index.ts";
-import { Disclosure, fill, h, list, mount, StateMark, type Screens, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, Disclosure, fill, h, list, mount, sentence, StateMark, type Screens, type Words } from "../../../ui/index.ts";
 import { FirstSteps, type Row } from "./first-steps.ts";
 
 const words = {
@@ -16,14 +16,23 @@ const words = {
 export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "host" | "note" | "notes">, host: Pick<GuideHost, "lastNote">) {
   mount(screen, stay, ({ life }) => {
     const { rows } = new FirstSteps(stay, life), say = ([zh, en]: Words) => stay.say({ zh, en });
+    const act = ({ step }: Row) => step.act({ stay, ui, host });
+    /** Only the next step explains itself and has a button; the others are a name until it is their turn. */
+    const next = (row: Row) => {
+      const { step: { page }, says, does } = row;
+      return [
+        sentence(says, {}, "side"),
+        h(ActionRow, { label: row.name }, h(Button, { label: does, tone: "main", onPress: () => act(row) }),
+          page && h(Button, { label: words.how, icon: "book-open", onPress: () => stay.call(openGuide, page) })),
+      ];
+    };
     const table = () => {
-      const all = rows.value ?? [], next = all.find(row => !row.done);
+      const all = rows.value ?? [], first = all.find(row => !row.done);
       return list<Row>({
         label: words.steps, place: "system.first-steps", rows: all, facts: [], empty: null,
-        id: row => row.step.id, name: row => say(row.name), more: row => row.done ? null : row.says,
+        id: row => row.step.id, name: row => say(row.name), more: row => row === first ? next(row) : null,
         sign: row => h(StateMark, { state: row.done ? "done" : "todo", label: row.done ? words.done : words.open, words: "hidden" }),
-        onOpen: row => row.step.act({ stay, ui, host }),
-        actions: ({ step: { id, page } }) => page && id === next?.step.id ? [{ id: "how", icon: "book-open", label: words.how, onPress: () => stay.call(openGuide, page) }] : [],
+        onOpen: act,
       });
     };
     return () => {

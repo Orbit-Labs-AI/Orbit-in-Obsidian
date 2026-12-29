@@ -17,6 +17,8 @@ export const Popover = component({
     title: s.words(),
     /** Whether the title stands there or is only read aloud, because the word that opened it already says it. */
     head: s.preset(s.choice("shown", "heard"), "shown"),
+    /** Said softly behind the title, such as which of several it is. */
+    aside: s.optional(s.words()),
     layer: s.own<Layer>(),
     /** Tab goes on past the last stop, out of the slip, which stays. */
     stays: s.preset(s.flag(), false),
@@ -52,8 +54,8 @@ export const Popover = component({
     if (event.shiftKey) event.preventDefault();
     layer.close("closed");
   };
-  return ({ title, head, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
-    createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title)),
+  return ({ title, head, aside, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
+    createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title), aside && createElement("span", ui.at("aside"), ui.say(aside))),
     createElement("div", { ...ui.at("body"), ref: body }, children),
     head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
 });
@@ -62,6 +64,7 @@ type Hold = NonNullable<LayerOptions["holds"]>;
 export type CloseSlip = (() => void) & { readonly hold?: (check: Hold) => () => void };
 type Slip = Pick<LayerOptions, "side" | "align" | "onClose"> & {
   readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child;
+  readonly aside?: () => Words | undefined;
   /** It speaks of the place beside it: a press elsewhere leaves it open, so that one can try that place. */
   readonly stays?: true;
 };
@@ -69,7 +72,7 @@ type Slip = Pick<LayerOptions, "side" | "align" | "onClose"> & {
 type At = Omit<From, "event">;
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
-export function popover({ title, head, draw, stays, ...where }: Slip) {
+export function popover({ title, head, aside, draw, stays, ...where }: Slip) {
   const open = ({ at, ground, life, spot }: At) => {
     let holds: Hold | undefined;
     const hold = (check: Hold) => {
@@ -79,7 +82,7 @@ export function popover({ title, head, draw, stays, ...where }: Slip) {
     return openLayer(ground, life, {
       ...where, kind: "popover", anchor: at, spot, ...(stays && { stays }),
       holds: (go, reason, event) => holds?.(go, reason, event) ?? (stays === true && reason === "outside"),
-      draw: layer => createElement(Popover, { title, head, layer, stays }, draw(Object.assign(() => layer.close(), { hold }))),
+      draw: layer => createElement(Popover, { title, head, aside: aside?.(), layer, stays }, draw(Object.assign(() => layer.close(), { hold }))),
     });
   };
   return Object.assign(open, { opens: "dialog" } as const);

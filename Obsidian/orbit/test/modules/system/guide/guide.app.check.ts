@@ -36,7 +36,7 @@ async function reloaded(change: () => Promise<unknown>) {
 const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.trim().split("\n").at(-1) === name);
 const press = (label: string, name: string) => hand.reach(label, row, name);
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
-const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === title);
+const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.firstChild?.textContent === title);
 /** What the tour marks: the sign itself, the menu of a phone, or the button of the sidebar in which a tablet keeps the signs. */
 const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.matches(".mobile-navbar-action-menu") ? "menu" : one.matches(".sidebar-toggle-button") ? "sidebar" : one.getAttribute("aria-label"));
 const marked = (id: string) => [form === "phone" ? "menu" : form === "tablet" ? "sidebar" : say(stop(id).by.name)];
@@ -72,7 +72,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await picture("2-guide-new");
   }],
   ["a task that is written counts at once", async () => {
-    await press("the step for a task", step("task"));
+    assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list button")].filter(one => one.getClientRects().length).map(one => one.innerText.trim())), [two("新建任务", "New task"), two("查看做法", "Read how")], "only the next step has a button and an explanation");
+    await hand.reach("the button of the next step", button, two("新建任务", "New task"), ".workspace-leaf.mod-active .orbit-disclosure");
     await hand.until("an empty task", () => !!document.querySelector(".orbit-dialog"));
     if (touch) {
       await hand.reach("the title", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog input, .orbit-dialog textarea, .orbit-dialog [contenteditable=true]")].find(one => one.getClientRects().length));
@@ -111,6 +112,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await press("the tour", step("tour"));
     await hand.until("the card of the board", card, say(stop("board").name));
     assert.deepEqual(await hand.run(pointed), marked("board"));
+    assert.equal(await hand.run(words => document.querySelector<HTMLElement>("[role=dialog]")!.innerText.includes(words), form === "tablet" ? "在这个侧边栏里" : "在这个菜单里"), touch, "where the sign is hidden, the card says in what");
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
     await hand.until("still one card", () => document.querySelectorAll("[role=dialog]:not([data-leaving])").length === 1);
     assert.deepEqual(await hand.run(pointed), marked("board"), "the mark survives a card that takes the place of another");

@@ -1,4 +1,4 @@
-import { type GuideHost } from "../../../contracts/system-guide.ts";
+import type { GuideHost, GuidePlace } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
 import type { Name, Stay } from "../../../kernel/index.ts";
 import { ActionRow, Button, fill, h, popover, sentence, state, toast, type Life, type Words } from "../../../ui/index.ts";
@@ -8,7 +8,9 @@ import { Tour, type Ending, type Shown, type Stage } from "./tour.ts";
 
 const words = {
   tour: ["界面导览", "Tour"],
-  at: ["第 {at} 处，共 {of} 处", "{at} of {of}"],
+  at: ["{at}/{of}", "{at} of {of}"],
+  menu: ["在这个菜单里。{says}", "In this menu. {says}"],
+  sidebar: ["在这个侧边栏里。{says}", "In this sidebar. {says}"],
   back: ["上一处", "Back"],
   next: ["下一处", "Next"],
   done: ["完成", "Done"],
@@ -27,6 +29,7 @@ export class Walk implements Stage {
   readonly #over: () => void;
   readonly #life: Life;
   readonly #shown = state<Shown | null>(null);
+  readonly #inside = state<GuidePlace["inside"]>(undefined);
   readonly #tour: Tour;
   #card: ReturnType<ReturnType<typeof popover>> = null;
   /** Which opening of a card counts: the last one. */
@@ -83,10 +86,11 @@ export class Walk implements Stage {
   #open(stop: Stop, lost?: Element) {
     const place = this.#host.places(this.#stay.say(stop.by.name)).find(({ at }) => at !== lost);
     if (!place) { this.#tour.leave(); return; }
-    const { at, side, sign } = place;
+    const { at, side, sign, inside } = place;
     const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop, before = this.#card;
+    this.#inside.value = inside;
     this.#card = popover({
-      title: pair(stop.name), stays: true, side, align: at === sign ? "start" : "end", draw: () => this.#draw(stop),
+      title: pair(stop.name), aside: () => this.#far(stop), stays: true, side, align: at === sign ? "start" : "end", draw: () => this.#draw(stop),
       onClose: reason => {
         if (!stands()) return;
         if (reason === "anchor") this.#life.frame(() => { if (stands()) this.#open(stop, at); });
@@ -105,13 +109,17 @@ export class Walk implements Stage {
 
   #try({ by, tries }: Stop) { return tries ? tries.act({ stay: this.#stay, ui: this.#ui, host: this.#host }) : this.#stay.call(by, {}); }
 
-  #draw(stop: Stop) {
+  #far(stop: Stop) {
     const shown = this.#shown.value;
+    return shown?.stop === stop ? fill(words.at, { at: shown.at, of: shown.of }) : undefined;
+  }
+
+  #draw(stop: Stop) {
+    const shown = this.#shown.value, inside = this.#inside.value;
     if (shown?.stop !== stop) return null;
-    const { at, of, back, last } = shown;
+    const { back, last } = shown, says = pair(this.#stay.workspace.kind === "team" ? stop.team ?? stop.says : stop.says);
     return [
-      sentence(pair(this.#stay.workspace.kind === "team" ? stop.team ?? stop.says : stop.says), {}),
-      sentence(words.at, { at: String(at), of: String(of) }, "side"),
+      inside ? sentence(words[inside], { says }) : sentence(says, {}),
       h(ActionRow, {
         label: words.tour,
         end: h(Button, { label: last ? words.done : words.next, tone: "main", onPress: () => { this.#tour.next(); } }),

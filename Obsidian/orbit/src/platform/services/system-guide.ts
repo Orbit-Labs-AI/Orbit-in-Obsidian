@@ -15,8 +15,8 @@ export function createGuideHost(app: App, page: Document): GuideHost {
       const sidebar = kept ? seen(".sidebar-toggle-button.mod-left") : null, bar = seen(".mobile-navbar"), head = seen(".view-header", one => tab?.contains(one) === true);
       const all: readonly (GuidePlace | null)[] = [
         sign && { at: sign, side: "after", sign },
-        menu && { at: menu, side: "above", sign: menu },
-        head && sidebar && { at: head, side: "below", sign: sidebar },
+        menu && { at: menu, side: "above", sign: menu, inside: "menu" },
+        head && sidebar && { at: head, side: "below", sign: sidebar, inside: "sidebar" },
         bar && { at: bar, side: "above", sign: null },
         head && { at: head, side: "below", sign: null },
         tab?.isShown() ? { at: tab, side: "below", sign: null } : null,

@@ -9,6 +9,8 @@ export interface GuidePlace {
   readonly side: "after" | "above" | "below";
   /** What is marked: the sign itself, or what opens the menu or the sidebar in which it lies. */
   readonly sign: HTMLElement | null;
+  /** In what the sign lies, where it can't be seen itself. */
+  readonly inside?: "menu" | "sidebar";
 }
 export interface GuideHost {
   /** Where a card about the sign with this name can stand in the first window: only what can be seen now, the best place first. */
