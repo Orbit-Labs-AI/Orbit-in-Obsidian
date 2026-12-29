@@ -28,7 +28,7 @@ async function open(t: TestContext, team = true) {
     async list(folder) { looked.push(folder); return [...files.keys()].filter(p => p.slice(0, p.lastIndexOf("/")) === folder); },
   };
   const host: TransferHost = {
-    versions, open() {}, async handback() {}, async inspect() { return { installed: [], carrierRunning: false }; },
+    versions, open() {}, async inspect() { return { installed: [], carrierRunning: false }; },
   };
   device.setup = () => ({
     person: "gh-ada", workspace: { kind: team ? "team" : "solo", name: "Vault" }, services: [offer(transferHost, host)],

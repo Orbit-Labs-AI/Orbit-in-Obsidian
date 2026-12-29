@@ -1,0 +1,15 @@
+export {
+  evaluateInstallPreflight,
+  isSafePreflightFolder,
+  LEGACY_SUITE_IDS,
+  PERSONAL_LEGACY_CONFLICTS,
+  TEAM_VAULT_MARKERS,
+  type BuildSourceSnapshot,
+  type EntryKind,
+  type InstallPreflightIssue,
+  type InstallPreflightIssueCode,
+  type InstallPreflightOptions,
+  type InstallPreflightReport,
+  type PluginTargetSnapshot,
+  type VaultPreflightSnapshot,
+} from "../../shared/install-preflight.ts";

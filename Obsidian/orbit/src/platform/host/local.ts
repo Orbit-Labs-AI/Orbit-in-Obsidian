@@ -13,7 +13,10 @@ export function database(lost: () => void, signal: AbortSignal, blocked: () => v
     const stop = () => reject(signal.reason);
     signal.addEventListener("abort", stop, { once: true });
     opening.onblocked = () => { if (!signal.aborted) blocked(); };
-    opening.onupgradeneeded = () => opening.result.createObjectStore(store);
+    opening.onupgradeneeded = () => {
+      if (signal.aborted) opening.transaction?.abort();
+      else opening.result.createObjectStore(store);
+    };
     opening.onerror = () => { signal.removeEventListener("abort", stop); reject(opening.error); };
     opening.onsuccess = () => {
       signal.removeEventListener("abort", stop);
