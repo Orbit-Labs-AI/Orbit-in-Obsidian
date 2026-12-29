@@ -66,7 +66,7 @@ export interface Notes {
 /** One card beside the text of a note. */
 export interface MarginCard {
   readonly id: string;
-  /** Where its words begin in the text, counted as in `Picked`. null: it speaks of the whole note and stands at the top. */
+  /** Where its words begin in the text as it stands when the content is given, counted as in `Picked`; the strip takes it along while somebody types. null: it speaks of the whole note and stands at the top. */
   readonly at: number | null;
   /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
   readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" };

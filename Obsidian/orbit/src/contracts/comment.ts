@@ -1,7 +1,7 @@
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import type { Json, Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
@@ -105,11 +105,13 @@ export const orderByMade = (a: Comment, b: Comment): number =>
 
 export type CommentRead = Pick<Look, "get" | "all" | "deletedOf" | "wrote">;
 
-export function readThread(look: CommentRead, threadId: ThreadKey) {
-  const row = look.get(threads, threadId);
-  const here = (one: Comment) => one.thread === threadId;
-  return projectThread(look, row, [...look.all(comments)].filter(here), [...look.deletedOf(comments)].filter(here));
+/** For several threads: one pass over the records, then each thread from what was found. */
+export function readThreads(look: CommentRead): (id: ThreadKey) => ReturnType<typeof projectThread> {
+  const live = Map.groupBy(look.all(comments), one => one.thread), gone = Map.groupBy(look.deletedOf(comments), one => one.thread);
+  return id => projectThread(look, look.get(threads, id), live.get(id) ?? [], gone.get(id) ?? []);
 }
+/** For one thread. In a loop it would go through all comments again each time. */
+export const readThread = (look: CommentRead, id: ThreadKey) => readThreads(look)(id);
 
 function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
   const covered = new Set(Object.values(row.covered).flat());
@@ -339,6 +341,7 @@ export const deleteComment = operation({
   writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last", "covered"] })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "删除这条评论" : "Delete this comment",
+  replaces: ["team/orbit-identity/operation/comment.state", "personal/orbit-personal/operation/comment.state"],
   example: { input: { comment: "comment:k7m2q9xd4p" } },
 });
 
@@ -467,20 +470,24 @@ export const openThread = operation({
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
+/** What is to be read or written, and about what: the same wherever it is shown. */
+export const placeInput = shape({
+  on: maybe(text(400)),
+  selected: maybe(flag()),
+  selection: maybe(key("selection")),
+  thread: maybe(key("thread")),
+  comment: maybe(key("comment")),
+  anchor: maybe(key("anchor")),
+});
+export type Wanted = Of<typeof placeInput>;
+
 export const commentWindowDialog = dialog({
   id: "comment.window",
   feature: "comment.write",
   name: { zh: "评论", en: "Comments" },
   icon: "message-square",
   size: "medium",
-  input: shape({
-    on: maybe(text(400)),
-    selected: maybe(flag()),
-    selection: maybe(key("selection")),
-    thread: maybe(key("thread")),
-    comment: maybe(key("comment")),
-    anchor: maybe(key("anchor")),
-  }),
+  input: placeInput,
 });
 
 export interface NotePassage {
@@ -508,15 +515,17 @@ export type ItemTalk =
   | { readonly is: "closed"; readonly private: boolean; readonly says: Name }
   /** `missing` also where the item isn't meant for this reader: he doesn't learn that it exists. */
   | { readonly is: "missing" | "deleted" };
+/** The records as this reader may see them: `eye` in a read, `tx.visible` inside a write. `tx` itself also sees what isn't meant for him, therefore it doesn't fit here. */
+export type ItemLook = Pick<Look, "by" | "get" | "all" | "fate" | "wrote"> & { readonly visible?: never };
 export interface ItemRule {
   /** Answers at once and from records alone, because it is asked again inside the act that writes. */
-  of(item: Key, by: By, look: Pick<Look, "get" | "all" | "deleted" | "fate" | "wrote">): ItemTalk;
+  of(item: Key, look: ItemLook): ItemTalk;
 }
+/** Nobody starts because of this point. `load()` starts the owner, whose records are open only while it runs, so whoever asks awaits it first. Inside a write `code` answers; without it the item is missing. */
 export const itemRules = point<{ readonly kind: string }, ItemRule>({
   id: "comment.items",
   feature: "comment.in-item",
   name: { zh: "谁能在条目里讨论", en: "Who may talk about an item" },
-  eager: true,
 });
 
 export const threadStates = {
@@ -709,19 +718,9 @@ export const reactTo = operation({
   example: { input: { comment: "comment:k7m2q9xd4p", reaction: "like" } },
 });
 
-/** What is to be read or written, and about what: the same wherever it is shown. */
-export const placeInput = shape({
-  on: maybe(text(400)),
-  selected: maybe(flag()),
-  selection: maybe(key("selection")),
-  thread: maybe(key("thread")),
-  comment: maybe(key("comment")),
-  anchor: maybe(key("anchor")),
-});
-export type Wanted = Of<typeof placeInput>;
-
 const shown = shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) });
 
+/** Without an input: another one would draw it anew and forget filter, place and focus. What it shall show reaches it as a `CommentPlace`. */
 export const commentSideView = view({
   id: "comment.side",
   feature: "comment.side-view",
@@ -729,6 +728,7 @@ export const commentSideView = view({
   icon: "messages-square",
   place: "side",
   type: "orbit-comments-sidebar",
+  replaces: ["team/orbit-comments/view/orbit-comments-sidebar", "personal/orbit-personal/view/orbit-comments-sidebar"],
 });
 
 export const openList = operation({
@@ -769,8 +769,7 @@ export const openOnBlock = operation({
   example: { input: {}, output: { shown: "here" } },
 });
 
-const wasFlag = (name: string) => ["team/orbit-comments/setting/", "personal/orbit-personal/setting/comments."]
-  .map(place => ({ key: place + name, read: (was: Json) => typeof was === "boolean" ? was : undefined }));
+const wasFlag = (...keys: readonly string[]) => keys.map(key => ({ key, read: (was: Json) => typeof was === "boolean" ? was : undefined }));
 export const showInMargin = setting({
   id: "comment.show-in-margin",
   feature: "comment.margin",
@@ -781,7 +780,7 @@ export const showInMargin = setting({
   name: { zh: "在正文旁边显示评论", en: "Show comments beside the text" },
   what: { zh: "放不下时只显示小标记，点开就是整段讨论。", en: "Where there is no room only small marks stand there; one press opens the thread." },
   words: [{ zh: "页边 便签 批注 评论 显示", en: "margin sticky notes annotations comments show" }, { zh: "正文右边的评论太占地方", en: "comments on the right take too much room" }],
-  replaces: wasFlag("margin"),
+  replaces: wasFlag("team/orbit-comments/setting/margin", "personal/orbit-personal/setting/comments.margin"),
   says: {
     on: { zh: "在这台设备上，评论显示在{正文旁边}。", en: "On this device, comments stand {beside the text}." },
     off: { zh: "在这台设备上，评论只在{侧边栏}里。", en: "On this device, comments stand only {in the sidebar}." },
@@ -796,7 +795,7 @@ export const collapseMargin = setting({
   level: "advanced",
   name: { zh: "不用时收起页边", en: "Collapse the margin when nobody uses it" },
   what: { zh: "有草稿或正在操作时不会收起。", en: "Never while there is a draft or a control in use." },
-  replaces: wasFlag("marginAutoFold"),
+  replaces: wasFlag("team/orbit-comments/setting/marginAutoFold", "personal/orbit-personal/setting/comments.marginAutoFold"),
   says: {
     on: { zh: "不用时，页边的评论{自动收起}。", en: "When nobody uses them, comments beside the text {collapse}." },
     off: { zh: "页边的评论{一直展开}。", en: "Comments beside the text {stay expanded}." },
@@ -811,7 +810,8 @@ export const marginWidth = setting({
   level: "advanced",
   name: { zh: "页边的宽度", en: "Width of the margin" },
   what: { zh: "单位是像素，也可以直接拖动页边的左缘。", en: "In pixels; you can also drag the left edge of the margin." },
-  replaces: [{ key: "team/orbit-comments/setting/marginWidth", read: (was: Json) => typeof was === "number" && Number.isInteger(was) && was >= 220 && was <= 400 ? was : undefined }],
+  replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
+    .map(key => ({ key, read: (was: Json) => typeof was === "number" && Number.isInteger(was) && was >= 220 && was <= 400 ? was : undefined })),
   says: { some: { zh: "页边的评论宽 {<n> 像素}。", en: "Comments beside the text are {<n> pixels} wide." } },
 });
 /** Marks, margin and sidebar follow it alike. */
@@ -824,6 +824,7 @@ export const showResolved = setting({
   level: "advanced",
   name: { zh: "也显示已解决的讨论", en: "Show resolved threads too" },
   what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
+  replaces: wasFlag("team/orbit-comments/setting/showResolved"),
   says: {
     on: { zh: "正文里和页边{也显示}已解决的讨论。", en: "Resolved threads {are shown} in the text and beside it." },
     off: { zh: "正文里和页边{不显示}已解决的讨论。", en: "Resolved threads {are left out} of the text and the margin." },
@@ -946,3 +947,16 @@ export const commentModule = contract({
     en: "Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
   },
 });
+
+const linked = "It carried news between the plugins; one program has events, operations and points for that.";
+export const retired = [
+  ...["changed", "changes", "open-thread", "ready", "unload", "views"].flatMap(name => [
+    { key: `team/orbit-comments/event/orbit-comments:${name}`, why: linked },
+    { key: `personal/orbit-personal/event/orbit-comments:${name}`, why: linked },
+  ]),
+  { key: "team/orbit-comments/event/orbit-documents:changed", why: linked },
+  { key: "team/orbit-comments/event/orbit-history-source:changed", why: linked },
+  ...["team/orbit-identity", "personal/orbit-personal"].map(plugin => (
+    { key: `${plugin}/operation/comment.select`, why: "A passage is named by a place that was read with docmodel.get, so there is nothing to look up before a comment is written." }
+  )),
+] as const;
