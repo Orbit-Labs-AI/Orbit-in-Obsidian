@@ -1,6 +1,6 @@
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
-export type { Clock, Disk, Host, Keys } from "./store/host.ts";
+export type { Clock, Disk, Host, Keys, Profile } from "./store/host.ts";
 export { anonymous, profile, profilePrefix, writeWhole } from "./store/host.ts";
 export { beforeSharing, privatePath } from "./store/private.ts";
 export { collection, command, contract, dialog, dialogs, entries, event, fact, fence, fences, files, filesChanged, gift, give, operation, pages, point, property, service, setting, settingsPart, settingsParts, signal, statusItems, view, views, way, ways, writes } from "./declare.ts";

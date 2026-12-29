@@ -51,7 +51,16 @@ export class Log {
     return this.groups.values().next().value!;
   }
 
+  #otherOnDevice(act: Act): boolean {
+    const blocked = this.#host.profile?.others;
+    if (!blocked) return false;
+    return blocked.persons.includes(act.by.person)
+      || (!!act.solo && blocked.groups.includes(act.solo))
+      || !!act.link?.groups?.some(group => blocked.groups.includes(group));
+  }
+
   #belongs(act: Act): boolean {
+    if (this.#otherOnDevice(act)) return false;
     const owner = this.privacy.owner;
     if (owner === undefined || act.by.person === owner || act.by.person === this.linked) {
       if (act.solo) this.groups.add(act.solo);
@@ -200,7 +209,7 @@ export class Log {
       for (let j = begin; j < i; j++) {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-        if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
+        if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
         acts.push(entry);
         if (seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
