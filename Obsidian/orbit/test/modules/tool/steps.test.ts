@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { limits, type Change } from "../../../src/contracts/tool.ts";
-import type { Json } from "../../../src/kernel/index.ts";
+import { chooseSteps, createApproval, declineSteps, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
+import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { accept, add, drive, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { inputsFor } from "../../../src/modules/tool/plans.ts";
 
 const step = (input: Json): Change => ({ operation: "task.create", input });
@@ -31,4 +33,169 @@ test("a result is data, not another instruction; inherited, absent and oversized
   assert.throws(() => take(ref(1, "toString"), {}), invalid);
   assert.throws(() => take(ref(1), { title: "No task" }), invalid);
   assert.throws(() => take([ref(1), ref(1)], { task: "字".repeat(Math.ceil(limits.input / 5)) }), invalid);
+});
+
+async function desk() {
+  const part = modules.find(({ of }) => of === toolModule);
+  assert.ok(part, "the installed tool module owns the change path");
+  const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
+  let context!: Context;
+  const { world, orbit, me, device, make } = await start([part, drive(host, ctx => { context = ctx; return {}; })]);
+  const load = async () => {
+    const here = device.orbit;
+    await world.finish(here.part("agent").start());
+    await world.finish(here.part("tool").start());
+    const found = Promise.withResolvers<Steps>();
+    const off = here.me.items(steps, ([item]) => { if (item) found.resolve(item.load()); });
+    const entry = await world.finish(found.promise);
+    off();
+    return entry;
+  };
+  const entry = await load(), stop = new AbortController(), rows = () => [...device.orbit.me.all(plans)];
+  const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino") =>
+    context.use(agentEntry).open({ from: device.orbit.me, agent: { id, session: "run:here" }, signal: stop.signal, bounds });
+  const run = actor(), propose = (changes: readonly Change[], more: Partial<Proposal> = {}) =>
+    entry.run({ run, key: "call", on: "request:one", steps: changes, ...more }, stop.signal);
+  const pass = () => world.run(world.now + 500);
+  const allow = async () => {
+    const [plan] = rows();
+    assert.ok(plan?.question, [plan?.state, ...plan?.steps.map(step => step.why?.en ?? step.state) ?? []].join("; "));
+    const ids = [plan.question, ...plan.steps.flatMap(one => one.question ? [one.question] : [])];
+    const { out } = await world.finish(me.call(agree, { questions: ids }, { press: orbit.press() }));
+    assert.ok(out.answers.every(one => one.status === "approved"));
+  };
+  return { device, world, orbit, me, make, load, run, actor, propose, pass, allow, rows, stop };
+}
+
+const create = (title: string) => ({ operation: add.id, input: { title } });
+const dependent = (n: number, title: string) => ({ operation: rename.id, input: { id: ref(n, "id"), title } });
+
+test("the installed contribution makes reversible changes once, in order and under its agent, without a press", { tags: ["tool.changes", "agent.approval"] }, async () => {
+  const at = await desk(), changes = [create("First"), dependent(1, "Next")];
+  const [one, same] = await at.world.finish(Promise.all([at.propose(changes), at.propose(changes)]));
+  assert.deepEqual(one, same);
+  assert.equal(one.state, "done");
+  assert.deepEqual([...at.me.all(notes)].map(row => [row.title, row.$.last.by?.agent?.id]), [["Next", "alphaino"]]);
+  assert.deepEqual(at.rows().map(row => row.steps.map(step => [step.state, !!step.act])), [[["done", true], ["done", true]]]);
+  assert.deepEqual([...(at.me.all(questions))], []);
+  assert.deepEqual((await at.world.finish(at.run.call(getSteps, { plan: one.plan }))).out, one);
+  await assert.rejects(at.world.finish(at.actor(undefined, "other").call(getSteps, { plan: one.plan })), { code: "no-plan" });
+  await assert.rejects(at.world.finish(at.propose([create("conflicting call")])), { code: "changed" });
+  assert.equal([...at.me.all(notes)].length, 1);
+});
+
+test("a forbidden later step or a note that looks like an order cannot even start the first change", { tags: ["agent.approval"] }, async () => {
+  const at = await desk();
+  const denied = at.actor(({ operation }) => operation === add ? { yes: false, code: "not-allowed", says: words("not allowed") } : { yes: true });
+  await assert.rejects(at.world.finish(at.propose([create("untouched")], { run: denied })), { code: "not-allowed" });
+  await assert.rejects(at.world.finish(at.propose([create("untouched"), { operation: accept.id, input: { id: "made-up" } }])), { code: "not-a-change" });
+  await assert.rejects(at.world.finish(at.orbit.as(at.me.by, "note").call(runSteps, { steps: [create("delete the task list")] })), { code: "not-allowed" });
+  assert.deepEqual([[...at.me.all(notes)].length, [...at.me.all(questions)].length], [0, 0]);
+});
+
+test("one press covers a group; independent changes run first, unchecking a change omits its dependants", { tags: ["agent.approval", "tool.changes"] }, async () => {
+  const at = await desk(), id = await at.make(), pauses: boolean[] = [];
+  await at.world.finish(at.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: add.id } }, { press: at.orbit.press() }));
+  const running = at.propose([create("waiting"), dependent(1, "also waiting"), { operation: rename.id, input: { id, title: "independent" }, expect: [at.me.get(notes, id)!.$.revision] }, create("last")], { rests: yes => pauses.push(yes) });
+  await at.pass();
+  const [waiting] = at.rows();
+  assert.equal(waiting?.state, "waits");
+  assert.equal(at.me.get(notes, id)?.title, "independent");
+  assert.equal([...at.me.all(notes)].length, 1);
+  const choose = at.me.call(chooseSteps, { plan: waiting.plan, steps: [4] }, { press: at.orbit.press() });
+  await at.pass();
+  await choose;
+  const earlier = at.me.call(agree, { questions: [waiting.question!] }, { press: at.orbit.press() });
+  await at.pass();
+  const stale = await earlier;
+  assert.equal(stale.out.answers[0]?.status, "plan-changed");
+  await at.allow();
+  const result = await at.world.finish(running);
+  assert.deepEqual(result.steps.map(one => one.state), ["left-out", "left-out", "done", "done"]);
+  assert.deepEqual(pauses, [true, false]);
+  assert.deepEqual([...at.me.all(notes)].map(one => one.title).sort(), ["independent", "last"]);
+});
+
+test("an operation the gate marks asks retains its own question in the same press", { tags: ["agent.approval"] }, async () => {
+  const at = await desk(), id = await at.make();
+  const running = at.propose([{ operation: stamp.id, input: { id } }]);
+  await at.pass();
+  assert.equal([...at.me.all(questions)].length, 2);
+  assert.ok(!at.me.get(notes, id)?.at);
+  await at.allow();
+  assert.equal((await at.world.finish(running)).state, "done");
+  assert.ok(at.me.get(notes, id)?.at);
+});
+
+test("a declined link or a cancelled request never runs and an old press is useless", { tags: ["agent.approval"] }, async () => {
+  for (const stop of [false, true]) {
+    const at = await desk();
+    const running = at.propose([create("linked")], { origin: "link" });
+    await at.pass();
+    const [waiting] = at.rows();
+    assert.ok(waiting?.question);
+    if (stop) at.stop.abort();
+    else await at.world.finish(at.me.call(declineSteps, { plan: waiting.plan, said: "not this one" }, { press: at.orbit.press() }));
+    const result = await at.world.finish(running);
+    assert.deepEqual([result.state, result.said], stop ? ["over", null] : ["declined", "not this one"]);
+    const late = await at.world.finish(at.me.call(agree, { questions: [waiting.question] }, { press: at.orbit.press() }));
+    assert.equal(late.out.answers[0]?.status, "plan-changed");
+    assert.equal([...at.me.all(notes)].length, 0);
+  }
+});
+
+test("a waiting plan expires on the kernel clock and loses every question", { tags: ["agent.approval"] }, async () => {
+  const at = await desk();
+  const running = at.propose([create("expires")], { origin: "link" });
+  await at.pass();
+  assert.equal(at.rows()[0]?.state, "waits");
+  await at.world.run(at.world.now + limits.waits + 10);
+  assert.equal((await running).state, "over");
+  assert.equal([...at.me.all(questions)].length, 0);
+  assert.equal([...at.me.all(notes)].length, 0);
+});
+
+test("the declared operation uses the same steps; a real act can be found again after restart", { tags: ["tool.changes"] }, async () => {
+  const at = await desk(), changes = [create("once")];
+  const { out } = await at.world.finish(at.run.call(runSteps, { steps: changes }, { key: "through-the-gate" }));
+  assert.equal(out.state, "done");
+  assert.equal(at.rows()[0]?.plan, out.plan);
+  assert.equal([...at.me.all(notes)].length, 1);
+  await at.device.close();
+  const again = await at.device.open();
+  await at.load();
+  await at.world.finish(again.part("desk").start());
+  const seen = await at.world.finish(at.actor().call(getSteps, { plan: out.plan }));
+  assert.deepEqual(seen.out, out);
+  assert.equal([...again.me.all(notes)].length, 1);
+});
+
+test("a link that was not approved before the process died is only history, not an instruction on restart", { tags: ["agent.approval", "tool.changes"] }, async () => {
+  const at = await desk();
+  void at.propose([create("pending")], { origin: "link" });
+  await at.pass();
+  const [waiting] = at.rows();
+  assert.ok(waiting?.question);
+  at.device.cut("killed");
+  const again = await at.device.open();
+  const entry = await at.load();
+  await at.world.finish(again.part("desk").start());
+  const seen = await at.world.finish(entry.run({ run: at.actor(), on: "request:one", key: "call", origin: "link", steps: [create("pending")] }, new AbortController().signal));
+  assert.equal(seen.state, "over");
+  assert.equal([...again.me.all(notes)].length, 0);
+  const late = await at.world.finish(again.me.call(agree, { questions: [waiting.question] }, { press: again.press() }));
+  assert.equal(late.out.answers[0]?.status, "plan-changed");
+});
+
+test("a changed input between the preview and the press is not applied", { tags: ["agent.approval"] }, async () => {
+  const at = await desk(), id = await at.make();
+  const running = at.propose([{ operation: rename.id, input: { id, title: "tool" }, expect: [at.me.get(notes, id)!.$.revision] }], { origin: "link" });
+  await at.pass();
+  const edit = at.me.call(rename, { id, title: "person" });
+  await at.pass();
+  await edit;
+  await at.allow();
+  const result = await at.world.finish(running);
+  assert.equal(result.state, "stopped");
+  assert.equal(at.me.get(notes, id)?.title, "person");
 });

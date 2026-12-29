@@ -1,0 +1,302 @@
+import { patchNote } from "../../contracts/docmodel.ts";
+import {
+  allowSteps, change, limits, plans, runSteps, type Became, type Change, type Plan, type Proposal, type Reason, type Step, type Steps,
+} from "../../contracts/tool.ts";
+import {
+  agentEntry, digest, questions, Refusal, type AnyOperation, type Context, type Json, type Options, type Plan as Preview, type Revision, type Speaker, type Words,
+} from "../../kernel/index.ts";
+import { reasonsFor } from "./approvals.ts";
+import { inputsFor, Plans, report, type PlanKey, type Saved } from "./plans.ts";
+
+interface Prepared {
+  readonly operation: AnyOperation;
+  readonly input: Json;
+  readonly options: Options;
+  readonly preview: Preview;
+}
+interface Work {
+  readonly plan: PlanKey;
+  readonly proposal: Proposal;
+  readonly inputs: ReturnType<typeof inputsFor>;
+  readonly steps: Step[];
+  readonly actions: Map<number, Prepared>;
+  readonly until: string;
+  readonly signal: AbortSignal;
+  actor: Speaker;
+}
+
+const changed = () => new Refusal("changed", allowSteps.refuses.changed);
+const notAChange = () => new Refusal("not-a-change", runSteps.refuses["not-a-change"]);
+const denied = () => new Refusal("not-allowed", { zh: "请求者不能执行这项修改。", en: "The requester cannot make this change." });
+const finished = (row: Plan) => row.state !== "working" && row.state !== "waits";
+const keyOf = (plan: PlanKey, index: number) => `${plan}/${index + 1}`;
+const choice = (steps: readonly Step[]) => steps.flatMap((step, n) => step.state === "next" ? [n + 1] : []);
+const waiting = (step: Change, name: Words): Step => ({
+  ...step, state: "next", says: name, texts: null, because: [], question: null, shown: "", why: null, act: null, out: null,
+});
+const same = (a: readonly number[], b: readonly number[]) => a.join() === b.join();
+
+export class Changes implements Steps {
+  readonly #context: Context;
+  readonly #book: Plans;
+  readonly #operations = new Map<string, AnyOperation>();
+  readonly #running = new Map<PlanKey, { stamp: string; result: Promise<Became> }>();
+
+  private constructor(context: Context, book: Plans) {
+    this.#context = context;
+    this.#book = book;
+  }
+
+  static async open(context: Context, book: Plans): Promise<Changes> {
+    const changes = new Changes(context, book);
+    await new Promise<void>(ready => context.modules(modules => {
+      changes.#operations.clear();
+      for (const { of } of modules) for (const operation of Object.values(of.operations ?? {})) changes.#operations.set(operation.id, operation);
+      ready();
+    }));
+    context.work.once("recover-changes", "soon", async () => {
+      for (const row of book.all()) if (!finished(row) && row.session !== book.session) await changes.#recover(row);
+      await book.trim();
+    });
+    return changes;
+  }
+
+  #operation(id: string): AnyOperation {
+    const operation = this.#operations.get(id);
+    if (!operation || id.startsWith("tool.") || id.startsWith("ops.") || operation.agent === "never" || operation.does === "read"
+      || operation.does === "write" && operation.silent) throw notAChange();
+    return operation;
+  }
+
+  async run(given: Proposal, signal: AbortSignal): Promise<Became> {
+    const { run, key, on, origin, conversation, rests } = given, { person, agent } = run.by;
+    if (!agent || person !== this.#context.me || !key.trim() || run.signal.aborted || signal.aborted) throw denied();
+    const input = runSteps.input.check({ steps: given.steps, ...given.why !== undefined && { why: given.why } }, "input");
+    if (!input.steps.length) throw new Refusal("empty", runSteps.refuses.empty);
+    const proposal: Proposal = { ...input, run, key, on, ...origin && { origin }, ...conversation && { conversation }, ...rests && { rests } };
+    const plan: PlanKey = `plan:${digest(JSON.stringify([person, agent.id, key]))}`;
+    const stamp = digest(JSON.stringify([agent.session, on, input, origin, conversation]));
+    const active = this.#running.get(plan);
+    if (active) {
+      if (active.stamp !== stamp) throw changed();
+      return active.result;
+    }
+    const old = this.#book.get(plan);
+    if (old) {
+      if (old.agent.id !== agent.id || old.agent.session !== (agent.session ?? null) || old.on !== on || (old.why ?? null) !== (input.why ?? null)
+        || JSON.stringify(old.steps.map(({ operation, input, expect }) => ({ operation, input, expect }))) !== JSON.stringify(input.steps)) throw changed();
+      return report(old);
+    }
+    const result = this.#start(plan, proposal, AbortSignal.any([signal, run.signal, this.#context.signal]));
+    this.#running.set(plan, { stamp, result });
+    try { return await result; } finally { this.#running.delete(plan); }
+  }
+
+  async #actor(proposal: Proposal, signal: AbortSignal): Promise<Speaker> {
+    const { run } = proposal;
+    return this.#context.work.run({ lane: "now", signal }, async from => this.#context.use(agentEntry).open({
+      from, signal, agent: run.by.agent!,
+      bounds: ({ operation, input }) => operation === allowSteps ? { yes: true } : run.may(operation, input),
+    }));
+  }
+
+  async #start(plan: PlanKey, proposal: Proposal, signal: AbortSignal): Promise<Became> {
+    const inputs = inputsFor(proposal.steps);
+    const steps = proposal.steps.map(item => {
+      const op = this.#operation(item.operation);
+      const may = proposal.run.may(op);
+      if (!may.yes) throw new Refusal(may.code, may.says);
+      return waiting(item, op.name);
+    });
+    const life = new AbortController(), live = AbortSignal.any([signal, life.signal]);
+    const until = new Date(this.#context.now() + limits.waits).toISOString();
+    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), until, signal: live, actor: await this.#actor(proposal, live) };
+    try {
+      for (const [n, input] of inputs.entries()) {
+        const resolved = input(steps);
+        if (resolved.is === "ready") await this.#prepare(work, n, resolved.input);
+      }
+      await this.#save(work, "working");
+      const first = await this.#perform(work);
+      if (first) return report(first);
+      return report(await this.#decide(work));
+    } finally {
+      life.abort();
+      this.#context.work.once("trim-plans", "idle", () => this.#book.trim());
+    }
+  }
+
+  #save(work: Work, state: Plan["state"], waiting?: Pick<Saved, "asked" | "chosen" | "question">, expect?: Revision): Promise<Plan> {
+    const { plan, steps, until, proposal: { on, why, run } } = work, { id, model, session } = run.by.agent!;
+    return this.#book.save(plan, {
+      state, steps: steps.slice(), session: this.#book.session, agent: { id, model: model ?? null, session: session ?? null },
+      until, on, ...why !== undefined && { why }, ...waiting ?? { asked: [], chosen: [], question: null },
+    }, expect);
+  }
+
+  #reasons(work: Work, { operation, preview }: Prepared): Reason[] {
+    const { run, origin, conversation } = work.proposal, required: Reason[] = [];
+    if (operation.agent === "asks") required.push("kind");
+    if (operation.does === "reach" && operation !== patchNote) required.push("leaves");
+    if (operation.does === "write" && operation.writes.some(rule => rule.place === "device")) required.push("irreversible");
+    if (this.#context.workspace.kind === "team" && !preview.private && this.#context.use(agentEntry).drew(run)) required.push("private");
+    return reasonsFor(this.#context.own, { agent: run.by.agent!.id, operation: operation.id, origin, conversation }, required);
+  }
+
+  async #prepare(work: Work, n: number, input: Json): Promise<void> {
+    const step = work.steps[n]!, operation = this.#operation(step.operation), key = keyOf(work.plan, n);
+    const may = work.proposal.run.may(operation, input);
+    if (!may.yes) throw new Refusal(may.code, may.says);
+    const options: Options = { key, ...step.expect && { expect: step.expect as readonly Revision[] } };
+    const { plan: preview } = await work.actor.call(operation, input, { ...options, dry: true });
+    if (!preview) throw changed();
+    const prepared = { operation, input, options: { ...options, plan: preview.seal }, preview };
+    work.actions.set(n, prepared);
+    work.steps[n] = { ...step, says: preview.says, because: this.#reasons(work, prepared), shown: digest(JSON.stringify([preview.says, preview.changes])) };
+  }
+
+  async #perform(work: Work, allowed?: readonly number[]): Promise<Plan | undefined> {
+    const { steps, inputs, actions } = work;
+    for (const [n, step] of steps.entries()) {
+      if (step.state !== "next") continue;
+      if (work.signal.aborted) return this.#save(work, "stopped");
+      if (allowed && !allowed.includes(n + 1)) { steps[n] = { ...step, state: "left-out" }; continue; }
+      const resolved = inputs[n]!(steps);
+      if (resolved.is === "left-out") { steps[n] = { ...step, state: "left-out" }; continue; }
+      if (resolved.is === "waits") continue;
+      try {
+        if (!actions.has(n)) {
+          await this.#prepare(work, n, resolved.input);
+          if (allowed && steps[n]!.because.length) throw changed();
+        }
+        const prepared = actions.get(n)!;
+        const reasons = this.#reasons(work, prepared);
+        if (!allowed && reasons.length) { steps[n] = { ...steps[n]!, because: reasons }; continue; }
+        if (allowed && reasons.some(reason => !step.because.includes(reason))) throw changed();
+        steps[n] = { ...steps[n]!, state: "doing" };
+        await this.#save(work, "working");
+        if (work.signal.aborted || this.#reasons(work, prepared).some(why => !steps[n]!.because.includes(why))) throw changed();
+        const { operation, input, options } = prepared;
+        const { out, act } = await work.actor.call(operation, input, options);
+        steps[n] = { ...steps[n]!, state: "done", act: act ?? null, out: change.fields.input.check(out ?? null, "out") };
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        steps[n] = { ...steps[n]!, state: error.code === "uncertain" ? "unclear" : "failed", why: error.says };
+        return this.#save(work, "stopped");
+      }
+      await this.#save(work, "working");
+    }
+    if (!choice(steps).length) return this.#save(work, "done");
+  }
+
+  async #ask(actor: Speaker, operation: AnyOperation, input: Json, options: Options): Promise<NonNullable<Step["question"]>> {
+    if (operation.agent !== "asks" || !options.plan) throw changed();
+    try { await actor.call(operation, input, options); }
+    catch (error) {
+      if (!(error instanceof Refusal && error.code === "ask-first")) throw error;
+      for (const row of this.#context.all(questions)) if (row.plan.seal === options.plan) return row.key;
+    }
+    throw changed();
+  }
+
+  async #watch(work: Work, row: Plan): Promise<Plan> {
+    const ready = Promise.withResolvers<void>(), finish = () => ready.resolve();
+    const check = () => {
+      const current = this.#book.get(work.plan);
+      if (!current || current.state !== "waits" || !same(current.chosen, row.chosen)) return finish();
+      if (row.question && !this.#context.get(questions, row.question) && !row.steps.some(one => one.question && this.#context.get(questions, one.question))) finish();
+    };
+    const alarm = `question:${work.plan}`;
+    const off = this.#context.live(plans, { where: plan => plan.plan === work.plan }, check);
+    const answered = this.#context.live(questions, {}, check);
+    this.#context.work.after(Math.max(0, Date.parse(work.until) - this.#context.now()), alarm, finish);
+    work.signal.addEventListener("abort", finish, { once: true });
+    try {
+      if (!work.signal.aborted) { check(); await ready.promise; }
+      return this.#book.get(work.plan) ?? row;
+    } finally {
+      off();
+      answered();
+      work.signal.removeEventListener("abort", finish);
+      this.#context.work.forget(alarm);
+    }
+  }
+
+  async #decide(work: Work): Promise<Plan> {
+    const { steps, proposal, signal } = work;
+    const chosen = choice(steps);
+    let row = await this.#save(work, "waits", { chosen, asked: [], question: null });
+    const over = () => signal.aborted || this.#context.now() >= Date.parse(work.until);
+    proposal.rests?.(true);
+    try {
+      while (!over() && row.state === "waits") {
+        const selected = row.chosen;
+        const scope = new AbortController();
+        const input = { plan: work.plan, steps: selected, of: digest(JSON.stringify([steps.map(step => step.shown), selected])) };
+        const done = this.#book.asking(input);
+        try {
+          work.actor = await this.#actor(proposal, AbortSignal.any([signal, scope.signal]));
+          const key = `${work.plan}/allow/${input.of}`;
+          const preview = selected.length ? (await work.actor.call(allowSteps, input, { key, dry: true })).plan : undefined;
+          const question = preview ? await this.#ask(work.actor, allowSteps, input, { key, plan: preview.seal }) : null;
+          for (const [n, step] of steps.entries()) {
+            if (step.state !== "next") continue;
+            steps[n] = { ...step, question: null };
+            const resolved = work.inputs[n]!(steps);
+            if (!selected.includes(n + 1) || resolved.is !== "ready") continue;
+            await this.#prepare(work, n, resolved.input);
+            const { operation, input: value, options } = work.actions.get(n)!;
+            if (operation.agent === "asks") steps[n] = { ...steps[n]!, question: await this.#ask(work.actor, operation, value, options) };
+          }
+          row = await this.#save(work, "waits", { chosen: selected, asked: selected, question }, row.$.revision);
+          row = await this.#watch(work, row);
+          if (row.state !== "waits") return row;
+          if (over()) break;
+          if (!same(row.chosen, selected)) continue;
+          if (!preview) throw changed();
+          await work.actor.call(allowSteps, input, { key, plan: preview.seal });
+          if (over()) break;
+          const claimed = await this.#save(work, "working", undefined, row.$.revision);
+          if (claimed.state !== "working") return claimed;
+          return await this.#perform(work, selected) ?? this.#save(work, "stopped");
+        } catch (error) {
+          const latest = this.#book.get(work.plan);
+          if (latest?.state === "declined") return latest;
+          if (over()) break;
+          if (latest?.state === "waits" && !same(latest.chosen, selected)) { row = latest; continue; }
+          if (!(error instanceof Refusal)) throw error;
+          const n = selected[0];
+          if (n) steps[n - 1] = { ...steps[n - 1]!, state: "failed", why: error.says };
+          return this.#save(work, "stopped");
+        } finally {
+          scope.abort();
+          done();
+        }
+      }
+      return this.#save(work, "over");
+    } finally { proposal.rests?.(false); }
+  }
+
+  async #recover(row: Plan): Promise<void> {
+    const { plan, agent: { id, model, session }, on, until, why, steps } = row;
+    const recovered = steps.slice();
+    for (const [n, step] of steps.entries()) {
+      if (step.state !== "doing") continue;
+      const stop = new AbortController();
+      try {
+        const result = await this.#context.work.run({ lane: "now" }, async from => {
+          const caller = this.#context.use(agentEntry).open({ from, agent: { id, ...model && { model }, ...session && { session } },
+            signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
+          return caller.became(this.#operation(step.operation), keyOf(plan, n));
+        });
+        recovered[n] = result.is === "done" ? { ...step, state: "done", act: result.act, out: change.fields.input.check(result.out ?? null, "out") }
+          : { ...step, state: result.is === "never" ? "next" : "unclear" };
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        recovered[n] = { ...step, state: "unclear", why: error.says };
+      } finally { stop.abort(); }
+    }
+    const state = row.state === "waits" ? "over" : recovered.every(step => step.state === "done") ? "done" : "stopped";
+    await this.#book.save(plan, { state, agent: row.agent, session: row.session, on, until, steps: recovered, asked: [], chosen: [], question: null, ...why && { why } }, row.$.revision);
+  }
+}

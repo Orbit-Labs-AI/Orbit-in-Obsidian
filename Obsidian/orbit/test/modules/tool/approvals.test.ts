@@ -15,7 +15,7 @@ test("a reversible rewrite goes ahead without a standing grant; only permanent d
   };
   const valid = (because: string[]) => keepPlan.input.check({ plan: "plan:demo", as: {
     state: "working", agent: { id: agent, model: null, session: null }, steps: [{ ...step, because }],
-    session: "here", until: "later", on: null, asked: [], question: null,
+    session: "here", until: "later", on: null, chosen: [], asked: [], question: null,
   } }).ok;
   assert.equal(valid([]), true);
   assert.equal(valid(["rewrites"]), false);
