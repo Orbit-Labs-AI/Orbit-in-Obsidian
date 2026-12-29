@@ -144,7 +144,7 @@ const giveBackStand = {
   },
 };
 
-const { when: _soloOnly, ...reviewRest } = reviewModule;
+const reviewRest = reviewModule;
 const hasGiveBack = "giveBackReview" in reviewRest.operations;
 const teamReviewContract = {
   ...reviewRest,
