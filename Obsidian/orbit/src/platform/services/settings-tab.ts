@@ -7,6 +7,7 @@ import {
   type SettingDefinitionItem,
   type SettingDefinitionPage,
   type SettingDefinitionRender,
+  type SettingGroup,
   type SettingGroupItem,
 } from "obsidian";
 import type { SettingsTab, TabGroup, TabPage, TabRow } from "../../contracts/config.ts";
@@ -70,7 +71,21 @@ export function createObsidianSettingsTab(
     if (focused instanceof (doc.defaultView ?? window).HTMLElement && focused.isConnected && doc.activeElement !== focused) focused.focus({ preventScroll: true });
   };
 
-  const toItem = (row: TabRow | TabPage): SettingGroupItem => {
+  /** The heading with what belongs to it. Obsidian itself takes only the words of a heading. */
+  const head = (group: SettingGroup, { heading, says, scope }: TabGroup) => {
+    if (!heading || !says && !scope) return;
+    const view = group.listEl.ownerDocument, all = view.createDocumentFragment();
+    for (const [name, words] of [["title", heading], ["scope", scope], ["says", says]] as const) {
+      if (!words) continue;
+      const one = view.createElement("span");
+      one.className = "orbit-settings-heading-" + name;
+      one.textContent = words;
+      all.append(one);
+    }
+    group.setHeading(all);
+  };
+
+  const toItem = (row: TabRow | TabPage, group?: TabGroup): SettingGroupItem => {
     if (isPage(row)) {
       const def: ExtendedPageDef = {
         type: "page",
@@ -80,7 +95,7 @@ export function createObsidianSettingsTab(
         displayValue: () => row.value(),
         status: () => (row.warns() ? "warning" : null),
         visible: () => row.shown(),
-        items: row.groups.map(toGroup),
+        items: row.groups.map(one => toGroup(one)),
       };
       defsById.set(row.id, def);
       return def;
@@ -92,7 +107,8 @@ export function createObsidianSettingsTab(
       aliases: [...row.aliases],
       searchable: row.searchable,
       visible: () => row.shown(),
-      render: (setting: Setting) => {
+      render: (setting: Setting, around: SettingGroup) => {
+        if (group && around) head(around, group);
         const withNoInfo = setting as Setting & { setNoInfo?: () => Setting };
         if (typeof withNoInfo.setNoInfo === "function") withNoInfo.setNoInfo();
         else setting.infoEl.style.display = "none";
@@ -127,8 +143,8 @@ export function createObsidianSettingsTab(
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
-      cls: "orbit-settings-plain",
-      items: group.rows.map(toItem),
+      cls: "orbit-settings" + (group.look ? " orbit-settings-" + group.look : ""),
+      items: group.rows.map((row, at) => toItem(row, at === 0 ? group : undefined)),
     };
     return def;
   };
@@ -142,7 +158,7 @@ export function createObsidianSettingsTab(
 
     override getSettingDefinitions(): SettingDefinitionItem[] {
       defsById.clear();
-      return currentGroups.map(toGroup);
+      return currentGroups.map(one => toGroup(one));
     }
 
     override display(): void {

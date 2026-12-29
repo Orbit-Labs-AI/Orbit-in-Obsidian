@@ -40,7 +40,7 @@ export const openObsidianSyncSettings = operation({
   does: "reach",
   agent: "may",
   uses: [obsidianSync],
-  name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },
+  name: { zh: "打开同步设置", en: "Open Sync settings" },
   what: { zh: "打开 Obsidian 原生的 Sync 设置页，方便查看或更改同步选项。", en: "Opens Obsidian's native Sync settings page to inspect or change sync switches." },
   says: (_input, lang) => lang === "zh" ? "打开 Obsidian Sync 设置" : "Open Obsidian Sync settings",
   input: shape({}),
@@ -52,8 +52,8 @@ export const obsidianSyncState = settingsPart({
   feature: "obsidian-sync.settings-status",
   name: { zh: "Obsidian Sync 状态", en: "Obsidian Sync status" },
   icon: "refresh-cw",
-  at: "sync/method",
-  order: 20,
+  at: "sync",
+  order: 10,
 });
 
 export const obsidianSyncModule = contract({

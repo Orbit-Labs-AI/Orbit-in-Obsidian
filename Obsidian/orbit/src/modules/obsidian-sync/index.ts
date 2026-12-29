@@ -1,4 +1,4 @@
-import { implement, Refusal, type Line, type Lines } from "../../kernel/index.ts";
+import { implement, Refusal, type Line, type Lines, type Words } from "../../kernel/index.ts";
 import {
   enableObsidianSyncOtherTypes,
   obsidianSync,
@@ -8,26 +8,21 @@ import {
   type ObsidianSyncReport,
 } from "../../contracts/obsidian-sync.ts";
 
+const NAMES: Readonly<Record<ObsidianSyncReport["phase"], { readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words }>> = {
+  "not-set-up": { tone: "off", name: { zh: "尚未设置 Obsidian Sync", en: "Obsidian Sync is not set up" } },
+  settled: { tone: "good", name: { zh: "Obsidian Sync 已同步", en: "Obsidian Sync is up to date" } },
+  working: { tone: "busy", name: { zh: "Obsidian Sync 正在同步", en: "Obsidian Sync is syncing" } },
+  offline: { tone: "warn", name: { zh: "Obsidian Sync 处于离线状态", en: "Obsidian Sync is offline" } },
+  paused: { tone: "warn", name: { zh: "Obsidian Sync 已暂停", en: "Obsidian Sync is paused" } },
+  stopped: { tone: "warn", name: { zh: "Obsidian Sync 已停止", en: "Obsidian Sync has stopped" } },
+  failed: { tone: "warn", name: { zh: "Obsidian Sync 需要处理", en: "Obsidian Sync needs attention" } },
+  unknown: { tone: "off", name: { zh: "无法读取 Obsidian Sync 的状态", en: "The state of Obsidian Sync cannot be read" } },
+};
 export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
   const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
-  if (report.phase !== "failed" && report.phase !== "paused") {
-    const lines: Line[] = [{
-      kind: "says", id: "obsidian-sync.summary",
-      says: { zh: "{status}", en: "{status}" }, places: { status: { words: report.summary } },
-    }];
-    if (report.canOpenSettings && (report.phase === "not-set-up" || report.phase === "unknown")) {
-      lines.push({ kind: "act", id: "obsidian-sync.open-settings-action", act: open });
-    }
-    return lines;
-  }
-  const act = report.canEnableOtherTypes
-    ? { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name }
-    : report.canOpenSettings ? open : undefined;
-  const lines: Line[] = [{ kind: "todo", id: "obsidian-sync.warning", says: report.summary, ...(act && { act }) }];
-  if (report.canEnableOtherTypes && report.canOpenSettings) lines.push({
-    kind: "act", id: "obsidian-sync.open-settings-action", act: open,
-  });
-  return lines;
+  const mend = { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name };
+  const acts = [...report.canEnableOtherTypes ? [mend] : [], ...report.canOpenSettings ? [open] : []], [act, ...or] = acts;
+  return [{ kind: "state", id: "obsidian-sync.summary", ...NAMES[report.phase], says: report.summary, ...act && { act }, ...or.length > 0 && { or } }];
 }
 
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {

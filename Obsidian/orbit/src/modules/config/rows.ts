@@ -1,5 +1,4 @@
 import type {
-  As,
   Json,
   Line,
   LineWord,
@@ -11,20 +10,26 @@ import type {
   SettingsStay,
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { SettingField, unsavedWords } from "./field.ts";
+import { SettingField } from "./field.ts";
 import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
 import {
-  Checkbox,
+  Button,
   EditableWord,
   Segmented,
   SettingIntro,
   SettingItemRow,
   SettingListEditor,
+  SettingFold,
+  SettingHead,
   SettingRow,
+  SettingSelect,
+  SettingState,
   SettingTodoRow,
+  Switch,
   Toolbar,
   UnfoldingAction,
   component,
+  fitBeside,
   h,
   menu,
   modOf,
@@ -40,7 +45,6 @@ import {
   type Keep,
   type Option,
   type Place,
-  type SlipAction,
   type State,
   type Words,
 } from "../../ui/index.ts";
@@ -50,11 +54,8 @@ import {
   foreignEditWords,
   lockWords,
   optionsOf,
-  pendingShortValueOf,
   settingKind,
   shortValueOf,
-  splitPendingSentence,
-  splitSentence,
   targetScopeOf,
   teamSuggestionWords,
   toWords,
@@ -63,10 +64,8 @@ import {
 } from "./sentence.ts";
 import { entriesOf, problemOf } from "./value.ts";
 
-const DEFAULT_NOTE: Words = ["默认", "Default"];
 const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
-const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
@@ -158,10 +157,9 @@ function waitingFor(stay: SettingsStay, id: string): Written {
 export const SettingRowView = component({
   id: "config-setting-row",
   name: ["设置项", "Setting row"],
-  purpose: ["将一条声明的设置绘制为完整句子、键值行或勾选项。", "Renders one declared setting as a whole sentence, key-value line, or check."],
+  purpose: ["按声明画出一项设置：名称、完整说明，和适合它类型的控件。", "Draws one declared setting: its name, the full explanation, and the control that fits its type."],
   props: {
     setting: s.own<Setting>(),
-    as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
     mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
@@ -179,7 +177,6 @@ export const SettingRowView = component({
   const current = state<SettingExplain>(initialExp);
   const { stored, typed, entry } = waitingFor(initialProps.stay, initialProps.setting.id);
   stored.value = String(initialExp.value ?? "");
-  const typing = state(false);
   const keep: Keep = {
     read: () => typed.peek(),
     write: (_, held) => {
@@ -276,130 +273,76 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+  return ({ setting, stay, mod: givenMod, feature, onChanged }) => {
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
-    const exp = current.value;
-    const kind = settingKind(setting);
-    const target = targetScopeOf(setting, stay.workspace);
-    const isText = kind === "whole" || kind === "text";
-    const unsaved = isText && typed.value && String(typed.value.values.value ?? "") || undefined;
-    const baseLocked = lockWords(exp) ?? target.readOnlyReason;
-    const locked: Words | undefined = baseLocked && unsaved
-      ? [`${baseLocked[0]}（未保存输入：${unsaved}）`, `${baseLocked[1]} (unsaved draft: ${unsaved})`]
-      : baseLocked;
-    const resettable = target.writable && canReset(setting, exp);
-    const running = runningValueOf(stay, setting);
-    const pendingRestart = isRestartPending(stay, setting, exp.value);
+    const exp = current.value, kind = settingKind(setting), target = targetScopeOf(setting, stay.workspace), label = toWords(setting.name);
+    const locked: Words | undefined = lockWords(exp) ?? target.readOnlyReason;
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
-    const foreignExplain = locked ? null : foreign.value;
-    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
-
-    if (as === "checks" && kind === "flag") {
-      return h(Checkbox, {
-        label: toWords(setting.name),
-        checked,
-        blocked: locked,
-        onChange: next => { void commit(next); },
-      });
+    const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
+    const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
+    const restart = pendingRestart && stay.restart ? { label: RESTART_ACT, icon: "refresh-cw", onPress: async () => {
+      if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return;
+      clearRestartPending(stay, moduleId, setting, current.peek().value);
+      restartTick.value += 1;
+      onChanged?.();
+    } } : undefined;
+    const notes = [
+      ...locked ? [{ icon: "lock", text: locked }] : [],
+      ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
+      ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
+      ...team ? [{ icon: "users", text: team }] : [],
+    ];
+    const before = exp.team !== undefined && setting.for !== "team" ? exp.team : setting.normal as Json, was = shortValueOf(setting, before, mod);
+    const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
+      ? { label: [`恢复为“${was[0]}”`, `Back to “${was[1]}”`] as Words, onPress: () => commit(setting.normal as Json, true) }
+      : undefined;
+    const options: readonly Option[] = kind === "one" || setting.optionWhat ? optionsOf(setting, env).map(({ id, label }) => ({ id, label, ...setting.optionWhat?.[id] && { note: toWords(setting.optionWhat[id]) } })) : [];
+    const pick = (id: string) => { const next: Json = kind === "flag" ? id === "on" : id; if (!equalValue(next, current.peek().value)) void commit(next); };
+    if (setting.optionWhat) {
+      return h(SettingRow, { name: label, what: toWords(setting.what), wide: true, ...back && { back }, notes },
+        h(Segmented, { label, along: "column", value: chosen, options: locked ? options.map(one => one.id === chosen.value ? one : { ...one, blocked: locked }) : options, onPick: pick }));
     }
-
-    const about = toWords(setting.what);
-    const counts = target.words;
-    const teamNote = teamSuggestionWords(setting, exp, mod);
-    const note = pendingRestart ? restartNote(feature) : (isText ? undefined : foreignWords) ?? teamNote;
-    const moduleId = setting.id.split(".")[0]!;
-    const action: SlipAction | undefined = pendingRestart && stay.restart
-      ? {
-          label: RESTART_ACT,
-          icon: "refresh-cw",
-          onPress: async () => {
-            if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return false;
-            clearRestartPending(stay, moduleId, setting, current.peek().value);
-            restartTick.value += 1;
-            onChanged?.();
-            return true;
-          },
-        }
-      : setting.normal === null && kind === "text" && setting.says?.none
-        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
-        : undefined;
-    const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
-    const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
-
-    const slipBody = (close: () => void): Child => {
-      if (kind === "flag" || kind === "one") {
-        const opts: readonly Option[] = optionsOf(setting, env).map(option => ({
-          id: option.id,
-          label: option.label,
-          ...(option.isDefault ? { note: DEFAULT_NOTE } : {}),
-        }));
-        return h(Segmented, {
-          label: toWords(setting.name),
-          along: "column",
-          value: chosen,
-          options: opts,
-          onPick: id => {
-            const next: Json = kind === "flag" ? id === "on" : id;
-            const changedValue = !equalValue(next, current.peek().value);
-            if (changedValue) void commit(next);
-            if (!setting.restarts || !changedValue) close();
-          },
+    const control: Child =
+      kind === "flag" ? h(Switch, { label, on: checked, ...locked && { locked }, onChange: next => { void commit(next); } })
+      : kind === "one" ? fitBeside(options) && !locked
+        ? h(Segmented, { label, along: "well", value: chosen, options, onPick: pick })
+        : h(SettingSelect, { label, value: chosen, options, ...locked && { locked }, onPick: pick })
+      : isTyped ? h(SettingField, { setting, stored, keep, ...locked && { locked }, ...changedBy(foreignExplain, stay), onSave: next => commit(next, false, true) })
+      : h(SettingListEditor, {
+          label, entry, keep, ...entriesOf(setting), items: Array.isArray(exp.value) ? exp.value as readonly string[] : [], ...locked && { locked },
+          onAdd: entry => commit([...entries(), entry], false, true), onRemove: removeEntry,
         });
-      }
-      if (isText) {
-        const wrote = foreignExplain?.wrote;
-        const ownElsewhere = Boolean(stay.me && wrote?.by.id === stay.me);
-        const who = !ownElsewhere && wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
-        const changedBy: Words | undefined = ownElsewhere ? ["你在别处", "You elsewhere"] : who ? [who, who] : undefined;
-        return h(SettingField, {
-          setting,
-          stored,
-          keep,
-          ...(changedBy ? { changedBy } : {}),
-          onSave: next => commit(next, false, true),
-          ...(resettable ? {} : { onDefault: () => {} }),
-          onOpen: open => { typing.value = open; },
-        });
-      }
-      const { max, length } = entriesOf(setting);
-      return h(SettingListEditor, {
-        label: toWords(setting.name),
-        entry,
-        keep,
-        items: Array.isArray(exp.value) ? exp.value as readonly string[] : [],
-        max,
-        length,
-        onAdd: entry => commit([...entries(), entry], false, true),
-        onRemove: removeEntry,
-      });
-    };
+    return h(SettingRow, { name: label, what: toWords(setting.what), small: kind === "flag", wide: kind === "list" || isTyped && (setting.type as { readonly multiline?: boolean }).multiline === true, ...back && { back }, notes }, control);
+  };
+});
 
-    const split = pendingRestart
-      ? splitPendingSentence(setting, exp.value, running, mod)
-      : splitSentence(setting, exp.value, mod);
-    const wordValue = as === "lines"
-      ? (pendingRestart ? pendingShortValueOf(setting, exp.value, mod) : shortValueOf(setting, exp.value, mod))
-      : split.word;
-    const wordNode = h(EditableWord, {
-      name: toWords(setting.name),
-      value: wordValue,
-      about,
-      counts,
-      ...(note ? { note } : {}),
-      ...(action ? { action } : {}),
-      ...(onDefault ? { onDefault } : {}),
-      ...(defaultLabel ? { defaultLabel } : {}),
-      ...(locked ? { locked } : {}),
-      ...(foreignWords ? { changed: foreignWords } : {}),
-      ...(unsaved && !typing.value ? { wrong: unsavedWords(unsaved) } : {}),
-      change: { slip: slipBody },
-    });
+/** Who has just changed what somebody is typing. */
+function changedBy(foreign: SettingExplain | null, { me }: SettingsStay): { readonly changedBy?: Words } {
+  const by = foreign?.wrote?.by;
+  if (!by) return {};
+  if (me && by.id === me) return { changedBy: ["你在别处", "You elsewhere"] };
+  return by.name && !isOpaqueId(by.name, [by.id, foreign!.wrote!.device]) ? { changedBy: [by.name, by.name] } : {};
+}
 
-    if (as === "lines") {
-      return h(SettingRow, { label: toWords(setting.short ?? setting.name) }, wordNode);
-    }
-    return sentence(split.template, { word: wordNode });
+/** The control of a row that a module hands over as data. */
+const PartControl = component({
+  id: "config-part-control",
+  name: ["部件行的控件", "Control of a part's row"],
+  purpose: ["模块以数据给出的一行，右边的控件：并排的两三项、下拉选择，或显示当前值、按下后打开的按钮。", "The control of a row that a module hands over as data: two or three side by side, a menu, or a button that shows the value and opens what changes it."],
+  props: { word: s.own<LineWord>(), name: s.words(), stay: s.own<SettingsStay>() },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const first = ui.props.peek().word, now = state("choose" in first ? first.now : "");
+  return ({ word, name, stay }) => {
+    if (!("choose" in word)) return word.act ? h(Button, { label: toWords(word.words), onPress: from => attempt(ui.ground, () => stay.invoke?.(word.act!, from)) }) : sentence(toWords(word.words) as unknown as readonly [`${string}`, `${string}`], {} as never);
+    if (now.peek() !== word.now) now.value = word.now;
+    const options = word.choose.map(({ id, words }) => ({ id, label: toWords(words) }));
+    const pick = (id: string) => { const one = word.choose.find(choice => choice.id === id); if (one && id !== word.now) void attempt(ui.ground, () => stay.invoke?.(one.act)); };
+    return fitBeside(options) ? h(Segmented, { label: name, along: "well", value: now, options, onPick: pick }) : h(SettingSelect, { label: name, value: now, options, onPick: pick });
   };
 });
 
@@ -516,6 +459,14 @@ export const PartRowView = component({
     const acts = current.filter((line): line is Extract<Line, { kind: "act" }> => line.kind === "act");
     const rest = current.filter(line => line.kind !== "act");
     const nodes: Child[] = rest.map(line => {
+      if (line.kind === "state") {
+        const acts = [...line.act ? [line.act] : [], ...line.or ?? []].filter(act => act.name);
+        return h(SettingState, { key: line.id, tone: line.tone, name: toWords(line.name), ...line.says && { says: toWords(line.says) } },
+          ...acts.map((act, at) => h(Button, { key: act.name!.en, label: toWords(act.name!), ...at === 0 && line.tone === "warn" && { tone: "main" as const }, onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)) })));
+      }
+      if (line.kind === "section") return h(SettingHead, { key: line.id, title: toWords(line.name), ...line.says && { lead: toWords(line.says) } });
+      if (line.kind === "row" && offers && "choose" in line.control) return h(PicturedChoice, { key: line.id, id: line.id, word: line.control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
+      if (line.kind === "row") return h(SettingRow, { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } }, h(PartControl, { word: line.control, name: toWords(line.name), stay: currentStay }));
       if (line.kind === "todo") {
         return h(SettingTodoRow, {
           key: line.id,
@@ -568,9 +519,20 @@ export const PartRowView = component({
   };
 });
 
-export function drawIntroRow(host: Host, words: Words): (into: unknown) => () => void {
+export function drawHeadRow(host: Host, title: Words, lead: Words): (into: unknown) => () => void {
   return into => {
-    const mounted = mount(host, into as Element, () => h(SettingIntro, { text: words }));
+    const mounted = mount(host, into as Element, () => h(SettingHead, { title, lead }));
+    return () => mounted.end();
+  };
+}
+
+const ADVANCED: Words = ["高级设置", "Advanced settings"];
+/** Obsidian marks a row that it was asked to show. One behind the fold opens it. */
+export function drawFoldRow(host: Host, open: State<boolean>, says: Words, changed: number): (into: unknown) => () => void {
+  return into => {
+    const place = into as HTMLElement, mounted = mount(host, place, () => h(SettingFold, { open, label: ADVANCED, says: [says[0].replace(/。$/, ""), says[1].replace(/\.$/, "")], ...changed > 0 && { beside: [`改过 ${changed} 项`, `${changed} changed`] as Words } }));
+    const page = place.closest(".setting-group")?.parentElement;
+    if (page) mounted.life.on(page, "animationstart", event => { if ((event as AnimationEvent).animationName === "orbit-setting-found") open.value = true; });
     return () => mounted.end();
   };
 }
@@ -579,14 +541,13 @@ export function drawSettingRow(
   host: Host,
   stay: SettingsStay,
   setting: Setting,
-  as: As,
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+      h(SettingRowView, { setting, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
     return () => mounted.end();
   };
 }

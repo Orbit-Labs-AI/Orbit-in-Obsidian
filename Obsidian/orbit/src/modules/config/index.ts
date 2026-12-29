@@ -21,5 +21,5 @@ export {
   type SettingKind,
   type SplitSentence,
 } from "./sentence.ts";
-export { drawIntroRow, drawPartRow, drawSettingRow, readExplain } from "./rows.ts";
+export { drawHeadRow, drawPartRow, drawSettingRow, readExplain } from "./rows.ts";
 export { buildTabGroups, connectSettingsTab, type BuildTabOptions, type ConnectSettingsTabOptions } from "./tab.ts";

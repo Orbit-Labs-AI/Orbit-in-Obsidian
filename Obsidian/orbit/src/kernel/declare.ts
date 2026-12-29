@@ -182,7 +182,13 @@ export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
   | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+  | { readonly kind: "act"; readonly id: string; readonly act: Press }
+  /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
+  | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words; readonly says?: Words; readonly act?: Press; readonly or?: readonly Press[] }
+  /** A heading; what follows stands in its box. */
+  | { readonly kind: "section"; readonly id: string; readonly name: Words; readonly says?: Words; readonly scope?: "device" | "person" | "team" }
+  /** As a setting stands: its name, the full explanation, and its control at the right. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Words; readonly what: Words; readonly control: LineWord; readonly note?: Words };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }

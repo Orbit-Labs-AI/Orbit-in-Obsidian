@@ -1,53 +1,114 @@
 @layer orbit.parts {
-  .setting-item.orbit-settings-row {
-    display: block;
-    padding: 10px 18px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+  /* One page of settings: a heading, a box of rows, and in every row the control in the same column at the right. */
+  .orbit-settings {
+    --orbit-text: 14px;
+    --orbit-small: 12.5px;
+    --orbit-control: 32px;
+    --orbit-column: 208px;
+    --orbit-side-room: 16px;
+    margin: 0 !important;
+    font-size: 14px;
   }
 
-  .orbit-settings-plain > .setting-items {
-    padding: 0 !important;
-    border: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
+  .orbit-settings .orbit-root {
+    --orbit-text: 14px;
+    --orbit-side: 14px;
+    --orbit-small: 12.5px;
+    --orbit-target: var(--orbit-control);
+    block-size: auto;
+    line-height: 20px;
   }
 
-  /* The heading of a group is told from the page's title by room, not by a paler ink. */
-  .orbit-settings-plain > .setting-item-heading {
-    padding-block-start: 14px !important;
-  }
+  @media (hover: none) {
+    .orbit-settings {
+      --orbit-text: 16px;
+      --orbit-small: 14px;
+      --orbit-control: 44px;
+    }
 
-  .orbit-settings-plain > .setting-item-heading > .setting-item-info > .setting-item-name {
-    color: var(--text-normal) !important;
-    font-size: var(--font-text-size);
-  }
-
-  /* The pages of the settings: nothing stands between two of them, and the row says itself that it can be pressed. */
-  .orbit-settings-plain .setting-item.mod-navigable {
-    padding: 10px 18px !important;
-    border-radius: var(--radius-m);
-  }
-
-  .orbit-settings-plain .setting-item.mod-navigable::before {
-    content: none !important;
-  }
-
-  .orbit-settings-plain .setting-item.mod-navigable .setting-item-name {
-    font-size: var(--font-text-size);
-    font-weight: 500;
-  }
-
-  @media (hover: hover) {
-    .orbit-settings-plain .setting-item.mod-navigable:hover {
-      background: var(--background-modifier-hover);
+    .orbit-settings .orbit-root {
+      --orbit-text: 16px;
+      --orbit-side: 16px;
+      --orbit-small: 14px;
+      line-height: 24px;
     }
   }
 
-  .setting-item.orbit-settings-row.is-flashing {
-    background: color-mix(in oklab, var(--orbit-here) 16%, transparent);
-    border-radius: var(--radius-s);
+  .orbit-settings > .setting-items {
+    padding: 0 !important;
+    border: 1px solid var(--background-modifier-border) !important;
+    border-radius: 10px !important;
+    background: var(--background-primary) !important;
+    box-shadow: none !important;
+    overflow: clip;
+  }
+
+  .orbit-settings-plain > .setting-items {
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    overflow: visible;
+  }
+
+  .orbit-settings > .setting-item-heading {
+    margin: 0 !important;
+    padding: 24px 0 8px !important;
+    border: 0 !important;
+  }
+
+  .orbit-settings + .orbit-settings:not(.orbit-settings-plain, :has(> .setting-item-heading)) {
+    margin-block-start: 16px !important;
+  }
+
+  .orbit-settings-plain + .orbit-settings:not(.orbit-settings-plain, :has(> .setting-item-heading)) {
+    margin-block-start: 24px !important;
+  }
+
+  .orbit-settings > .setting-item-heading > .setting-item-name {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding: 0 !important;
+    color: var(--text-normal) !important;
+    font-size: 14px !important;
+    font-weight: 600 !important;
+    line-height: 20px !important;
+    text-transform: none;
+  }
+
+  .orbit-settings-heading-scope {
+    margin-inline-start: auto;
+    color: var(--orbit-soft);
+    font-size: 12.5px;
+    font-weight: 400;
+  }
+
+  .orbit-settings-heading-says {
+    flex: 0 0 100%;
+    max-inline-size: 60em;
+    color: var(--orbit-soft);
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 19px;
+  }
+
+  .setting-item.orbit-settings-row {
+    display: block;
+    padding: 0 !important;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .orbit-settings .setting-item.orbit-settings-row::before,
+  .orbit-settings .setting-item.orbit-settings-row::after {
+    content: none !important;
+  }
+
+  .orbit-settings:not(.orbit-settings-plain) .orbit-settings-row + .orbit-settings-row {
+    border-block-start: 1px solid var(--background-modifier-border) !important;
   }
 
   .setting-item.orbit-settings-row > .setting-item-control {
@@ -56,6 +117,483 @@
     inline-size: 100%;
     min-inline-size: 0;
     text-align: start;
+  }
+
+  /* The advanced part is shown by the state of the line before it, so that Obsidian's own search finds what stands there. */
+  .orbit-settings:has(.orbit-setting-fold[aria-expanded="false"]) ~ .orbit-settings-advanced:not(:has(.is-flashing)) {
+    display: none !important;
+  }
+
+  .setting-item.orbit-settings-row.is-flashing {
+    animation: orbit-setting-found 1ms;
+    background: color-mix(in oklab, var(--orbit-here) 10%, transparent);
+  }
+
+  @keyframes orbit-setting-found {
+    from { opacity: 1; }
+  }
+
+  .orbit-setting-head {
+    display: grid;
+    gap: 4px;
+  }
+
+  /* The page says its name itself; above it stays the way back. A phone has the name in its bar. */
+  .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-title {
+    visibility: hidden;
+  }
+
+  body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar {
+    margin-inline-start: -10px;
+  }
+
+  .is-phone .orbit-setting-head-title {
+    display: none;
+  }
+
+  .is-phone .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-title {
+    visibility: visible;
+  }
+
+  .orbit-setting-head-title {
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 30px;
+    letter-spacing: -0.01em;
+  }
+
+  .orbit-setting-head-lead {
+    max-inline-size: 46em;
+    color: var(--orbit-soft);
+    text-wrap: balance;
+  }
+
+  .orbit-setting-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--orbit-column, 208px);
+    align-items: center;
+    column-gap: 32px;
+    padding: 16px;
+  }
+
+  .orbit-setting-row[data-wide] {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 12px;
+  }
+
+  .orbit-setting-row-text {
+    min-inline-size: 0;
+  }
+
+  .orbit-setting-row-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: 20px;
+  }
+
+  .orbit-setting-row-head > .orbit-unfolding-action {
+    --orbit-target: 24px;
+    margin-block: -2px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-setting-row-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-row-what {
+    max-inline-size: 46em;
+    margin-block-start: 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+    overflow-wrap: anywhere;
+    text-wrap: pretty;
+  }
+
+  .orbit-setting-row-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    margin-block-start: 8px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+  }
+
+  .orbit-setting-row-note[data-tone="warn"] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-setting-row-said {
+    flex: 0 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-row-control {
+    display: grid;
+    justify-items: stretch;
+    min-inline-size: 0;
+  }
+
+  .orbit-setting-row-control > :is(.orbit-switch, .orbit-button) {
+    justify-self: end;
+  }
+
+  /* The row says the name and the reason; its control stays by itself. */
+  .orbit-setting-row-control :is(.orbit-switch-head, .orbit-switch-meta, .orbit-field-frame-head, .orbit-field-frame-locked) {
+    display: none;
+  }
+
+  .orbit-setting-row-control .orbit-field-frame {
+    display: block;
+  }
+
+  .orbit-setting-row-control .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble {
+    display: none;
+  }
+
+  .orbit-setting-row-control .orbit-switch {
+    display: block;
+  }
+
+  .orbit-setting-row-control .orbit-switch-control {
+    min-inline-size: 0;
+    min-block-size: 24px;
+  }
+
+  .orbit-setting-row-control .orbit-switch-track {
+    border: 0;
+    background: color-mix(in srgb, var(--orbit-ink) 22%, var(--orbit-ground));
+  }
+
+  .orbit-setting-row-control .orbit-switch[data-on] .orbit-switch-track {
+    background: var(--orbit-here);
+  }
+
+  .orbit-setting-row-control .orbit-switch-thumb,
+  .orbit-setting-row-control .orbit-switch[data-on] .orbit-switch-thumb {
+    inset-block-start: 2px;
+    inset-inline-start: 2px;
+    inline-size: 18px;
+    block-size: 18px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.24);
+  }
+
+  /* One family: as high, as wide, with the same edge. */
+  .orbit-setting-select,
+  .orbit-setting-row-control > .orbit-button,
+  .orbit-setting-state-acts > .orbit-button,
+  :is(.orbit-setting-row-control, .orbit-action-row) .orbit-field-frame[data-framed] > .orbit-field-frame-control,
+  .orbit-segmented[data-along="well"] {
+    min-block-size: var(--orbit-control, 32px);
+    border: 1px solid var(--background-modifier-border-hover);
+    border-radius: 7px;
+    background: var(--orbit-ground);
+  }
+
+  .orbit-setting-row-control > .orbit-button,
+  .orbit-setting-state-acts > .orbit-button {
+    margin: 0;
+  }
+
+  .orbit-setting-state-acts > .orbit-button[data-tone="main"] {
+    border-color: transparent;
+    background: var(--orbit-here);
+  }
+
+  .orbit-setting-select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    inline-size: 100%;
+    padding: 0 8px 0 12px;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .orbit-setting-select > .orbit-icon {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-setting-select-now {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-setting-select:hover:not([data-locked]),
+  .orbit-setting-select[aria-expanded="true"] {
+    background: var(--orbit-near);
+  }
+
+  .orbit-setting-select[data-locked] {
+    color: var(--orbit-soft);
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  .orbit-setting-row-control .orbit-field-frame[data-framed] > .orbit-field-frame-control {
+    display: grid;
+    align-items: center;
+    padding: 0 12px;
+    overflow: clip;
+  }
+
+  .orbit-setting-row-control .orbit-field-frame[data-framed] > .orbit-field-frame-control:focus-within {
+    border-color: var(--orbit-focus);
+    box-shadow: 0 0 0 1px var(--orbit-focus);
+  }
+
+  .orbit-setting-row-control .orbit-field-frame[data-framed][data-wrong] > .orbit-field-frame-control {
+    border-color: var(--orbit-crit);
+    background: var(--orbit-ground);
+  }
+
+  .orbit-setting-row-control .orbit-field-frame[data-framed][data-locked] > .orbit-field-frame-control {
+    border: 1px solid var(--background-modifier-border);
+    opacity: 0.6;
+  }
+
+  .orbit-setting-row-control .orbit-plain-field-row {
+    min-block-size: calc(var(--orbit-control, 32px) - 2px);
+  }
+
+  .orbit-setting-row-control .orbit-plain-field-row .orbit-plain-field-input[type] {
+    flex-basis: 0;
+    min-block-size: 0;
+    padding: 0;
+    font-size: var(--orbit-text);
+    line-height: 20px;
+  }
+
+  .orbit-setting-row-control .orbit-plain-field-row[data-numeric] {
+    justify-content: center;
+    gap: 4px;
+    margin-inline: -12px;
+  }
+
+  .orbit-setting-row-control .orbit-plain-field-row[data-numeric] > .orbit-plain-field-input[type] {
+    flex: 0 1 auto;
+    inline-size: auto;
+    field-sizing: content;
+    min-inline-size: 1ch;
+    max-inline-size: 8ch;
+    text-align: end;
+  }
+
+  .orbit-plain-field-step {
+    display: grid;
+    place-items: center;
+    align-self: stretch;
+    inline-size: var(--orbit-control, 32px);
+    min-block-size: calc(var(--orbit-control, 32px) - 2px);
+    color: var(--orbit-soft);
+    cursor: pointer;
+  }
+
+  .orbit-plain-field-step:first-child {
+    margin-inline-end: auto;
+    border-inline-end: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-plain-field-step:last-child {
+    margin-inline-start: auto;
+    border-inline-start: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-plain-field-step:hover:not(:disabled) {
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-plain-field-step:disabled {
+    cursor: default;
+  }
+
+  .orbit-plain-field-step:disabled > .orbit-icon {
+    opacity: 0.4;
+  }
+
+  /* A choice that decides much: each option with what it does, to be compared. */
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] {
+    margin: 0 -16px -16px;
+    border-block-start: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] > .orbit-segmented-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 0;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    font-weight: 400;
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] > .orbit-segmented-option + .orbit-segmented-option {
+    border-block-start: 1px solid var(--background-modifier-border);
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-ring {
+    inline-size: 16px;
+    block-size: 16px;
+    margin-block-start: 2px;
+  }
+
+  .orbit-setting-row[data-wide] .orbit-setting-row-what {
+    max-inline-size: 52em;
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name {
+    font-weight: 500;
+  }
+
+  .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-note {
+    display: block;
+    max-inline-size: 52em;
+    margin-block-start: 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    font-weight: 400;
+    line-height: 1.52;
+  }
+
+  .orbit-setting-state {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 16px;
+  }
+
+  .orbit-setting-state-sign {
+    align-self: start;
+    display: grid;
+    place-items: center;
+    block-size: 20px;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-setting-state[data-tone="good"] > .orbit-setting-state-sign { color: var(--orbit-good); }
+  .orbit-setting-state[data-tone="warn"] > .orbit-setting-state-sign { color: var(--orbit-warn); }
+
+  .orbit-setting-state-name {
+    font-weight: 500;
+  }
+
+  .orbit-setting-state-says {
+    margin-block-start: 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+  }
+
+  .orbit-setting-state-acts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .orbit-setting-fold {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    inline-size: 100%;
+    margin-block-start: 24px;
+    padding: 12px 16px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 10px;
+    background: var(--background-primary);
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .orbit-setting-fold:hover {
+    background: var(--orbit-near);
+  }
+
+  .orbit-setting-fold > .orbit-icon {
+    color: var(--orbit-soft);
+    transition: rotate var(--orbit-quick);
+  }
+
+  .orbit-setting-fold[aria-expanded="true"] > .orbit-icon {
+    rotate: 90deg;
+  }
+
+  .orbit-setting-fold-label {
+    display: block;
+    font-weight: 600;
+  }
+
+  .orbit-setting-fold-says,
+  .orbit-setting-fold-beside {
+    display: block;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+    line-height: 1.52;
+  }
+
+  /* The pages of the settings. */
+  .orbit-settings .setting-item.mod-navigable {
+    padding: 12px 16px !important;
+  }
+
+  .orbit-settings .setting-item.mod-navigable .setting-item-name {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+
+  .orbit-settings .setting-item.mod-navigable .setting-item-description {
+    font-size: 12.5px;
+    line-height: 19px;
+  }
+
+  @media (hover: hover) {
+    .orbit-settings .setting-item.mod-navigable:hover {
+      background: var(--background-modifier-hover);
+    }
+  }
+
+  @container orbit (max-width: 560px) {
+    .orbit-setting-row:not([data-small]) {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 12px;
+    }
+
+    .orbit-setting-row[data-small] {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 16px;
+    }
+
+    .orbit-setting-row-control > .orbit-button {
+      justify-self: stretch;
+    }
+
+    .orbit-setting-state {
+      grid-template-columns: 16px minmax(0, 1fr);
+    }
+
+    .orbit-setting-state-acts {
+      grid-column: 1 / -1;
+      display: grid;
+      justify-content: stretch;
+    }
+
+    .orbit-setting-head-lead {
+      text-wrap: pretty;
+    }
   }
 
   .orbit-setting-intro,
@@ -71,8 +609,9 @@
     font-size: var(--orbit-text);
   }
 
-  .orbit-settings-row .orbit-root {
-    block-size: auto;
+  .orbit-setting-list-editor-empty {
+    margin: 4px 0 0;
+    font-size: var(--orbit-small);
   }
 
   .orbit-setting-sheet {
@@ -185,15 +724,6 @@
     align-items: baseline;
   }
 
-  .orbit-setting-line {
-    display: grid;
-    grid-template-columns: minmax(0, 13em) minmax(0, 1fr);
-    gap: 2px 24px;
-    align-items: baseline;
-    padding: 4px 0;
-  }
-
-  .orbit-setting-line-label,
   .orbit-setting-item-beside {
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
@@ -201,7 +731,6 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-setting-line-value,
   .orbit-setting-todo-body {
     min-inline-size: 0;
     line-height: 1.6;
@@ -299,7 +828,7 @@
     display: grid;
     gap: 4px;
     list-style: none;
-    margin: 0 4px;
+    margin: 0;
     padding: 0;
   }
 
@@ -316,15 +845,18 @@
   .orbit-setting-list-editor-add {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px;
+    gap: 8px;
     align-items: start;
   }
 
-  @container orbit (max-width: 520px) {
-    .orbit-setting-line {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  .orbit-setting-list-editor-add > .orbit-unfolding-action {
+    min-block-size: var(--orbit-control, 32px);
+    padding-inline: 12px;
+    border: 1px solid var(--background-modifier-border-hover);
+    border-radius: 7px;
+  }
 
+  @container orbit (max-width: 520px) {
     .orbit-setting-item {
       --orbit-setting-item-line: 44px;
     }

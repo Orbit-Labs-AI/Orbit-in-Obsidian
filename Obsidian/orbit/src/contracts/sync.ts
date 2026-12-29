@@ -93,8 +93,13 @@ export const transport: Service<Transport> = service<Transport>("transport", {
 export const gitCarries = setting({
   id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks", when: { device: "computer" },
   at: "sync/method", order: 10,
-  name: { zh: "用 Git 同步仓库", en: "Keep the vault in step through Git" },
-  what: { zh: "在这台电脑上，把修改发到仓库的 Git 远端，并收取别处的修改。", en: "On this computer, sends changes to the remote of the vault's Git repository and brings in those of others." },
+  name: { zh: "同步方式", en: "Sync method" },
+  what: { zh: "选择这台电脑与其他设备同步笔记和 Orbit 记录的方式。此项只对这台电脑生效，其他设备需要分别设置。", en: "Choose how this computer keeps notes and Orbit records in sync with your other devices. The choice applies to this computer only; set the others up separately." },
+  optionName: { off: { zh: "Obsidian Sync", en: "Obsidian Sync" }, on: { zh: "Git", en: "Git" } },
+  optionWhat: {
+    off: { zh: "通过 Obsidian 的官方同步服务，在电脑与手机之间同步笔记和 Orbit 记录。需要在 Obsidian 的同步设置中启用“同步所有其他文件类型”。", en: "Syncs notes and Orbit records between computers and phones through Obsidian's own service. Requires “Sync all other types” in Obsidian's Sync settings." },
+    on: { zh: "通过 Git 仓库自动提交、推送并拉取修改，同时保留完整的版本历史。仅支持电脑，不能与 Obsidian Sync 同时用作同步通道。", en: "Commits, pushes and pulls changes through a Git repository and keeps the full version history. Available on computers only; it cannot run alongside Obsidian Sync as a second channel." },
+  },
   words: [
     { zh: "Git 同步 自动提交 推送 拉取 GitHub", en: "git sync commit push pull github" },
     { zh: "另一台电脑看不到我的修改", en: "my other computer doesn't show my changes" },

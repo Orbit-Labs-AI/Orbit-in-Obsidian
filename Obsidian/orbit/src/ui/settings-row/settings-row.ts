@@ -22,22 +22,39 @@ export const SettingIntro = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => ({ text }) => createElement("p", ui.at(), ui.say(text)));
 
+type RowNote = { readonly icon: string; readonly text: Words; readonly tone?: "warn" | undefined; readonly act?: { readonly label: Words; readonly icon?: string; readonly onPress: (from: From) => unknown } | undefined };
+/** How every setting stands, whoever draws it: its name and the full explanation at the left, its control at the right in one column with all others. */
 export const SettingRow = component({
-  id: "setting-line",
-  name: ["设置键值行", "Settings line"],
-  purpose: ["设置页“行”分组里的短名称与可改值。", "Short label and editable value in a lines group of a settings page."],
+  id: "setting-row",
+  name: ["设置行", "Settings row"],
+  purpose: ["一项设置：左边是名称和完整说明，右边是控件，所有控件对齐在同一列；放不下的控件排在说明下面。", "One setting: its name and full explanation at the left, its control at the right in one column with all others; what needs the whole width stands below the text."],
   props: {
-    label: s.words(),
+    name: s.words(),
+    what: s.optional(s.words()),
+    /** Whether the control needs the whole width, such as a list. */
+    wide: s.preset(s.flag(), false),
+    /** A switch keeps its place at the right where everything else goes below the text. */
+    small: s.preset(s.flag(), false),
+    /** Takes a changed value back; quietly beside the name. */
+    back: s.optional(s.own<{ readonly label: Words; readonly onPress: (from: From) => unknown }>()),
+    /** What else has to be said about it now: who set it, that it needs a restart, what somebody else has just changed. */
+    notes: s.preset(s.own<readonly RowNote[]>(), []),
     children: s.optional(s.slot()),
   },
   words: {},
   role: "group",
   keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => ({ label, children }) =>
-  createElement("div", ui.at(),
-    createElement("span", ui.at("label"), ui.say(label)),
-    createElement("div", ui.at("value"), children)));
+  states: { rest: ["平时", "At rest"], changed: ["改过，可以恢复默认", "Changed, with the way back"], noted: ["由别人定下，或重启后生效", "Set by somebody else, or waiting for a restart"], wide: ["控件占满一行", "The control has a line of its own"] },
+}, ui => ({ name, what, wide, small, back, notes, children }) => createElement("div", { ...ui.at(undefined, { wide, small }), role: "group", "aria-labelledby": ui.id("name"), "aria-describedby": what ? ui.id("what") : undefined },
+  createElement("div", ui.at("text"),
+    createElement("div", ui.at("head"),
+      createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
+      back && createElement(UnfoldingAction, { icon: "undo-2", label: back.label, toward: "end", onPress: back.onPress })),
+    what && createElement("p", { ...ui.at("what"), id: ui.id("what") }, ui.say(what)),
+    notes.map(({ icon, text, tone, act }, index) => createElement("div", { ...ui.at("note", { tone }), key: index },
+      createElement(Icon, { name: icon }), createElement("span", ui.at("said"), ui.say(text)),
+      act && createElement(UnfoldingAction, { icon: act.icon ?? "chevron-right", label: act.label, words: "shown", onPress: act.onPress })))),
+  children && createElement("div", ui.at("control"), children)));
 
 export const SettingTodoRow = component({
   id: "setting-todo",
@@ -102,6 +119,7 @@ export const SettingListEditor = component({
     /** The new entry. It belongs to the list and not to its slip, so that an entry which was refused is there when the slip opens again. */
     entry: s.bound(s.text()),
     keep: s.optional(s.own<Keep>()),
+    locked: s.optional(s.words()),
     /** Answers whether it was taken. */
     onAdd: s.own<(entry: string) => Promise<boolean>>(),
     onRemove: s.act<[at: number]>(),
@@ -134,18 +152,17 @@ export const SettingListEditor = component({
     ui.props.peek().onRemove(at);
     (ui.ground.win.peek().matchMedia("(hover: none)").matches ? box.current : field())?.focus({ preventScroll: true });
   };
-  return ({ label, items, max, entry, keep }) => {
+  return ({ label, items, max, entry, keep, locked }) => {
     const full = items.length >= max;
     return createElement("div", { ...ui.at(), ref: box, tabIndex: -1 },
-      createElement("div", ui.at("add"),
+      !locked && createElement("div", ui.at("add"),
         createElement(PlainField, {
           label,
           value: entry,
           ...keep && { keep },
-          kind: "literal",
-          place: "slip",
+          kind: "words",
+          place: "settings",
           placeholder: ui.words("entry"),
-          first: true,
           clears: true,
           validate: check,
           ...full ? { locked: fill(ui.words("full"), { max }) } : {},
@@ -162,7 +179,7 @@ export const SettingListEditor = component({
         : createElement("ul", ui.at("items"),
             items.map((entry, index) => createElement("li", { ...ui.at("entry"), key: `${index}:${entry}` },
               createElement("span", ui.at("text"), entry),
-              createElement(UnfoldingAction, {
+              !locked && createElement(UnfoldingAction, {
                 icon: "x",
                 label: fill(ui.words("remove"), { entry }),
                 words: "icon",

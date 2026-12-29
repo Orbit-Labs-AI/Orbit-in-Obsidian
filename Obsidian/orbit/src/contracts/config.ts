@@ -130,7 +130,7 @@ export const list = <Item = string>(of: SettingType<Item>, max: number): ListTyp
 export const places = {
   general: ["basics", "window"],
   features: [],
-  sync: ["method", "git"],
+  sync: ["method", "protection", "git"],
   files: ["file-list", "file-list-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
@@ -219,6 +219,8 @@ export interface Setting<T = any> {
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
+  /** What the two sides of a switch are called where they are two ways and not on and off. */
+  readonly optionName?: Readonly<Record<string, Name>>;
   /** What each option does. With it the choice stands on the page as a list in which one compares them. */
   readonly optionWhat?: Readonly<Record<string, Name>>;
   readonly restarts?: true;
@@ -288,7 +290,13 @@ export type Line =
       readonly acts?: readonly Press[];
     }
   | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+  | { readonly kind: "act"; readonly id: string; readonly act: Press }
+  /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
+  | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Name; readonly says?: Name; readonly act?: Press; readonly or?: readonly Press[] }
+  /** A heading; what follows stands in its box. */
+  | { readonly kind: "section"; readonly id: string; readonly name: Name; readonly says?: Name; readonly scope?: "device" | "person" | "team" }
+  /** As a setting stands: its name, the full explanation, and its control at the right. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control: LineWord; readonly note?: Name };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
 
@@ -434,6 +442,11 @@ export interface TabPage {
 export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
+  /** A sentence below the heading, and for whom all of it counts, at its right. */
+  readonly says?: string;
+  readonly scope?: string;
+  /** "plain" has no box around its rows; "advanced" stands behind the fold before it. */
+  readonly look?: "plain" | "advanced";
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
