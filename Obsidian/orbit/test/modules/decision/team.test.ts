@@ -94,7 +94,7 @@ test("undo cannot substitute another voter or let a maintainer decide for the ti
   const before = a.me.get(decisions, decision)!;
   const rule = asks(a.me, decision, world.now), may = (person: string, field: "ballots" | "objections" | "outcome", value: unknown, maintains = false) => rule({ person, maintains }, field, value);
   assert.equal(may("ann", "ballots", { ann: before.ballots.ann }), false);
-  assert.equal(may("bob", "ballots", { ann: before.ballots.ann }), true);
+  assert.equal(may("bob", "ballots", { ann: before.ballots.ann }), false);
   assert.equal(may("bob", "objections", { ann: { words: "No", answer: "a" } }), false);
   const answer = { tie: true, options: [before.options[0]!.id], wording: (await a.get()).wording };
   assert.equal(may("bob", "outcome", answer), true);

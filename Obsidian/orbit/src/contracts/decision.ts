@@ -122,6 +122,8 @@ export const decisionRefusals = {
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
   "same-option": { zh: "已经有这个选项", en: "This option is there already" },
   decided: { zh: "已经决定了。请先重新打开，再修改。", en: "This decision has been made. Reopen it before making changes." },
+  "ballot-stays": { zh: "投出的选票会保留，不能撤销。投票进行中可以改投或撤回。", en: "A ballot stays as it was cast and can't be undone. While the vote is open, you can vote again or withdraw it." },
+  over: { zh: "投票已经结束。要改动，请由发起人重新决定。", en: "The vote is over. Its owner can decide again to change it." },
   reworded: { zh: "问题或选项刚刚变了，请看过再选。", en: "The question or an option has changed. Read it before you choose." },
   competing: { zh: "问题或选项有两个版本，请先选定一个。", en: "There are two versions of the question or an option. Choose one first." },
   "nothing-chosen": { zh: "请选一个选项，或写下你的决定", en: "Choose an option or write what you decided" },

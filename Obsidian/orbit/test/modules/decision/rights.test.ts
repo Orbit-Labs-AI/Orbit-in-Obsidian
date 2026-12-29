@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
+  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
   startVote, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
 import { Refusal, undo, type Of, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
-import { desk, hands, hides } from "./fixture.ts";
+import { asks, desk, hands, hides } from "./fixture.ts";
 
 const guarded = { skip: !modules.some(({ of }) => of.id === "access") && "Awaits access.record-rules registering mayChangeDecision (finding work-13, #4310)" };
 type Edit = Omit<Of<typeof updateDecision.input>, "decision">;
@@ -123,4 +123,117 @@ test("what is settled keeps its question, options and rules until it is reopened
   assert.equal((await joined.get(own!)).state, "decided");
   Object.assign(a, joined);
   await fixed(own!);
+});
+
+const voted = async (settings: Parameters<typeof desk>[0] = {}) => {
+  const found = await desk({ tieBreaker: "bob", quorum: 2, ...settings }), { a, b, world, meet, start } = found;
+  await start();
+  const { act: ballot } = await b.cast(0);
+  await a.cast(1);
+  await meet();
+  const over = async () => { await a.end(); await world.run(world.now + 120_000); await meet(); };
+  const back = (member: typeof a, act?: string | null) => member.call(undo, { act: act! });
+  return { ...found, ballot: ballot!, over, back };
+};
+
+test("a ballot is only ever added to: neither its voter nor the choice of a version takes one away, during the vote or after it", { tags: ["decision.rights", "decision.counted"] }, async () => {
+  const { a, b, decision, world, meet, over } = await voted();
+  const cast = (at: string) => ({ at, options: [], labels: [], wording: "w" });
+  const check = () => {
+    const { ballots } = b.me.get(decisions, decision)!, may = asks(b.me, decision, world.now), mine = ballots["bob"]!, bob = { person: "bob" };
+    for (const restores of [false, true]) for (const [next, allowed] of [
+      [undefined, false], [[], false], [mine.slice(0, -1), false], [[cast(mine[0]!.at)], false], [mine, false], [[...mine.slice(-19), cast("2026-12-29T10:00:00.000Z")], true],
+    ] as const) assert.equal(may({ ...bob, restores }, "ballots", { ...ballots, bob: next }), allowed, JSON.stringify(next));
+    assert.equal(may(bob, "ballots", { ...ballots, ann: [], bob: [...mine.slice(-19), cast("2026-12-29T10:00:00.000Z")] }), false);
+  };
+  check();
+  for (let n = 0; n < 25; n++) await b.cast(n % 2);
+  assert.equal(b.me.get(decisions, decision)!.ballots["bob"]!.length, 20);
+  await meet();
+  await over();
+  check();
+  assert.equal((await a.get()).state, "tie");
+});
+
+test("nobody undoes a ballot, neither while people vote nor when the vote is over", { tags: ["decision.rights", "decision.vote"], ...guarded }, async () => {
+  const { a, b, ballot, over, back } = await voted();
+  await assert.rejects(back(b, ballot), only("ballot-stays"));
+  await over();
+  assert.equal((await b.get()).state, "tie");
+  await assert.rejects(back(b, ballot), only("ballot-stays"));
+  await b.end(0);
+  await assert.rejects(back(b, ballot), only("ballot-stays"));
+  assert.deepEqual((await b.get()).poll!.ballots.map(one => one.voter), ["ann", "bob"]);
+});
+
+test("whoever broke a tie takes his choice back until it is carried out; nobody else does", { tags: ["decision.rights", "decision.tie-breaker"], ...guarded }, async () => {
+  const { a, b, decision, meet, over, back } = await voted();
+  await over();
+  const { act } = await b.end(0);
+  await meet();
+  await assert.rejects(back(a, act), only("decided"));
+  await back(b, act);
+  await meet();
+  const again = await a.get();
+  assert.deepEqual([again.state, again.reason, again.again], ["tie", "", null]);
+  const { act: second } = await b.end(1);
+  await meet();
+  const decided = await a.get(), input = { decision, review: decided.revision, create: ["Order paper"] };
+  const { plan } = await a.call(applyDecision, input, { expect: decided.revision, dry: true });
+  await a.call(applyDecision, input, { expect: decided.revision, plan: plan!.seal });
+  await meet();
+  await assert.rejects(back(b, second), only("decided"));
+  assert.equal((await b.get()).state, "applied");
+});
+
+test("a result, its reason and what was counted come back only by deciding again, not by an undo of the owner or of the tie-breaker", { tags: ["decision.rights", "decision.outcome"], ...guarded }, async () => {
+  const { a, b, decision, world, meet, start, open, back } = await desk({ tieBreaker: "bob", quorum: 2, closes: "2026-12-30T00:00:00.000Z" })
+    .then(found => ({ ...found, back: (member: typeof found.a, act?: string | null) => member.call(undo, { act: act! }) }));
+  const { act: started } = await a.call(startVote, { decision });
+  await meet();
+  await world.run(Date.parse("2027-01-08T00:02:00.000Z"));
+  assert.equal((await a.get()).state, "unanswered");
+  const { act } = await a.end(0);
+  await meet();
+  for (const [member, taken] of [[b, act], [a, act], [a, started], [b, started]] as const) await assert.rejects(back(member, taken), only("decided|not-owner"));
+  const { act: day } = await a.call(updateDecision, { decision, set: { again: "2028-01-01" } });
+  await meet();
+  await assert.rejects(back(b, day), only("not-owner"));
+  await back(a, day);
+  const kept = await a.get();
+  assert.deepEqual([kept.state, kept.reason, kept.again], ["decided", "Faster", "2027-12-31"]);
+  const { act: reopened } = await a.call(reopenDecision, { decision, closes: "2027-01-20" });
+  assert.deepEqual([(await a.get()).state, (await a.get()).outcome], ["open", null]);
+  await back(a, reopened);
+  assert.equal((await a.get()).state, "decided");
+});
+
+test("an undo of the owner never puts the deadline before a ballot", { tags: ["decision.rights", "decision.counted"], ...guarded }, async () => {
+  const { a, b, decision, world, meet, back } = await voted({ closes: "2026-12-30T00:00:00.000Z" });
+  await world.run(Date.parse("2026-12-30T00:02:00.000Z"));
+  assert.equal((await a.get()).state, "tie");
+  const { act } = await a.call(reopenDecision, { decision, closes: "2027-01-20" });
+  await meet();
+  await b.cast(1);
+  await meet();
+  await assert.rejects(back(a, act), only("past"));
+  assert.equal((await a.get()).poll!.ballots.length, 2);
+});
+
+test("the tie-breaker writes his choice and nothing else into a result", { tags: ["decision.rights", "decision.tie-breaker"] }, async () => {
+  const { a, b, decision, world, over, meet } = await voted();
+  const bob = { person: "bob" }, ann = { person: "ann" }, carol = { person: "carol", maintains: true };
+  await over();
+  const wording = (await a.get()).wording, options = [(await a.get()).options[0]!.id], tie = { tie: true, options, wording }, plain = { options, wording };
+  const during = asks(a.me, decision, world.now);
+  assert.deepEqual([during(bob, "outcome", tie), during(bob, "reason", "Nearer"), during(bob, "again", "2027-05-01")], [true, true, true]);
+  assert.deepEqual([during(ann, "outcome", tie), during(bob, "outcome", plain), during(bob, "applied", "x"), during(bob, "closes", null)], [false, false, false, false]);
+  await b.end(0);
+  await meet();
+  const after = asks(a.me, decision, world.now);
+  for (const field of ["outcome", "reason", "again"] as const) {
+    assert.deepEqual([after(bob, field, null), after({ ...bob, restores: true }, field, null), after({ ...ann, restores: true }, field, null), after({ ...carol, restores: true }, field, null)],
+      [false, true, field === "again", field === "again"], field);
+  }
+  assert.deepEqual([after(ann, "outcome", null), after(carol, "outcome", null)], [true, false]);
 });

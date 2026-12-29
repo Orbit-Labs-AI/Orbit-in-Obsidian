@@ -21,7 +21,7 @@ export function hides(from: string, keys: ReadonlySet<string>): Module {
 export const asks = (me: Stay, key: DecisionKey, now: number, solo = false) => {
   const before = me.get(decisions, key)!, wrote = (field: FieldOf<typeof decisions>, member?: string) => me.wrote(decisions, key, field, member);
   return (by: Partial<Parameters<typeof mayChangeDecision>[1]> & { person: string }, field: FieldOf<typeof decisions>, value?: unknown) =>
-    mayChangeDecision({ is: "change", before, wrote, field, new: value, other: () => null }, { solo, maintains: false, now, ...by }).yes;
+    mayChangeDecision({ is: "change", before, wrote, field, new: value, other: () => null }, { solo, maintains: false, restores: false, now, ...by }).yes;
 };
 
 /** Lets an agent in on the way that AlphainO takes. */

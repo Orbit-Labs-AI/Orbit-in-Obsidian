@@ -1,11 +1,12 @@
 import {
   CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
-  type Decision, type DecisionKey, type Option, type Point,
+  type Cast, type Decision, type DecisionKey, type Option, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, ownerOf, poll, settled } from "./poll.ts";
+import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
@@ -26,7 +27,12 @@ type DecisionChange =
   | Known & { is: "delete" | "restore" }
   | { is: "create"; set: Partial<Pick<Decision, "replaces" | "asked" | "ballots" | "objections" | "applied" | "outcome" | "same">>; other: Earlier }
   | Known & { is: "change"; field: FieldOf<typeof decisions>; new?: unknown; other: Earlier };
-type Actor = By & { readonly solo: boolean; readonly maintains: boolean; readonly now: number };
+/** `restores`: an undo or the choice of a version, which puts an earlier value back and which no operation of this module has checked. */
+type Actor = By & { readonly solo: boolean; readonly maintains: boolean; readonly now: number; readonly restores: boolean };
+/** What the count goes by, with its answer and the reason for it. */
+const counted: readonly string[] = ["asked", "closes", "question", "options", "several", "own", "same", "voters", "quorum", "majority", "tieBreaker", "outcome", "reason"];
+const added = (before: readonly Cast[] = [], next: readonly Cast[] = []) =>
+  next.length > 0 && JSON.stringify(next.slice(0, -1)) === JSON.stringify(before.slice(1 - CASTS_KEPT));
 /** What an agent prepares while people vote. */
 const prepared: readonly string[] = ["points", "background", "related", "follows", "priority"];
 
@@ -43,23 +49,29 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
     const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
     if (by.agent && field !== "archived" && (personal || field === "applied" || field === "same" || field === "outcome" || row.outcome ||
       row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo))) return denied("decided");
-    if (change.is === "change" && field === "outcome" && change.new && !by.solo) {
-      const tie = typeof change.new === "object" && "tie" in change.new && change.new.tie;
-      if (tie) return breakerOf(row) === by.person ? yes : denied("tied");
-      if (ownerOf(row) !== by.person && !by.maintains) return denied("not-owner");
-    }
     if (personal) {
       if (field === "ballots" && !eligible(row, by.person)) return denied("not-a-voter");
-      if (change.is === "change" && change.new && typeof change.new === "object") {
-        const next = change.new as Record<string, unknown>, before = row[field];
-        for (const id of new Set([...Object.keys(before), ...Object.keys(next)])) {
-          if (id !== by.person && JSON.stringify(before[id]) !== JSON.stringify(next[id])) return denied("not-a-voter");
-        }
+      const next = (change.is === "change" && change.new || {}) as Record<string, unknown>, before = row[field];
+      for (const id of new Set([...Object.keys(before), ...Object.keys(next)])) {
+        if (id !== by.person && JSON.stringify(before[id]) !== JSON.stringify(next[id])) return denied("not-a-voter");
       }
-      return yes;
+      return field === "objections" || added(row.ballots[by.person], next[by.person] as readonly Cast[]) ? yes : denied("ballot-stays");
     }
-    if (!by.solo && ownerOf(row) !== by.person && !(by.maintains && field !== "tieBreaker") &&
-      !(breakerOf(row) === by.person && ["outcome", "reason", "again"].includes(field))) return denied("not-owner");
+    if (!by.solo) {
+      const owns = ownerOf(row) === by.person, breaks = breakerOf(row) === by.person, value = change.is === "change" ? change.new : undefined;
+      const mine = (field: FieldOf<typeof decisions>) => authorOf(change.wrote(field))?.person === by.person;
+      const noted = field === "reason" || field === "again";
+      if (by.restores && (noted || field === "outcome") && row.outcome?.tie && row.applied !== answerId(row, row.outcome) && mine("outcome") && mine(field)) return yes;
+      if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
+      if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
+        !(noted && breaks && (!by.restores || mine(field)) && !settled(row, count, by.now, true))) return denied("not-owner");
+      if (by.restores && counted.includes(field)) {
+        const { state, outcome } = poll(row, count, by.now);
+        if (outcome) return denied("decided");
+        if (state === "incomplete" ? !row.$.open.some(one => "field" in one && one.field.split("/")[0] === field) : state !== "draft" && state !== "open") return denied("over");
+        if (field === "closes" && typeof value === "string" && Object.values(row.ballots).some(casts => Date.parse(casts.at(-1)!.at) > Date.parse(value))) return denied("past");
+      }
+    }
   }
   if (change.is === "change" || change.is === "create") {
     const earlier = change.is === "create" ? change.set.replaces : change.field === "replaces" ? change.new : undefined;
@@ -74,7 +86,7 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
 }
 
 function authorize(tx: Tx, row: Decision, team: boolean, edit?: { before: Decision; patch: object }) {
-  const by: Actor = { ...tx.by, solo: !team, maintains: false, now: Date.parse(tx.now) }, wrote: Known["wrote"] = (field, member) => tx.wrote(decisions, row.key, field, member);
+  const by: Actor = { ...tx.by, solo: !team, maintains: false, now: Date.parse(tx.now), restores: false }, wrote: Known["wrote"] = (field, member) => tx.wrote(decisions, row.key, field, member);
   const other: Earlier = (of, key) => {
     const before = tx.get(of, key);
     return before ? { before } : null;
