@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listParts, startPart, stopPart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
+import { atOnce, listParts, startPart, stopPart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { Bench, reply } from "./bench.ts";
 
@@ -70,7 +70,11 @@ test("one owner stops a branch including waiting work, then stops the request; d
   await bench.soon(started[0]!.start(assignment("child"), "child"));
   for (let i = 3; i < 12; i++) await bench.soon(crew.start(assignment("next"), "slot-" + i));
   await assert.rejects(bench.soon(crew.start(assignment("overflow"), "overflow")), refused("parts-limit"));
-  assert.equal(started.length, 2);
+  assert.equal(started.length, atOnce.normal);
+  assert.match(atOnce.name.en, /Swarm subtasks/);
+  assert.match(atOnce.name.zh, /分工子任务/);
+  assert.match(atOnce.what.en, /one request at a time/i);
+  assert.match(atOnce.what.zh, /每次只处理一个请求/);
   const other = bench.orbit.as({ person: "lin" }, "automatic");
   await assert.rejects(bench.soon(other.call(startPart, { root, parent: root, ...assignment("denied") })), Refusal);
   await bench.soon(bench.orbit.me.call(stopPart, { part: first.part }, { press: bench.orbit.press() }));
