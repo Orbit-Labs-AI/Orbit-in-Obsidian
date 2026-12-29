@@ -8,7 +8,7 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `words.jsonl`: shared glossary, forbidden terms, mixed pairs, plain exceptions, and team-only words.
 - `origins.txt`: frozen origin keys from the legacy survey and feature inventory.
 - `released-team.txt` and `released-personal.txt`: frozen keys for the nine [declaration kinds](../src/shared/registry.ts) in the previous Team and Personal editions.
-- `old/<module>.jsonl`: origin mappings and retirement records for each module, sorted by `old` key.
+- `old/<module>.jsonl`: origin mappings, machine-checked lives-on rows (`reader`, `test`, optional `successor`), and source-cited retirement records (`why`, `source`) for each module, sorted by `old` key.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
 - `tools.jsonl`: optional declarations for external CLI, packaging, installer, and test-runner scripts (`id`, `feature`, `at`, `zh`, `en`, optional `replaces`). Multiple unique `id` entries may cite the same `at` path. Nothing in `src/` imports this file, so it stays out of `main.js`.
 - `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`), settings that an agent changes only after asking (`agent: "asks"`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
@@ -19,6 +19,16 @@ Product feature lists live beside each module at `Obsidian/orbit/src/modules/<mo
 ## Platform coverage (`platforms`)
 
 Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
+
+## Released-name lives-on and retirement rows
+
+Released Team and Personal keys that live on under another kind, shared reader, or renamed mechanism — or that were explicitly retired — are recorded in `old/<module>.jsonl` and checked against the repository on disk:
+
+- **Lives-on rows** (`old`, `reader`, `test`, optional `successor`):
+  - `reader`: `Obsidian/orbit/src/<file>#<symbol>`. The checker verifies that the file exists and declares `<symbol>` outside comments, and refuses dropped-item lists (`DROPPED_*` in `src/shared/old-settings*.ts` and `left(...)` entries in `src/modules/transfer/places.ts`).
+  - `test`: `Obsidian/orbit/test/<file>.test.<ext>#<probe>`. The checker verifies that the file exists, defines `test()` or `it()` cases, and contains `<probe>` outside comments.
+  - `successor` (optional): one declared item (`<kind>:<id>`) or feature (`feature:<id>`), or a non-empty list of them when one old item split across several successors. Required whenever the fixed literal part of `old` does not appear in the active reader code or test file. Run `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` to list every row carrying `successor` for audit.
+- **Retired released rows** (`old`, `why`, `source`): retiring a released `team/*` or `personal/*` key in `old/<module>.jsonl` requires a verifiable `source` (`owner:<rev>#<id>`, `contract:src/<path>.ts`, or `doc:<path>#<anchor>` whose file exists in the repository); bare free-text retirements are refused.
 
 ## Import a module’s feature list
 
