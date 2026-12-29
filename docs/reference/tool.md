@@ -258,7 +258,7 @@ No output.
 
 ### Find out what can be done (`tool.get-help`)
 
-Without about: whom you act for, the modules that are on, and the skills. With a skill: its text. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.
+Without about: whom you act for, the modules that are on, and the skills. With a skill: its text. With guide plus a slash and a page name (such as guide/start): that guide page, the same one the person opens; with guide plus a slash alone: the guide pages you can read. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.
 
 | Property | Value |
 | --- | --- |
@@ -270,7 +270,7 @@ Without about: whom you act for, the modules that are on, and the skills. With a
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `about` | `string (<= 200)` | No | The name of a skill, a module or an operation, or words to look for |
+| `about` | `string (<= 200)` | No | A skill, module or operation name, a `guide` page path, or words to look for |
 | `part` | `integer (1..100)` | No | Which part of a long text; the first without it |
 | `language` | `enum: zh \| en` | No | Language of the answer; that of Obsidian without it |
 

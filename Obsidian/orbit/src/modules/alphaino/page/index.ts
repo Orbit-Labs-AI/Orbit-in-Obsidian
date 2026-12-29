@@ -323,7 +323,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     return h(Page, {
       title: listing.value ? words.all : title,
       ...listing.value && list && { find: list.find },
-      ...list && { views: { label: words.name, value: view, options: [{ id: "chat", label: listing.value ? words.backToChat : words.name }, { id: "list", label: words.all }] } },
+      ...list && !listing.value && { back: { label: words.all, onPress: () => { view.value = "list"; } } },
       ...team && (listing.value || now !== NEW_TEAM) && { tools: [{ id: "alphaino.new-team", icon: "users", label: words.newTeam, onPress: () => { open(NEW_TEAM); focus(); } }] },
       ...row?.$.private && !listing.value && { turns: [{ id: "alphaino.rename", label: words.rename, icon: "pencil", onPress: renaming(stay, row.chat, row.title) }] },
       ...(listing.value || now !== NEW) && { act: { icon: "square-pen", label: team ? words.newPrivate : words.fresh, onPress: () => { open(NEW); focus(); } } },

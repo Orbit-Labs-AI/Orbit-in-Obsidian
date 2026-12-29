@@ -472,6 +472,31 @@ test("alone no Inbox entry names a person and Approve needs review.seen, else th
   assert.ok(reviseRows[0]!.line?.includes("Add summary") && !reviseRows[0]!.line.includes("pat"));
 });
 
+test("the Inbox excerpt of an ask ends with the sentence of whoever asked, and only while the ask stands", { tags: ["review.reminders"] }, async t => {
+  const path = "Notes/Plan.md", body = "# Plan\nFirst draft of the rollout.\n";
+  const h = await harness(t, { workspace: "solo", persons: ["pat"], seedFiles: { [path]: body } }), { a, world } = h;
+  const submitted = (await h.callAgent(a, submitReview, { path, note: "The first draft is ready." })).out;
+
+  const asked = (await h.inboxRows(a))[0]!;
+  assert.equal(asked.kind, "review");
+  assert.ok(asked.line?.endsWith("The first draft is ready."), "the excerpt of the ask ends with the sentence of the agent: " + asked.line);
+
+  await h.callPerson(a, sendBackReview, { review: submitted.review, version: versionOf(body), reason: "Add the way back" });
+  await h.callAgent(a, reviseReview, { review: submitted.review, note: "The way back is in." });
+  const again = (await h.inboxRows(a))[0]!;
+  assert.equal(again.kind, "review");
+  assert.ok(again.line?.endsWith("The way back is in."), "the excerpt of the next ask ends with the sentence of the revision: " + again.line);
+
+  await h.callPerson(a, approveReview, { review: submitted.review, version: versionOf(body) });
+  a.vault.edit(path, body + "Typed after the approval.\n", { is: "typed" });
+  await world.run();
+  assert.equal((await h.inboxRows(a)).length, 0, "a lapsed approval does not call before five minutes");
+  await world.run(world.now + 5 * 60_000 + 30);
+  const lapsed = (await h.inboxRows(a))[0]!;
+  assert.equal(lapsed.kind, "review");
+  assert.ok(lapsed.line && !lapsed.line.includes("draft is ready") && !lapsed.line.includes("way back is in"), "an answered ask no longer shows its sentence: " + lapsed.line);
+});
+
 test("review.list filters askedByMe and person in a team, gives seen and pane data, and reads notes once for 441 reviews", { tags: ["review.list"] }, async t => {
   const seedFiles: Record<string, string> = { "Notes/A.md": "# A\n", "Notes/B.md": "# B\n", "Notes/C.md": "# C\n" };
   const bulkPaths = Array.from({ length: 441 }, (_, i) => "Notes/Bulk/n" + i + ".md");

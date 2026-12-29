@@ -13,34 +13,32 @@ Says which model is used, through which account and within which limits.
 
 ## Settings
 
-### Most tokens in one answer (`model.longest-answer`)
+### Maximum tokens per answer (`model.longest-answer`)
 
-An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.
+Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.
 
 | Property | Value |
 | --- | --- |
-| Normal | `16000` tokens |
-| Type and limits | `integer (0..1000000), step 1000` tokens |
+| Normal | `16000` |
+| Type and limits | `integer (0..1000000)` |
 | Who may set it | Person (all devices) |
 | Level | Advanced |
-| When | Computer only |
 
 | Value | Sentence |
 | --- | --- |
 | `0` | How long an answer may get is up to the model. |
 | `16000` | An answer has at most 16000 tokens, with its thinking. |
 
-### Most per month, by estimate (`model.month-limit`)
+### Monthly cost limit (estimated) (`model.month-limit`)
 
-Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit.
+Sets a monthly estimated spending limit (in US dollars) for model requests on this device based on published pricing; actual provider bills may differ. Interrupted requests or responses missing usage counts reserve their maximum estimate; set to 0 for no limit.
 
 | Property | Value |
 | --- | --- |
-| Normal | `20` US dollars |
-| Type and limits | `integer (0..10000), step 5` US dollars |
+| Normal | `20` |
+| Type and limits | `integer (0..10000)` |
 | Who may set it | This device only |
 | Level | Main |
-| When | Computer only |
 
 | Value | Sentence |
 | --- | --- |

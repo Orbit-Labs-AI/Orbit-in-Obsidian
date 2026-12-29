@@ -54,8 +54,8 @@ test("a find keeps its identity when results move and a second passage opens at 
   assert.deepEqual(openAt(byName, false), { file: "Port.md", beside: "here" });
 });
 
-const footButtons = (answer: Answer, status?: Parameters<typeof foot>[4]) =>
-  (foot(answer, () => {}, () => {}, undefined, status) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
+const footButtons = (answer: Answer, status?: Parameters<typeof foot>[3]) =>
+  (foot(answer, () => {}, undefined, status) as unknown as { props: { children: readonly ({ props: { label: Words; onPress: unknown } } | null)[] } }).props.children.filter(one => one);
 const footLabel = (answer: Answer): Words => footButtons(answer)[0]!.props.label;
 
 test("a complete search with only the private item-scope notice does not claim things were left out", { tags: ["search.left-out"] }, () => {
@@ -119,20 +119,20 @@ test("every kind has its own sign, the breadcrumb joins with a chevron, and the 
   assert.deepEqual(list.belongs!(rows[0]!, false), ["项目 › Quay", "项目 › Quay"]);
   assert.deepEqual(whole.map(signOf), ["file-text", "paperclip", "circle-check", "layout-dashboard"]);
   assert.deepEqual(whole.map(row => list.facts[0]!.draw(row)), [
-    ["笔记", "Note"], ["附件 · 第 3 页", "Attachment · Page 3"], ["任务 · 按意思匹配", "Task · By meaning"], ["画布", "Canvas"],
-  ]);
+    null, ["第 3 页", "Page 3"], ["按意思匹配", "By meaning"], null,
+  ], "what the sign before the name says isn't said a second time");
   assert.equal(list.facts[0]!.end, true);
 });
 
 test("filter is a quiet tool that counts what is active, and what is active can be taken off as a chip", { tags: ["search.filters"] }, () => {
   const ask = { words: "port", kinds: ["task", "note"], path: "Notes" } as const;
-  const active = filters(ask, { task: ["任务", "Task"] }, () => {}, () => null);
+  const active = filters(ask, { task: ["任务", "Task"] }, () => {});
   assert.equal(active.tool.id, "search.filter");
   assert.equal(active.tool.icon, "list-filter");
   assert.deepEqual(active.tool.label, ["筛选和排序", "Filter and sort"]);
   assert.equal(active.tool.count, 3);
   assert.deepEqual((active.counts as unknown as { props: { label: Words } }[]).map(one => one.props.label), [["任务", "Task"], ["笔记", "Notes"], ["在 Notes 中", "In Notes"]]);
-  const none = filters({ words: "" }, {}, () => {}, () => null);
+  const none = filters({ words: "" }, {}, () => {});
   assert.equal(none.tool.count, undefined);
   assert.deepEqual(none.counts, []);
 });
@@ -147,7 +147,7 @@ test("the kind picker offers every kind of file in the order of the contract, th
   }
 });
 
-test("the foot line says how the search was made and opens the same coverage", { tags: ["search.meaning"] }, () => {
+test("the foot line says in one button how the search was made and what it covered", { tags: ["search.meaning"] }, () => {
   const ready = { model: "EmbeddingGemma 2", here: true, ready: 40, all: 40, waits: null };
   assert.deepEqual(meaningLabel("phone", ready), ["仅字词", "Words only"]);
   assert.deepEqual(meaningLabel("computer", null), ["字词检索", "Words only"]);
@@ -157,9 +157,9 @@ test("the foot line says how the search was made and opens the same coverage", {
   assert.deepEqual(meaningLabel("computer", { ...ready, waits: { zh: "额度用完", en: "Out of quota" } }), ["仅字词 · 语义暂停", "Words only · meaning paused"]);
   assert.deepEqual(meaningNote({ ...ready, ready: 10 }), ["EmbeddingGemma 2：语义 10/40 篇", "EmbeddingGemma 2: meaning 10/40 notes"]);
   assert.deepEqual(meaningNote({ ...ready, waits: { zh: "额度用完", en: "Out of quota" } }), ["EmbeddingGemma 2：语义 40/40 篇 · 额度用完", "EmbeddingGemma 2: meaning 40/40 notes · Out of quota"]);
-  const [status, searched] = footButtons(empty, { form: "computer", meaning: ready });
-  assert.deepEqual(status!.props.label, ["字词 + 语义 · 本机", "Words + meaning · Local"]);
-  assert.equal(status!.props.onPress, searched!.props.onPress);
+  const [covered, ...others] = footButtons(empty, { form: "computer", meaning: ready });
+  assert.deepEqual(covered!.props.label, ["38/200 篇 · 有遗漏 · 字词 + 语义 · 本机", "38/200 · Left out · Words + meaning · Local"]);
+  assert.deepEqual(others, []);
   assert.deepEqual(footButtons(empty, undefined)[0]!.props.label, ["38/200 篇 · 有遗漏", "38/200 · Left out"]);
 });
 

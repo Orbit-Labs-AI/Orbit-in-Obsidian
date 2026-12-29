@@ -661,11 +661,9 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const { screen } = page, stands = () => screen.run(() => {
       const box = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height] }
       const corner = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { left, top } = one.getBoundingClientRect(); return [left, top] }
-      const end = (selector: string) => { const one = document.querySelector(selector); if (!one) return null; const { top, right } = one.getBoundingClientRect(); return [top, right] }
       return {
-        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more"].map(box),
-        corners: [".orbit-page-find input", ".orbit-page-views"].map(corner),
-        ends: [".orbit-page-counts"].map(end),
+        boxes: [".orbit-page-top", ".orbit-page-title", ".orbit-page-actions", ".orbit-page-find", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-seek", ".orbit-page-more", ".orbit-page-views", ".orbit-page-counts"].map(box),
+        corners: [".orbit-page-find input"].map(corner),
       }
     })
     const shown = await screen.run(() => board.all().length)
