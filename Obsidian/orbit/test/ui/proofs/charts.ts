@@ -266,8 +266,8 @@ export const charts: readonly Proof[] = [
         onPick: item => { picked.push(item.id); },
       }), "width:520px");
       const stackedBars = [
-        { id: "s1", label: ["第 1 周", "Week 1"], value: 15, parts: [{ id: "me", name: ["成员", "Member"] as const, value: 10, tone: "ink" as const }, { id: "ai", name: ["Agent", "Agent"] as const, value: 5, tone: "ai" as const }] },
-        { id: "s2", label: ["第 2 周", "Week 2"], value: 20, parts: [{ id: "me", name: ["成员", "Member"] as const, value: 12, tone: "ink" as const }, { id: "ai", name: ["Agent", "Agent"] as const, value: 8, tone: "ai" as const }] },
+        { id: "s1", label: ["第 1 周", "Week 1"] as const, value: 15, parts: [{ id: "me", name: ["成员", "Member"] as const, value: 10, tone: "ink" as const }, { id: "ai", name: ["Agent", "Agent"] as const, value: 5, tone: "ai" as const }] },
+        { id: "s2", label: ["第 2 周", "Week 2"] as const, value: 20, parts: [{ id: "me", name: ["成员", "Member"] as const, value: 12, tone: "ink" as const }, { id: "ai", name: ["Agent", "Agent"] as const, value: 8, tone: "ai" as const }] },
       ];
       orbit.stand("bar-stack", () => [
         orbit.h(orbit.BarChart, { title: ["堆叠竖柱", "Stacked vertical"], unit: ["篇", "notes"], orientation: "vertical", bars: stackedBars }),
