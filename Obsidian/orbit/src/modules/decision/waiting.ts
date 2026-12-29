@@ -3,7 +3,8 @@ import { act } from "../../contracts/detail.ts";
 import type { Found, WaitingSource } from "../../contracts/inbox.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { addDays, localDay } from "../../shared/day.ts";
+import { localDay } from "../../shared/day.ts";
+import { beginningOf, nextStage, stageOf } from "../../shared/due.ts";
 import { blocked, poll, showPoll } from "./poll.ts";
 import { links } from "./read.ts";
 
@@ -27,9 +28,10 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
       const current = solo ? null : poll(row, eye, now), author = authorOf(row.$.made);
       if (current?.count.nextChangeAt) next = Math.min(next, current.count.nextChangeAt);
       const outcome = current ? current.outcome : standing(row);
-      const again = outcome && row.again && (!current || current.owner === me) ? addDays(row.again, -3) : null;
-      if (again && again > today) next = Math.min(next, new Date(`${again}T00:00:00`).getTime());
-      const reason = current ? showPoll(row, current, me, true).reminder : again && again <= today ? "again"
+      const again = outcome && (!current || current.owner === me) ? row.again : null;
+      const change = again && nextStage(again, today);
+      if (change) next = Math.min(next, Date.parse(beginningOf(change)));
+      const reason = current ? showPoll(row, current, me, true).reminder : again && stageOf(again, today) ? "again"
         : !outcome && (author?.agent || row.closes) ? "decide" : null;
       if (!reason) continue;
       const closes = current?.closes ?? row.closes, due = reason === "again" ? row.again : closes && localDay(closes);
