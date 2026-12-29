@@ -13,7 +13,7 @@ import { Draft } from "./draft.ts"
 import { answered, doorFor, mustBeAllowed } from "./door.ts"
 import type { House } from "./door.ts"
 import { Notes } from "./notes.ts"
-import { HERE, proveInSource } from "./prove.ts"
+import { HERE, WHOLE_NOTE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage, resolveNote, type ResolvedNote } from "./reading.ts"
 import type { Edit, Guard } from "./types.ts"
 import { elsewhere, mistake, refuse, stale } from "./words.ts"
@@ -47,9 +47,9 @@ export default implement(docmodelModule, context => {
     soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }, context.own) } },
     lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),
     mount(box, path, blocks, grown) {
-      const ends: (() => void)[] = [], shown = context.use(fields)({ own: end => { ends.push(end); return () => { ends.splice(ends.indexOf(end), 1) } } })
+      const ends = new Set<() => void>(), shown = context.use(fields)({ own: end => { ends.add(end); return () => { ends.delete(end) } } })
       const drawn = new GrowingText(box, (parent, text) => shown.show(parent, { text, shape: "long", note: path }), grown)
-      return { draw: () => drawn.draw(blocks()), end: () => { drawn.end(); for (const end of ends.splice(0)) end() } }
+      return { draw: () => drawn.draw(blocks()), end: () => { drawn.end(); for (const end of [...ends]) { ends.delete(end); end() } } }
     },
     intents: {
       get(key) {
@@ -105,13 +105,13 @@ export default implement(docmodelModule, context => {
     return edits.map((edit, i) => {
       const wrong = mistake(edit, i)
       if (wrong) throw wrong
-      const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? HERE as string as Place : placeIn(note, edit.at!, i)
+      const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? WHOLE_NOTE : placeIn(note, edit.at!, i)
       switch (edit.do) {
         case "replace": return { do: edit.do, at, text }
         case "remove": return { do: edit.do, at }
         case "words": return { do: edit.do, at, find, text }
         case "insert": return { do: edit.do, at, where: isWhole(edit.at) && where === "after" ? "end" : where, text }
-        case "move": return { do: edit.do, at, to: isWhole(edit.to) ? HERE as string as Place : placeIn(note, edit.to!, i), where: isWhole(edit.to) && where === "after" ? "end" : where }
+        case "move": return { do: edit.do, at, to: isWhole(edit.to) ? WHOLE_NOTE : placeIn(note, edit.to!, i), where: isWhole(edit.to) && where === "after" ? "end" : where }
       }
     })
   }
@@ -159,7 +159,7 @@ export default implement(docmodelModule, context => {
           const ask = (path = note.path) => { const may = access?.code.may({ does: "edit", path }, caller.by); if (may?.yes === false) throw new Refusal(may.code, may.says, may) }
           ask()
           if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
-          const begun = await notes.begin({ path: note.path, check: path => { ask(path); return note.mayWrite(path) }, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          const begun = await notes.begin({ path: note.path, check: path => { ask(path); return note.mayWrite(path) }, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
