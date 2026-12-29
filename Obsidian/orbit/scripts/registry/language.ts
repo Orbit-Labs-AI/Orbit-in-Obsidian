@@ -10,6 +10,7 @@ const names: Readonly<Record<string, string>> = {
   Obsidian: "The host application",
   "Obsidian Sync": "The host's synchronization service",
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",
+  Personal: "The name of the earlier Personal edition",
   "Orbit/README.md": "The exact vault path of the storage guide",
   "Orbit/Tasks.md": "The exact vault path of the readable task page",
   "owner/name": "The GitHub repository identifier format",
@@ -107,13 +108,18 @@ function contractSyntax(word: string, english: string, keys: ReadonlySet<string>
   return new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(english);
 }
 
-function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>) {
+function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>, inExample = false) {
+  if (zh === "zh" && en === "en") return;
   for (const side of ["zh", "en"] as const) {
     const text = side === "zh" ? zh : en;
     const prose = keys && side === "zh" ? text.replace(/(?:\/?[A-Za-z][\w.-]*[/:][\w./:-]+|\/[a-z]+\d[\w]*|[a-z]+:…|\/[a-z]+)/g, example => en.includes(example) ? "" : example) : text;
     const copy = prose.replace(/\{([a-z][A-Za-z0-9]*)\}|<(?:n|first|more|text|mod)>/g, (mark, field: string | undefined) =>
       !field || field === "count" || en.includes("{" + field + "|") || zh.includes(mark) && en.includes(mark) ? "" : mark);
-    const unexpected = mixed(copy, side).filter(word => !keys || side === "en" || !contractSyntax(word, en, keys));
+    const unexpected = mixed(copy, side).filter(word => {
+      if (!keys || side === "en") return true;
+      if (inExample && new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(en)) return false;
+      return !contractSyntax(word, en, keys);
+    });
     if (unexpected.length) fail(`${where}.${side}: ${[...new Set(unexpected)].join(", ")} in ${text}`);
   }
 }
@@ -140,12 +146,13 @@ export function checkSourceWords(dir: string): string[] {
     for (const file of paths(dir, "src/**/*.ts")) {
       const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
       const keys = file.startsWith("src/contracts/") ? new Set<string>() : undefined;
-      const pairs: [string, string, number][] = [];
-      function walk(node: ts.Node, inCopy = false) {
+      const pairs: [string, string, number, boolean][] = [];
+      function walk(node: ts.Node, inCopy = false, inExample = false) {
         if (keys && !inCopy) {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
+        const nextExample = inExample || (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "examples");
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -154,20 +161,20 @@ export function checkSourceWords(dir: string): string[] {
             if (key === "zh") zh = literal(prop.initializer);
             if (key === "en") en = literal(prop.initializer);
           }
-        } else if (ts.isArrayLiteralExpression(node) && node.elements.length === 2) {
+        } else if (ts.isArrayLiteralExpression(node) && node.elements.length === 2 && !(ts.isPropertyAssignment(node.parent) && ts.isIdentifier(node.parent.name) && node.parent.name.text === "zh")) {
           const start = node.elements[0]!;
           const first = ts.isStringLiteralLikeNode(start) || ts.isTemplateExpression(start) ? literal(start) : undefined;
           if (first && han.test(first)) { zh = first; en = literal(node.elements[1]); }
         }
         if (zh !== undefined && en !== undefined) {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
-          pairs.push([zh, en, line]);
+          pairs.push([zh, en, line, nextExample]);
         }
         const inside = inCopy || zh !== undefined && en !== undefined;
-        node.forEachChild(child => walk(child, inside));
+        node.forEachChild(child => walk(child, inside, nextExample));
       }
       try { walk(lease.sourceFile); } finally { lease.dispose(); }
-      for (const [zh, en, line] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys);
+      for (const [zh, en, line, inExample] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys, inExample);
     }
   } finally { api.close(); }
   return errors;

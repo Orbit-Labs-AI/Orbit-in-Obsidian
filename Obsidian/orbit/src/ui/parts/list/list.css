@@ -29,7 +29,8 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-list-head {
+  .orbit-list-head,
+  .orbit-list-line[data-kind="rest"] {
     font-size: 0.875em;
   }
 
@@ -41,7 +42,8 @@
     margin-inline-start: 1.25em;
   }
 
-  .orbit-list-path {
+  .orbit-list-path,
+  .orbit-list-line[data-away] {
     position: absolute;
     inset-inline: 0;
   }
@@ -86,11 +88,6 @@
     outline-offset: -2px;
   }
 
-  .orbit-list-line[data-away] {
-    position: absolute;
-    inset-inline: 0;
-  }
-
   .orbit-list-name {
     position: relative;
     padding-inline-start: calc(var(--orbit-from) + var(--orbit-sign));
@@ -125,24 +122,9 @@
   }
 
   .orbit-list-line[data-done],
-  .orbit-list-line[data-kind="rest"] {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-list-line[data-kind="rest"] {
-    font-size: 0.875em;
-  }
-
-  .orbit-list-words [data-together] {
-    white-space: normal;
-  }
-
+  .orbit-list-line[data-kind="rest"],
   .orbit-list-after .orbit-state-mark[data-state="waiting"] {
     color: var(--orbit-soft);
-  }
-
-  .orbit-list-after .orbit-state-mark {
-    white-space: normal;
   }
 
   .orbit-list-after {
@@ -156,6 +138,8 @@
     white-space: nowrap;
   }
 
+  .orbit-list-words [data-together],
+  .orbit-list-after .orbit-state-mark,
   .orbit-list-cell > .orbit-time {
     white-space: normal;
   }

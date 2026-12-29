@@ -92,12 +92,6 @@
     cursor: pointer;
   }
 
-  .orbit-thread-passage-btn:not([data-still]):hover,
-  .orbit-thread-quote:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
-  }
-
   .orbit-thread-head-tools > .orbit-unfolding-action:first-child {
     margin-inline-start: 0;
   }
@@ -258,13 +252,6 @@
     cursor: pointer;
   }
 
-  .orbit-thread-steps-head:hover,
-  .orbit-thread-divider-btn:hover,
-  .orbit-thread-resolved-toggle:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
-  }
-
   .orbit-thread-steps-chevron,
   .orbit-thread-resolved-chevron {
     display: inline-flex;
@@ -331,6 +318,11 @@
     margin-inline-start: -6px;
   }
 
+  .orbit-thread-passage-btn:not([data-still]):hover,
+  .orbit-thread-quote:hover,
+  .orbit-thread-steps-head:hover,
+  .orbit-thread-divider-btn:hover,
+  .orbit-thread-resolved-toggle:hover,
   .orbit-thread-reaction:hover {
     background: var(--orbit-near);
     color: var(--orbit-ink);

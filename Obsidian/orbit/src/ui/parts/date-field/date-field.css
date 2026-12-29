@@ -31,13 +31,10 @@
     border-radius: var(--orbit-round);
   }
 
-  .orbit-date-field-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+  .orbit-date-field-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]),
+  .orbit-date-field-slip-quick-btn:hover,
+  .orbit-date-field-slip-rep-btn:hover {
     background: var(--orbit-touched);
-  }
-
-  .orbit-date-field-trigger[data-empty],
-  .orbit-date-field-trigger[aria-disabled="true"] {
-    color: var(--orbit-soft);
   }
 
   .orbit-date-field-trigger[aria-disabled="true"] {
@@ -64,7 +61,8 @@
     padding: 4px;
   }
 
-  .orbit-date-field-slip-entry {
+  .orbit-date-field-slip-entry,
+  .orbit-date-field-slip-cal {
     display: grid;
     gap: 4px;
   }
@@ -126,19 +124,9 @@
     cursor: pointer;
   }
 
-  .orbit-date-field-slip-quick-btn:hover,
-  .orbit-date-field-slip-rep-btn:hover {
-    background: var(--orbit-touched);
-  }
-
   .orbit-date-field-slip-quick-btn[data-on],
   .orbit-date-field-slip-rep-btn[data-on] {
     background: var(--orbit-chosen);
-  }
-
-  .orbit-date-field-slip-cal {
-    display: grid;
-    gap: 4px;
   }
 
   .orbit-date-field-slip-cal-head {
@@ -197,6 +185,8 @@
     background: var(--orbit-near);
   }
 
+  .orbit-date-field-trigger[data-empty],
+  .orbit-date-field-trigger[aria-disabled="true"],
   .orbit-date-field-slip-day[data-outside] {
     color: var(--orbit-soft);
   }

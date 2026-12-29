@@ -8,7 +8,8 @@
   }
 
   .setting-item.orbit-settings-row[data-empty],
-  .setting-group[data-orbit-empty] {
+  .setting-group[data-orbit-empty],
+  .orbit-setting-find-input::-webkit-search-cancel-button {
     display: none;
   }
 
@@ -129,10 +130,6 @@
     appearance: none;
   }
 
-  .orbit-setting-find-input::-webkit-search-cancel-button {
-    display: none;
-  }
-
   .orbit-setting-find-results {
     gap: 16px;
     margin-block-start: 10px;
@@ -156,7 +153,8 @@
     font-weight: 600;
   }
 
-  .orbit-setting-cause-says {
+  .orbit-setting-cause-says,
+  .orbit-setting-todo-text {
     margin: 0;
   }
 
@@ -208,10 +206,6 @@
   .orbit-setting-todo-icon {
     color: var(--orbit-warn);
     padding-top: 3px;
-  }
-
-  .orbit-setting-todo-text {
-    margin: 0;
   }
 
   .orbit-setting-item {

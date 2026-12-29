@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 import { gunzipSync } from "node:zlib";
 import { buildPlugin, buildWorkers, checkSize, compileBundle, workerShims, writePlugin } from "../../scripts/build.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
@@ -29,7 +29,7 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
   assert.equal(metafiles[0]!.outputs["dist/main.js"]!.bytes, main.length);
   const exports = {} as { read(): typeof words; mixed(): { flag: boolean; items: unknown[] }; keyed: Record<string, string>; tagged: string; other: string[] };
   const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { codeGeneration: { strings: false, wasm: false } });
+  runInContext(main.toString(), createContext({ module, atob, TextDecoder, Uint8Array }, { codeGeneration: { strings: false, wasm: false } }));
   assert.equal(JSON.stringify(module.exports.read()), JSON.stringify(words));
   assert.notEqual(module.exports.read(), module.exports.read());
   const mixed = module.exports.mixed();

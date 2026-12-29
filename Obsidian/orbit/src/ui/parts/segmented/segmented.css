@@ -58,10 +58,6 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-segmented-option[aria-checked="true"] {
-    font-weight: 600;
-  }
-
   .orbit-segmented-option[data-blocked],
   .orbit-segmented-option[data-blocked]:hover {
     color: var(--orbit-soft);
@@ -116,6 +112,7 @@
     visibility: hidden;
   }
 
+  .orbit-segmented-option[aria-checked="true"],
   .orbit-segmented[data-along="row"] .orbit-segmented-name::after {
     font-weight: 600;
   }
