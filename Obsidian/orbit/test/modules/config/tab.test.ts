@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
@@ -199,7 +200,7 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
 });
 
-test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, under 5 ms, and closing leaves 0 listeners", async () => {
+test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, under 5 ms, and closing leaves 0 listeners", async t => {
   const all = loadRegisterSettings();
   const byMod = new Map<string, typeof all[number][]>();
   for (const s of all) {
@@ -248,7 +249,7 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.settingReads, 0, "building definitions must do 0 setting reads");
   assert.equal(standin.stats.explainReads, 0, "building definitions must do 0 explain reads");
   assert.equal(partLoads, 0, "building definitions must load 0 parts");
-  assert.ok(elapsed < 50, `buildTabGroups took ${elapsed.toFixed(2)} ms`);
+  assertLocalBudget(t, elapsed, 50, "buildTabGroups");
 
   let filled = 0;
   const tab: SettingsTab = {
