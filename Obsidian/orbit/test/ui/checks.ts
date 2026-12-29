@@ -1,4 +1,5 @@
 import type { Bench } from "./gallery/bench.ts";
+import { within } from "./kit/chrome.ts";
 import type { Screen } from "./kit/screen.ts";
 
 declare const orbit: Bench;
@@ -106,13 +107,15 @@ export async function strays(screen: Screen, act: () => Promise<unknown>): Promi
 }
 
 /** What the engine holds more and more of while something is opened and closed many times. The first rounds only fill caches, and one node more or less comes and goes: a leak grows in the first half and in the second. */
-export async function remains(screen: Screen, once: () => Promise<unknown>, times = 50): Promise<string[]> {
+export async function remains(screen: Screen, once: () => Promise<unknown>, times = 50, patience = 25_000): Promise<string[]> {
   const count = async () => ({ ...await screen.held(), sizes: await screen.alive("ResizeObserver"), sights: await screen.alive("IntersectionObserver"), timers: await screen.run(() => orbit.waiting.size) });
-  for (let round = 0; round < 4; round += 1) await once();
-  const before = await count();
-  for (let round = 0; round < times / 2; round += 1) await once();
-  const middle = await count();
-  for (let round = 0; round < times / 2; round += 1) await once();
-  const after = await count();
-  return (Object.keys(before) as (keyof typeof before)[]).filter(kind => middle[kind] > before[kind] && after[kind] > middle[kind]).map(kind => `${after[kind] - before[kind]} more ${kind}`);
+  return within(patience, `the page stalled or is overloaded: it did not finish ${times + 4} rounds`, (async () => {
+    for (let round = 0; round < 4; round += 1) await once();
+    const before = await count();
+    for (let round = 0; round < times / 2; round += 1) await once();
+    const middle = await count();
+    for (let round = 0; round < times / 2; round += 1) await once();
+    const after = await count();
+    return (Object.keys(before) as (keyof typeof before)[]).filter(kind => middle[kind] > before[kind] && after[kind] > middle[kind]).map(kind => `${after[kind] - before[kind]} more ${kind}`);
+  })());
 }

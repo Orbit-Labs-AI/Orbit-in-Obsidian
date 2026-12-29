@@ -31,14 +31,18 @@ export type Fact<T> = {
   readonly named?: boolean;
 };
 
+/** A width in pixels, or nothing where there is none: a number above zero. */
+export function assertWidth(width: number | undefined, at: string, what = "width"): void {
+  if (width !== undefined && (!Number.isFinite(width) || width <= 0)) throw new Error(`${at}: ${what} must be a number above zero, got ${width}`);
+}
+
 export function assertFacts<T>(facts: readonly Fact<T>[], where: string): void {
   for (const fact of facts) {
     if (!fact.id) throw new Error(`${where}: a fact needs an ID of its own`);
     const at = `${where}.${fact.id}`;
     assertWords(fact.name, at);
-    for (const [what, width] of [["width", fact.width], ["least", fact.least]] as const) {
-      if (width !== undefined && (!Number.isFinite(width) || width <= 0)) throw new Error(`${at}: ${what} must be a number above zero, got ${width}`);
-    }
+    assertWidth(fact.width, at, "width");
+    assertWidth(fact.least, at, "least");
   }
 }
 

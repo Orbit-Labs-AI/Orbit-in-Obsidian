@@ -362,7 +362,7 @@ test("joined search module finds notes and items together on a cold worker, resp
   }
 });
 
-test("joined search module fails closed without noteScope and keeps agent shared runs clean", async () => {
+test("joined search module fails closed without noteScope and keeps agent shared runs clean", { tags: ["search.agent-find"] }, async () => {
   const closed = await setup(false);
   try {
     closed.device.kit.files.seed("Notes/Open.md", "Harbour note");

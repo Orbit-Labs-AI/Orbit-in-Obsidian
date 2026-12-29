@@ -24,7 +24,7 @@
 
   @media (hover: hover) {
     .orbit-property-place > .orbit-root {
-      --orbit-target: max(calc(var(--input-height) + 2px), calc(var(--orbit-text) * 1.5 + 8px));
+      --orbit-target: max(var(--input-height), calc(var(--orbit-text) * 1.5 + 8px));
     }
   }
 }
