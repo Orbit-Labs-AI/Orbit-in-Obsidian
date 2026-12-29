@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
-  type By, type Draw, type Gesture, type Item, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments } from "./comment.ts";
@@ -171,8 +171,7 @@ export const drivers = point<{ readonly agent: string }, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
-type Here = { readonly session: string; hold(request: NewRequest): () => void };
-export const desk = point<Record<never, never>, Here>({
+export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
@@ -237,12 +236,8 @@ const isBusy = (error: unknown): boolean => error instanceof Refusal && error.co
 const codeOf = (error: unknown): CannotAsk | "plan-changed" | null =>
   error instanceof Refusal ? (error.detail as { readonly cannot?: CannotAsk } | null)?.cannot ?? ofKernel[error.code] ?? null : null;
 
-export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live" | "items">, press: () => Gesture | undefined): Requests {
+export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
   stay.live(requests, {}, () => undefined);
-  let here: Item<Record<never, never>, Here> | undefined, seenDesk = false;
-  const ready = Promise.withResolvers<void>(), end = new AbortController(), done = (): void => { end.abort(); ready.resolve(); };
-  stay.items(desk, ([one]) => { seenDesk = true; here = one; done(); });
-  if (stay.signal.aborted) done(); else AbortSignal.any([stay.signal, end.signal]).onabort = done;
   const rowOf = (request: RequestKey): RequestRow | null | undefined => {
     try { return stay.get(requests, request) ?? null; } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
   };
@@ -259,18 +254,10 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live" | "items">
     async create(request, seal) {
       const before = had(request);
       if (before !== undefined) return before;
-      const gesture = press();
-      let release: (() => void) | undefined;
       try {
-        if (seal && !stay.by.agent && stay.by.person === request.ask.asker) {
-          if (!seenDesk) await ready.promise;
-          const live = here && (here.code ?? await here.load());
-          if (!stay.signal.aborted) release = live?.hold(request);
-        }
-        await stay.call(createRequest, request, { plan: seal, press: gesture });
+        await stay.call(createRequest, request, { plan: seal, press: press() });
         return null;
       } catch (error) {
-        release?.();
         if (isBusy(error)) await offer(request);
         const now = had(request);
         if (now !== undefined) return now;

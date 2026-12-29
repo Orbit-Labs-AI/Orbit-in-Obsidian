@@ -1,7 +1,7 @@
 import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
-import type { Ask, NewRequest, RequestKey } from "../../contracts/mention.ts";
+import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, trim } from "./admission.ts";
 
@@ -11,6 +11,8 @@ const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", 
 const ANY_END_IS_HEARD = Promise.resolve();
 const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
+
+const isSame = (a: Terms, b: Terms): boolean => (Object.keys(b) as (keyof Terms)[]).every(name => a[name] === b[name]);
 
 type Write = Parameters<Handoff["publish"]>[0];
 interface Run {
@@ -27,8 +29,8 @@ interface Run {
 export class Runs {
   readonly session: string;
   readonly #context: Context;
-  readonly #asks = new Map<RunKey, Ask>();
-  readonly #held = new Map<RunKey, number>();
+  readonly #sent = new Map<RunKey, Ask>();
+  #shown: { readonly run: RunKey; readonly at: number; readonly terms: Terms; readonly ask: Ask } | undefined;
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
   #drivers: readonly Item<{ readonly agent: string }, Driver>[] = [];
@@ -37,7 +39,7 @@ export class Runs {
   constructor(context: Context, session: string) { this.#context = context; this.session = session; }
 
   async open(): Promise<void> {
-    this.#context.defer(() => { this.#asks.clear(); this.#held.clear(); this.#begun.clear(); });
+    this.#context.defer(() => { this.#sent.clear(); this.#shown = undefined; this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
       this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
@@ -46,25 +48,24 @@ export class Runs {
     this.#context.live(requests, {}, rows => this.#follow(rows));
   }
 
-  runOf({ ask, until }: NewRequest): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, this.session]))}`; }
+  #runOf({ ask, until }: NewRequest): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, this.session]))}`; }
 
-  hold(request: NewRequest): () => void {
-    const run = this.runOf(request);
-    this.#asks.set(run, request.ask);
-    this.#held.set(run, (this.#held.get(run) ?? 0) + 1);
-    let open = true;
-    return () => {
-      if (!open) return;
-      open = false;
-      const left = (this.#held.get(run) ?? 0) - 1;
-      if (left > 0) this.#held.set(run, left); else this.#drop(run);
-    };
+  take(request: NewRequest, terms: Terms, planned: number, looked: number): RunKey {
+    const { ask } = request, run = this.#runOf(request), shown = this.#shown?.run === run ? this.#shown : undefined;
+    const previews = Math.floor(looked) <= planned && planned <= this.#context.now();
+    if (previews) this.#shown = { run, at: planned, terms, ask };
+    else {
+      if (shown) this.#shown = undefined;
+      if (shown?.at !== planned || isSame(shown.terms, terms)) this.#sent.set(run, ask);
+    }
+    return run;
   }
 
   async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
     const driver = await this.#only().load();
     const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
     keepsWish(request, terms);
+    this.#context.work.after(LONGEST, "sent", () => this.#sent.clear());
     return terms;
   }
 
@@ -100,22 +101,25 @@ export class Runs {
 
   #follow(rows: readonly RequestRow[]): void {
     const active = rows.filter(row => isActive(row.state));
-    if (this.#asks.size) for (const row of rows) if (!isActive(row.state) && row.run) this.#drop(row.run);
+    if (this.#sent.size) for (const row of rows) if (!isActive(row.state) && row.run) this.#forget(row.run);
     for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
     if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
     for (const row of active) {
       const { request, run, session, state } = row;
       if (!run || this.#begun.has(run)) continue;
       this.#begun.add(run);
-      const ask = this.#asks.get(run);
-      this.#drop(run);
+      const ask = this.#sent.get(run) ?? (this.#shown?.run === run ? this.#shown.ask : undefined);
+      this.#forget(run);
       if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
       else if (this.#live) void this.#end({ request, run }, "busy");
       else void this.#work(row, run, ask);
     }
   }
 
-  #drop(run: RunKey): void { this.#asks.delete(run); this.#held.delete(run); }
+  #forget(run: RunKey): void {
+    this.#sent.delete(run);
+    if (this.#shown?.run === run) this.#shown = undefined;
+  }
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
   #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
   #late(run: Run): boolean { if (this.#context.now() < run.deadline) return false; this.#break(run, "time"); return true; }
@@ -153,7 +157,7 @@ export class Runs {
     const { request, run } = live;
     try {
       const code = await this.#only().load();
-      if (!ask || !terms) throw cannot("unavailable");
+      if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }) !== run) throw cannot("unavailable");
       if (signal.aborted) return;
       if (isPast(until, this.#context.now())) return this.#break(live, "expired");
       if (this.#late(live)) return;

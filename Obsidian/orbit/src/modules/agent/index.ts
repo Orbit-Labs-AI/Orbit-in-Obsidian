@@ -16,7 +16,7 @@ export default implement(agentModule, async context => {
   const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
   return {
-    gives: { "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session, hold: (request: NewRequest) => runs.hold(request) }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
+    gives: { "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
     operations: {
       ...answers.operations,
       settleRequest(tx, { request, answer }) {
@@ -34,7 +34,7 @@ export default implement(agentModule, async context => {
           const request = input as NewRequest, { ask, until } = request;
           admit(request, context.me, runs.session, now, tx);
           tx.create(requests, {
-            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.runOf(request),
+            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(request, terms, Date.parse(tx.now), now),
           }, { key: ask.request });
           return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
         },
