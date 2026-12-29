@@ -36,7 +36,7 @@ function differences(before: string, after: string): BlockChange[] {
   let left = 0, right = 0
   function gap(end: number, until: number) {
     if (left === end && right === until) return
-    const gone = [], added = []
+    const gone: typeof old = [], added: typeof next = []
     for (; left < end; left++) if (!used.has(left)) gone.push(old[left]!)
     for (; right < until; right++) if (!kept.has(right)) added.push(next[right]!)
     if (gone.length === added.length && gone.every((a, i) => !a.named && !added[i]!.named)) {
