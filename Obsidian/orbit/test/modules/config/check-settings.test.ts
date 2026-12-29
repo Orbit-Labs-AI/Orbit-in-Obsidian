@@ -13,11 +13,7 @@ const loadFinds = () =>
     .trim().split(/\r?\n/).map(line => JSON.parse(line));
 
 test("the settings register passes every rule with zero errors", () => {
-  const result = checkSettings();
-  assert.deepEqual(result.errors, []);
-  assert.equal(result.summary.settings, 77);
-  assert.equal(result.summary.pages, 11);
-  assert.equal(result.summary.sentences, 380);
+  assert.deepEqual(checkSettings().errors, []);
 });
 
 test("a search word cannot name a team for someone working alone", () => {

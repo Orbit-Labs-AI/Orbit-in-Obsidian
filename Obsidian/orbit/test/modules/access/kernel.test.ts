@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
   byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
-  resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
+  resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Contract, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { openRecords } from "../../../registry/open-records.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const books = collection({
@@ -234,26 +235,36 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   await device.close();
 });
 
-test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
-  assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
-  assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
-  const unguarded = [settings, deviceSettings, questions].map(c => c.id);
-  for (const { of } of modules) {
-    const rules = of.gives?.filter(g => g.to === recordRules) ?? [];
-    for (const collection of of.collections ?? []) {
-      const found = rules.filter(g => g.id === collection.id);
-      if (!found.length) unguarded.push(collection.id);
-      else assert.equal(found.length, 1);
-    }
+function undecided(all: readonly Contract[], open: readonly { readonly id: string }[]): string[] {
+  const errors = all.filter(of => of.guards === true && of.id !== accessModule.id).map(of => `${of.id} guards everything beside access`);
+  for (const of of all) if (of.guards === "shared" && !of.collections?.length) errors.push(`${of.id} guards records of its own, but has none`);
+  const listed = new Set(open.map(({ id }) => id)), rules = all.flatMap(of => of.gives?.filter(gift => gift.to === recordRules) ?? []);
+  for (const { id, place } of all.flatMap(of => of.collections ?? [])) {
+    const count = rules.filter(rule => rule.id === id).length;
+    if (count > 1) errors.push(`${id} has ${count} rules`);
+    if (listed.delete(id)) { if (count || place === "device") errors.push(`${id} is listed as open, but ${count ? "has a rule" : "stays on one device"}`); }
+    else if (!count && place !== "device") errors.push(`${id} is shared, but has no rule and no reason in registry/open-records.ts`);
   }
-  assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "lifecycle.moves", "lifecycle.outcomes",
-    "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
+  return [...errors, ...[...listed].map(id => `${id} is listed as open, but nobody declares it`)];
+}
+
+test("only access guards everything, and each shared collection has a rule or a reason why every member may change it", () => {
+  const kernel = contract({ id: "kernel", collections: [settings, deviceSettings, questions] });
+  assert.deepEqual(undecided([kernel, ...modules.map(({ of }) => of)], openRecords), []);
+});
+
+test("a shared collection that nobody thought about, a second guard and a stale reason are each named", () => {
+  const records = (id: string, place?: "device") => collection({ id, feature: "demo.records", name: { zh: "记录", en: "Records" }, key: { key: text(20) }, fields: { title: text(20) }, ...place && { place } });
+  const bare = records("demo.bare"), ruled = records("demo.ruled"), here = records("demo.here", "device"), twice = records("demo.twice");
+  const rule = (of: typeof bare) => recordRule(of, () => yes);
+  const demo = contract({ id: "demo", guards: true, collections: [bare, ruled, here, twice], gives: [rule(ruled), rule(twice), rule(twice)] });
+  assert.deepEqual(undecided([demo, contract({ id: "empty", guards: "shared" })], [{ id: "demo.ruled" }, { id: "demo.here" }, { id: "demo.gone" }]), [
+    "demo guards everything beside access",
+    "empty guards records of its own, but has none",
+    "demo.bare is shared, but has no rule and no reason in registry/open-records.ts",
+    "demo.ruled is listed as open, but has a rule",
+    "demo.here is listed as open, but stays on one device",
+    "demo.twice has 2 rules",
+    "demo.gone is listed as open, but nobody declares it",
   ]);
 });

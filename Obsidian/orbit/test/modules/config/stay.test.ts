@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, pageIds, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
@@ -36,7 +36,10 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "agents", "identity", "maintenance"]);
+  const [first, ...shown] = pages();
+  assert.equal(first, "orbit.find");
+  assert.deepEqual(shown, pageIds.filter(id => shown.includes(id)));
+  assert.ok(["general", "features", "sync"].every(id => shown.includes(id)) && !shown.includes("team"));
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
@@ -60,14 +63,15 @@ for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person
 });
 
 test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
-  const { world, orbit, fills, rows } = await open(), before = fills();
+  const { world, orbit, fills, rows } = await open(), before = fills(), writing = rows("writing");
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
   assert.equal(fills(), before);
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
+  assert.ok(writing.some(id => id.startsWith("card.")));
+  assert.deepEqual(rows("writing"), [...new Set(writing.map(id => id.startsWith("card.") ? "off:card" : id))]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };

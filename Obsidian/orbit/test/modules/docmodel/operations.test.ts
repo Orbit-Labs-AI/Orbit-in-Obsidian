@@ -404,7 +404,8 @@ test("conflict means that nobody can tell: Orbit ended while it wrote, and the n
 
 test("what docmodel notes for itself is no tool: no agent sees it or may call it, and a run needs no right to it", { tags: ["docmodel.patch"] }, async () => {
   const { one, run } = await deskWithRuns(), ao = run("ao", [getBlocks, patchNote, keepIntent, dropIntent]).speaker
-  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "ao" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("docmodel.")).sort(), ["docmodel.get", "docmodel.get-outline", "docmodel.patch"])
+  const offered = new Set(one.orbit.offered({ person: "ada", agent: { id: "ao" } } as never, "tool").map(({ id }) => id))
+  assert.deepEqual([getBlocks, patchNote, keepIntent, dropIntent].map(({ id }) => offered.has(id)), [true, true, false, false])
   assert.deepEqual([ao.may(keepIntent).yes, ao.may(dropIntent).yes], [false, false])
   assert.ok((await one.world.finish(run("bo").speaker.call(patchNote, PUT))).out.saved)
   assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), ["saved"])

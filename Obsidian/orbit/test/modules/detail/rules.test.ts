@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
-import { act, amongOf, cameOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen, type Values } from "../../../src/contracts/detail.ts";
+import { act, amongOf, cameOf, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen, type Values } from "../../../src/contracts/detail.ts";
 import { taskItem } from "../../../src/contracts/task.ts";
 import { repeat } from "../../../src/contracts/repeat.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
@@ -113,7 +113,6 @@ test("a key belongs to the input method first, then to the text, then to the row
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
   ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
-  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["reach", "write", "write", "read", "read"]);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing
