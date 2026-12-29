@@ -165,9 +165,18 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     background: var(--orbit-diagram-bg, var(--orbit-ground));
   }
 
-  /* A page is as high as what it holds: the picture asks for the room itself, and the page keeps it below its title. */
   .orbit-dialog[data-page] .orbit-diagram-fullview {
     block-size: 100dvh;
+  }
+
+  .orbit-dialog[data-short] .orbit-dialog-pages:has(> .orbit-dialog-body > .orbit-dialog-text > .orbit-diagram-fullview),
+  .orbit-dialog[data-short] .orbit-dialog-body:not([inert]):has(> .orbit-dialog-text > .orbit-diagram-fullview) {
+    flex-shrink: 1;
+    overflow: hidden;
+  }
+
+  .orbit-dialog[data-short] .orbit-diagram-fullview {
+    min-block-size: 0;
   }
 
   .orbit-diagrams-stage {
