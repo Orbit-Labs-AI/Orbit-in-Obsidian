@@ -1,23 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, drivers, type Driver, type DriverData } from "../../../src/contracts/agent.ts";
+import { sendQuestion } from "../../../src/contracts/alphaino.ts";
+import { comments } from "../../../src/contracts/comment.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
-import { plans, toolModule } from "../../../src/contracts/tool.ts";
-import { Refusal, type Item, type Module } from "../../../src/kernel/index.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
+import { plans, toolModule } from "../../../src/contracts/tool.ts";
+import { contract, implement, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
 import { piece } from "./door.ts";
 import { Lab } from "./lab.ts";
 
+const ARGON = "google/gemini-4-argon";
 const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
-/** A lab whose agent has tools, as every request that may hand out a part has. */
-async function openLab(t: { after(close: () => unknown): void }): Promise<Lab> {
-  const lab = new Lab({ more: [toolPart] });
-  await lab.open();
-  lab.orbit.me.live(plans, {}, () => undefined);
-  t.after(() => lab.device.close());
-  return lab;
-}
-
 const refused = (code: string) => (error: unknown) => error instanceof Refusal && error.code === code;
 const brief = (key: string, prompt = `Count the buoys of ${key}.`) => ({ key, title: `Part ${key}`, prompt });
 const call = (key: string, prompt?: string) => ({ functionCall: { name: "swarm", args: brief(key, prompt) } });
@@ -26,10 +20,28 @@ const rowsOf = (lab: Lab, root: string) => [...lab.orbit.me.all(swarmParts)].fil
 const rowOf = (lab: Lab, part: PartKey) => lab.orbit.me.get(swarmParts, part);
 /** The run of the request opens the door before any part does. */
 const isRoot = (lab: Lab, answer: { readonly input: { readonly request: string } }) => answer === lab.door.opened[0];
+/** What the worker of one part wrote to its own storage; the name of that storage carries the request of the part. */
+const kept = (lab: Lab, request: string) => JSON.stringify([...lab.disks.entries()].filter(([name]) => name.includes(`alphaino/${request}`)).map(([, disk]) => disk.writes));
+const closedAll = (lab: Lab) => assert.equal(lab.heard.filter(kind => kind === "closed").length, lab.workers.started.length, "every worker ended by its own close");
 
-test("the built-in agent hands a part to a worker of its own, and the swarm joins its answer and its cost", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+/** A lab whose agent has tools, as every request that may hand out a part has. */
+async function openLab(t: { after(close: () => unknown): void }, more: readonly Module[] = []): Promise<Lab> {
+  const lab = new Lab({ more: [toolPart, ...more] });
+  await lab.open();
+  lab.orbit.me.live(plans, {}, () => undefined);
+  t.after(() => lab.device.close());
+  return lab;
+}
+async function driverOf(lab: Lab): Promise<Driver> {
+  const items: Item<DriverData, Driver>[] = [];
+  lab.orbit.me.items(drivers, all => { items.splice(0, items.length, ...all); });
+  await lab.pass();
+  return items.find(one => one.data.agent === BUILT_IN)!.load();
+}
+
+test("the built-in agent hands a part to a worker of its own, joins its answer once and records its cost", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
   const lab = await openLab(t);
-  const bodies: string[] = [], rootBodies: string[] = [];
+  const bodies: string[] = [];
   let turns = 0;
   lab.door.play = sent => {
     if (!isRoot(lab, sent.answer)) {
@@ -37,7 +49,6 @@ test("the built-in agent hands a part to a worker of its own, and the swarm join
       sent.say("Seven buoys.");
       return sent.end();
     }
-    rootBodies.push(sent.event.body);
     if (++turns === 1) {
       sent.bytes(piece([call("buoys", "How many buoys float in the harbour? Answer with the number alone.")]));
       return sent.end();
@@ -47,11 +58,10 @@ test("the built-in agent hands a part to a worker of its own, and the swarm join
   };
   const sent = await lab.ask(), root = sent.ask.request;
   await lab.ends(sent, 15_000);
+  await lab.pass(6_000);
   assert.deepEqual(lab.state(sent), ["answered", null]);
   assert.equal(turns, 2);
-  const answer = lab.said().map(one => one.text).join("\n");
-  assert.match(answer, /The part answered\./);
-  assert.match(answer, /Seven buoys\./, JSON.stringify({ rows: rowsOf(lab, root), tool: rootBodies[1]?.slice(-1500) }));
+  assert.deepEqual(lab.said().map(one => one.text), ["The part answered.\n\nSeven buoys."], "the answer of the part stands in the answer once");
   const { out } = await lab.soon(lab.orbit.me.call(listParts, { root }));
   assert.equal(out.parts.length, 1);
   const [one] = out.parts;
@@ -69,6 +79,49 @@ test("the built-in agent hands a part to a worker of its own, and the swarm join
   assert.doesNotMatch(bodies[0]!, /How many labels/, "the part gets its brief alone, not what the question was about");
   assert.match(bodies[0]!, /"swarm"/);
   for (const tool of ["read", "change", "help", "ask"]) assert.doesNotMatch(bodies[0]!, new RegExp(`"${tool}"`), `a part has no ${tool} tool`);
+  assert.ok(kept(lab, one!.request).length > 2, "the part has a storage of its own");
+  assert.doesNotMatch(kept(lab, one!.request), /How many buoys float/, "the storage of the part's worker never holds its brief");
+  closedAll(lab);
+});
+
+test("a part answers with the model and the effort the person confirmed for the request, and may name no other", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const lab = await openLab(t);
+  const base = await lab.door.terms({}, new AbortController().signal);
+  lab.door.terms = async ({ model, level }) => ({ ...base, model: model ?? base.model, level: level ?? base.level, seal: `seal-${model ?? base.model}-${level ?? base.level}` });
+  let turns = 0;
+  lab.door.play = sent => {
+    if (!isRoot(lab, sent.answer)) {
+      sent.say("Seven buoys.");
+      return sent.end();
+    }
+    if (++turns === 1) {
+      sent.bytes(piece([call("buoys", "How many buoys float in the harbour?")]));
+      return sent.end();
+    }
+    sent.say("The part answered.");
+    sent.end();
+  };
+  const item = await lab.question(), req = lab.request({
+    key: "wished",
+    words: lab.orbit.me.get(comments, item)?.said.text ?? "",
+    about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }],
+    to: [{ agent: { person: "ada", agent: BUILT_IN }, wish: { model: ARGON, thinking: "low" } }],
+  });
+  await lab.send(req);
+  await lab.ends(req, 15_000);
+  assert.deepEqual(lab.state(req), ["answered", null]);
+  assert.equal(lab.door.opened.length, 2, "the request and its part each asked the model once");
+  for (const one of lab.door.opened) {
+    assert.equal(one.input.model, ARGON, "no part goes to a model the person did not confirm");
+    assert.equal(one.input.level, "low", "no part goes to an effort the person did not confirm");
+  }
+  const program = await driverOf(lab), worker = program.participants!(req.ask).get(BUILT_IN)!, plain = program.participants!(lab.request().ask).get(BUILT_IN)!;
+  assert.equal(worker.permits({ ...part("one"), model: ARGON }), true);
+  assert.equal(worker.permits({ ...part("one"), thinking: "low" }), true);
+  assert.equal(worker.permits({ ...part("one"), model: base.model }), false, "the model of the device is not the confirmed one");
+  assert.equal(worker.permits({ ...part("one"), thinking: "high" }), false);
+  assert.equal(plain.permits({ ...part("one"), model: ARGON }), false, "without a confirmed model a part names none");
+  assert.equal(plain.permits(part("one")), true);
 });
 
 test("a part hands a part of its own to another worker, and the third level is refused", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
@@ -102,13 +155,14 @@ test("a part hands a part of its own to another worker, and the third level is r
   };
   const sent = await lab.ask(), root = sent.ask.request;
   await lab.ends(sent, 20_000);
+  await lab.pass(6_000);
   assert.deepEqual(lab.state(sent), ["answered", null]);
-  const answer = lab.said().map(one => one.text).join("\n");
-  for (const line of ["Root done.", "One done.", "Two done."]) assert.match(answer, new RegExp(line.replace(".", "\\.")));
+  assert.deepEqual(lab.said().map(one => one.text), ["Root done.\n\nOne done.\n\nTwo done."]);
   assert.deepEqual(rowsOf(lab, root).map(row => [row.depth, row.state, row.result]), [[1, "answered", "One done."], [2, "answered", "Two done."]]);
+  closedAll(lab);
 });
 
-test("stopping a part ends its worker at once, and the answer keeps what the other parts said", { tags: ["agent.swarm", "agent.stop", "alphaino.program"] }, async t => {
+test("stopping a part ends its worker at once, keeps what the other parts said and leaves no worker open", { tags: ["agent.swarm", "agent.stop", "alphaino.program"] }, async t => {
   const lab = await openLab(t);
   let turns = 0;
   lab.door.play = sent => {
@@ -129,15 +183,15 @@ test("stopping a part ends its worker at once, and the answer keeps what the oth
   const slow = rowsOf(lab, root).find(row => row.title === "Part slow")!, opened = lab.door.opened.find(one => one.input.request === slow.request)!;
   assert.equal(opened.input.signal.aborted, false);
   await lab.soon(lab.orbit.me.call(stopPart, { part: slow.part }, { press: lab.orbit.press() }));
-  assert.equal(opened.input.signal.aborted, true, "the worker of a stopped part ends at once");
+  assert.equal(opened.input.signal.aborted, true, "the model call of a stopped part ends at once");
   assert.equal(rowOf(lab, slow.part)?.state, "stopped");
   await lab.ends(sent, 15_000);
+  await lab.pass(6_000);
   assert.deepEqual(lab.state(sent), ["answered", null]);
-  const answer = lab.said().map(one => one.text).join("\n");
-  assert.match(answer, /Root done\./);
-  assert.match(answer, /Seven buoys\./);
-  assert.doesNotMatch(answer, /Wait for the tide/);
+  assert.deepEqual(lab.said().map(one => one.text), ["Root done.\n\nSeven buoys."]);
   assert.equal((await lab.soon(lab.orbit.me.call(listParts, { root }))).out.active, 0);
+  assert.doesNotMatch(kept(lab, slow.request), /Wait for the tide/, "a stopped part leaves no brief behind");
+  closedAll(lab);
 });
 
 test("the parts of a stopped request end with it", { tags: ["agent.swarm", "agent.stop", "alphaino.program"] }, async t => {
@@ -154,8 +208,87 @@ test("the parts of a stopped request end with it", { tags: ["agent.swarm", "agen
   await lab.soon(lab.port().stop(root));
   assert.equal(opened.input.signal.aborted, true);
   await lab.ends(sent, 15_000);
+  await lab.pass(6_000);
   assert.equal(rowOf(lab, row!.part)?.state, "stopped");
   assert.equal((await lab.soon(lab.orbit.me.call(listParts, { root }))).out.active, 0);
+  assert.doesNotMatch(kept(lab, row!.request), /Wait for the tide/);
+  closedAll(lab);
+});
+
+test("a part that may not be sent starts no worker and reaches no provider", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const guardOf = contract({ id: "test-send", guards: true });
+  let deny = false, root: string | undefined;
+  const sendGuard: Module = {
+    of: guardOf,
+    load: async () => ({
+      default: implement(guardOf, () => ({
+        guard: {
+          may: asked => asked.operation.id === sendQuestion.id && deny && (asked.input as { readonly request?: string } | null)?.request !== root
+            ? { yes: false, code: "not-allowed", says: { zh: "现在不许把子任务发给模型", en: "No part may be sent to the model now" } }
+            : { yes: true },
+          sees: () => true,
+        },
+      })),
+    }),
+  };
+  const lab = await openLab(t, [sendGuard]);
+  let turns = 0;
+  lab.door.play = sent => {
+    if (!isRoot(lab, sent.answer)) {
+      sent.say("Seven buoys.");
+      return sent.end();
+    }
+    if (++turns === 1) {
+      sent.bytes(piece([call("p1", "Bay one: count the buoys."), call("p2", "Bay two: count the buoys."), call("p3", "Bay three: count the buoys.")]));
+      sent.end();
+      deny = true;
+      return;
+    }
+    sent.say("Root done.");
+    sent.end();
+  };
+  const item = await lab.question(), sent = lab.request({
+    key: "guarded",
+    words: lab.orbit.me.get(comments, item)?.said.text ?? "",
+    about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }],
+  });
+  root = sent.ask.request;
+  await lab.send(sent);
+  await lab.ends(sent, 15_000);
+  await lab.pass(6_000);
+  assert.deepEqual(lab.state(sent), ["answered", null], "the request itself was allowed to leave");
+  assert.deepEqual(lab.said().map(one => one.text), ["Root done."]);
+  assert.deepEqual(rowsOf(lab, root).map(row => [row.state, row.why]), [["failed", "rule"], ["failed", "rule"], ["failed", "rule"]]);
+  assert.equal(lab.door.sent.length, 2, "only the two turns of the request reached the provider");
+  for (const one of lab.door.sent) assert.match(one.event.body, /How many labels/, "every request that left was the request of the person, not a part");
+  assert.equal(lab.workers.started.length, 1, "a part that may not leave starts no worker");
+  closedAll(lab);
+});
+
+test("parts wait for a free worker instead of failing when the pool is full", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const lab = await openLab(t);
+  await lab.soon(lab.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 4 } }));
+  let turns = 0;
+  lab.door.play = sent => {
+    if (isRoot(lab, sent.answer)) {
+      if (++turns === 1) {
+        sent.bytes(piece([1, 2, 3, 4, 5].map(one => call(`p${one}`, `Bay ${one}: count the buoys.`))));
+        return sent.end();
+      }
+      sent.say("Root done.");
+      return sent.end();
+    }
+    sent.say(`Answer ${/Bay (\d)/.exec(sent.event.body)?.[1]}.`);
+    sent.end();
+  };
+  const sent = await lab.ask(), root = sent.ask.request;
+  await lab.ends(sent, 30_000);
+  await lab.pass(6_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  assert.deepEqual(rowsOf(lab, root).map(row => [row.state, row.why ?? null]), [1, 2, 3, 4, 5].map(() => ["answered", null]));
+  assert.deepEqual(lab.said().map(one => one.text), ["Root done.\n\nAnswer 1.\n\nAnswer 2.\n\nAnswer 3.\n\nAnswer 4.\n\nAnswer 5."]);
+  assert.equal(lab.workers.started.length, 6, "every part found a worker in its turn");
+  closedAll(lab);
 });
 
 test("the production worker keeps the limits of the swarm and the boundaries of the person", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
@@ -185,10 +318,7 @@ test("the production worker keeps the limits of the swarm and the boundaries of 
   await lab.ends(sent, 15_000);
   await lab.pass(6_000);
 
-  const items: Item<DriverData, Driver>[] = [];
-  lab.orbit.me.items(drivers, all => { items.splice(0, items.length, ...all); });
-  await lab.pass();
-  const program = await items.find(one => one.data.agent === BUILT_IN)!.load();
+  const program = await driverOf(lab);
   const own = program.participants!(lab.request().ask);
   assert.deepEqual([...own.keys()], [BUILT_IN]);
   const worker = own.get(BUILT_IN)!;

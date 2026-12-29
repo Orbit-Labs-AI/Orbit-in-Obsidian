@@ -4,13 +4,13 @@ import {
 } from "../../contracts/agent.ts";
 import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
-import type { PartWorker } from "../../contracts/crew.ts";
+import type { PartWork, PartWorker } from "../../contracts/crew.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
 import { getHelp, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
-import { Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
 import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
@@ -115,6 +115,8 @@ export class Program implements Driver {
   readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   readonly #operations = new Map<string, AnyOperation>();
   #hasTools = false;
+  /** The run at work on this device; a part belongs to it and is judged by its guards. */
+  #live: Handoff | undefined;
   #last: Promise<void> = Promise.resolve();
 
   private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
@@ -138,10 +140,14 @@ export class Program implements Driver {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
   }
 
-  /** The agents of this device that may take a part of this ask: only the built-in one, and only for the person himself. */
+  /** The agents of this device that may take a part of this ask: only the built-in one, only for the person himself, and only with the model and the effort he confirmed. */
   participants(ask: Ask): ReadonlyMap<string, PartWorker> {
     if (ask.asker !== this.#context.me || ask.to.person !== this.#context.me || ask.to.agent !== BUILT_IN) return new Map();
-    return new Map([[BUILT_IN, partWorker(this.#context, this.#door)]]);
+    return new Map([[BUILT_IN, partWorker(this.#context, {
+      door: this.#door,
+      leaves: (part, begin) => this.#partLeaves(part, begin),
+      may: part => this.#partMay(part),
+    }, ask.wish)]]);
   }
 
   async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
@@ -162,6 +168,12 @@ export class Program implements Driver {
   }
 
   async run(handoff: Handoff): Promise<Why | null> {
+    this.#live = handoff;
+    try { return await this.#work(handoff); }
+    finally { this.#live = undefined; }
+  }
+
+  async #work(handoff: Handoff): Promise<Why | null> {
     const { ask, as, signal } = handoff, there = this.#there.get(handoff.terms), newer = new Set<Key>(), ownChanged = new Set<string>();
     const hasTools = this.#hasTools;
     const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); }, ownChanged);
@@ -204,13 +216,7 @@ export class Program implements Driver {
     }, whole => draft?.say(whole.includes("⟦") ? unmarked(whole) : whole));
     if ("why" in ended) return ended.why;
     if (!draft) return "no-answer";
-    let whole = ended.text;
-    if (handoff.crew) {
-      try { whole = await handoff.crew.join(whole); }
-      catch (error) { if (!signal.aborted) throw error; }
-      if (signal.aborted) return "interrupted";
-    }
-    const { words, cited } = cite(whole, sources);
+    const { words, cited } = cite(ended.text, sources);
     draft.say(words);
     const used = new Set(cited);
     await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
@@ -218,7 +224,32 @@ export class Program implements Driver {
     }));
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
-    return draft.finish(shared && sharedAtPublication(ask, shared, latest));
+    if (signal.aborted) return "interrupted";
+    try { return await draft.finish(shared && sharedAtPublication(ask, shared, latest)); }
+    catch (error) {
+      if (signal.aborted && error instanceof Refusal && error.code === "not-running") return "interrupted";
+      throw error;
+    }
+  }
+
+  /** Whether the person and the agent of the run at work may still send this part at this moment. */
+  async #partMay(part: PartWork): Promise<boolean> {
+    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
+    if (!handoff) return false;
+    return this.#context.work.run({ lane: "now", signal: part.signal }, async me =>
+      this.#may(me, handoff) && me.may(sendQuestion, { request: part.request, run }).yes).catch(() => false);
+  }
+
+  /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
+  async #partLeaves(part: PartWork, begin: () => Promise<unknown>): Promise<void> {
+    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
+    if (!handoff) throw cannot("rule");
+    await this.#context.work.run({ lane: "now", signal: part.signal }, async me => {
+      if (!this.#may(me, handoff)) throw cannot("rule");
+      this.#starts.set(run, { by: me.by, request: part.request, begin });
+      try { await me.call(sendQuestion, { request: part.request, run }, { key: run, signal: part.signal }); }
+      finally { this.#starts.delete(run); }
+    });
   }
 
   async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {

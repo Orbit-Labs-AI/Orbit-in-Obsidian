@@ -1,16 +1,19 @@
 import { BUILT_IN, cannot, type Why } from "../../contracts/agent.ts";
+import type { Wish } from "../../contracts/ask.ts";
 import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
-import { workers } from "../../contracts/services.ts";
+import { workers, type WorkerChannel } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
 import { unmarked } from "./cite.ts";
+import { withQuestion } from "./question.ts";
 import { talk, type Talk, type ToolInvoke } from "./talk.ts";
 
-/** How long the worker of a part may still close its own storage once it has answered, before the channel ends it. */
+/** How long the worker of a part may still close its own storage once it has been told to, before the channel ends it. */
 const LEAVES = 5_000;
+/** How long a part waits before it looks for a free worker again. */
+const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
-const utf8 = new TextEncoder();
 /** What ends a part without an answer although the person did nothing wrong: his own settings, not the provider. */
 const RULES = new Set<Why>(["rule", "changed", "unavailable", "limit", "tools"]);
 
@@ -49,6 +52,15 @@ export async function startPart(branch: Branch | undefined, input: Readonly<Reco
   }
 }
 
+/** How a part reaches the model: the door of the device, and the guards of the run it belongs to. */
+export interface PartGate {
+  door(): Promise<ModelDoor>;
+  /** The guards of the run, then the reach that carries this part to the model; refuses with `rule` when it may not leave. */
+  leaves(part: PartWork, begin: () => Promise<unknown>): Promise<void>;
+  /** Whether the person and the agent of the run may still send this part at this moment. */
+  may(part: PartWork): Promise<boolean>;
+}
+
 type Used = Extract<Parameters<ModelAnswer["take"]>[0], { readonly kind: "used" }>;
 function costOf({ usage, evidence }: Used): CostRecord | null {
   if (usage.status !== "known" || !evidence.streamComplete) return null;
@@ -70,56 +82,89 @@ function spent(was: CostRecord | null, one: CostRecord): CostRecord {
 }
 
 /**
- * The built-in agent as a part worker: it answers the brief of a part with the model of the person, in a worker and a
- * conversation of its own. It has no tool that reads or writes, so what a part learns is what its brief says.
+ * The built-in agent as a part worker: it answers the brief of a part with the model and the effort the person confirmed
+ * for the request, in a worker and a conversation of its own. It has no tool that reads or writes, so what a part learns
+ * is what its brief says, and its worker knows the brief only by the name of the part.
  */
-export function partWorker(context: Context, door: () => Promise<ModelDoor>): PartWorker {
+export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWorker {
   const permits = (input: Assignment): boolean => input.agent === BUILT_IN && sound(input.title) && sound(input.prompt)
-    && (input.model == null || sound(input.model)) && (input.thinking == null || sound(input.thinking));
-  return { owner: context.me, permits, work: part => answer(context, door, part) };
+    && (input.model == null || input.model === wish.model) && (input.thinking == null || input.thinking === wish.thinking);
+  return { owner: context.me, permits, work: part => answer(context, gate, wish, part) };
 }
 
-async function answer(context: Context, door: () => Promise<ModelDoor>, part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }> {
+/** A worker of this device, once one is free: the pool is shared with every other module, so a part waits instead of failing. */
+async function workerFor(context: Context, part: PartWork, over: AbortSignal): Promise<WorkerChannel> {
+  const key = `slot:${part.request}`, stopped = new Promise<void>(resolve => part.signal.addEventListener("abort", () => resolve(), { once: true }));
+  for (;;) {
+    part.signal.throwIfAborted();
+    try { return context.use(workers).start("alphaino", over); }
+    catch (error) {
+      if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
+      await part.progress("Waiting for a free worker");
+      await Promise.race([new Promise<void>(resolve => { context.work.after(SLOT_WAIT, key, () => resolve()); }), stopped]);
+      context.work.forget(key);
+    }
+  }
+}
+
+async function answer(context: Context, gate: PartGate, wish: Wish, part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }> {
   const { signal, request } = part, close = `close:${request}`;
   signal.throwIfAborted();
-  const model = await door();
-  const terms = await model.terms({ model: part.model ?? undefined, level: part.thinking ?? undefined }, signal);
+  if (!(await gate.may(part))) throw cannot("rule");
+  const model = await gate.door();
+  const terms = await model.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, signal);
   const activity = `Answering with ${terms.model}`.slice(0, crewLimits.maxActivity);
-  let now: Talk | undefined, closed: Promise<void> | undefined, cost: CostRecord | null = null;
+  const over = new AbortController(), report = (error: unknown): void => {
+    if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; });
+  };
+  let now: Talk | undefined, closed: Promise<void> | undefined, cost: CostRecord | null = null, forbidden = false;
   const opened = await model.open({ request, seal: terms.seal, signal, model: terms.model, level: terms.level ?? undefined, reply: message => now?.reply(message) });
-  const over = new AbortController();
   const take: ModelAnswer["take"] = (event, last) => {
     if (event.kind === "used") {
       const one = costOf(event);
       if (one) {
         cost = spent(cost, one);
-        void part.progress(activity, cost);
+        void part.progress(activity, cost).catch(report);
       }
     }
-    if (event.kind === "send") return opened.take({ ...event, bytes: utf8.encode(event.body).byteLength }, last ?? (async () => () => event.body));
+    if (event.kind === "send") {
+      const asked = withQuestion(event, request, part.prompt);
+      void gate.may(part).then(ok => {
+        if (ok) return opened.take(asked, last ?? (async () => () => asked.body));
+        forbidden = true;
+        now?.reply({ kind: "no", exchangeId: event.exchangeId, reason: "not-allowed" });
+      }, report);
+      return;
+    }
     opened.take(event, last);
   };
   try {
     await part.progress(activity);
-    now = talk(context.use(workers).start("alphaino", AbortSignal.any([signal, over.signal])), {
-      open: { kind: "open", vaultId: JSON.stringify([context.device, context.workspace.name]), agentId: `${BUILT_IN}/${request}` },
-      call: { callId: request, revision: request, model: terms.model, text: part.prompt, route: opened.route, tools: [SWARM_TOOL] },
-      take,
-      invoke: (call: ToolInvoke) => startPart(part, call.input),
-      say: () => undefined,
+    await gate.leaves(part, async () => {
+      now = talk(await workerFor(context, part, over.signal), {
+        open: { kind: "open", vaultId: JSON.stringify([context.device, context.workspace.name]), agentId: `${BUILT_IN}/${request}` },
+        call: { callId: request, revision: request, model: terms.model, text: request, route: opened.route, tools: [SWARM_TOOL] },
+        take,
+        invoke: (call: ToolInvoke) => call.operation === SWARM_TOOL.name
+          ? startPart(part, call.input)
+          : Promise.resolve({ text: JSON.stringify({ error: "unknown-tool", message: `Unknown tool: ${call.operation}` }), isError: true }),
+        say: () => undefined,
+      });
+      closed = now.closed.catch(error => { report(error); });
+      signal.addEventListener("abort", () => now?.close(), { once: true });
+      return now.begun;
     });
-    /** The channel may end under the worker; that is no reason to lose the answer it has already settled. */
-    closed = now.closed.catch(error => { if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; }); });
-    const ended = await now.ended;
+    const ended = await now!.ended;
+    if (forbidden) throw cannot("rule");
     if ("why" in ended) throw RULES.has(ended.why) ? cannot("rule") : new Error(`The part ended as ${ended.why}`);
     signal.throwIfAborted();
-    context.work.after(LEAVES, close, () => over.abort());
-    await closed;
     return cost ? { text: unmarked(ended.text), cost } : { text: unmarked(ended.text) };
   } finally {
+    now?.close();
+    context.work.after(LEAVES, close, () => over.abort());
+    await closed;
     context.work.forget(close);
     over.abort();
-    await closed;
     await opened.close();
   }
 }
