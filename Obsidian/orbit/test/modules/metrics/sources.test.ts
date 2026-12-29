@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, comments, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
-import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, type Counted } from "../../../src/contracts/metrics.ts";
+import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, updateDays, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Context, type Eye, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { countedComments } from "../../../src/modules/comment/counted.ts";
@@ -122,4 +122,5 @@ test("the count of a day has one key wherever it is made, and tells no path", { 
   assert.notEqual(countKey("2026-12-29", "old", "me", "a1"), countKey("2026-12-29", "old", "me", "b2"));
   assert.equal(noteKey("Notes/Cafe\u0301.md"), noteKey("Notes/Caf\u00e9.md"));
   assert.match(noteKey("Notes/Plan.md"), /^[0-9a-z]{12}$/);
+  assert.equal(updateDays.agent, "may");
 });

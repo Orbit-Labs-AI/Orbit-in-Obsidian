@@ -52,6 +52,8 @@ export { find, Page, type Find, type Gathers } from "./parts/page/page.ts";
 export { Path, type Step } from "./parts/path/path.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
 export type { MatchEntry, MatchHit, MatchIndex } from "../shared/match/index.ts";
+export { notes } from "./parts/notes/notes.ts";
+export { people } from "./parts/people/people.ts";
 export { filterWorkspaceOptions, Picker, PickerList, type PickerName, type PickerOption, type PickerPerson, type PickerSource } from "./parts/picker/picker.ts";
 export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";
