@@ -1,4 +1,13 @@
-import { Component, MarkdownRenderer, Modal, Notice, debounce, loadMermaid, normalizePath, setIcon, type App, type EventRef, type TAbstractFile, type TFile, type TFolder } from "obsidian";
+import * as obsidian from "obsidian";
+import { Component, MarkdownRenderer, Modal, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFile, type TFolder } from "obsidian";
+const normalizeVaultPath = (p: string): string => {
+  const fn = (obsidian as { normalizePath?: (s: string) => string }).normalizePath;
+  return typeof fn === "function" ? fn(p) : String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
+};
+const loadObsidianMermaid = async (): Promise<unknown> => {
+  const fn = (obsidian as { loadMermaid?: () => Promise<unknown> }).loadMermaid;
+  return typeof fn === "function" ? fn() : null;
+};
 import type { DiagramCheckReport, DiagramHost, DiagramSettings } from "../contracts/diagram.ts";
 import type { Clipboard } from "../contracts/services.ts";
 import type { Language } from "../kernel/index.ts";
@@ -324,7 +333,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     destroy(): void { this.#dead = true; undefer(this); mountedHandles.delete(this); if (handles.get(this.el) === this) handles.delete(this.el); const inner = this.#inner; this.#inner = null; inner?.destroy(); }
   }
 
-  const vaultLookup = (): FolderVaultLike => { const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null; return { name: app.vault?.getName?.() ?? "Vault", root, get: p => { const n = normalizePath(p); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); } }; };
+  const vaultLookup = (): FolderVaultLike => { const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null; return { name: app.vault?.getName?.() ?? "Vault", root, get: p => { const n = normalizeVaultPath(p); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); } }; };
   const splitApi = (): SplitViewLike | null => (app as unknown as { plugins?: { plugins?: Record<string, { api?: SplitViewLike }> } }).plugins?.plugins?.["orbit-split-explorer"]?.api ?? null;
   const mapLabels = (): FolderMapLabels => { const t = words(); return { upper: t.mapUpper, middle: t.mapMiddle, agent: t.mapAgent }; };
 
@@ -377,13 +386,13 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const loadPele = async (): Promise<PeleEngine | null> => {
     if (peleOriginal) return peleOriginal;
     if (isPeleEngine(globalObj["pele"])) { attachPele(globalObj["pele"]); return peleOriginal; }
-    try { await loadMermaid?.(); if (isPeleEngine(globalObj["pele"])) attachPele(globalObj["pele"]); }
+    try { await loadObsidianMermaid(); if (isPeleEngine(globalObj["pele"])) attachPele(globalObj["pele"]); }
     catch (err) { diag("warn", "renderer-error", undefined, { name: err instanceof Error ? err.name : "Error" }); }
     return peleOriginal;
   };
   const checker = createDiagramChecker({
     readNote: async target => {
-      const f = app.vault?.getAbstractFileByPath?.(normalizePath(target)) as TAbstractFile | null;
+      const f = app.vault?.getAbstractFileByPath?.(normalizeVaultPath(target)) as TAbstractFile | null;
       if (f && !("extension" in f)) return "folder";
       if (f && "extension" in f) return { path: f.path, text: await app.vault.cachedRead(f as TFile) };
       return !target.includes("\n") && /\.(md|canvas)$/i.test(target.trim()) ? "not-found" : null;
