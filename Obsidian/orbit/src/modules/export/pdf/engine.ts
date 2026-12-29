@@ -7,20 +7,18 @@ import type {
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { CJK_RE, cjkFallbackFonts, fontList } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
   BASE_CSS,
-  CJK_RE,
   ICONS,
   MATH_SEL,
   PENDING,
   PRINTED_LINE_PX,
   PX,
   SCAFFOLD,
-  cjkFallbackFonts,
   computeGeometry,
   fitZoom,
-  fontList,
   loadLinkedStyles,
   mm,
   normH,
@@ -661,7 +659,7 @@ export class PrintDocument {
     }
     this.patches = [];
 
-    const cjk = cjkFallbackFonts(settings.cjkFont, this.host.isMacOS);
+    const cjk = cjkFallbackFonts(settings.cjkFont, this.host.isMacOS, win.navigator?.languages, doc);
     if (cjk) {
       const marker = (cjk.split(",")[0] ?? "").replace(/["']/g, "").trim().toLowerCase();
       const hasMarker = (val: string) => val.toLowerCase().includes(marker);
