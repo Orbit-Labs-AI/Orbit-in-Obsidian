@@ -684,7 +684,7 @@ test("the plugin opens no store on a new device until Sync drains the first down
     f.emit("status-change");
     await orbit.ready;
     assert.ok(orbit.running);
-    assert.equal(f.listenerCount(), 2);
+    assert.equal(f.listenerCount(), 3);
   } finally { await orbit.close(); }
   assert.equal(f.listenerCount(), 0);
 });

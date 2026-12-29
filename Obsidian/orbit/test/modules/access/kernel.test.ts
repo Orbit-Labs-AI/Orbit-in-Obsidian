@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byMember } from "../../../src/contracts/metrics.ts";
+import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
 import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
   byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
@@ -238,13 +238,13 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
 test("team settings follow the current maintainer role, personal rows and local preferences do not", { tags: ["access.check", "metrics.ranking"] }, async t => {
   const world = new World(4);
   const installed = modules.filter(({ of }) => ["access", "metrics", "guard"].includes(of.id))
-    .map(m => m.of.id === "metrics" ? { ...m, of: { ...m.of, settings: [byMember] } } : m);
+    .map(m => m.of.id === "metrics" ? { ...m, of: { ...m.of, settings: [byMember, shareWriting] } } : m);
   const device = new Device(world, installed, "bob");
   device.setup = () => ({ person: "bob", workspace: { kind: "team", name: "Harbour" } });
   const orbit = await device.open();
   t.after(() => device.close());
   const choose = (layer: "team" | "person" | "device", value: boolean) => world.finish(
-    orbit.me.call(updateSettings, { for: layer, set: { [byMember.id]: value } }, { press: orbit.press() }));
+    orbit.me.call(updateSettings, { for: layer, set: { [layer === "team" ? byMember.id : shareWriting.id]: value } }, { press: orbit.press() }));
   const access = orbit.part("access").living!.guard!;
   const mayWrite = (id: string) => access.may({
     operation: updateSettings, by: { person: "bob" }, via: "window", input: {},
@@ -253,10 +253,11 @@ test("team settings follow the current maintainer role, personal rows and local 
   await assert.rejects(choose("team", true), { code: "not-allowed" });
   assert.equal(mayWrite("metrics@bob/private"), true);
   assert.equal(mayWrite("metrics@bob/private/other"), false);
+  await assert.rejects(world.finish(orbit.me.call(updateSettings, { for: "person", set: { [byMember.id]: true } })), { code: "invalid" });
   await choose("person", true);
   await choose("device", true);
-  assert.equal(orbit.me.get(settings, "metrics@bob")?.values[byMember.id], true);
-  assert.equal(orbit.me.get(deviceSettings, "metrics")?.values[byMember.id], true);
+  assert.equal(orbit.me.get(settings, "metrics@bob")?.values[shareWriting.id], true);
+  assert.equal(orbit.me.get(deviceSettings, "metrics")?.values[shareWriting.id], true);
   assert.equal(orbit.me.get(settings, "metrics"), undefined);
   orbit.setRole("maintainer");
   assert.equal(mayWrite("metrics@ann"), false);

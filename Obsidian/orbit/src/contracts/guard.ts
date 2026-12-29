@@ -60,7 +60,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
-  id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: "",
+  id: "guard.private-folder", feature: "guard.private-folder", for: "person", normal: "",
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
     const name = oldFolder(raw);

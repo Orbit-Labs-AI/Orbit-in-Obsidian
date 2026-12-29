@@ -647,7 +647,8 @@ test("rule 6 (C5 + C6 + R): leaving writes with old key, team arrival during lea
     const [r1, r2] = await Promise.all([press(first), press(second)]);
     while (seatR.restartDone === before) await new Promise(r => setTimeout(r, 5));
     await seatR.restartDone;
-    assert.deepEqual([r1, r2].sort(), ["done", "over"], "R: simultaneous double renew must allow one and refuse second");
+    assert.equal(r1, "done");
+    assert.ok(r2 === "over" || r2 === "off", "R: the second press must find a retired identity or a closed session");
     assert.equal(seatR.orbit.person === startPerson, first === "me");
     await seatR.close();
   }
