@@ -128,6 +128,8 @@ try {
     const text = document.body.innerText;
     return text.includes("@alice") && text.includes("github.com") && text.includes("断开连接") && !text.includes("synthetic-first-entry");
   });
+  await hand.until("the settings page has finished sliding into view", () =>
+    document.getAnimations().every(animation => animation.playState !== "running" || animation.effect?.getTiming().iterations === Infinity));
   await hand.picture("settings");
   assert.ok(fake.requests.every(req => req.user === "alice"));
   assert.equal(session.host.consoleErrors.length, 0);
