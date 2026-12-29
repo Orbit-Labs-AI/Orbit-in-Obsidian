@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openPlace, openSearch, replaceMagnifier, searchModule, searchView } from "../../../src/contracts/search.ts";
+import type { Line, Stay } from "../../../src/kernel/index.ts";
+import { indexState } from "../../../src/modules/search/door.ts";
 import { nameOf } from "../../../src/shared/markdown/place.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { hash, unitsOf } from "../../../src/shared/markdown/units.ts";
@@ -27,4 +29,20 @@ test("a repeated paragraph opens in its own block, but a changed version never m
   assert.equal(location(text + "!", query), null);
   assert.equal(location(text, { ...query, mark: "Tide" }), null);
   assert.equal(location(text, { ...query, at: "/gone" }), null);
+});
+test("the settings row says how far the index and the meaning index have come", { tags: ["search.status"] }, async () => {
+  const shown: (readonly Line[])[] = [];
+  const beside = async (meaning: unknown) => {
+    let pending: Promise<unknown> | undefined;
+    const stay = {
+      signal: { aborted: false }, on: () => {},
+      call: () => (pending = Promise.resolve({ out: { state: "ready", notes: { read: 38, all: 200 }, meaning, characters: 0, room: 1, left: [] } })),
+    } as unknown as Stay;
+    indexState(stay, lines => { shown.push(lines); });
+    await pending;
+    const line = shown.at(-1)![0]!;
+    return line.kind === "item" ? line.beside : undefined;
+  };
+  assert.deepEqual(await beside({ model: "EmbeddingGemma 2", here: true, ready: 120, all: 200, waits: null }), { zh: "已读入 38/200 篇 · 语义 120/200", en: "Indexed 38/200 · Meaning 120/200" });
+  assert.deepEqual(await beside(null), { zh: "已读入 38/200 篇笔记", en: "38 of 200 notes read" });
 });

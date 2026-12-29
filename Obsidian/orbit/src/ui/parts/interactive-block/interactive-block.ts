@@ -81,7 +81,7 @@ export const InteractiveBlock = component({
     undo: ["撤销", "Undo"],
     retry: ["重试", "Retry"],
     editSource: ["编辑源码", "Edit source"],
-    invalidDefault: ["这个交互块的配置有误，暂时无法显示。", "This interactive block has invalid configuration and cannot render."],
+    invalidDefault: ["这个交互块的配置有误，暂时无法显示。", "This interactive block has an invalid configuration and cannot be shown."],
     emptyDefault: ["当前条件下没有可显示的内容。", "Nothing matches this block right now."],
   },
   role: "region",
@@ -94,7 +94,7 @@ export const InteractiveBlock = component({
     offline: ["离线缓存副本与重试", "Offline cached snapshot with Retry"],
     error: ["配置出错时的块内失败态", "Schema invalid inline FailedState"],
     empty: ["空结果时的块内空状态", "Empty query inline EmptyState"],
-    frozen: ["导出 PDF/Word 时的静态冻结快照", "Frozen static snapshot for export and GitHub"],
+    frozen: ["导出 PDF/Word 时的静态快照", "Static snapshot for export"],
   },
 }, ui => {
   const rootRef = createRef<HTMLElement>();
@@ -121,36 +121,38 @@ export const InteractiveBlock = component({
   const toolbarActions: readonly ToolbarAction[] = actions?.map(action => ({ id: action.id, icon: action.icon, label: action.label, onPress: action.onPress })) ?? [];
   const hasHeadActions = !isFrozen && ((blockState === "streaming" && Boolean(onStop)) || (blockState === "offline" && Boolean(onRetry)) || toolbarActions.length > 0);
   const showFooter = !isFrozen && (Boolean(by) || Boolean(primary) || quietSecondary.length > 0 || (blockState === "applied" && Boolean(onUndo)) || Boolean(frozenNote));
+  const footerPrimaryTone = primary && blockState !== "applied" && blockState !== "rejected" ? primary.tone ?? "main" : undefined;
 
   const drawStateMark = () => {
-    if (blockState === "streaming") return createElement(StateMark, { state: "running", label: stateLabel ?? ["正在生成…", "Streaming…"] });
-    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ["等待批准", "Waiting for approval"] });
-    if (blockState === "applied") return createElement(StateMark, { state: "done", label: stateLabel ?? ["已应用", "Applied"] });
-    if (blockState === "rejected") return createElement(StateMark, { state: "canceled", label: stateLabel ?? ["已拒绝", "Rejected"] });
-    if (blockState === "offline") return createElement(Chip, { label: stateLabel ?? ["离线副本", "Offline copy"] });
+    if (blockState === "streaming") return createElement(StateMark, { state: "running", label: stateLabel ?? ui.words("streaming") });
+    if (blockState === "waiting") return createElement(StateMark, { state: "waiting", label: stateLabel ?? ui.words("waiting") });
+    if (blockState === "applied") return createElement(StateMark, { state: "done", label: stateLabel ?? ui.words("applied") });
+    if (blockState === "rejected") return createElement(StateMark, { state: "canceled", label: stateLabel ?? ui.words("rejected") });
+    if (blockState === "offline") return createElement(Chip, { label: stateLabel ?? ui.words("offline") });
     if (blockState === "error") return createElement(StateMark, { state: "failed", label: stateLabel });
-    if (blockState === "frozen") return createElement(Chip, { label: stateLabel ?? ["静态快照", "Static snapshot"] });
+    if (blockState === "frozen") return createElement(Chip, { label: stateLabel ?? ui.words("frozen") });
     return null;
   };
 
   const drawBody = () => {
     if (blockState === "error") {
+      const retryTone = footerPrimaryTone === "main" ? "quiet" : "main";
       return createElement(FailedState, {
         density: "inline",
-        cause: error?.cause ?? ["这个交互块的配置有误，暂时无法显示。", "This interactive block has invalid configuration and cannot render."],
+        cause: error?.cause ?? ui.words("invalidDefault"),
         details: error?.details,
         retry: onEditSource
-          ? { label: ["编辑源码", "Edit source"], icon: "pencil", onPress: onEditSource }
+          ? { label: ui.words("editSource"), icon: "pencil", tone: retryTone, onPress: onEditSource }
           : onRetry
-            ? { label: ["重试", "Retry"], onPress: onRetry }
+            ? { label: ui.words("retry"), tone: retryTone, onPress: onRetry }
             : undefined,
-        exits: onEditSource && onRetry ? [{ label: ["重试", "Retry"], icon: "refresh-cw", onPress: onRetry }] : undefined,
+        exits: onEditSource && onRetry ? [{ label: ui.words("retry"), icon: "refresh-cw", onPress: onRetry }] : undefined,
       });
     }
     if (blockState === "empty") {
       return createElement(EmptyState, {
         density: "inline",
-        reason: empty?.reason ?? ["当前条件下没有可显示的内容。", "Nothing matches this block right now."],
+        reason: empty?.reason ?? ui.words("emptyDefault"),
         primary: empty?.primary,
       });
     }
@@ -174,13 +176,13 @@ export const InteractiveBlock = component({
     hasHeadActions && createElement("div", ui.at("head-actions"),
       blockState === "streaming" && onStop && createElement(Button, {
         icon: "square",
-        label: ["停止", "Stop"],
+        label: ui.words("stop"),
         tone: "quiet",
         onPress: handleStop,
       }),
       blockState === "offline" && onRetry && createElement(Button, {
         icon: "refresh-cw",
-        label: ["重试", "Retry"],
+        label: ui.words("retry"),
         tone: "quiet",
         onPress: onRetry,
       }),
@@ -203,7 +205,7 @@ export const InteractiveBlock = component({
       createElement(PersonMark, { name: by.name, kind: by.kind, behalf: by.behalf, model: by.model, seal: true })),
     primary?.blocked && createElement("span", ui.at("blocked-note"), ui.say(primary.blocked)),
     createElement("div", ui.at("foot-actions"),
-      blockState === "applied" && onUndo && createElement(Button, { label: ["撤销", "Undo"], tone: "quiet", icon: "undo-2", onPress: onUndo }),
+      blockState === "applied" && onUndo && createElement(Button, { label: ui.words("undo"), tone: "quiet", icon: "undo-2", onPress: onUndo }),
       quietSecondary.map((act, idx) => createElement(Button, {
         key: idx,
         label: act.label,

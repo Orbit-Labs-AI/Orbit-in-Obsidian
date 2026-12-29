@@ -20,15 +20,13 @@ function ensureT2S(): void {
     const t = tradCps[i]!.codePointAt(0)!;
     const s = simpCps[i]!.codePointAt(0)!;
     if (t >= CJK_START && t <= CJK_END) {
-      if (s <= 0xfffe) {
+      if (s < T2S_EXTRA_SENTINEL) {
         bmp[t - CJK_START] = s;
-      } else {
-        bmp[t - CJK_START] = T2S_EXTRA_SENTINEL;
-        extra.set(t, s);
+        continue;
       }
-    } else {
-      extra.set(t, s);
+      bmp[t - CJK_START] = T2S_EXTRA_SENTINEL;
     }
+    extra.set(t, s);
   }
   t2sBmp = bmp;
   t2sExtra = extra;
@@ -38,11 +36,9 @@ export function foldHanCodePoint(cp: number): number {
   ensureT2S();
   if (cp >= CJK_START && cp <= CJK_END) {
     const mapped = t2sBmp![cp - CJK_START];
-    if (mapped === undefined || mapped === 0) return cp;
-    return mapped === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : mapped;
+    if (mapped !== T2S_EXTRA_SENTINEL) return mapped || cp;
   }
-  const ext = t2sExtra!.get(cp);
-  return ext !== undefined ? ext : cp;
+  return t2sExtra!.get(cp) ?? cp;
 }
 
 export function isHanCodePoint(cp: number): boolean {
@@ -65,150 +61,68 @@ function isCombiningMark(cp: number): boolean {
 }
 
 export function isPureLowerAscii(token: string): boolean {
-  if (token.length === 0) return false;
-  for (let i = 0; i < token.length; i++) {
-    const c = token.charCodeAt(i);
-    if (c < 97 || c > 122) return false;
-  }
-  return true;
-}
-
-function isAsciiPlain(raw: string): boolean {
-  for (let i = 0; i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    if (c >= 0x80 || (c >= 0x41 && c <= 0x5a)) return false;
-  }
-  return true;
+  return /^[a-z]+$/.test(token);
 }
 
 function foldSingleCluster(cluster: string): string {
-  const nfkc = cluster.normalize("NFKC");
-  const nfkd = nfkc.normalize("NFKD");
   let out = "";
-  for (let i = 0; i < nfkd.length; ) {
-    const cp = nfkd.codePointAt(i)!;
-    const step = cp > 0xffff ? 2 : 1;
-    i += step;
+  for (const character of cluster.normalize("NFKC").normalize("NFKD")) {
+    const cp = character.codePointAt(0)!;
     if (isCombiningMark(cp)) continue;
-    if (cp >= 0x41 && cp <= 0x5a) {
-      out += String.fromCharCode(cp + 32);
-    } else if (cp < 0x80) {
-      out += String.fromCharCode(cp);
-    } else {
-      const mapped = foldHanCodePoint(cp);
-      if (mapped !== cp) {
-        out += String.fromCodePoint(mapped);
-      } else {
-        out += String.fromCodePoint(cp).toLowerCase();
-      }
-    }
+    const mapped = cp < 0x80 ? cp : foldHanCodePoint(cp);
+    out += mapped === cp ? character.toLowerCase() : String.fromCodePoint(mapped);
   }
   return out;
+}
+
+function foldPlainCode(cp: number): number {
+  if (cp < 0x80) return cp >= 0x41 && cp <= 0x5a ? cp + 32 : cp;
+  return foldHanCodePoint(cp);
+}
+
+interface Offsets {
+  codes: number[];
+  starts: number[];
+  ends: number[];
+}
+
+function foldClusters(raw: string, offsets?: Offsets): string {
+  let text = "";
+  for (let i = 0; i < raw.length;) {
+    const cp = raw.codePointAt(i)!;
+    let end = i + (cp > 0xffff ? 2 : 1);
+    while (end < raw.length && isCombiningMark(raw.codePointAt(end)!)) end++;
+    const piece = end === i + 1 && (cp < 0x80 || cp >= CJK_START && cp <= CJK_END)
+      ? String.fromCodePoint(foldPlainCode(cp))
+      : foldSingleCluster(raw.slice(i, end));
+    text += piece;
+    if (offsets) for (const character of piece) {
+      offsets.codes.push(character.codePointAt(0)!);
+      offsets.starts.push(i);
+      offsets.ends.push(end);
+    }
+    i = end;
+  }
+  return text;
 }
 
 export function foldText(raw: string): string {
-  if (!raw || isAsciiPlain(raw)) return raw;
-  ensureT2S();
-  let fastAsciiOrHan = true;
+  if (!raw || !/[A-Z\u0080-\uffff]/.test(raw)) return raw;
+  if (/[^\x00-\x7f\u4e00-\u9fff]/.test(raw)) return foldClusters(raw);
+  let text = "", last = 0;
   for (let i = 0; i < raw.length; i++) {
-    const c = raw.charCodeAt(i);
-    if (c < 0x80) continue;
-    if (c >= CJK_START && c <= CJK_END) continue;
-    fastAsciiOrHan = false;
-    break;
+    const cp = raw.charCodeAt(i);
+    const folded = foldPlainCode(cp);
+    if (folded === cp) continue;
+    text += raw.slice(last, i) + String.fromCodePoint(folded);
+    last = i + 1;
   }
-  if (fastAsciiOrHan) {
-    let out = "";
-    let last = 0;
-    const bmp = t2sBmp!;
-    const len = raw.length;
-    for (let i = 0; i < len; i++) {
-      const c = raw.charCodeAt(i);
-      if (c >= 0x41 && c <= 0x5a) {
-        if (i > last) out += raw.slice(last, i);
-        out += String.fromCharCode(c + 32);
-        last = i + 1;
-      } else if (c >= CJK_START && c <= CJK_END) {
-        const m = bmp[c - CJK_START];
-        if (m !== undefined && m !== 0) {
-          if (i > last) out += raw.slice(last, i);
-          out += m === T2S_EXTRA_SENTINEL ? String.fromCodePoint(t2sExtra!.get(c) ?? c) : String.fromCharCode(m);
-          last = i + 1;
-        }
-      }
-    }
-    if (last === 0) return raw;
-    if (last < len) out += raw.slice(last);
-    return out;
-  }
-
-  let out = "";
-  for (let i = 0; i < raw.length; ) {
-    const cp = raw.codePointAt(i)!;
-    let end = i + (cp > 0xffff ? 2 : 1);
-    while (end < raw.length) {
-      const next = raw.codePointAt(end)!;
-      if (!isCombiningMark(next)) break;
-      end += next > 0xffff ? 2 : 1;
-    }
-    if (end - i === 1 && cp < 0x80) {
-      out += cp >= 0x41 && cp <= 0x5a ? String.fromCharCode(cp + 32) : raw[i]!;
-    } else if (end - i === 1 && cp >= CJK_START && cp <= CJK_END) {
-      const m = t2sBmp![cp - CJK_START];
-      if (m === undefined || m === 0) out += raw[i]!;
-      else if (m === T2S_EXTRA_SENTINEL) out += String.fromCodePoint(t2sExtra!.get(cp) ?? cp);
-      else out += String.fromCharCode(m);
-    } else {
-      out += foldSingleCluster(raw.slice(i, end));
-    }
-    i = end;
-  }
-  return out;
+  return text + raw.slice(last);
 }
 
 export function foldWithMap(raw: string): FoldedText {
-  ensureT2S();
-  const codes: number[] = [];
-  const starts: number[] = [];
-  const ends: number[] = [];
-  let text = "";
-
-  for (let i = 0; i < raw.length; ) {
-    const cp = raw.codePointAt(i)!;
-    let end = i + (cp > 0xffff ? 2 : 1);
-    while (end < raw.length) {
-      const next = raw.codePointAt(end)!;
-      if (!isCombiningMark(next)) break;
-      end += next > 0xffff ? 2 : 1;
-    }
-
-    if (end - i === 1 && cp < 0x80) {
-      const lc = cp >= 0x41 && cp <= 0x5a ? cp + 32 : cp;
-      codes.push(lc);
-      starts.push(i);
-      ends.push(end);
-      text += String.fromCharCode(lc);
-    } else if (end - i === 1 && cp >= CJK_START && cp <= CJK_END) {
-      const m = t2sBmp![cp - CJK_START];
-      const fc = m === undefined || m === 0 ? cp : m === T2S_EXTRA_SENTINEL ? (t2sExtra!.get(cp) ?? cp) : m;
-      codes.push(fc);
-      starts.push(i);
-      ends.push(end);
-      text += fc > 0xffff ? String.fromCodePoint(fc) : String.fromCharCode(fc);
-    } else {
-      const piece = foldSingleCluster(raw.slice(i, end));
-      for (let j = 0; j < piece.length; ) {
-        const fcp = piece.codePointAt(j)!;
-        codes.push(fcp);
-        starts.push(i);
-        ends.push(end);
-        j += fcp > 0xffff ? 2 : 1;
-      }
-      text += piece;
-    }
-    i = end;
-  }
-
+  const codes: number[] = [], starts: number[] = [], ends: number[] = [];
+  const text = foldClusters(raw, { codes, starts, ends });
   return {
     text,
     codes: Uint32Array.from(codes),

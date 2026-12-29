@@ -10,10 +10,6 @@
     padding-block: 8px;
   }
 
-  .orbit-search .orbit-page-tools {
-    margin-inline-start: 4px;
-  }
-
   .orbit-search .orbit-list-line {
     min-block-size: 44px;
   }
@@ -37,12 +33,12 @@
     flex-wrap: nowrap;
   }
 
-  .orbit-search .orbit-foot-line > .orbit-button {
+  .orbit-search .orbit-foot-line > .orbit-button:not(:has(+ .orbit-button)) {
     color: var(--orbit-soft);
-    margin-inline-end: auto;
     white-space: normal;
     overflow-wrap: anywhere;
     min-inline-size: 0;
     flex: 0 1 auto;
+    margin-inline-end: auto;
   }
 }
