@@ -44,14 +44,14 @@ node Obsidian/orbit-collab-core/install.mjs "/path/to/your vault" --enable
 
 | 你想 | 看这里 |
 | --- | --- |
-| 使用装有 Orbit 的知识库 | [成员指南](docs/human/zh-CN/orbit-collab/index.md) |
-| 维护团队的知识库 | [维护者指南](docs/human/zh-CN/orbit-collab/maintainers.md) |
+| 自己使用 Orbit | [个人使用指南](docs/README.zh-CN.md) |
+| 在团队里使用 Orbit | [团队指南](docs/team.zh-CN.md) |
+| 维护团队的知识库 | [维护者指南](docs/maintainers.zh-CN.md) |
 | 让 Agent 使用 Orbit | [桥接参考](docs/agent/orbit-collab/agent-bridge-reference.zh-CN.md) |
 | 报告问题或修改代码 | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)；编程 Agent 还要看 [AGENTS.zh-CN.md](AGENTS.zh-CN.md) |
 | 报告安全问题 | [私密报告说明](.github/SECURITY.md) |
 | 参与讨论 | [协作行为准则](.github/CODE_OF_CONDUCT.md) |
 | 了解有什么新内容 | [团队协作版的更新日志](Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md) |
-| 找别的内容 | [全部文档](docs/README.zh-CN.md) |
 
 ## 许可证
 

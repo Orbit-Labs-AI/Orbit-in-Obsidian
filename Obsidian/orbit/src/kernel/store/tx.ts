@@ -127,7 +127,7 @@ export class Tx {
     const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
     const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
-    if (this.#store.privateRecord(id) && !more.private) separate();
+    if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
     const edit = this.#edit(of, id, more.private ?? false);
     edit.made = true;
     this.#write(edit, values, true);
