@@ -75,7 +75,7 @@ export function waiting(stay: Pick<Stay, "me" | "workspace">, device: string, de
   const inTeam = stay.workspace.kind === "team", applied = own?.lastAppliedTabsAt ?? "";
   return {
     offers: inTeam && desktop ? availableOffers(offers, own?.dismissedTeamTemplates ?? []) : [],
-    tabs: inTeam ? [] : tabs.filter(one => one.$.private && one.person === stay.me && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
+    tabs: inTeam ? [] : tabs.filter(one => one.$.private && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
   };
 }
 

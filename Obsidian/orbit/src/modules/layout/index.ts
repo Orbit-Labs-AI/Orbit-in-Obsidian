@@ -5,7 +5,7 @@ import {
   textWidthChangedSignal, type ResolvedTextWidth, type SidebarSnapshot, type StartupEntry, type TeamOffer,
 } from "../../contracts/layout.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { implement, leaving, Refusal, updateSettings, views, ways, type Speaker, type Stay } from "../../kernel/index.ts";
+import { implement, leaving, Refusal, updateSettings, views, ways, type Look, type Speaker, type Stay } from "../../kernel/index.ts";
 import { fill, screens, state, type Words } from "../../ui/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chrome.ts";
 import { layoutFeedback } from "./feedback.ts";
@@ -214,9 +214,9 @@ export default implement(layoutModule, (context, caller) => {
       hasSidebars: Boolean(row.sidebars), startupCount: row.startupViews.length,
     }));
   };
-  const listPendingTabs = () => {
+  const listPendingTabs = (eye: Look) => {
     if (!carriesTabs()) return [];
-    return waiting(context, context.device, desktop, context.get(deviceState, context.device), [], [...context.all(tabHandoff)]).tabs
+    return waiting(context, context.device, desktop, eye.get(deviceState, context.device), [], [...eye.all(tabHandoff)]).tabs
       .map(row => ({ snapshotKey: row.key, fromDevice: row.device, fromDeviceName: row.deviceName, paths: [...row.paths], active: row.active ?? null, savedAt: row.savedAt ?? null }));
   };
 
@@ -260,12 +260,12 @@ export default implement(layoutModule, (context, caller) => {
         else tx.create(deviceState, { ...EMPTY_DEVICE, dismissedTeamTemplates, customizedByPerson: true }, { key: context.device });
         return { acknowledged: true };
       },
-      listDeviceTabs: () => ({ snapshots: listPendingTabs() }),
+      listDeviceTabs: (_input, eye) => ({ snapshots: listPendingTabs(eye) }),
       listTeamLayouts: () => ({ offers: listOffers(), dismissedIds: [...readDevice().dismissedTeamTemplates], canRestorePrevious: Boolean(readDevice().priorSidebars) }),
       openDeviceTabs: {
         run: async (input, turn) => {
           const record = carriesTabs() && turn.get(tabHandoff, input.snapshotKey);
-          if (!record || !record.$.private || record.person !== context.me || record.device === context.device) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
+          if (!record || !record.$.private || record.device === context.device) throw new Refusal("missing-snapshot", openDeviceTabs.refuses!["missing-snapshot"]!);
           const mode = input.mode ?? "append";
           if (mode === "replace") await checkGuards();
           const layout = host?.getWorkspaceLayout?.() ?? null, { lastAppliedTabsAt } = readDevice();
@@ -367,11 +367,11 @@ export default implement(layoutModule, (context, caller) => {
           return applyWidthScale(next, "device", turn);
         },
       },
-      status: () => {
+      status: (_input, eye) => {
         const snap = host?.statusBar?.snapshot() ?? { visible: [], overflow: [], hiddenCount: 0 }, dev = readDevice();
         return {
           textWidth: currentTextWidth(), pendingTeamOfferCount: listOffers().length,
-          canRestorePreviousSidebars: Boolean(dev.priorSidebars), pendingTabCount: listPendingTabs().length,
+          canRestorePreviousSidebars: Boolean(dev.priorSidebars), pendingTabCount: listPendingTabs(eye).length,
           ribbonCount: orderRibbonEntries(allWays, dev.ribbonOrder, dev.ribbonHidden).length,
           statusVisibleCount: snap.visible.length, statusOverflowCount: snap.overflow.length, statusHiddenCount: snap.hiddenCount,
           visibleIds: snap.visible.map(entry => entry.id), overflowIds: snap.overflow.map(entry => entry.id),
@@ -386,7 +386,7 @@ export default implement(layoutModule, (context, caller) => {
       ])),
       [statusOffers.id]: (stay: Stay, show: (state: { readonly words: string }) => void) => {
         const tell = () => {
-          const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], carriesTabs() ? [...context.all(tabHandoff)] : []);
+          const { tabs } = waiting(stay, context.device, desktop, context.get(deviceState, context.device), [], carriesTabs() ? [...stay.all(tabHandoff)] : []);
           show({ words: tabs[0] ? inWords(tabsName(tabs[0])) : "" });
         };
         for (const kind of [deviceState, tabHandoff]) stay.live(kind, {}, tell);
