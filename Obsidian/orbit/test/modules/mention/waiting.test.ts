@@ -159,6 +159,36 @@ test("a model that the box shows holds for each name of the agent, also when the
   assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
 });
 
+test("unquoting a repeated name just before a press shows its model first and asks only on the next press", { tags: ["mention.ask-here", "mention.wish", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(around(`${NAME} and ${ASK}`), "solo", host).open(), { terms } = note.program;
+  note.program.terms = async (request, as) => ({ ...await terms(request, as), model: request.ask.wish.model ?? "small-1" });
+  const line = (): string => {
+    const el = win.document.createElement("div"), end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try { return el.textContent!; } finally { end(); }
+  };
+  try {
+    const first = await note.pick("a");
+    note.picks[0] = { ...first, value: JSON.stringify({ ...JSON.parse(first.value), wish: { model: "large-1", thinking: null } }) };
+    note.hear();
+    await note.pass();
+    assert.match(line(), /large-1/);
+    note.type(NAME, "`" + NAME + "`");
+    await note.pass();
+    await note.pick("b", 1);
+    assert.match(line(), /small-1/);
+    note.type("`", "");
+    await note.pass(90);
+    assert.deepEqual(note.waiting, ["b"]);
+    const at = note.picks[1]!.from;
+    await note.press(at);
+    assert.deepEqual([note.asked.length, note.stored(), note.waiting], [0, 0, ["a", "b"]]);
+    assert.match(line(), /large-1/);
+    await note.press(at);
+    assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
+  } finally { dispose(); }
+});
+
 test("a box that is attached anew has shown nothing yet", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open().open(), { from } = await note.pick(), panels = await note.given(notePanels as Point<any, NotePanelsCode>);
   note.unwatch();

@@ -1,7 +1,7 @@
 import { whyNot } from "../../contracts/agent.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { NotePaneId, NotePanelHost, NotePanelSpec, NotePanelsCode, NotePickQuery, NotePickRun, PickedItem, PicksUpdate, TriggerCode } from "../../contracts/editor.ts";
-import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type RequestKey, type Stopped, type TermsShown } from "../../contracts/mention.ts";
+import { aboutOf, addressKey, canonical, choiceOf, namesOf, noWish, recipients, requestKey, type Asker, type Choice, type Handle, type Recipient, type RequestKey, type Stopped, type TermsShown } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Name } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, placeOf, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
@@ -37,7 +37,7 @@ export interface Ground {
 interface Pane { pane: NotePaneId; lined: ReadonlySet<string>; note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null; tree: MarkdownTree | null; at: number; left: AllLeft }
 const CLOSED = { picks: [], text: null, refresh: (): void => undefined, tree: null, at: 0, lined: new Set<string>() } as const satisfies Partial<Pane>;
 const NONE: AllLeft = new Map();
-const lineOf = (id: string, { wish }: Choice): string => `${id} ${canonical(wish)}`;
+const lineOf = (id: string, choice: Choice): string => `${id} ${canonical(choice)}`;
 const timerOf = (pane: NotePaneId): string => `note:${pane}`, firstOf = (pane: NotePaneId): string => `note:${pane}:new`;
 
 /** Where a place of the old text is in the new one, as if one stretch had changed; within that stretch, at its start. */
@@ -265,11 +265,16 @@ export class Waiting {
   }
   /** Built like the line above Send: one agent has one wish, and all of its names carry it. */
   #going(one: Pane, picks: readonly PickedItem[], tree: MarkdownTree): readonly Going[] {
-    const waits = picks.filter(pick => this.#ready(one, pick)).map(pick => this.#now(pick));
-    return recipients(waits, tree, null, []).to.map(({ agent, wish }) => {
+    return this.#resolve(picks.filter(pick => this.#ready(one, pick)), tree).going;
+  }
+
+  #resolve(picks: readonly PickedItem[], tree: MarkdownTree) {
+    const waits = picks.map(pick => this.#now(pick)), { to } = recipients(waits, tree, null, []);
+    const going = to.map(({ agent, wish }): Going => {
       const target = { to: "agent" as const, ...agent }, key = addressKey(target);
       return { agent: target, how: "asked", choice: { target, wish: wish ?? noWish, ask: true }, picks: waits.filter(pick => agentKey(pick) === key) };
     });
+    return { going, to };
   }
   #lines(one: Pane, picks: readonly PickedItem[]): Child {
     const saidPick = picks.find(({ id }) => this.#said.has(id)), said = saidPick ? this.#said.get(saidPick.id) : undefined, asked = new Set(picks.flatMap(pick => this.#requestOf(one, pick) ?? []));
@@ -305,15 +310,19 @@ export class Waiting {
       for (const { id } of picks) this.#said.set(id, { says: whyNot("unavailable") });
       return this.#look(one);
     }
+    const { going, to } = this.#resolve(picks, tree);
+    if (!one.panels || !going.length || going.some(({ choice, picks }) => picks.some(({ id }) => !one.lined.has(lineOf(id, choice))))) {
+      for (const { id } of picks) this.#said.set(id, { says: whyNot("terms") });
+      return this.#look(one);
+    }
     const previous = new Set(picks.flatMap(pick => { const had = this.#retryablePick(one, pick); return had ? [had] : []; }));
-    const going = this.#going(one, picks, tree);
-    const terms: TermsShown = one.panels && going.every(({ choice, picks }) => picks.every(({ id }) => one.lined.has(lineOf(id, choice)))) && this.#asker?.terms() || new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(going.map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
+    const terms: TermsShown = this.#asker?.terms() ?? new Map(), key = `note:${crypto.randomUUID()}`, requests = new Map(going.map(({ agent }) => [addressKey(agent), requestKey(key, agent)]));
     for (const old of previous) this.#leaving.add(old);
     for (const pick of picks) { this.#taken.add(pick.id); this.#said.delete(pick.id); this.#asked.set(pick.id, requests.get(agentKey(pick))!); }
     for (const request of requests.values()) this.#leaving.add(request);
     one.refresh();
     this.#look(one);
-    const open = await this.#ask({ key, note, tree, block, inside: inside.map(pick => this.#now(pick)), picks: picks.map(pick => this.#now(pick)), press, terms });
+    const open = await this.#ask({ key, note, tree, block, inside: inside.map(pick => this.#now(pick)), to, press, terms });
     for (const pick of picks) {
       const no = open.get(agentKey(pick)) ?? open.get("");
       if (!no) continue;
@@ -332,7 +341,7 @@ export class Waiting {
   }
 
   /** Who was not asked and why, by address; "" stands for everybody. `isSure`: he certainly wasn't, so the name may wait again. */
-  async #ask({ key, note, tree, block, inside, picks, press, terms }: { readonly key: string; readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly picks: readonly PickedItem[]; readonly press: Gesture; readonly terms: TermsShown }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean; readonly retry?: boolean }>> {
+  async #ask({ key, note, tree, block, inside, to, press, terms }: { readonly key: string; readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly inside: readonly PickedItem[]; readonly to: readonly Recipient[]; readonly press: Gesture; readonly terms: TermsShown }): Promise<ReadonlyMap<string, { readonly says: Name; readonly isSure: boolean; readonly retry?: boolean }>> {
     const { me, signal, fileOf } = this.#ground, asker = this.#asker, at = new Date(this.#ground.now()).toISOString();
     const all = (says: Name, isSure = true, retry = false) => new Map([["", { says, isSure, retry }]]);
     if (!asker) return all(whyNot("unavailable"));
@@ -345,7 +354,7 @@ export class Waiting {
       const names = await namesOf(inside.map(pick => inWords(tree, block, said, pick)), fileOf);
       sent = true;
       const out = await asker.send({
-        key, asker: me, words: said, names, to: recipients(picks, tree, null, []).to, dropped: [], about: aboutOf([here], names), answer: "below", source: null, at, signal, press, terms,
+        key, asker: me, words: said, names, to, dropped: [], about: aboutOf([here], names), answer: "below", source: null, at, signal, press, terms,
         leave: async () => { leftStore = true; },
       });
       if ("stopped" in out) return all(whyNot(out.stopped, out));
