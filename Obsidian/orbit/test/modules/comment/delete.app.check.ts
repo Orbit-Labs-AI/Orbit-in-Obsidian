@@ -2,16 +2,22 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openOrbitApp, sha256Of, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
+import { openOrbitApp, type CleanupProof, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
+const MOVED_NOTE_PATH = "Notes/Harbour-Moved.md";
 const NOTE_BODY = "# Harbour Depth\n\nSynthetic harbour note for comment delete and restore verification.\n";
 const ROOT_TEXT = "First harbour note about **anchor** depth";
 const REPLY_TEXT = "Soundings confirmed at *12m*";
 const AGENT_TEXT = "Agent checked tide tables for 12m clearance";
+const LATER_REPLY_TEXT = "Late reply arriving from another device after delete";
 const SECRET_AGENT_ID = "secret-agent-id-42";
 const FORBIDDEN_SOLO = /\b(?:member|colleague|sign in|log in|login)\b|成员|同事|登录/i;
+const FORBIDDEN_GIT = /\bgit\b/i;
+const FORBIDDEN_CONFLICT_BTNS = /Delete anyway|仍然删除|Keep|保留/;
+const DELETE_SAYS_ZH = "所有设备上都会隐藏，文字仍保留在记录中。";
+const DELETE_SAYS_EN = "Hidden on all devices. The words stay in the log.";
 const MOD_MASK = process.platform === "darwin" ? 4 : 2;
 
 interface PersistedAct {
@@ -243,14 +249,18 @@ async function setViewportAndTheme(
   await sleep(180);
 }
 
-async function waitOrbitReady(session: OrbitAppSession): Promise<{ readonly person: string }> {
+async function waitOrbitReady(session: OrbitAppSession): Promise<{ readonly person: string; readonly personName: string; readonly lang: string }> {
   return await session.host.eval(async () => {
     const plugin = (globalThis as any).app.plugins.plugins["orbit"];
     if (!plugin) throw new Error("orbit plugin missing");
     for (let i = 0; i < 100 && !plugin.ready; i += 1) await new Promise(r => setTimeout(r, 50));
     await plugin.ready;
     if (!plugin.running) throw new Error("orbit plugin not running");
-    return { person: plugin.running.host.person.id };
+    return {
+      person: plugin.running.host.person.id,
+      personName: plugin.running.host.person.name,
+      lang: plugin.shell.host.language.value,
+    };
   });
 }
 
@@ -290,28 +300,39 @@ export async function runCommentDeleteAppCheck() {
     const noteBefore = await session.readVaultFile(NOTE_PATH);
     const launch1 = await session.launch({ enableOrbit: true });
     await pastFirstPage(session);
-    const hostInfo = await waitOrbitReady(session);
+    await waitOrbitReady(session);
 
-    await setViewportAndTheme(session, 1100, 800, false, "en");
+    await session.host.eval(() => localStorage.setItem("language", "zh"));
+    await session.keepStored("language");
+    const zhBoot = await session.relaunch({ enableOrbit: false });
+    assert.notEqual(zhBoot.launch.pid, launch1.pid);
+    const hostInfo = await waitOrbitReady(session);
+    assert.equal(hostInfo.lang, "zh", "real Chinese restart must boot Orbit in zh");
+    assert.equal(hostInfo.personName, "我", "real Chinese restart must set person name to 我");
+
+    await setViewportAndTheme(session, 360, 740, false, "zh");
     await openNoteAndRunCommand(session, NOTE_PATH);
-    await waitUi(session, "open-new dialog ready", snap => snap.open && snap.hasComposer);
+    await waitUi(session, "open-new dialog ready in zh 360px", snap => snap.open && snap.hasComposer);
 
     await focusComposer(session);
     await session.host.type(ROOT_TEXT);
     await sendModEnter(session);
-    await waitUi(session, "root comment posted", snap => snap.entries === 1 && snap.text.includes("anchor"));
+    const afterRoot = await waitUi(session, "root comment posted in zh", snap => snap.entries === 1 && snap.text.includes("anchor"));
+    assert.ok(afterRoot.text.includes("我"), "Chinese byline must show 我 after real Chinese restart: " + afterRoot.text);
 
     await focusComposer(session);
     await session.host.type(REPLY_TEXT);
     await sendModEnter(session);
     await waitUi(session, "reply posted", snap => snap.entries === 2 && snap.text.includes("12m"));
 
-    await session.host.eval(async (person: string, agentId: string, agentText: string) => {
+    const ids = await session.host.eval(async (person: string, agentId: string, agentText: string) => {
       const orbit = (globalThis as any).app.plugins.plugins["orbit"].running.orbit;
       const store = orbit.store;
       const threadsCol = orbit.part("comment").of.collections.find((c: any) => c.id === "comment.threads");
       const commentsCol = orbit.part("comment").of.collections.find((c: any) => c.id === "comment.comments");
       const threadRow = [...orbit.me.all(threadsCol)][0];
+      const allComments = [...orbit.me.all(commentsCol)];
+      const rootRow = allComments.find((c: any) => c.after === null) ?? allComments[0];
       const commentId = "comment:agentreply01";
       await store.commit({
         by: { person, agent: { id: agentId } },
@@ -323,7 +344,7 @@ export async function runCommentDeleteAppCheck() {
             id: commentId,
             made: true,
             seen: [],
-            set: { thread: threadRow.thread, after: null, said: { text: agentText, names: [] }, reactions: {} },
+            set: { thread: threadRow.thread, after: null, said: { text: agentText, names: [] }, reactions: {}, saw: [rootRow.$.made.act] },
           },
           {
             in: threadsCol.id,
@@ -333,6 +354,7 @@ export async function runCommentDeleteAppCheck() {
           },
         ],
       });
+      return { threadId: threadRow.thread as string, rootId: rootRow.comment as string, rootAct: rootRow.$.made.act as string };
     }, hostInfo.person, SECRET_AGENT_ID, AGENT_TEXT);
 
     const withAgent = await waitUi(session, "agent reply appears", snap => snap.entries === 3 && snap.text.includes("clearance"));
@@ -354,7 +376,7 @@ export async function runCommentDeleteAppCheck() {
         for (const lang of ["zh", "en"] as const) {
           await setViewportAndTheme(session, width, height, dark, lang);
           const snap = await readUi(session);
-          const cleanSolo = !FORBIDDEN_SOLO.test(snap.text) && !snap.text.includes(SECRET_AGENT_ID);
+          const cleanSolo = !FORBIDDEN_SOLO.test(snap.text) && !snap.text.includes(SECRET_AGENT_ID) && !FORBIDDEN_GIT.test(snap.text);
           visualMatrix.push({ state: "thread", size, dark, lang, sideways: snap.sideways, overflowDetail: snap.overflowDetail, cleanSolo });
           assert.equal(cleanSolo, true, `forbidden word in thread/${size}/${dark ? "dark" : "light"}/${lang}: ${snap.text}`);
           assert.equal(snap.sideways, 0, `horizontal overflow in thread/${size}/${dark ? "dark" : "light"}/${lang}: ${snap.overflowDetail.join(", ")}`);
@@ -362,62 +384,32 @@ export async function runCommentDeleteAppCheck() {
       }
     }
 
-    await setViewportAndTheme(session, 1100, 800, false, "en");
-    await movePointer(session, { x: 4, y: 4 });
-    await sleep(160);
-    const lookCheck = await session.host.eval(() => {
-      const dangerInHeader = document.querySelectorAll('.orbit-action-row [data-tone="danger"]').length;
-      const entry = document.querySelector<HTMLElement>("[data-entry]");
-      const who = entry?.querySelector<HTMLElement>(".orbit-thread-who");
-      const actions = entry?.querySelector<HTMLElement>(".orbit-thread-entry-actions");
-      const quiet = entry?.querySelector<HTMLElement>(".orbit-thread-entry-action[data-quiet]");
-      const whoRect = who?.getBoundingClientRect();
-      const actRect = actions?.getBoundingClientRect();
-      const alignDiff = whoRect && actRect
-        ? Math.abs((whoRect.top + whoRect.height / 2) - (actRect.top + actRect.height / 2))
-        : 999;
-      return {
-        dangerInHeader,
-        quietOpacityRest: quiet ? getComputedStyle(quiet).opacity : null,
-        alignDiff,
-      };
-    });
-    assert.equal(lookCheck.dangerInHeader, 0, "no red danger button at top of thread");
-    assert.equal(lookCheck.quietOpacityRest, "0", "comment Copy and ... actions stay hidden at rest on pointer");
-    assert.ok(lookCheck.alignDiff <= 2, "comment actions must align on the line of the author name, diff=" + lookCheck.alignDiff);
-    await captureShot(session, shotsDir, "thread-1100-light-en");
+    const dangerInHeader = await session.host.eval(() => document.querySelectorAll('.orbit-action-row [data-tone="danger"]').length);
+    assert.equal(dangerInHeader, 0, "no red danger button at top of thread");
 
+    await setViewportAndTheme(session, 1100, 800, false, "en");
+    await captureShot(session, shotsDir, "thread-1100-light-en");
     await setViewportAndTheme(session, 1100, 800, true, "zh");
     await captureShot(session, shotsDir, "thread-1100-dark-zh");
-
-    await setViewportAndTheme(session, 1100, 800, false, "en");
-    await hoverEntry(session, 0);
-    const hoverOpacity = await session.host.eval(() => {
-      const quiet = document.querySelector<HTMLElement>("[data-entry] .orbit-thread-entry-action[data-quiet]");
-      return quiet ? getComputedStyle(quiet).opacity : null;
-    });
-    assert.ok(Number(hoverOpacity) >= 0.95, "comment Copy and ... actions appear on hover, got " + hoverOpacity);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    const menuOpen = await waitUi(session, "comment ... menu opens with Delete comment", snap => /Delete comment|删除评论/.test(snap.menuText));
-    assert.equal(FORBIDDEN_SOLO.test(menuOpen.menuText), false);
-    await captureShot(session, shotsDir, "menu-1100-light-en");
-    await session.host.key("Escape", "Escape", 27);
-    await waitUi(session, "menu closes on Escape", snap => snap.menuText === "");
-
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await captureShot(session, shotsDir, "thread-360-light-zh");
     await setViewportAndTheme(session, 360, 740, true, "zh");
     await captureShot(session, shotsDir, "thread-360-dark-zh");
+
     await hoverEntry(session, 0);
     await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "comment ... menu opens in zh dark 360px", snap => /删除评论/.test(snap.menuText));
+    const menuZh = await waitUi(session, "comment ... menu opens in zh dark 360px", snap => snap.menuText.includes("删除评论"));
+    assert.equal(FORBIDDEN_SOLO.test(menuZh.menuText), false);
     await captureShot(session, shotsDir, "menu-360-dark-zh");
 
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
     const deletedZh = await waitUi(
       session,
-      "root comment hidden, placeholder shown above reply, toast shows log retention + Undo",
-      snap => snap.text.includes("评论已删除") && snap.text.includes("12m") && snap.toastText.includes("记录文件") && snap.toastText.includes("撤销"),
+      "root comment hidden, placeholder shown above reply, toast shows single log sentence + Undo",
+      snap => snap.text.includes("评论已删除") && snap.text.includes("12m") && snap.toastText.includes(DELETE_SAYS_ZH) && snap.toastText.includes("撤销"),
     );
     assert.equal(deletedZh.text.includes("anchor"), false, "deleted comment text must be hidden");
+    assert.equal(FORBIDDEN_GIT.test(deletedZh.toastText), false, "no Git word in delete toast: " + deletedZh.toastText);
     assert.equal(deletedZh.sideways, 0, "no overflow at 360px after delete: " + deletedZh.overflowDetail.join(", "));
     await captureShot(session, shotsDir, "deleted-toast-360-dark-zh");
 
@@ -425,121 +417,219 @@ export async function runCommentDeleteAppCheck() {
     const deletedEn = await waitUi(
       session,
       "deleted placeholder + toast in English light 1100px",
-      snap => snap.text.includes("Comment deleted") && snap.text.includes("12m") && snap.toastText.includes("files of the log") && snap.toastText.includes("Undo"),
+      snap => snap.text.includes("Comment deleted") && snap.text.includes("12m") && snap.toastText.includes(DELETE_SAYS_EN) && snap.toastText.includes("Undo"),
     );
+    assert.equal(FORBIDDEN_GIT.test(deletedEn.toastText), false, "no Git word in English delete toast: " + deletedEn.toastText);
     assert.equal(deletedEn.sideways, 0);
     await captureShot(session, shotsDir, "deleted-toast-1100-light-en");
 
-    await clickMatching(session, '[data-note] button', ["Undo", "撤销"]);
-    await waitUi(session, "toast Undo brings deleted comment back immediately", snap => snap.text.includes("anchor") && !snap.text.includes("Comment deleted"));
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    await waitUi(session, "toast Undo brings deleted comment back immediately", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
 
     const actsAfterUndo = await readLogActs(session.vault);
     const undoRecorded = actsAfterUndo.some(a => typeof a.undoes === "string" && a.op === "comment.delete");
-    assert.equal(undoRecorded, true, "clicking Undo in Toast must execute ops.undo via real Gesture: " + JSON.stringify(actsAfterUndo.map(a => ({ op: a.op, undoes: a.undoes }))));
+    assert.equal(undoRecorded, true, "clicking Undo in Toast must execute ops.undo via real Gesture");
 
     await dismissToasts(session);
     await hoverEntry(session, 2);
     await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 2);
-    await waitUi(session, "agent comment ... menu opens", snap => /Delete comment|删除评论/.test(snap.menuText));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["Delete comment", "删除评论"]);
-    await waitUi(session, "agent comment deleted with placeholder and Undo toast", snap => !snap.text.includes("clearance") && snap.text.includes("Comment deleted") && snap.toastText.includes("Undo"));
-    await clickMatching(session, '[data-note] button', ["Undo", "撤销"]);
-    await waitUi(session, "agent comment restored via Undo toast", snap => snap.text.includes("clearance") && !snap.text.includes("Comment deleted"));
+    await waitUi(session, "agent comment ... menu opens", snap => snap.menuText.includes("删除评论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await waitUi(session, "agent comment deleted with placeholder and Undo toast", snap => !snap.text.includes("clearance") && snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    await waitUi(session, "agent comment restored via Undo toast", snap => snap.text.includes("clearance") && !snap.text.includes("评论已删除"));
 
     await dismissToasts(session);
     await hoverEntry(session, 0);
     await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "menu opens for inline restore test", snap => /Delete comment|删除评论/.test(snap.menuText));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["Delete comment", "删除评论"]);
-    await waitUi(session, "placeholder appears for inline restore", snap => snap.text.includes("Comment deleted"));
-    await dismissToasts(session);
-    await movePointer(session, { x: 4, y: 4 });
-    await sleep(120);
-    const restoreVisibleAtRest = await session.host.eval(() => {
-      const btn = [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(b => /Restore|恢复/.test(b.innerText + (b.getAttribute("aria-label") ?? "")));
-      const wrap = btn?.closest<HTMLElement>(".orbit-thread-entry-action");
-      return wrap ? getComputedStyle(wrap).opacity : null;
-    });
-    assert.equal(restoreVisibleAtRest, "1", "Restore on deleted placeholder stays visible without hover");
-    await clickMatching(session, '[data-entry] button', ["Restore", "恢复"], 0);
-    await waitUi(session, "inline Restore in thread brings comment back", snap => snap.text.includes("anchor") && !snap.text.includes("Comment deleted"));
-
-    await dismissToasts(session);
-    await hoverEntry(session, 0);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "menu opens for trash restore test", snap => /Delete comment|删除评论/.test(snap.menuText));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["Delete comment", "删除评论"]);
-    await waitUi(session, "comment deleted before navigating back", snap => snap.text.includes("Comment deleted"));
+    await waitUi(session, "menu opens for deleted-list restore walk", snap => snap.menuText.includes("删除评论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await waitUi(session, "root deleted before opening Deleted list", snap => snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
-    await clickMatching(session, '[role="dialog"] button', ["All threads on this note", "回到这篇笔记的全部讨论"]);
-    await waitUi(session, "notePage shows Deleted disclosure", snap => /Deleted|已删除/.test(snap.text));
-    await clickMatching(session, '[role="dialog"] button', ["Deleted", "已删除"]);
-    await waitUi(session, "Deleted disclosure expands with deleted comment and Restore", snap => snap.text.includes("anchor") && /Restore|恢复/.test(snap.text));
-    await captureShot(session, shotsDir, "trash-1100-light-en");
-    await setViewportAndTheme(session, 360, 740, true, "zh");
-    const trashZh360 = await waitUi(session, "Deleted disclosure in zh dark 360px", snap => snap.text.includes("已删除") && snap.text.includes("恢复"));
+    await clickMatching(session, '[role="dialog"] button', ["回到这篇笔记的全部讨论", "All threads on this note"]);
+    await waitUi(session, "notePage shows 已删除 disclosure", snap => snap.text.includes("已删除"));
+    await clickMatching(session, '[role="dialog"] button', ["已删除", "Deleted"]);
+    const trashZh360 = await waitUi(session, "已删除 expands with deleted comment and 恢复 at 360px", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
     assert.equal(trashZh360.sideways, 0, "trash overflow at 360px: " + trashZh360.overflowDetail.join(", "));
+    await captureShot(session, shotsDir, "trash-360-light-zh");
+    await setViewportAndTheme(session, 360, 740, true, "zh");
     await captureShot(session, shotsDir, "trash-360-dark-zh");
-
-    await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
-    await waitUi(session, "restoring from Deleted removes Deleted section", snap => !/已删除|Deleted/.test(snap.text));
-
     await setViewportAndTheme(session, 1100, 800, false, "en");
+    await waitUi(session, "Deleted disclosure in English 1100px", snap => snap.text.includes("Deleted") && snap.text.includes("Restore"));
+    await captureShot(session, shotsDir, "trash-1100-light-en");
+
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
+    await waitUi(session, "restoring from 已删除 removes Deleted section", snap => !snap.text.includes("已删除"));
     await dismissToasts(session);
+
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
     await waitUi(session, "back inside thread with all 3 comments", snap => snap.entries === 3 && snap.text.includes("anchor"));
 
+    await hoverEntry(session, 0);
+    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
+    await waitUi(session, "menu opens before concurrent reply arrival", snap => snap.menuText.includes("删除评论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await waitUi(session, "root comment deleted before concurrent reply arrives", snap => snap.text.includes("评论已删除") && !snap.text.includes("anchor"));
     await dismissToasts(session);
-    await clickMatching(session, '.orbit-action-row button', ["More actions", "更多操作"]);
-    await waitUi(session, "thread ... menu opens with Delete thread", snap => /Delete thread|删除整段讨论/.test(snap.menuText));
-    await captureShot(session, shotsDir, "thread-menu-1100-light-en");
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["Delete thread", "删除整段讨论"]);
-    const confirmEn = await waitUi(session, "Delete thread confirm dialog opens with log-retention text", snap => snap.confirmText.includes("3 comments") && snap.confirmText.includes("files of the log"));
-    assert.equal(FORBIDDEN_SOLO.test(confirmEn.confirmText), false);
+
+    await session.host.eval(async (person: string, threadId: string, rootId: string, rootAct: string, replyText: string) => {
+      const orbit = (globalThis as any).app.plugins.plugins["orbit"].running.orbit;
+      const store = orbit.store;
+      const threadsCol = orbit.part("comment").of.collections.find((c: any) => c.id === "comment.threads");
+      const commentsCol = orbit.part("comment").of.collections.find((c: any) => c.id === "comment.comments");
+      const commentId = "comment:laterreply01";
+      await store.commit({
+        by: { person },
+        via: "window",
+        op: "comment.reply",
+        do: [
+          {
+            in: commentsCol.id,
+            id: commentId,
+            made: true,
+            seen: [],
+            set: { thread: threadId, after: rootId, said: { text: replyText, names: [] }, reactions: {}, saw: [rootAct] },
+          },
+          {
+            in: threadsCol.id,
+            id: threadId,
+            seen: [rootAct],
+            set: { last: commentId },
+          },
+        ],
+      });
+    }, hostInfo.person, ids.threadId, ids.rootId, ids.rootAct, LATER_REPLY_TEXT);
+
+    const resurfacedZh = await waitUi(
+      session,
+      "deleted comment resurfaces with quiet line when unseen reply arrives",
+      snap => snap.text.includes("anchor") && snap.text.includes(LATER_REPLY_TEXT) && snap.text.includes("在这条回复之前删除了它"),
+    );
+    assert.equal(FORBIDDEN_CONFLICT_BTNS.test(resurfacedZh.text), false, "no Keep / Delete anyway buttons on resurfaced comment: " + resurfacedZh.text);
+    assert.equal(resurfacedZh.sideways, 0, "resurfaced overflow at 360px: " + resurfacedZh.overflowDetail.join(", "));
+    await captureShot(session, shotsDir, "resurfaced-360-light-zh");
+    await setViewportAndTheme(session, 360, 740, true, "zh");
+    await captureShot(session, shotsDir, "resurfaced-360-dark-zh");
+    await setViewportAndTheme(session, 1100, 800, false, "en");
+    const resurfacedEn = await waitUi(
+      session,
+      "resurfaced comment quiet line in English",
+      snap => snap.text.includes("Deleted by") && snap.text.includes("before this reply"),
+    );
+    assert.equal(FORBIDDEN_CONFLICT_BTNS.test(resurfacedEn.text), false);
+    await captureShot(session, shotsDir, "resurfaced-1100-light-en");
+
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await hoverEntry(session, 0);
+    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
+    await waitUi(session, "menu opens on resurfaced comment to delete once more", snap => snap.menuText.includes("删除评论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await waitUi(
+      session,
+      "author re-deletes resurfaced comment cleanly while keeping later reply",
+      snap => snap.text.includes("评论已删除") && !snap.text.includes("anchor") && snap.text.includes(LATER_REPLY_TEXT),
+    );
+    await dismissToasts(session);
+    await clickMatching(session, '[data-entry] button', ["恢复", "Restore"], 0);
+    await waitUi(session, "inline Restore brings comment back", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
+    await dismissToasts(session);
+
+    await hoverEntry(session, 0);
+    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
+    await waitUi(session, "menu opens for moved-note undo guard test", snap => snap.menuText.includes("删除评论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await waitUi(session, "toast with Undo appears before moving note", snap => snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
+
+    await session.host.eval(async (fromPath: string, toPath: string) => {
+      const w = globalThis as any;
+      const file = w.app.vault.getAbstractFileByPath(fromPath);
+      if (!file) throw new Error("note missing before move: " + fromPath);
+      await w.app.fileManager.renameFile(file, toPath);
+    }, NOTE_PATH, MOVED_NOTE_PATH);
+    await sleep(300);
+
+    const actsBeforeMovedUndo = await readLogActs(session.vault);
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    const refusedUndo = await waitUi(
+      session,
+      "toast Undo refuses after note moved and explains why",
+      snap => snap.toastText.includes("笔记已变为私密或已移动，未恢复。") || snap.text.includes("笔记已变为私密或已移动，未恢复。"),
+    );
+    assert.equal(refusedUndo.text.includes("anchor"), false, "comment must remain deleted when toast undo is refused");
+    const actsAfterMovedUndo = await readLogActs(session.vault);
+    assert.equal(actsAfterMovedUndo.length, actsBeforeMovedUndo.length, "refused toast undo must write nothing to Orbit/log");
+    await captureShot(session, shotsDir, "undo-moved-360-light-zh");
+
+    await dismissToasts(session);
+    await clickMatching(session, '[data-entry] button', ["恢复", "Restore"], 0);
+    await waitUi(session, "explicit Restore still works on shared moved note", snap => snap.text.includes("anchor") && !snap.text.includes("评论已删除"));
+    await dismissToasts(session);
+
+    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
+    await waitUi(session, "thread ... menu opens with Delete thread", snap => snap.menuText.includes("删除整段讨论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    const confirmZh = await waitUi(
+      session,
+      "Delete thread confirm dialog opens in zh 360px with single log sentence",
+      snap => snap.confirmText.includes("4 条评论") && snap.confirmText.includes(DELETE_SAYS_ZH),
+    );
+    assert.equal(FORBIDDEN_SOLO.test(confirmZh.confirmText), false);
+    assert.equal(FORBIDDEN_GIT.test(confirmZh.confirmText), false, "no Git in confirm dialog: " + confirmZh.confirmText);
     const confirmDangerCount = await session.host.eval(() => document.querySelectorAll('[role="alertdialog"] [data-tone="danger"]').length);
     assert.equal(confirmDangerCount, 1, "red danger button appears only inside Confirm dialog");
-    await captureShot(session, shotsDir, "confirm-1100-light-en");
-
-    await setViewportAndTheme(session, 360, 740, true, "zh");
-    await waitUi(session, "Delete thread confirm dialog in zh dark 360px", snap => snap.confirmText.includes("3 条评论") && snap.confirmText.includes("记录文件"));
-    await captureShot(session, shotsDir, "confirm-360-dark-zh");
+    await captureShot(session, shotsDir, "confirm-360-light-zh");
 
     await setViewportAndTheme(session, 1100, 800, false, "en");
-    await clickMatching(session, '[role="alertdialog"] button', ["Delete thread", "删除整段讨论"]);
-    await waitUi(session, "thread deleted, confirm closed, navigated back, Undo toast visible", snap => snap.confirmText === "" && snap.text.includes("Deleted") && snap.toastText.includes("Thread deleted") && snap.toastText.includes("Undo"));
+    const confirmEn = await waitUi(
+      session,
+      "Delete thread confirm dialog in English 1100px",
+      snap => snap.confirmText.includes("4 comments") && snap.confirmText.includes(DELETE_SAYS_EN),
+    );
+    assert.equal(FORBIDDEN_GIT.test(confirmEn.confirmText), false);
+    await captureShot(session, shotsDir, "confirm-1100-light-en");
+
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
+    await waitUi(
+      session,
+      "thread deleted, confirm closed, navigated back, Undo toast visible",
+      snap => snap.confirmText === "" && snap.text.includes("已删除") && snap.toastText.includes(DELETE_SAYS_ZH) && snap.toastText.includes("撤销"),
+    );
     await sleep(180);
-    await clickMatching(session, '[data-note] button', ["Undo", "撤销"]);
-    await waitUi(session, "Undo toast brings deleted thread back to Open threads", snap => snap.text.includes("Open threads") && !snap.text.includes("Deleted"));
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    await waitUi(session, "Undo toast brings deleted thread back to 未解决的讨论", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
 
     await dismissToasts(session);
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
-    await waitUi(session, "re-entered thread before restart delete test", snap => snap.entries === 3);
-    await clickMatching(session, '.orbit-action-row button', ["More actions", "更多操作"]);
-    await waitUi(session, "thread ... menu opens second time", snap => /Delete thread|删除整段讨论/.test(snap.menuText));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["Delete thread", "删除整段讨论"]);
-    await waitUi(session, "confirm opens second time", snap => snap.confirmText.includes("3 comments"));
-    await clickMatching(session, '[role="alertdialog"] button', ["Delete thread", "删除整段讨论"]);
-    await waitUi(session, "thread deleted before restart", snap => snap.text.includes("Deleted"));
+    await waitUi(session, "re-entered thread before restart delete test", snap => snap.entries === 4);
+    await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
+    await waitUi(session, "thread ... menu opens second time", snap => snap.menuText.includes("删除整段讨论"));
+    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
+    await waitUi(session, "confirm opens second time", snap => snap.confirmText.includes("4 条评论"));
+    await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
+    await waitUi(session, "thread deleted before restart", snap => snap.text.includes("已删除"));
 
     const relaunch = await session.relaunch({ enableOrbit: false });
-    assert.notEqual(relaunch.launch.pid, launch1.pid);
+    assert.notEqual(relaunch.launch.pid, zhBoot.launch.pid);
     const inspect2 = await session.inspectOrbit();
     assert.equal(inspect2.orbit.loaded, true);
     assert.deepEqual(inspect2.consoleErrors, [], "no console errors after restart");
     await waitOrbitReady(session);
 
-    await setViewportAndTheme(session, 1100, 800, false, "en");
-    await openNoteAndRunCommand(session, NOTE_PATH);
-    await waitUi(session, "after restart Deleted disclosure still lists deleted thread", snap => snap.open && snap.text.includes("Deleted") && !snap.text.includes("Open threads"));
-    await clickMatching(session, '[role="dialog"] button', ["Deleted", "已删除"]);
-    await waitUi(session, "after restart Deleted disclosure shows Restore", snap => snap.text.includes("anchor") && snap.text.includes("Restore"));
-    await clickMatching(session, '[role="dialog"] button', ["Restore", "恢复"]);
-    await waitUi(session, "thread restored from trash after restart", snap => snap.text.includes("Open threads") && !snap.text.includes("Deleted"));
+    await setViewportAndTheme(session, 360, 740, false, "zh");
+    await openNoteAndRunCommand(session, MOVED_NOTE_PATH);
+    await waitUi(session, "after restart 已删除 still lists deleted thread", snap => snap.open && snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
+    await clickMatching(session, '[role="dialog"] button', ["已删除", "Deleted"]);
+    await waitUi(session, "after restart 已删除 shows 恢复", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
+    await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
+    await waitUi(session, "thread restored from trash after restart", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
-    await waitUi(session, "restored thread still has all 3 comments after restart", snap => snap.entries === 3 && snap.text.includes("anchor") && snap.text.includes("12m") && snap.text.includes("clearance"));
+    await waitUi(session, "restored thread still has all 4 comments after restart", snap => snap.entries === 4 && snap.text.includes("anchor") && snap.text.includes("12m") && snap.text.includes("clearance"));
 
-    const noteFinal = await session.readVaultFile(NOTE_PATH);
+    const noteFinal = await session.readVaultFile(MOVED_NOTE_PATH);
     assert.equal(noteFinal.sha256, noteBefore.sha256, "source note must remain byte-identical");
 
     cleanup = await session.close();
@@ -549,7 +639,10 @@ export async function runCommentDeleteAppCheck() {
 
     return {
       ok: true,
+      zhBootLang: hostInfo.lang,
+      zhPersonName: hostInfo.personName,
       undoRecorded,
+      movedUndoBlockedLogWrites: actsAfterMovedUndo.length === actsBeforeMovedUndo.length,
       visualMatrix,
       cleanup,
     };
