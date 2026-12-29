@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
-import { fixture, pluginManifest } from "./fixture.ts";
+import { fixture } from "./fixture.ts";
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -16,18 +16,23 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
     "Obsidian/orbit/manifest.json": pluginManifest,
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
+    "Obsidian/orbit/src/modules/index.ts": "export declare const modules: readonly unknown[];",
+    "Obsidian/orbit/src/modules/usage.ts": "export declare function usageBuild(parts: readonly unknown[], version: string): { version: string };",
+    "Obsidian/orbit/src/modules/config/finds.ts": "export const FINDS: readonly unknown[] = [];",
+    "Obsidian/orbit/src/modules/config/pages.ts": "export const PAGES: readonly unknown[] = [];",
     "Obsidian/orbit/src/ui/styles.css": '@import "./missing.css";',
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
     "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
+    "Obsidian/orbit/src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url)),
+    "Obsidian/orbit/src/shared/guide/book.ts": readFileSync(new URL("../../src/shared/guide/book.ts", import.meta.url)),
+    "Obsidian/orbit/src/shared/model/routes.ts": "export const routerModels: readonly string[] = [];",
     "Obsidian/orbit/src/kernel/brand.ts": readFileSync(new URL("../../src/kernel/brand.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/day.ts": readFileSync(new URL("../../src/shared/day.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/usage.ts": readFileSync(new URL("../../src/shared/usage.ts", import.meta.url)),
-    "Obsidian/orbit/src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/match/pinyin-data.ts": "export const PINYIN_TABLE = '';",
     "Obsidian/orbit/src/shared/match/t2s-data.ts": "export const T2S_SIMP = ''; export const T2S_TRAD = '';",
-    "Obsidian/orbit/src/shared/model/routes.ts": "export const routerModels: readonly string[] = [];",
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),

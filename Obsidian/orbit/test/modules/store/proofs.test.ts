@@ -93,6 +93,7 @@ test("files service rejects traversal, null-byte, and empty vault paths", { tags
     { signal: controller.signal },
     {
       all: () => [],
+      notes: 0,
       get: () => undefined,
       read: async () => "",
       bytes: async () => new Uint8Array(),

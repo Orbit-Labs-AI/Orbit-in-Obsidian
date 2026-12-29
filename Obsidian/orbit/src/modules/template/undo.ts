@@ -42,6 +42,10 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     if (!current) {
       noteOutcome = "gone";
     } else if (row.isNew) {
+      const latest = await managed.read({ file: row.path }, turn);
+      if (latest.version !== row.version) return { path: row.path, note: "kept", tasks: undoneTasks, kept: keptTasks };
+      const may = turn.may(undoTemplate, { run: input.run, path: row.path }, "permission");
+      if (!may.yes) throw new Refusal(may.code, may.says);
       const store = context.use(files);
       await store.trash(row.path);
       noteOutcome = "gone";

@@ -19,7 +19,7 @@ import { Disk, hash as diskHash, Time } from "../../kernel/store/disk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
-import { start } from "./fixture.ts";
+import { asMaintainer, start } from "./fixture.ts";
 
 const tokenA = "synthetic-first-entry";
 const tokenB = "synthetic-second-entry";
@@ -239,7 +239,7 @@ test("per-member isolation separates GitHub connection, keychain slot and cached
   };
   t.after(() => device.close());
   const aliceEntry = await openAs("alice");
-  await world.finish(device.orbit.me.call(createProject, { name: "Shared", repositories: [repo] }));
+  await asMaintainer(device.orbit, () => world.finish(device.orbit.me.call(createProject, { name: "Shared", repositories: [repo] })));
   await world.finish(aliceEntry.change(tokenA, device.orbit.me, device.orbit.press()));
   await world.finish(device.orbit.me.call(readGitHub, { repository: repo, mode: "refresh" }));
   const aliceScope = (await world.finish(device.orbit.me.call(memberScope, {}))).out;

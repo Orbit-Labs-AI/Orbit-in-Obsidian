@@ -19,6 +19,11 @@ The message board keeps what a person and their agents write to each other outsi
 | `board.ts` | The message board view: Orbit release updates sharing Inbox read marks, day groups, folded *Written by me* and *Put away* groups, waiting and unread filters, search (including expired messages), and keyboard actions |
 | `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, confirmed co-senders, Got it, waiting status and actions |
 | `words.ts` | Bilingual labels, day grouping, Orbit device attribution, and verbatim `asWritten` formatting for legacy notices |
+| `old.ts`, `old-format.ts` | Import notices and addresses through `message.old`. [Notify](../notify/old.ts) supplies the current device’s Personal reports and old settings. |
+
+An incomplete or conflicting address keeps the notice hidden. Retrying with a matching address fills in the same record. Only a confirmed recipient sees a Team notice written after the move in the Inbox. Importing it again adds no second entry and starts no agent.
+
+Personal reports are private. Only the owner in a solo workspace can read them. The device copy takes precedence over settings for the same ID. Delivery status and read marks are separate. Orbit leaves the old files untouched and does not put the reports in the new synced settings.
 
 Use “Write a message” on the board or in the command palette (`orbit:message.create`). The first words become the title unless you add one. “Advanced” lets you change how long the message stays on the board (1 to 90 days, default 30). After that you can still find it by search or a link.
 

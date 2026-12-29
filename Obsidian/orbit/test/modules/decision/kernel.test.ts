@@ -8,12 +8,12 @@ import { resolveConflict, undo, type Operation, type Options } from "../../../sr
 import { modules } from "../../../src/modules/index.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { Device, World } from "../../kit/world/world.ts";
+import { ActiveWorld, Device } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
 import { asks } from "./fixture.ts";
 
 async function desk() {
-  const world = new World(41), hub = new Hub(world);
+  const world = new ActiveWorld(41), hub = new Hub(world);
   const open = async (device = new Device(world, modules)) => {
     const orbit = await device.open(), { me } = orbit;
     await world.finish(orbit.part("decision").start());

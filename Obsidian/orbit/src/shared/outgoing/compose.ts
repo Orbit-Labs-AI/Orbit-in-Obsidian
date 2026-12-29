@@ -37,7 +37,7 @@ export function composeCuts(text1: string, cuts1: readonly Cut[], cuts2: readonl
     if (lo >= m1.length) return tPos - totalShift;
     const item = m1[lo]!;
     if (tPos < item.tFrom) return tPos - item.shiftBefore;
-    if ((item.tFrom < item.tTo && tPos === item.tTo) || item.cut.does === "brought in") return item.cut.to;
+    if (item.tFrom < item.tTo && tPos === item.tTo) return item.cut.to;
     return item.cut.from;
   };
 
@@ -76,7 +76,6 @@ export function composeCuts(text1: string, cuts1: readonly Cut[], cuts2: readonl
     }
     for (let k = lo; k < m1.length && m1[k]!.cut.from < sTo; k++) {
       const item = m1[k]!;
-      if (item.cut.does === "brought in") continue;
       if (item.cut.from < sFrom) sFrom = item.cut.from;
       if (item.cut.to > sTo) sTo = item.cut.to;
       if (item.tFrom < tFrom) tFrom = item.tFrom;

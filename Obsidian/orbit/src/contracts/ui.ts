@@ -158,6 +158,7 @@ export interface NotesSpec extends Choosing<readonly string[]> {
 }
 
 export interface NoteChoice {
+  readonly headings?: readonly { readonly name: string; readonly from: number }[];
   readonly path: string;
   readonly changed: number;
   readonly also?: readonly string[];

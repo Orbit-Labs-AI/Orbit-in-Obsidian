@@ -1,6 +1,6 @@
 import { sideView } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
-import { asWritten, Button, confirm, fill, h, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, Button, confirm, fill, h, menu, openDialog, toast, withSurfacePlace, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Page, Saved } from "./page.ts";
@@ -126,7 +126,10 @@ export class Screen implements Stage, Seat {
     };
     return {
       key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown.data.wide && !(shown instanceof Blank) && shown.says[shown.data.wide]?.value ? "large" : "medium",
-      heading: form => viewOf(form).heading(), draw: (form): Child => viewOf(form).body(),
+      heading: form => viewOf(form).heading(), draw: (form): Child => withSurfacePlace(
+        { kind: "dialog", features: [`${shown.data.kind}.${shown instanceof Blank ? "create" : "edit"}`, "detail.item"] },
+        viewOf(form).body(),
+      ),
       holds: go => this.#holds(shown, go), onClose: () => { void this.desk.closed(shown); },
     };
   }
@@ -151,7 +154,7 @@ export class Screen implements Stage, Seat {
       else if (command === "forward") void desk.forward();
       else if (command === "undo") void top.undo(event);
       else if (command === "actions") menu(() => this.pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
-      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
+      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); else this.pages.get(top)?.begin(); }
     }, { capture: true });
   }
   #keyed: Around | null = null;

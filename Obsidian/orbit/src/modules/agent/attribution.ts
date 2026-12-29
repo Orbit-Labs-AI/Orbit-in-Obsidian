@@ -103,6 +103,8 @@ export function agentHappened(context: Context): HappenedSource {
           event,
           says,
           item: row.answer ?? row.on[0] ?? row.request,
+          part: null,
+          place: null,
           path: null,
           title: who.en,
           under: null,

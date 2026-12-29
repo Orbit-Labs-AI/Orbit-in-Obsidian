@@ -57,7 +57,7 @@ test("repository check:registry passes cleanly and leaves every feature unproven
   assert.ok(releaseRes.errors.length > 0);
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
   assert.match(releaseRes.errors.join("\n"), /released and gone/);
-  if (res.summary.platformsMissing > 0) assert.match(releaseRes.errors.join("\n"), /give platforms.*before release/);
+  assert.equal(res.summary.platformsMissing, 0);
 });
 
 test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
@@ -66,14 +66,14 @@ test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 coun
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /\d+\/\d+ modules, \d+ features/);
   assert.match(ok.stdout, /\d+ unmapped/);
-  assert.match(ok.stdout, /missing platforms \(\d+\):/);
+  assert.doesNotMatch(ok.stdout, /missing platforms \(\d+\):/);
   assert.match(ok.stdout, /proof: none/);
 
   const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
   assert.equal(rel.status, 1);
   assert.match(rel.stderr, /no passing test proves it/);
   assert.match(rel.stderr, /released and gone/);
-  assert.match(rel.stderr, /give platforms.*before release/);
+  assert.doesNotMatch(rel.stderr, /give platforms.*before release/);
 });
 
 test("src/kernel/own.ts contract with id orbit routes operations and collections to ID-prefix modules and may serve any module's feature", async () => {

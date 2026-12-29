@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import { triggers } from "./editor.ts";
@@ -268,7 +269,7 @@ export const templateModule = contract({
     give(managedNotes, { id: "template.notes", feature: "template.insert", data: {} }),
     command(openTemplates, { id: "template.save-note", name: { zh: "将当前笔记存为模板…", en: "Save this note as a template…" }, input: { as: "save" }, icon: "copy-plus", needs: "note" }),
     give(startsWithOrbit, { id: "template.start", feature: "template.for-folder", data: null }),
-    insertByTyping, templateDialog,
+    insertByTyping, touching(undoTemplate, ({ path }) => [{ does: "delete", path }]), templateDialog,
   ],
   skill: {
     zh: "需要按固定结构写笔记时，先用 template.list 看有没有合适的模板，用 template.get 查看要填什么，再用 template.create-note 或 template.insert 一次写好内容和任务。不要自己编造必填的内容，缺少时先问用户。模板里的写法：{{title}}、{{date}}、{{time}} 自动填写，{{date+7d}} 是七天后，其他 {{名称}} 是要填的空，{{名称: 选项一 | 选项二}} 是选项；行首复选框后写 {{task}} 的一行会成为任务。",

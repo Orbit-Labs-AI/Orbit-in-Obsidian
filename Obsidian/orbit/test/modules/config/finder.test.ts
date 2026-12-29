@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { Json, ModuleState, Setting, SettingsPartItem } from "../../../src/contracts/config.ts";
@@ -15,10 +14,6 @@ const scope = (more: Partial<Scope["env"]> = {}): Scope => ({ env: { workspace: 
 const idOf = (hit: ReturnType<ReturnType<typeof finder>>["hits"][number]) => `${hit.kind}:${hit.of.id}`;
 const trouble = (id: string) => FINDS.find(one => one.id === id) as Trouble;
 const values = (set: Record<string, Json>) => ({ setting: (of: Setting) => (set[of.id] ?? of.normal) as never });
-
-test("finds.ts is finds.jsonl", () => {
-  assert.deepEqual(FINDS, readFileSync(new URL("../../../scripts/settings/finds.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line)));
-});
 
 test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", { tags: ["config.search"] }, () => {
   const ask = finder(scope());
@@ -64,7 +59,7 @@ test("the first cause that holds is the answer; what was looked at before it is 
 });
 
 test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", { tags: ["config.complaints"] }, async () => {
-  const cards = trouble("card.not-shown"), stay = values({});
+  const cards = trouble("card.not-shown"), stay = values({ "card.fetch-online": true });
   assert.deepEqual([(await judge(cards, modules, stay)).cause, (await judge(cards, modules, stay)).fine.length], [null, 3]);
   const check = async () => [{ id: "a", fine: true, says: word("fine") }, { id: "b", fine: false, says: word("refused"), fix: { operation: "card.refresh", input: {}, name: word("Again") } }];
   const found = await judge(cards, modules, { ...stay, check });

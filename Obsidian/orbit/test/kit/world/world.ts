@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { net, notes, type Notes } from "./contracts/platform.ts";
 import type { Clock, Disk, Host, Module, Screen, Setup } from "../../../src/kernel/index.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
@@ -17,7 +18,9 @@ export class World {
   readonly random: () => number;
   now = Date.UTC(2026, 11, 29);
   steps = 0;
+  #standing = false;
   readonly #due: { at: number; order: number; run(): void }[] = [];
+  standing(): void { this.#standing = true; }
 
   constructor(seed = 1) { this.random = seeded(seed); }
 
@@ -32,14 +35,14 @@ export class World {
 
   // Between two steps some promises go on, but not necessarily all: a slow processor is a legal order too.
   // Only before the end a real turn of the event loop makes sure that nothing is left.
-  async run(until = Infinity): Promise<void> {
-    const last = this.steps + 60_000;
+  async run(until?: number): Promise<void> {
+    const limit = until ?? (this.#standing ? this.now + 3_600_000 : Infinity), last = this.steps + 60_000;
     for (let sure = false; ;) {
       if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
       if (sure) await new Promise(resolve => setImmediate(resolve)); else for (let i = 0; i < 24; i++) await null;
       let next = -1;
       for (const [i, item] of this.#due.entries()) {
-        if (item.at <= until && (next < 0 || item.at < this.#due[next]!.at || (item.at === this.#due[next]!.at && item.order < this.#due[next]!.order))) next = i;
+        if (item.at <= limit && (next < 0 || item.at < this.#due[next]!.at || (item.at === this.#due[next]!.at && item.order < this.#due[next]!.order))) next = i;
       }
       if (next < 0 && sure) break;
       sure = next < 0 || (!sure && this.#due[next]!.at > this.now + 8);
@@ -49,7 +52,7 @@ export class World {
       this.steps++;
       item!.run();
     }
-    if (until !== Infinity) this.now = Math.max(this.now, until);
+    if (until !== undefined && until !== Infinity) this.now = Math.max(this.now, until);
   }
   get waiting(): number { return this.#due.length; }
 
@@ -57,10 +60,22 @@ export class World {
     let result: { value: T } | { error: unknown } | undefined;
     work.then(value => { result = { value }; }, (error: unknown) => { result = { error }; });
     await this.run();
+    const last = this.steps + 60_000;
+    while (!result && this.#due.length) {
+      if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
+      let soonest = Infinity;
+      for (const item of this.#due) if (item.at < soonest) soonest = item.at;
+      await this.run(soonest);
+    }
     if (!result) throw new Error("nothing is due any more, but the work has not ended");
     if ("error" in result) throw result.error;
     return result.value;
   }
+}
+
+/** Standing alarms always schedule another turn. Drain only nearby work unless the test advances to a particular moment. */
+export class ActiveWorld extends World {
+  override run(until = this.now + 1_000) { return super.run(until); }
 }
 
 export type Cut = "killed" | "power";
@@ -153,10 +168,28 @@ export class MemoryDisk implements Disk {
   }
 }
 
+const require = createRequire(import.meta.url);
+
+/** The given modules and those of the package that they need, so that a test names only what it is about. What it brings itself stays. */
+export function withNeeds(given: readonly Module[]): readonly Module[] {
+  const all = [...given], known = new Set(given.map(({ of }) => of.id));
+  for (const { of } of all) for (const { id } of of.needs ?? []) {
+    if (known.has(id)) continue;
+    const { modules } = require("../../../src/modules/index.ts") as typeof import("../../../src/modules/index.ts");
+    const needed = modules.find(module => module.of.id === id);
+    if (!needed) continue;
+    known.add(id);
+    all.push(needed);
+  }
+  return all;
+}
+
 export class Device {
   readonly world: World;
   readonly person: string;
-  readonly modules: readonly Module[];
+  #given: readonly Module[];
+  get modules(): readonly Module[] { return withNeeds(this.#given); }
+  set modules(modules: readonly Module[]) { this.#given = modules; }
   disk: MemoryDisk;
   local: MemoryDisk;
   fuse = new Fuse();
@@ -168,8 +201,9 @@ export class Device {
 
   constructor(world: World, modules: readonly Module[], person = "me", more: Partial<Host> = {}) {
     this.world = world;
+    if (modules.some(module => module.of.id === "calendar" && module.of.alarms)) world.standing();
     this.person = person;
-    this.modules = modules;
+    this.#given = modules;
     this.disk = new MemoryDisk(world, this.fuse);
     this.local = new MemoryDisk(world, this.fuse);
     this.#more = more;

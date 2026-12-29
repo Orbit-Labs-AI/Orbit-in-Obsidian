@@ -16,6 +16,7 @@ import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { exportModule } from "../../../src/contracts/export.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
 
@@ -252,6 +253,6 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: exportModule, load: () => import("../../../src/modules/export/index.ts") },
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   probeModule,
 ];

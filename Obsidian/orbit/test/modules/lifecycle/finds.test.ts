@@ -13,6 +13,7 @@ import {
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { reference, type Reference, type References } from "../../../src/contracts/reference.ts";
 import { reviewModule, submitReview } from "../../../src/contracts/review.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup, type Stay,
@@ -23,6 +24,7 @@ import { showFinds } from "../../../src/modules/lifecycle/finds-dialog.ts";
 import { VaultDevice } from "../document/harness.ts";
 
 const lifecycleMod: Module = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
+const anchorMod: Module = { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") };
 const taskMod: Module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
 const detailMod: Module = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
 const editorMod: Module = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
@@ -83,6 +85,7 @@ function makeFakeLinks(): { service: NoteLinks; setComplete(v: boolean): void; s
       leads: () => null,
       follow: () => null,
       write: path => path,
+      markdown: () => null,
       watch(changed) {
         listeners.add(changed);
         return () => { listeners.delete(changed); };
@@ -105,7 +108,7 @@ async function openFull(options: {
 } & CustomVaultDevice["options"] = {}) {
   const world = new World(options.seed ?? 31);
   const mods: Module[] = [
-    lifecycleMod, taskMod, detailMod, editorMod, decisionMod, reviewMod, projectMod, commentWireMod, inboxMod,
+    lifecycleMod, anchorMod, taskMod, detailMod, editorMod, decisionMod, reviewMod, projectMod, commentWireMod, inboxMod,
     ...(options.hidden ? [makeHider(options.hidden)] : []),
   ];
   const device = new CustomVaultDevice(world, mods, options);

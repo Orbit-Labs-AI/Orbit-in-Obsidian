@@ -37,6 +37,7 @@ test("core-51: focused editor beforeinput produces typed origin while unfocused 
     import { StateField } from "@codemirror/state";
     export const editorInfoField = StateField.define({ create: () => null, update: v => v });
     export class MarkdownView { constructor(file, containerEl, data) { this.file = file; this.containerEl = containerEl; this.data = data; } }
+    export const apiVersion = "1.16.2";
     export class Notice {}
     export const Platform = { isMobile: false, isDesktop: true, isMacOS: true, isWin: false, isIosApp: false, isAndroidApp: false };
     export const resolveSubpath = () => null;
@@ -95,6 +96,7 @@ test("core-51: focused editor beforeinput produces typed origin while unfocused 
     language: () => "en",
     signal: t.signal,
     versions: () => undefined,
+    watchEditors: () => () => {},
     registerEditorExtension: ext => { extensions.push(ext); },
   });
   t.after(() => services.dispose());

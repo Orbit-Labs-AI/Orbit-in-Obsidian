@@ -1,10 +1,12 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
-import { editorInfoField, getFrontMatterInfo, MarkdownView, Notice, parseYaml, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { apiVersion, editorInfoField, getFrontMatterInfo, MarkdownView, Notice, parseYaml, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { noteLock } from "../../contracts/access.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
+import { createNoteLock } from "./note-lock.ts";
 import { keptVersionPurge } from "../../contracts/erase.ts";
 import { localDoor, skillTexts, type LocalDoor, type SkillTexts } from "../../contracts/tool.ts";
 import { bundledSkillTexts } from "../skills.ts";
@@ -193,6 +195,7 @@ interface HostServicesOptions {
   /** Since Obsidian 1.16. */
   readonly registerPropertyType?: (name: string, kind: string) => void;
   readonly registerEditorExtension: (extension: Extension) => void;
+  readonly watchEditors: (refresh: () => void) => () => void;
   readonly app: App;
   readonly language: () => "zh" | "en";
   readonly person?: string;
@@ -261,6 +264,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const surroundingsCtrl = createObsidianSurroundings({
     app,
     device,
+    apiVersion,
     clock: time,
     borrowed,
     language: options.language,
@@ -304,7 +308,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
   const saveAsSvc = await createObsidianSaveAs({ desktop, borrowed });
-  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal });
+  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal, platform: Platform });
 
   signal.throwIfAborted();
   let attachedOrbit: Orbit | undefined;
@@ -370,6 +374,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
     offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
     offer<NoteLinks>(noteLinks, linksWithRepair),
     offer<Copies>(copies, copiesSvc),

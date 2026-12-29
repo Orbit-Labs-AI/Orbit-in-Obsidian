@@ -57,7 +57,7 @@ test("two old definitions of the same folded name keep both sources and resolve 
   await run();
   assert.deepEqual([...orbit.me.all(projects)].map(one => one.name), ["Alpha"]);
   for (const n of [80, 81, 82]) assert.equal(orbit.me.get(tasks, key(n))?.project, "project:One");
-  assert.deepEqual((reports[0]!.later.get("project:One") as { folders: string[] }).folders.sort(), ["Docs", "Extra"]);
+  assert.deepEqual(Object.values(orbit.me.get(projects, "project:One")!.folders).sort(), ["Docs", "Extra"]);
   await device.close();
 });
 
@@ -81,14 +81,14 @@ test("a project first mentioned in tasks keeps its identity and spellings when d
   assert.equal(live.length, 2);
   assert.equal(orbit.me.get(tasks, key(81))?.project, project);
   assert.equal(orbit.me.get(tasks, key(82))?.project, project);
-  assert.ok(reports.at(-1)!.later.has(project));
+  assert.deepEqual(Object.values(orbit.me.get(projects, project)!.folders), ["Outside"]);
   assert.ok(!reports.at(-1)!.remarks.some(one => one.is === "missing"));
   assert.deepEqual((await run()).added, []);
   files.set(bindings, Buffer.from(JSON.stringify({ projects: { beds: { name: "Plants", folder: "Inside" } } })));
   files.set(path, page("Atlas", "Plants", "beds"));
   await run();
   assert.equal([...orbit.me.all(projects)].length, 2);
-  assert.ok(reports.at(-1)!.later.has(project));
+  assert.deepEqual(Object.values(orbit.me.get(projects, project)!.folders).sort(), ["Inside"]);
   await device.close();
 });
 
@@ -126,10 +126,12 @@ test("two maintainers import the same projects from bindings, tasks, journal and
     for (const [n, name] of [[82, "Garden"], [83, "Garden"], [91, "Flowers"]] as const) {
       assert.equal(orbit.me.get(tasks, key(n))?.project, byName(side).find(([title]) => title === name)![1]);
     }
-    assert.deepEqual(reports[0]!.later.get("project:ref"), {
-      folders: ["Docs"], repositories: ["github.com/example/reference"],
-      branches: { "github.com/example/reference": "next" }, targets: { "github.com/example/reference": "public" },
-    });
+    assert.deepEqual(Object.values(orbit.me.get(projects, "project:ref")!.folders), ["Docs"]);
+    const project = orbit.me.get(projects, "project:ref")!;
+    assert.deepEqual(project.repositories, ["example/reference"]);
+    assert.equal(project.branches["example/reference"], "next");
+    assert.equal(project.targets["example/reference"], "public");
+    assert.equal(reports[0]!.later.has(project.key), false);
     for (const file of [bindings, path, "Handbook.md"]) assert.equal(reads.filter(p => p === file).length, 1);
     assert.deepEqual((await run()).added, []);
   }
@@ -160,8 +162,11 @@ test("in a personal store a project from the task log stays renamed and a delete
   assert.equal(me.get(tasks, "task:80000000-0000-4000-8000-000000000004")?.project, written);
   assert.deepEqual(rows.flatMap(p => [p.lead, ...p.members]), [null, null]);
   const report = reports[0]!;
-  assert.deepEqual(report.later.get(bound), { folders: ["Docs", ""], repositories: ["github.com/orbit-synthetic/personal-notes"],
-    branches: { "github.com/orbit-synthetic/personal-notes": "main" } });
+  assert.deepEqual(Object.values(me.get(projects, bound)!.folders).sort(), ["", "Docs"]);
+  const project = me.get(projects, bound)!;
+  assert.deepEqual(project.repositories, ["orbit-synthetic/personal-notes"]);
+  assert.equal(project.branches["orbit-synthetic/personal-notes"], "main");
+  assert.equal(report.later.has(bound), false);
   assert.ok(!report.remarks.some(r => r.is === "unknown" && r.path === "Orbit/projects.json"));
   for (const r of report.remarks.filter(r => r.path === "Orbit/projects.json")) assert.doesNotMatch(r.says.en + r.says.zh, /team|member|assign|maintainer|成员|团队|分配/i);
   await world.finish(me.call(updateProject, { project: written, set: { name: "Notebook" } }));
@@ -191,7 +196,7 @@ test("shared IDs and names stay unresolved with the old words; a shared folder h
   assert.equal(me.get(tasks, key(82))?.project, "project:north");
   assert.equal(me.get(tasks, key(83))?.project, rows.find(p => p.name === "Second")!.key);
   assert.ok(report.remarks.some(r => r.field === "folder" && r.words === "Guide"));
-  assert.deepEqual(rows.flatMap(p => (report.later.get(p.key) as { folders: string[] } | undefined)?.folders ?? []).sort(), ["Drawings", "Guide", "South"]);
+  assert.deepEqual(rows.flatMap(p => Object.values(p.folders)).sort(), ["Drawings", "South"]);
   assert.equal(report.counts.find(row => row.kind === projects.id)?.unread, 1);
   assert.deepEqual((await run()).added, []);
   await device.close();
