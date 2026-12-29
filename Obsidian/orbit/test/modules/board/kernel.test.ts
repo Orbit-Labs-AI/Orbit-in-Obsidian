@@ -156,7 +156,7 @@ test("a day that two people have set apart from each other is marked on the row,
   await at(bob.orbit, "2027-01-10")
   deepStrictEqual(lines(), [null, null])
   await meet()
-  for (const line of lines()) deepStrictEqual([line?.state, line?.label[1]], ["failed", "Due date: changed differently on two devices; open the task and choose"])
+  for (const line of lines()) deepStrictEqual([line?.state, line?.label[1]], ["failed", "Due date changed differently on two devices; open the task to choose"])
   await at(ada.orbit, "2027-01-08")
   await meet()
   deepStrictEqual(lines(), [null, null])

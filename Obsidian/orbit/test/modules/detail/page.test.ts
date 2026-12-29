@@ -26,7 +26,7 @@ async function use(t: TestContext, work: (one: { screen: Screen; make(input: obj
   await until(() => "detail" in window);
   const spot = (words: string, which: number) => {
     const all = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option]")].filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible");
-    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim()].some(name => name === words)).at(which);
+    const found = all.filter(one => [one.innerText.trim(), one.getAttribute("aria-label"), one.textContent!.trim(), one.querySelector<HTMLElement>(".orbit-person-mark > span.orbit")?.textContent?.trim()].some(name => name === words)).at(which);
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();

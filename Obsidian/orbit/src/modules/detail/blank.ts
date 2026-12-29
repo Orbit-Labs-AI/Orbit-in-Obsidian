@@ -1,13 +1,11 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import { Refusal, type ActId, type Key, type Name, type Stay } from "../../kernel/index.ts";
+import { samePerson } from "../../shared/author.ts";
 import { state } from "../../ui/index.ts";
 import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
-import { reasonOf, type Ports } from "./page.ts";
+import { reasonOf, type Home, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew, takesNull } from "./rules.ts";
 
-const said = {
-  maybe: { zh: "上次按下“新建”后中断了，不能确定是否已经建好。请先在列表里找一找，再决定要不要新建。", en: "It was interrupted after you pressed Create, and may exist already. Look for it in your list before you create it." },
-} satisfies Record<string, Name>;
 type Wait = (ms: number, run: () => void) => () => void;
 
 const hasContent = (values: Values): boolean => Object.values(values).some(value => hasValue(value) || value === false);
@@ -30,6 +28,7 @@ export class Blank {
   readonly #end = new AbortController();
   readonly #takes: ReadonlySet<string>;
   readonly #first: string;
+  readonly #home: Home | undefined;
   #saving: Promise<unknown> = Promise.resolve();
   #kept: boolean;
   #dirty = false;
@@ -42,7 +41,7 @@ export class Blank {
   fields?: FieldDrafts;
   mayLeave = false;
 
-  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false) {
+  constructor(ports: Ports, data: ItemData, code: ItemCode, key: BlankKey, values: Values, _wait: Wait, kept = false, home?: Home) {
     this.#ports = ports;
     this.#send = sends(ports.stay, event => ports.pressed(event));
     this.key = key;
@@ -53,6 +52,7 @@ export class Blank {
     this.#takes = takenByNew(data, this.stay.workspace.kind);
     this.#first = kept ? "" : written(data, values);
     this.#kept = kept;
+    this.#home = home;
   }
 
   get touched(): boolean { const values = this.values.peek(); return !!this.fields?.entries.peek().size || hasContent(values) && written(this.data, values) !== this.#first; }
@@ -137,10 +137,34 @@ export class Blank {
 
   async became(): Promise<Key | null> {
     const { by, made } = this.data.creates!, outcome = await this.#ports.stay.became(by, this.key);
-    if (outcome.is === "uncertain") this.trouble.value = said.maybe;
-    if (outcome.is !== "done") return null;
-    await this.drop();
-    return (made as (out: unknown) => Key)(outcome.out);
+    if (outcome.is === "done") {
+      await this.drop();
+      return (made as (out: unknown) => Key)(outcome.out);
+    }
+    if (outcome.is === "uncertain") {
+      const existing = this.#findExisting();
+      if (existing) {
+        await this.drop();
+        return existing;
+      }
+      await this.#keep(false);
+    }
+    return null;
+  }
+
+  #findExisting(): Key | null {
+    const home = this.#home, titleField = Object.entries(this.data.fields).find(([, field]) => field.in === "title")?.[0], title = this.title.trim();
+    if (!home || !titleField || !title) return null;
+    const blankRow = this.#ports.stay.get(blanks, this.key), since = blankRow?.$.made.at;
+    let best: { readonly key: Key; readonly at: string } | null = null;
+    for (const row of this.#ports.stay.all(home.of)) {
+      if (!samePerson(row.$.made, this.stay.me)) continue;
+      if (since && row.$.made.at && row.$.made.at < since) continue;
+      if (String((row as Readonly<Record<string, unknown>>)[titleField] ?? "").trim() !== title) continue;
+      const at = row.$.made.at ?? "";
+      if (!best || at >= best.at) best = { key: row.key, at };
+    }
+    return best?.key ?? null;
   }
 
   get writing(): boolean { return !this.busy.peek() && (!!this.fields?.writing || this.touched && (this.#pending > 0 || this.#full)); }

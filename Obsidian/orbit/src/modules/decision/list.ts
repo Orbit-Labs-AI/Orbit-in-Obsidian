@@ -1,9 +1,9 @@
 import { createDecision, decisionStates, listDecisions, turned } from "../../contracts/decision.ts";
-import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
-import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
+import { Refusal, type Draw, type Key, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, Chip, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
 
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
@@ -23,6 +23,21 @@ export const listView: Draw = (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(title);
     const tick = state(0);
+    const commentCounts = state<ReadonlyMap<Key, number>>(new Map());
+    let stopComments: (() => void) | undefined;
+    surface.life.own(stay.items(detailParts, all => {
+      stopComments?.();
+      stopComments = undefined;
+      const comments = all.find(one => one.id === "comments");
+      if (!comments) { commentCounts.value = new Map(); return; }
+      const watch = (code: { readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => () => void } | undefined) => {
+        if (!code?.counts || surface.life.ended) return;
+        stopComments = code.counts(stay, counts => { commentCounts.value = counts; });
+      };
+      if (comments.code) watch(comments.code);
+      else void comments.load().then(watch).catch(() => {});
+    }));
+    surface.life.own(() => { stopComments?.(); });
     stay.on(turned, () => { tick.value++; });
     const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
@@ -43,6 +58,7 @@ export const listView: Draw = (screen, stay) => {
         tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create }), controls: [h(Segmented, { label: title, options: tabs, value: tab })],
       }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
+        after: row => { const count = commentCounts.value.get(row.key) ?? 0; return count > 0 ? h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" }) : null; },
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
         more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,

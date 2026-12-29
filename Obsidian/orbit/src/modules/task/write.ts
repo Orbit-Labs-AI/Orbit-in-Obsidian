@@ -1,7 +1,7 @@
 import {
   cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
-import { fileRegister } from "../../contracts/document.ts";
+import { ensureFile, fileRegister } from "../../contracts/document.ts";
 import { Homes } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
@@ -136,7 +136,7 @@ export function writes(work: Work): Writes {
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
-    const offered = assignees ?? (inherited?.assignees.length === 1 ? inherited.assignees : []);
+    const offered = assignees ?? (!solo ? (inherited?.assignees ?? []) : (inherited?.assignees.length === 1 ? inherited.assignees : []));
     const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, due: defaultDueDay(input, parent), title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
@@ -253,15 +253,19 @@ export function writes(work: Work): Writes {
         return { tasks: [task] };
       },
     },
-    updateTask(tx, { tasks: keys, set = {}, descriptionDigest, status, reason }) {
+    updateTask(tx, { tasks: keys, set = {}, attachPaths, descriptionDigest, status, reason }) {
       unique(keys);
       if (set.title !== undefined && !set.title.trim()) refuse("untitled");
       const added = new Map<TaskKey, readonly string[]>();
       const start = new Set<TaskKey>();
+      const ensuredFiles = attachPaths?.length ? [...new Set(attachPaths)].map(path => tx.do(ensureFile, { path }).file) : [];
+      const mergedSet = ensuredFiles.length
+        ? { ...set, files: { ...set.files, add: [...new Set([...(set.files?.add ?? []), ...ensuredFiles])] } }
+        : set;
       for (const key of keys) {
         const row = needVisible(tx, key);
         const transition = status && status !== row.status;
-        if (!transition || Object.keys(set).length) check(tx, row, "update");
+        if (!transition || Object.keys(mergedSet).length) check(tx, row, "update");
         if (set.description !== undefined) {
           const checkRead = checkWholeRead(row.description.length, row.description.digest, limits.firstWords, descriptionDigest);
           if (checkRead !== "ok") throw new Refusal(checkRead, wholeTextRefusal(checkRead, row.description.length, limits.firstWords, getDescription.id, editDescription.id));
@@ -272,16 +276,19 @@ export function writes(work: Work): Writes {
           check(tx, row, action);
           if (tx.by.agent && action === "start") start.add(key);
         }
-        const links = set.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
+        const links = mergedSet.prerequisites?.add?.filter(link => !row.prerequisites.includes(link));
         if (links?.length) added.set(key, links);
-        if (set.related?.add?.includes(key)) refuse("circle");
-        named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
-        tx.change(tasks, key, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
-        if (!tx.by.agent) for (const end of holding(tx, key, set)) {
+        if (mergedSet.related?.add?.includes(key)) refuse("circle");
+        named(tx, [...links ?? [], ...mergedSet.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
+        const filesChange = mergedSet.files && ensuredFiles.length && !mergedSet.files.order
+          ? { ...mergedSet.files, order: [...row.files.filter(k => !mergedSet.files!.remove?.includes(k)), ...ensuredFiles.filter(k => !row.files.includes(k))] }
+          : mergedSet.files;
+        tx.change(tasks, key, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        if (!tx.by.agent) for (const end of holding(tx, key, mergedSet)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
       }
-      const still = new Set(keys.flatMap(key => holding(tx, key, set).map(end => end.key)));
+      const still = new Set(keys.flatMap(key => holding(tx, key, mergedSet).map(end => end.key)));
       if (added.size) checkEdges(work.index(tx), "blocks", added);
       if (start.size) {
         const seen = visibleIndex(tx);

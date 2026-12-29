@@ -44,6 +44,8 @@ await answer.close();
 
 弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
 
+连接、选择和同意连成一条路（[next.ts](next.ts)）：收到 `auth.connected` 后打开模型列表，并预先选中本人所用服务商的常用模型；选好后接着显示说明。别处发现还不能回答时，发出信号 `model.setting-up`，就在原处问还缺的那一件事。只有一个账号可以付费时，选模型也就选了它；但只在它的说明还没有同意过时才这样，因为说明会在发送之前写明由它付费。
+
 `model.list-usage` 按模型和账号统计。没有完整用量的请求按最高估算计入（`atMost`）。如果服务商用 402 或 429 拒绝了某个账号最近的一次提问，`model.list-accounts` 会给出 `usedUp`，直到再发出一次。页面和密钥检查都看不到还剩多少余额。
 
 Agent 可以选择模型，或停止用某个账号发送。`model.choose` 返回的 `back` 可作为输入恢复上次选择，包括未选择的状态。只有本人能选择付费账号或同意发送。撤回同意后，Agent 不能通过撤销来恢复同意，必须由本人重新查看条件并同意。
