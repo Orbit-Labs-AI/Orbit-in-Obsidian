@@ -38,6 +38,12 @@ await answer.close();
 
 每次请求在 `model.exchanges` 里占一行，只存在这台设备上。预留时按最高价格和最大长度写入并带上本次会话的 `pending` 标记，在要正文之前清除该标记，之后按服务商的计数更正。收到 Orbit 的 `leaving` 通知时，发送入口不再发出新请求，等待进行中的写入完成，并在 `leaving` 时限内把未发出的预留归零。启动或重新开启模块时，仍带有其他会话 `pending` 标记的行立即不计入本月用量并由清理任务归零；没有 `pending` 标记的行（已标记即将发出、已发出或旧版本写入的行）保持预留，直到收到完整计数。请求没有发出或被拒绝时记为零。发出后中断或停下的回答，以及没有完整计数的回答，保持最高值。每月上限和一次回答的上限都是对这些行求和，所以重启不会丢失。预留要逐个进行，因为两个同时进行时会看到同样的余额。
 
+## 自己的模型服务与搜索模型
+
+在电脑上，本人可以添加自己的模型服务（`model.servers`、`model.create-server`、`model.update-server`、`model.delete-server`、`model.check-server`），如 Ollama、LM Studio、vLLM 或 llama.cpp。本机或私有网络地址可以使用 `http`，互联网地址必须使用 `https`（[address.ts](address.ts)）。不需要密钥的服务使用自己的无密钥账号（`method: "none"`）；需要密钥的服务在 `auth` 中将密钥绑定到该服务地址。自己的模型服务通过 `auth.other-ways` 进入 `auth.list-ways`。由于 Orbit 不知道它们的价格，每月费用上限不覆盖它们，同意说明也会写明这一点。
+
+搜索模型（`work: "vectors"` 和 `work: "ranking"`）只从本人的模型服务中选择（[search-models.ts](search-models.ts)），在选定并按账号、模型和用途同意前保持关闭，并经由同一发送入口和用量记账发送（[once.ts](once.ts)）。`model.vectors`（[vectors.ts](vectors.ts)）提供 `search.vectors`（`/embeddings`，量化为 `int8`，并按模型说明加上查询与段落前缀），`model.ranker`（[rank.ts](rank.ts)）提供 `search.rankers`（`/rerank` 以及面向 Jev 等决策模型的 `/systemone`）。两者都在文字发出前最后一刻再次核对同意和调用方的 `leaves()` 检查。
+
 ## “Agent”设置页
 
 设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少，再列出账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
@@ -56,3 +62,5 @@ Agent 可以选择模型，或停止用某个账号发送。`model.choose` 返�
 
 
 `test/modules/model/door.test.ts` 用真实的 `auth` 模块测试发送入口，其中一项还使用真实的工作线程。服务商由 `test/kit/accounts.ts` 里的 `StandInProviders` 扮演：`await providers.next()` 给出等待中的请求，`say`、`think`、`call`、`end` 和 `cut` 演出它的回答。`serve()` 在本机地址上打开同一个服务商，供隔离的 Obsidian 走查使用。
+
+`test/modules/model/own-server.test.ts` 和 `test/modules/model/search-asks.test.ts` 使用 `test/kit/model-server.ts` 中的 `StandInServer` 测试自己的模型服务、流式对话、按用途同意、密钥绑定、向量生成和重排。`test/modules/search/meaning.test.ts`、`rank.test.ts` 和 `meaning.app.check.ts` 端到端验证按意思查找和结果重排。
