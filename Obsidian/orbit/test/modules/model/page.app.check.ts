@@ -142,7 +142,7 @@ const flow: [string, () => Promise<void>][] = [
         const status = item.querySelector<HTMLElement>(".orbit-setting-item-beside")!, box = status.getBoundingClientRect();
         const bounds = item.getBoundingClientRect();
         const controls = [...item.querySelectorAll("button")].map(button => {
-          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words");
+          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
           if (!words || getComputedStyle(words).visibility !== "visible" || !words.getClientRects().length) return rect;
           const range = document.createRange();
           range.selectNodeContents(words);
