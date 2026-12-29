@@ -88,7 +88,7 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
       mustRun();
       const id = draftKeyToId(draft.key);
       const module = draft.key[0];
-      await context.work.run({ keys: ["drafts"], lane: "now", from: context.own }, async caller => {
+      await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
         const oldest = context.get(drafts, id) ? undefined : oldestClosed(context, isOpen);
         await caller.call(setDraft, {
           draft: id,
@@ -117,7 +117,7 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
       const id = draftKeyToId(key);
       const module = key[0];
       let removed = false;
-      await context.work.run({ keys: ["drafts"], lane: "now", from: context.own }, async caller => {
+      await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
         const row = context.get(drafts, id);
         if (!row) return;
         await caller.call(deleteDraft, { draft: id }, { expect: row.$.revision });
