@@ -1,5 +1,5 @@
 import { between, climbQuotes, edgesOf, find, findWords, hashOf, idOf, placeOf, quoteDepth, read, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
-import type { FileKey, Moves, Place, Point, Spot } from "../../shared/markdown/place.ts"
+import type { FileKey, Moves, Place, Point, Spot, Step } from "../../shared/markdown/place.ts"
 import { cellByColumn, columnName, columnOf } from "../../shared/markdown/table.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { byWhole, hash, isLandmark, isUnit, unitsOf, wholeOf } from "../../shared/markdown/units.ts"
@@ -170,7 +170,7 @@ function cellSlot(tree: MarkdownTree, row: Block, index: number): Span {
 }
 
 /** Strictly follows a proven spot through seen edits ONLY. No likeness, no copy/seat guessing. */
-export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves): Proven {
+export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves<Step>): Proven {
   if (before === after && !moves.steps.length) return asProven({ state: "same", at: spot, by: "edits" })
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
     const cell = spot.blocks[0], row = before.locate(cell).parent

@@ -1,0 +1,502 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  applyTeamLayout,
+  deleteTeamLayout,
+  deviceState,
+  dismissTeamLayout,
+  layoutHost,
+  layoutModule,
+  listDeviceTabs,
+  listTeamLayouts,
+  openDeviceTabs,
+  openStartupViews,
+  publishTeamLayout,
+  resetSidebarDefaults,
+  restorePreviousSidebars,
+  saveTabHandoff,
+  setStartupViews,
+  tabHandoff,
+  type LayoutHost,
+  type SidebarSnapshot,
+  type StartupEntry,
+} from "../../../src/contracts/layout.ts";
+import { offer, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
+import layoutImpl from "../../../src/modules/layout/index.ts";
+import {
+  closedCoreTabs,
+  keptAfterActive,
+  keptAfterLayout,
+  planDefaultRightTab,
+  refusesSideLeaf,
+} from "../../../src/modules/layout/workspace.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+
+function fakeScreens(getOrbit: () => Orbit): Screens {
+  return {
+    host: { language: { value: "en", peek: () => "en" } as never, report: () => {}, life: { ended: false } as never } as never,
+    stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
+    pressed: () => undefined,
+    here: {} as never,
+    note: { value: null, peek: () => null } as never,
+    notes: {} as never,
+    open: async () => {},
+    lines: () => [],
+    again() {},
+  };
+}
+
+const sampleSnapshot = (label: string, extraTab?: string): SidebarSnapshot => ({
+  schema: 2,
+  form: "computer",
+  left: { id: "left-split", type: "split", width: 260, children: [{ id: "left-tabs", type: "tabs", children: [{ id: "fe", type: "leaf", state: { type: "file-explorer", title: label } }] }] },
+  right: {
+    id: "right-split",
+    type: "split",
+    width: 300,
+    children: [{
+      id: "right-tabs",
+      type: "tabs",
+      children: [
+        { id: "r1", type: "leaf", state: { type: extraTab ?? "search" } },
+      ],
+    }],
+  },
+  ribbonHidden: { "orbit-board:Orbit Board": false },
+});
+
+function createFakeWorkspaceHost(options: {
+  desktop?: boolean;
+  hasStoredWorkspace?: boolean;
+  openPaths?: string[];
+  activePath?: string | null;
+  existingFiles?: readonly string[];
+  rightTabs?: string[];
+  registeredViews?: readonly string[];
+} = {}) {
+  let layout: Record<string, unknown> = {
+    left: { id: "left-split", type: "split", width: 315, collapsed: true, children: [{ id: "l1", type: "tabs", dimension: 55, children: [{ id: "fe", type: "leaf", state: { type: "file-explorer" } }] }] },
+    right: {
+      id: "right-split",
+      type: "split",
+      width: 420,
+      collapsed: false,
+      children: [{
+        id: "r-tabs",
+        type: "tabs",
+        children: [
+          { id: "kept-outline", type: "leaf", state: { type: "outline" } },
+          { id: "inbox", type: "leaf", state: { type: "inbox.view" } },
+        ],
+      }],
+    },
+    "left-ribbon": { hiddenItems: { "graph": true } },
+  };
+  let dragging = false;
+  let unsavedDraft = false;
+  let editorsSaved = 0;
+  let openPaths = [...(options.openPaths ?? ["Notes/a.md", "Notes/b.md"])];
+  let activePath = options.activePath ?? openPaths[0] ?? null;
+  const existing = new Set(options.existingFiles ?? ["Notes/a.md", "Notes/b.md", "Notes/c.md"]);
+  const startupOpened: StartupEntry[] = [];
+  const seededRight: string[] = [];
+  let closedLeaves = 0;
+  let rightTabs = [...(options.rightTabs ?? ["backlink", "inbox.view", "inbox.view"])];
+  let watchHandlers: Parameters<NonNullable<LayoutHost["watchWorkspace"]>>[0] | null = null;
+  let lastOpenMode: "append" | "replace" | null = null;
+
+  const host: LayoutHost = {
+    desktop: options.desktop ?? true,
+    deviceName: "Desk Mac",
+    statusBarCapacity: () => 4,
+    renderStatusBar() {},
+    clearStatusBar() {},
+    hasStoredWorkspace: async () => options.hasStoredWorkspace ?? true,
+    isDragging: () => dragging,
+    hasUnsavedDraft: () => unsavedDraft,
+    saveEditors: async () => { editorsSaved += 1; },
+    getWorkspaceLayout: () => JSON.parse(JSON.stringify(layout)) as Record<string, unknown>,
+    changeWorkspaceLayout: async next => { layout = JSON.parse(JSON.stringify(next)) as Record<string, unknown>; },
+    getOpenMarkdownTabs: () => ({ paths: [...openPaths], active: activePath }),
+    openMarkdownTabs: async (paths, active, mode) => {
+      lastOpenMode = mode;
+      let opened = 0;
+      let skippedMissing = 0;
+      if (mode === "replace") openPaths = [];
+      for (const p of paths) {
+        if (!existing.has(p)) { skippedMissing += 1; continue; }
+        openPaths.push(p);
+        opened += 1;
+      }
+      if (active && existing.has(active)) activePath = active;
+      return { opened, skippedMissing };
+    },
+    openStartupEntry: async entry => {
+      startupOpened.push(entry);
+      return true;
+    },
+    registeredViews: () => options.registeredViews ?? ["inbox.view", "comment.sidebar"],
+    rightSidebarTypes: () => [...rightTabs],
+    otherLeafTypes: () => [],
+    closeRightLeaves: (types, keepFirstOf = []) => {
+      const drop = new Set(types);
+      const dedup = new Set(keepFirstOf);
+      const seen = new Set<string>();
+      const kept: string[] = [];
+      let count = 0;
+      for (const t of rightTabs) {
+        if (drop.has(t)) { count += 1; continue; }
+        if (dedup.has(t)) {
+          if (seen.has(t)) { count += 1; continue; }
+          seen.add(t);
+        }
+        kept.push(t);
+      }
+      rightTabs = kept;
+      closedLeaves += count;
+      return count;
+    },
+    seedRightLeaf: async type => {
+      seededRight.push(type);
+      rightTabs.push(type);
+      return true;
+    },
+    watchWorkspace: h => { watchHandlers = h; return () => { watchHandlers = null; }; },
+  };
+
+  return {
+    host,
+    getLayout: () => layout,
+    getEditorsSaved: () => editorsSaved,
+    getStartupOpened: () => startupOpened,
+    getSeededRight: () => seededRight,
+    getClosedLeaves: () => closedLeaves,
+    getRightTabs: () => rightTabs,
+    getOpenPaths: () => openPaths,
+    getLastOpenMode: () => lastOpenMode,
+    setDragging: (v: boolean) => { dragging = v; },
+    setUnsavedDraft: (v: boolean) => { unsavedDraft = v; },
+    setOpenPaths: (p: string[], a: string | null) => { openPaths = p; activePath = a; },
+    triggerLayoutChange: () => watchHandlers?.onLayoutChange(),
+    triggerIdleBlur: () => watchHandlers?.onIdleBlur(),
+    triggerActiveLeaf: (type: string, inRight: boolean) => watchHandlers?.onActiveLeafChange(type, inRight),
+  };
+}
+
+async function bootDevice(
+  world: World,
+  fake: ReturnType<typeof createFakeWorkspaceHost>,
+  options: {
+    workspace?: { kind: "solo" | "team"; name: string };
+    role?: "member" | "maintainer";
+    device?: Device;
+  } = {},
+) {
+  const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }];
+  const dev = options.device ?? new Device(world, modules);
+  let orbit!: Orbit;
+  const base = dev.setup();
+  orbit = await world.finish(Orbit.open(dev.host(), modules, {
+    ...base,
+    ...(options.workspace ? { workspace: options.workspace } : {}),
+    environment: { device: fake.host.desktop ? "computer" : "phone", ...(options.role === "maintainer" ? { role: "maintainer" as const } : {}) },
+    services: [...(base.services ?? []), offer(layoutHost, fake.host), offer(screens, fakeScreens(() => orbit))],
+  }));
+  await world.finish(orbit.part("layout").start());
+  await world.finish(orbit.still());
+  return { dev, orbit };
+}
+
+describe("sidebar defaults", { tags: ["layout.sidebar-defaults"] }, () => {
+  it("seeds enabled Orbit tabs once on a blank vault, deduplicates leaves, and respects reopened core tabs", async () => {
+    assert.deepEqual(closedCoreTabs([]), ["backlink", "outgoing-link", "outline", "footnotes", "tag"]);
+    assert.equal(refusesSideLeaf("backlink", "right", { reveal: false, active: false }, []), true);
+    assert.equal(refusesSideLeaf("backlink", "right", { reveal: false, active: false }, ["backlink"]), false);
+    assert.deepEqual(keptAfterActive([], "outline", true), ["outline"]);
+    assert.deepEqual(keptAfterLayout(["outline", "tag"], ["outline"]), ["outline"]);
+    assert.deepEqual(planDefaultRightTab("inbox.view", [], ["inbox.view", "inbox.view"]), { closeIndices: [1], seed: "mark" });
+
+    const world = new World(21);
+    const fake = createFakeWorkspaceHost({ hasStoredWorkspace: false, rightTabs: ["backlink", "inbox.view", "inbox.view"] });
+    const { orbit } = await bootDevice(world, fake);
+
+    assert.equal(fake.getClosedLeaves(), 2, "closed unkept core tab and duplicate inbox leaf");
+    assert.deepEqual(fake.getSeededRight(), ["comment.sidebar"]);
+    assert.deepEqual(fake.getRightTabs(), ["inbox.view", "comment.sidebar"]);
+
+    const reset = (await world.finish(orbit.me.call(resetSidebarDefaults, {}, { press: orbit.press() }))).out;
+    assert.equal(reset.addedOrbitTabs, 0, "does not duplicate already present Orbit tabs");
+    await world.finish(orbit.close());
+  });
+});
+
+describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
+  it("opens a person's own startup list at every start, while team list auto-opens only without a stored workspace", async () => {
+    const world = new World(22);
+    const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }];
+    const dev = new Device(world, modules);
+
+    const fake1 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const first = await bootDevice(world, fake1, { device: dev, workspace: { kind: "team", name: "Crew" }, role: "maintainer" });
+    await world.finish(first.orbit.me.call(setStartupViews, {
+      scope: "person",
+      entries: [{ kind: "note", target: "Notes/a.md", place: "tab" }],
+    }, { press: first.orbit.press() }));
+    await world.finish(first.orbit.me.call(setStartupViews, {
+      scope: "team",
+      entries: [{ kind: "view", target: "board.view", place: "right" }],
+    }, { press: first.orbit.press() }));
+    await assert.rejects(
+      () => world.finish(first.orbit.me.call(setStartupViews, {
+        scope: "person",
+        entries: [{ kind: "note", target: "../escape.md", place: "tab" }],
+      }, { press: first.orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "invalid-entry",
+    );
+    await world.finish(first.orbit.close());
+
+    const fake2 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const second = await bootDevice(world, fake2, { device: dev, workspace: { kind: "team", name: "Crew" }, role: "member" });
+    assert.deepEqual(fake2.getStartupOpened().map(e => e.target), ["Notes/a.md"]);
+    const onDemandTeam = (await world.finish(second.orbit.me.call(openStartupViews, { scope: "team" }))).out;
+    assert.deepEqual(onDemandTeam.opened, ["board.view"]);
+    await assert.rejects(
+      () => world.finish(second.orbit.me.call(setStartupViews, { scope: "team", entries: [{ kind: "note", target: "Notes/a.md", place: "tab" }] }, { press: second.orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "maintainer-only",
+    );
+    await world.finish(second.orbit.close());
+
+    const fakeBlank = createFakeWorkspaceHost({ hasStoredWorkspace: false });
+    const blankDev = new Device(world, modules);
+    const blank = await bootDevice(world, fakeBlank, { device: blankDev, workspace: { kind: "team", name: "Crew" }, role: "maintainer" });
+    await world.finish(blank.orbit.me.call(setStartupViews, {
+      scope: "team",
+      entries: [{ kind: "view", target: "board.view", place: "tab" }],
+    }, { press: blank.orbit.press() }));
+    await world.finish(blank.orbit.close());
+
+    const blankRestart = createFakeWorkspaceHost({ hasStoredWorkspace: false });
+    const blank2 = await bootDevice(world, blankRestart, { device: blankDev, workspace: { kind: "team", name: "Crew" } });
+    assert.deepEqual(blankRestart.getStartupOpened().map(e => e.target), []);
+    await world.finish(blank2.orbit.close());
+  });
+});
+
+describe("team sidebars (non-destructive offers, concurrent publishes, exact Undo)", { tags: ["layout.team-sidebars"] }, () => {
+  it("shows concurrent publishes side by side, checks expected digest on delete, guards apply, and Undo restores exact prior layout", async () => {
+    const world = new World(23);
+    const fake = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const { orbit } = await bootDevice(world, fake, { workspace: { kind: "team", name: "Crew" }, role: "maintainer" });
+    const originalLayout = JSON.stringify(fake.getLayout());
+
+    const offerA = (await world.finish(orbit.me.call(publishTeamLayout, {
+      sidebars: sampleSnapshot("Offer A", "search"),
+      startupViews: [{ kind: "view", target: "board.view", place: "tab" }],
+      note: "Writing setup",
+    }, { press: orbit.press() }))).out;
+
+    const offerB = (await world.finish(orbit.me.call(publishTeamLayout, {
+      sidebars: sampleSnapshot("Offer B", "bookmarks"),
+      note: "Review setup",
+    }, { press: orbit.press() }))).out;
+
+    assert.equal(JSON.stringify(fake.getLayout()), originalLayout);
+
+    const listed = (await world.finish(orbit.me.call(listTeamLayouts, {}))).out;
+    assert.equal(listed.offers.length, 2);
+    assert.deepEqual(listed.offers.map(o => o.id).sort(), [offerA.id, offerB.id].sort());
+
+    await assert.rejects(
+      () => world.finish(orbit.me.call(applyTeamLayout, {}, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "multiple-offers",
+    );
+
+    const offerBInfo = listed.offers.find(o => o.id === offerB.id)!;
+    await assert.rejects(
+      () => world.finish(orbit.me.call(deleteTeamLayout, { id: offerB.id, expectedDigest: offerB.digest }, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "unseen",
+    );
+    await assert.rejects(
+      () => world.finish(orbit.me.call(deleteTeamLayout, { id: offerB.id, expectedDigest: "wrong-digest" }, { press: orbit.press(), expect: [offerBInfo.revision] })),
+      (e: unknown) => e instanceof Refusal && e.reason === "changed-since-seen",
+    );
+    await world.finish(orbit.me.call(deleteTeamLayout, { id: offerB.id, expectedDigest: offerB.digest }, { press: orbit.press(), expect: [offerBInfo.revision] }));
+    assert.equal((await world.finish(orbit.me.call(listTeamLayouts, {}))).out.offers.length, 1);
+
+    fake.setDragging(true);
+    await assert.rejects(
+      () => world.finish(orbit.me.call(applyTeamLayout, { templateId: offerA.id }, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "drag-in-progress",
+    );
+    fake.setDragging(false);
+
+    fake.setUnsavedDraft(true);
+    await assert.rejects(
+      () => world.finish(orbit.me.call(applyTeamLayout, { templateId: offerA.id }, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "unsaved-draft",
+    );
+    fake.setUnsavedDraft(false);
+
+    const applied = (await world.finish(orbit.me.call(applyTeamLayout, { templateId: offerA.id, openTeamStartup: true }, { press: orbit.press() }))).out;
+    assert.equal(applied.applied, true);
+    assert.equal(applied.backupSaved, true);
+    assert.equal(applied.startupOpened, 1);
+    assert.equal(fake.getEditorsSaved(), 1);
+    assert.equal((fake.getLayout().left as { width: number }).width, 315, "keeps own left width");
+    assert.equal((fake.getLayout().left as { collapsed: boolean }).collapsed, true, "keeps own collapsed state");
+    assert.equal((fake.getLayout().right as { width: number }).width, 420, "keeps own right width");
+
+    const undone = (await world.finish(orbit.me.call(restorePreviousSidebars, {}, { press: orbit.press() }))).out;
+    assert.equal(undone.restored, true);
+    assert.equal(JSON.stringify(fake.getLayout()), originalLayout, "Undo brings back exactly what stood there");
+
+    const offerC = (await world.finish(orbit.me.call(publishTeamLayout, {
+      sidebars: sampleSnapshot("Offer C"),
+      note: "Compact",
+    }, { press: orbit.press() }))).out;
+    await world.finish(orbit.me.call(dismissTeamLayout, { templateId: offerC.id }));
+    assert.equal((await world.finish(orbit.me.call(listTeamLayouts, {}))).out.offers.length, 0);
+    assert.equal(JSON.stringify(fake.getLayout()), originalLayout);
+
+    await world.finish(orbit.close());
+  });
+});
+
+describe("in a team, what one person has open or opens stays on the device", { tags: ["layout.account-tabs", "layout.startup-views", "layout.team-sidebars"] }, () => {
+  const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }];
+  const team = { kind: "team", name: "Crew" } as const;
+  const naming = (dev: Device, words: readonly string[]) => dev.disk.names().filter(name => words.some(word => dev.disk.peek(name)!.includes(word)));
+
+  it("names no note in the shared files: not at a start, after a pause, on leaving or with the start list", async () => {
+    const world = new World(25), dev = new Device(world, modules), notes = ["Open now", "Secret pay", "Start with me"];
+    const entry = { kind: "note", target: "Notes/Start with me.md", place: "tab" } as const;
+    for (const start of [1, 2]) {
+      const fake = createFakeWorkspaceHost({ openPaths: ["Notes/Open now.md", "Private/Secret pay.md"], activePath: "Notes/Open now.md" });
+      const { orbit } = await bootDevice(world, fake, { device: dev, workspace: team, role: "maintainer" });
+      assert.deepEqual(fake.getStartupOpened(), start === 1 ? [] : [entry], "the start list of a person opens at the next start");
+      fake.triggerLayoutChange();
+      fake.triggerIdleBlur();
+      await world.finish(orbit.still());
+      await world.finish(orbit.me.call(setStartupViews, { scope: "person", entries: [entry] }, { press: orbit.press(), key: `list-${start}` }));
+      await world.finish(orbit.leaving());
+      await world.finish(orbit.close());
+      for (const word of notes) assert.deepEqual(naming(dev, [word]), [], `"${word}" after start ${start}`);
+    }
+  });
+
+  it("refuses to hand the open tabs on, whoever calls the operation", async () => {
+    const world = new World(27), dev = new Device(world, modules);
+    const { orbit } = await bootDevice(world, createFakeWorkspaceHost(), { device: dev, workspace: team, role: "maintainer" });
+    await assert.rejects(
+      () => world.finish(orbit.me.call(saveTabHandoff, { deviceName: "Desk Mac", form: "computer", paths: ["Notes/Open now.md"], active: null }, { press: orbit.press(), key: "tabs" })),
+      (e: unknown) => e instanceof Refusal && e.code === "off",
+    );
+    await world.finish(orbit.close());
+    assert.deepEqual(naming(dev, ["Open now"]), []);
+  });
+
+  it("keeps out of the team's lists what the team may not see, and says which entry it was without naming it in the log", async () => {
+    const world = new World(26), dev = new Device(world, modules), fake = createFakeWorkspaceHost();
+    const { orbit } = await bootDevice(world, fake, { device: dev, workspace: team, role: "maintainer" });
+    const board = { kind: "view", target: "board.view", place: "tab", state: { file: "Notes/Secret pay.md", mode: "columns" } } as const;
+    const pay = { kind: "note", target: "Private/Secret pay.md", place: "tab" } as const;
+    const set = (await world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [pay, board] }, { press: orbit.press(), key: "team-list" }))).out;
+    assert.deepEqual(set, { count: 1, leftOut: [1] });
+    await assert.rejects(
+      () => world.finish(orbit.me.call(setStartupViews, { scope: "team", entries: [pay] }, { press: orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "not-shared" && e.says.en.includes("Private/Secret pay.md"),
+      "an empty list never takes the place of the one that stands",
+    );
+    assert.deepEqual((await world.finish(orbit.me.call(openStartupViews, { scope: "team" }))).out.opened, ["board.view"]);
+
+    const sidebars = sampleSnapshot("Files");
+    const about = { id: "about", type: "leaf", state: { type: "backlink", title: "Backlinks for Secret pay", state: { file: "Private/Secret pay.md" } } };
+    const published = (await world.finish(orbit.me.call(publishTeamLayout, {
+      sidebars: { ...sidebars, right: { id: "right-split", type: "split", children: [{ id: "tabs", type: "tabs", children: [about] }] } },
+      startupViews: [board, pay],
+    }, { press: orbit.press(), key: "offer" }))).out;
+    assert.deepEqual(published.leftOut, [2]);
+    const offers = (await world.finish(orbit.me.call(listTeamLayouts, {}))).out.offers;
+    assert.deepEqual(offers.map(one => [one.id, one.startupCount]), [[published.id, 1]]);
+    await world.finish(orbit.close());
+    assert.deepEqual(naming(dev, ["Secret pay"]), []);
+  });
+});
+
+describe("after the start is over", { tags: ["layout.account-tabs", "layout.sidebar-defaults"] }, () => {
+  it("still remembers what the person opens, and hands the open tabs on after a pause", async () => {
+    const world = new World(28), fake = createFakeWorkspaceHost();
+    const { orbit } = await bootDevice(world, fake, { workspace: { kind: "solo", name: "Mine" } });
+    const own = () => { const life = new AbortController(), [row] = [...orbit.stay(orbit.me, life.signal).all(deviceState)]; life.abort(); return row; };
+    fake.setOpenPaths(["Notes/c.md"], "Notes/c.md");
+    fake.triggerLayoutChange();
+    fake.triggerActiveLeaf("outline", true);
+    fake.triggerIdleBlur();
+    await world.finish(orbit.still());
+    assert.deepEqual([own()?.openTabs, own()?.keptCoreTabs], [["Notes/c.md"], ["outline"]]);
+    const life = new AbortController();
+    assert.deepEqual([...orbit.stay(orbit.me, life.signal).all(tabHandoff)].map(one => one.paths), [["Notes/c.md"]]);
+    life.abort();
+    await world.finish(orbit.close());
+  });
+});
+
+describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
+  it("writes compact non-private tabs only on leave/idle and offers append or guarded replace", async () => {
+    const world = new World(24);
+    const fakeA = createFakeWorkspaceHost({
+      openPaths: ["Notes/a.md", "Private/secret.md", "Notes/missing.md"],
+      activePath: "Notes/a.md",
+    });
+    const fakeB = createFakeWorkspaceHost({
+      openPaths: ["Notes/b.md"],
+      existingFiles: ["Notes/a.md", "Notes/b.md"],
+    });
+
+    const hub = new Hub(world);
+    const a = await bootDevice(world, fakeA, { workspace: { kind: "solo", name: "Mine" } });
+    const b = await bootDevice(world, fakeB, { workspace: { kind: "solo", name: "Mine" } });
+    const syncBoth = async () => {
+      await world.finish(hub.meet(a.dev, "sync"));
+      await world.finish(hub.meet(b.dev, "sync"));
+      await world.finish(b.orbit.store.look());
+      await world.finish(b.orbit.still());
+    };
+
+    fakeA.triggerLayoutChange();
+    await world.finish(a.orbit.still());
+    await syncBoth();
+    assert.equal((await world.finish(b.orbit.me.call(listDeviceTabs, {}))).out.snapshots.length, 0);
+
+    await world.finish(a.orbit.leaving());
+    await world.finish(a.orbit.still());
+    await syncBoth();
+
+    const offers = (await world.finish(b.orbit.me.call(listDeviceTabs, {}))).out.snapshots;
+    assert.equal(offers.length, 1);
+    assert.deepEqual(offers[0]!.paths, ["Notes/a.md", "Notes/missing.md"]);
+    assert.equal(offers[0]!.paths.includes("Private/secret.md"), false);
+    assert.ok(JSON.stringify(offers[0]).length <= 2048);
+
+    const appended = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: offers[0]!.snapshotKey }, { press: b.orbit.press() }))).out;
+    assert.equal(fakeB.getLastOpenMode(), "append");
+    assert.deepEqual(appended, { opened: 1, skippedMissing: 1 });
+    assert.deepEqual(fakeB.getOpenPaths(), ["Notes/b.md", "Notes/a.md"]);
+
+    fakeB.setDragging(true);
+    await assert.rejects(
+      () => world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: offers[0]!.snapshotKey, mode: "replace" }, { press: b.orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "drag-in-progress",
+    );
+    fakeB.setDragging(false);
+    const replaced = (await world.finish(b.orbit.me.call(openDeviceTabs, { snapshotKey: offers[0]!.snapshotKey, mode: "replace" }, { press: b.orbit.press() }))).out;
+    assert.equal(fakeB.getLastOpenMode(), "replace");
+    assert.equal(fakeB.getEditorsSaved(), 1);
+    assert.deepEqual(replaced, { opened: 1, skippedMissing: 1 });
+
+    await world.finish(a.orbit.close());
+    await world.finish(b.orbit.close());
+  });
+});

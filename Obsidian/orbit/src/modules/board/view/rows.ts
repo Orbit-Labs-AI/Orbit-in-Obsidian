@@ -1,112 +1,121 @@
-import { taskKind, todayParts, type BoardView, type Head, type Name, type TodayPart } from "../../../contracts/board.ts"
-import { statuses, type Status } from "../../../contracts/task.ts"
-import { daysBetween } from "../../../shared/day.ts"
-import { closed } from "../../../shared/tasks.ts"
-import { asWritten, Button, counted, derived, fill, formatDay, h, Path, sentence, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
-import { archived, lateIn, whenOf, type Item } from "../tasks.ts"
-import { actionsOf, dueWord, mark, priorityWord, stateWord, whoWord } from "./change.ts"
-import { namesOf, pair, type Board, type Row } from "./board.ts"
+import { openItem } from "../../../contracts/detail.ts"
+import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
+import { repeatWords } from "../../../shared/days/repeat.ts"
+import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { begunIn } from "../begin.ts"
+import type { Item } from "../tasks.ts"
+import { pair, type Board, type Row } from "./board.ts"
+import { actionsOf, mark } from "./change.ts"
+import { about, factsOf } from "./fields.ts"
+import { movesOf } from "./moving.ts"
+import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
-  tasks: ["任务", "Tasks"], none: ["没有任务", "No tasks"], about: ["进展", "Progress"],
-  late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"],
-  waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
-  broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请打开选择", "{fields}: changed differently on two devices; open the task and choose"],
-  accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], acceptUnknown: ["等待验收，验收人未知", "Waits for acceptance; acceptor unknown"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
-  progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
-  goneAbove: ["上级任务“{title}”已删除", "Its parent “{title}” was deleted"],
+  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"],
+  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
+  progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
-
-const NEAR = 7, FAR = 180
-export function dayWords(day: string, today: string): Words {
-  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
-  if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
-  const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
-  return [say("zh-CN"), say("en")]
-}
-
-const LONG = 60, short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title
-
-export function lineOf(board: Board, item: Item): { readonly state: "in-review" | "waiting" | "ready" | "failed"; readonly label: Words } | null {
-  const torn = (is: "unreadable" | "other-value") => item.row.$.open.flatMap(one => one.is === is ? [one.field.split("/", 1)[0]!] : []), broken = torn("unreadable"), twice = torn("other-value")
-  if (broken.length || twice.length) return { state: "failed", label: fill(broken.length ? words.broken : words.twice, { fields: namesOf(broken.length ? broken : twice) }) }
-  if (item.acceptance === "again") return { state: "in-review", label: words.again }
-  if (item.status === "in-review") return { state: "in-review", label: board.alone || item.acceptor === board.stay.me ? words.mine : item.acceptor ? fill(words.accept, { person: board.personOf(item.acceptor) }) : words.acceptUnknown }
-  const on = item.waiting.filter(one => one.on === "prerequisite"), first = on[0], [other] = item.waiting
-  if (first?.on === "prerequisite") return { state: "waiting", label: on.length > 1 ? fill(words.more, { title: short(first.title), n: on.length - 1 }) : fill(words.waits, { title: short(first.title) }) }
-  if (!other) return null
-  return { state: "waiting", label: other.on === "start" ? fill(words.start, { day: dayWords(other.day, board.today.value) }) : other.on === "circle" ? words.circle : words.away }
-}
-
-export function dueOf(item: Item, today: string): { readonly said: Words | undefined; readonly late: boolean } {
-  if (!item.due) return { said: undefined, late: false }
-  const late = item.overdue ? daysBetween(item.due, today) : 0
-  return { said: !late ? dayWords(item.due, today) : late === 1 ? words.lateOne : fill(words.late, { n: late }), late: late > 0 }
-}
 
 export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
-  readonly cards: Live<readonly Fact<Row>[]>
-  readonly #about: Fact<Row>
+  readonly late: Live<ReadonlyMap<unknown, number>>
+  readonly #projectTotals: Live<ReadonlyMap<unknown, { all: number; done: number; overdue: number }> | null>
   readonly projects: Live<readonly Group[]>
+  readonly moves: Moves<Row>
   constructor(board: Board) {
     this.board = board
+    this.moves = movesOf(board)
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
-    const fact = (id: string, name: Name | Words, width: number, draw: (item: Item) => Child, more: Partial<Fact<Row>> = {}): Fact<Row> => ({ id, name: "zh" in name ? pair(name) : name, width, draw: row => draw(row.item), ...more })
-    const { fields } = taskKind
-    this.#about = fact("about", words.about, 230, item => { const line = lineOf(board, item); return line ? h(StateMark, line) : item.goneAbove !== null && !closed(item.row) && sentence(fill(words.goneAbove, { title: short(item.goneAbove) }), {}, "side") })
-    this.facts = derived(() => [
-      fact("priority", fields.priority.name, 72, item => priorityWord(board, item)),
-      ...board.people ? [fact("who", board.alone ? fields.assignees.alone : fields.assignees.name, 120, item => whoWord(board, item))] : [],
-      fact("status", fields.status.name, board.surface.ground.host.language.value === "zh" ? 92 : 150, item => stateWord(board, item)),
-      fact("due", fields.due.name, 124, item => { const { said, late } = dueOf(item, board.today.value); return dueWord(board, item, said, late) }, { end: true }),
-    ])
-    this.cards = derived(() => {
-      const all = this.facts.value, find = (id: string) => all.find(one => one.id === id)!, person = all.find(one => one.id === "who"), priority = find("priority")
-      return [this.#about, person ? { ...person, draw: row => { const who = person.draw(row) as Child, first = priority.draw(row) as Child; return who && first ? sentence(["{who} · {first}", "{who} · {first}"], { who, first }, "side") : who || first } } : priority, find("due")]
+    this.facts = derived(() => factsOf(board, board.fields.value, board.layout.value))
+    this.#projectTotals = derived(() => {
+      const all = board.tasks?.value?.items
+      if (!all) return null
+      const found = new Map<unknown, { all: number; done: number; overdue: number }>()
+      for (const item of all) {
+        if (item.status === "archived" || item.status === "canceled") continue
+        const key = item.project
+        let counts = found.get(key)
+        if (!counts) found.set(key, counts = { all: 0, done: 0, overdue: 0 })
+        counts.all += 1
+        if (item.status === "done") counts.done += 1
+        if (item.overdue) counts.overdue += 1
+      }
+      return found
+    })
+    this.late = derived(() => {
+      const found = new Map<unknown, number>()
+      if (board.asked.value.group === "project" && this.#projectTotals.value) {
+        for (const [key, { overdue }] of this.#projectTotals.value) if (overdue > 0) found.set(key, overdue)
+        return found
+      }
+      for (const { group, item } of this.items()) if (item.overdue) found.set(group, (found.get(group) ?? 0) + 1)
+      return found
     })
   }
 
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
-  done = (row: Row) => row.item.status === "done" || row.item.status === "canceled"
+  after = ({ item }: Row) => {
+    const { repeat, due } = item.row
+    const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
+    if (!repeat) return progress
+    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+  }
+  done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
-  actions = (row: Row) => actionsOf(this.board, row)
+  actions = (row: Row) => {
+    const actions = actionsOf(this.board, row)
+    if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
+    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
+  }
+  defaults = (group: string) => {
+    const field = this.board.asked.peek().group
+    return field ? begunIn([{ field, value: group || null }], this.board.known.peek()) : null
+  }
+  add = (group: string) => {
+    const known = this.defaults(group)
+    if (known) return this.board.create(known)
+  }
   group = (row: Row) => String(row.group ?? "")
 
-  #place(item: Item, project: Item["project"]): Child {
-    const { board } = this, name = project && board.projects.value.find(one => one.key === project)?.name
+  /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
+  belongs = ({ item }: Row, apart: boolean): Child => {
+    const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
+    const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
     const steps: Step[] = [
-      ...project && name ? [{ id: project, name: asWritten(name) }] : [],
-      ...item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
+      ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],
+      ...own ? item.path.map(one => ({ id: one.key, name: asWritten(one.title), onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })) : [],
     ]
     return steps.length > 0 && h(Path, { steps })
   }
-  about = (row: Row) => this.#about.draw(row)
-  under = (row: Row) => this.#place(row.item, null)
-  whole = (row: Row) => this.#place(row.item, row.item.project)
+  about = (row: Row) => about(this.board, row.item)
   project = (row: Row) => String(row.item.project ?? "")
 
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
-    const { board } = this, today = view.layout === "today", cell = (row: Row, id: string) => view.layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
+    const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: `board/${view.layout}`, rows, empty, facts: view.layout === "columns" ? this.cards.value : this.facts.value, ...view.layout !== "columns" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
-      parent: row => row.item.parent && keys.get(cell(row, row.item.parent)) || (row.item.parent || today && row.item.project ? "\naway" : null),
-      belongs: today ? this.whole : this.under,
-      ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? []) },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
+      ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
+      belongs: this.belongs,
+      ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
     }
   }
 
-  heads(groups: readonly Head[]): readonly Group[] {
-    const { board } = this, late = new Map(board.counts.value.values["project"]?.map(one => [one.value, one.overdue])), { search, filters } = board.view.value
-    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? board.tasks.value!.items.filter(item => item.concerns.includes(board.stay.me) && (item.overdue || item.status === "in-progress")).map(item => item.project) : [])
+  heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
+    const { board } = this, by = board.asked.value.group ?? "project", late = this.late.value, { search, filters } = board.view.value
+    const projectTotals = by === "project" ? this.#projectTotals.value : null
+    const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
-      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? pair(taskKind.fields.project.none) : asWritten(head.label)
-      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value as Item["project"]) }
+      const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
+      const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
+      return { id, name, ...!this.defaults(id) && { adds: false as const },
+        ...project && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
+        more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }
 
@@ -119,21 +128,7 @@ export class Rows {
   }
   today(): readonly Row[] {
     const seen = new Map<unknown, number>()
-    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return n <= SEVEN })
   }
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
-
-  lanes(): readonly Lane[] {
-    const items = this.items().map(row => row.item), late = lateIn(items), lanes = Object.entries(statuses).map(([id, name]): Lane => {
-      const n = late.get(id as Status) ?? 0
-      return { id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...n > 0 && { more: fill(words.lateIn, { n }) } }
-    })
-    return items.some(item => item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
-  }
-  lane = (row: Row) => row.item.status
-  part = (row: Row) => whenOf(row.item, this.board.today.peek())
 }
-export const whens: readonly Group[] = [
-  { id: "overdue", name: ["逾期", "Overdue"] }, { id: "week", name: ["7 天内", "Within 7 days"] }, { id: "later", name: ["以后", "Later"] }, { id: "none", name: ["没有日期", "No date"] },
-  { id: "just", name: ["最近 7 天", "In the last 7 days"] }, { id: "before", name: ["更早", "Earlier"] },
-]

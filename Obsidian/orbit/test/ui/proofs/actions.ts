@@ -112,12 +112,29 @@ export const actions: readonly Proof[] = [
     const inSight = () => screen.run(() => [...document.querySelectorAll("#group button")].filter(button => getComputedStyle(button).visibility === "visible").map(button => button.querySelector(".orbit-unfolding-action-words")!.textContent));
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["复制", "复制"]);
-    await screen.run(() => { (window as unknown as { label: { value: unknown } }).label.value = ["复制这项任务的完整链接", "Copy"]; });
+    await screen.run(() => { (window as unknown as { label: { value: unknown } }).label.value = ["复制这项任务的完整链接地址用于分享", "Copy"]; });
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["更多"]);
     await screen.run(() => { orbit.speak("en"); });
     await screen.rest(60);
     assert.deepEqual(await inSight(), ["Copy", "Copy"]);
+  } },
+  { name: "a row toolbar re-folds when the text size grows inside a fixed width", async run({ screen }) {
+    await screen.size(360, 800, true);
+    await screen.run(() => {
+      orbit.stand("grow", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", width: "320px" } },
+        orbit.createElement(orbit.Toolbar, { label: ["任务的操作", "Actions"], actions: orbit.taskActions() })), "padding:0 20px");
+    });
+    await screen.rest(60);
+    await screen.run(() => { document.body.style.setProperty("--font-text-size", "20px"); });
+    await screen.rest(80);
+    const over = await screen.run(() => {
+      const bar = document.querySelector<HTMLElement>("#grow .orbit-toolbar")!.getBoundingClientRect();
+      const group = document.querySelector<HTMLElement>("#grow .orbit-toolbar-group")!.getBoundingClientRect();
+      document.body.style.removeProperty("--font-text-size");
+      return Math.round(Math.max(0, group.right - bar.right, bar.left - group.left));
+    });
+    assert.equal(over, 0);
   } },
   { name: "for whoever wants no movement the words stand there at once", async run({ screen }) {
     await screen.run(group, "row at the right edge" as Group);
@@ -128,5 +145,42 @@ export const actions: readonly Proof[] = [
     await screen.move({ x: 1, y: 1 });
     await screen.rest(300);
     assert.deepEqual(await moves(screen, () => screen.move(at)), []);
+  } },
+  { name: "in an ActionRow, a main or danger button at the end stays within the right edge and a quiet one keeps a full gap on tight rows", async run({ screen }) {
+    const measured = await screen.run(() => {
+      const { createElement: e, ActionRow, Button } = orbit;
+      orbit.stand("row-main", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["保存", "Save"], tone: "main", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-danger", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["删除", "Delete"], tone: "danger", onPress: () => {} }),
+      }, e(Button, { label: ["返回", "Back"], onPress: () => {} })), "width:320px;padding:20px");
+      orbit.stand("row-tight", () => e(ActionRow, {
+        label: ["操作", "Actions"],
+        end: e(Button, { label: ["重新打开", "Reopen"], onPress: () => {} }),
+      }, e(Button, { label: ["返回全部讨论列表", "Back to all threads"], onPress: () => {} })), "width:400px;padding:20px");
+      const tightRoot = document.querySelector<HTMLElement>("#row-tight")!;
+      const tightLeft = tightRoot.querySelector(".orbit-action-row > .orbit-button")!.getBoundingClientRect().width;
+      const tightEnd = tightRoot.querySelector(".orbit-action-row-end > .orbit-button")!.getBoundingClientRect().width;
+      tightRoot.style.width = `${Math.ceil(tightLeft + tightEnd + 12 - 20 + 40)}px`;
+      const check = (id: string) => {
+        const row = document.querySelector(`#${id} .orbit-action-row`)!.getBoundingClientRect();
+        const left = document.querySelector(`#${id} .orbit-action-row > .orbit-button`)!.getBoundingClientRect();
+        const end = document.querySelector(`#${id} .orbit-action-row-end > .orbit-button`)!.getBoundingClientRect();
+        return {
+          overRight: Math.round(end.right - row.right),
+          gap: Math.round(end.left - left.right),
+          sameLine: Math.abs(left.top - end.top) < 4,
+        };
+      };
+      return { main: check("row-main"), danger: check("row-danger"), tight: check("row-tight") };
+    });
+    assert.equal(measured.main.overRight, 0, JSON.stringify(measured.main));
+    assert.equal(measured.danger.overRight, 0, JSON.stringify(measured.danger));
+    assert.equal(measured.tight.sameLine, true, JSON.stringify(measured.tight));
+    assert.ok(measured.tight.gap >= 11, `tight quiet gap: ${JSON.stringify(measured.tight)}`);
+    assert.equal(measured.tight.overRight, 10, `quiet end button hangs its 10px padding: ${JSON.stringify(measured.tight)}`);
   } },
 ];

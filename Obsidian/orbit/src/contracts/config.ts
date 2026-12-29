@@ -13,10 +13,12 @@ import {
   service,
   setting as declareSetting,
   shape,
+  way,
   text as line,
   whole as count,
   writes,
   give,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -180,6 +182,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Name | undefined>>
   : [T] extends [boolean] ? { readonly on: Name; readonly off: Name }
   : [T] extends [string] ? (string extends T ? { readonly some: Name; readonly none?: Name } : { readonly [Option in T]: Name })
+  : [T] extends [string | null] ? { readonly some: Name; readonly none: Name; readonly undecided: Name }
   : [T] extends [number] ? { readonly some: Name; readonly none?: Name }
   : { readonly none: Name; readonly one: Name; readonly some: Name };
 
@@ -212,6 +215,7 @@ export interface Setting<T = any> {
   readonly restarts?: true;
   readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
+  readonly agent?: "may" | "asks";
 }
 
 type ValueOfType<S> =
@@ -250,11 +254,13 @@ export type LineWord =
   | {
       readonly now: string;
       readonly name: Name;
+      readonly offer?: string;
       readonly choose: readonly {
         readonly id: string;
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
+        readonly sample?: Sample;
       }[];
     };
 
@@ -272,7 +278,7 @@ export type Line =
       readonly opens?: Press;
       readonly acts?: readonly Press[];
     }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
@@ -446,6 +452,7 @@ export const keepOwnAppearance = declareSetting({
   normal: false,
   for: "device",
   level: "advanced",
+  agent: "may",
   when: { workspace: "team" },
   name: { zh: "保留这台设备的外观", en: "Keep my own appearance" },
   what: { zh: "主题、颜色、字体和代码片段不再跟随团队。", en: "Theme, colors, fonts and snippets no longer follow the team." },
@@ -503,7 +510,7 @@ export const start = collection({
   fields: { told: ids, on: ids, shown: count(0, 2), seen: maybe(moment()) },
 });
 
-const starts = { feature: "config.first-start", does: "write", silent: true, agent: "asks", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
 
 export const beginStart = operation({
   ...starts,
@@ -540,6 +547,7 @@ export const config = declare({
   gives: [
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
+    way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     switchOff,
   ],
   skill: {
