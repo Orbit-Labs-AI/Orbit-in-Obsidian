@@ -128,9 +128,16 @@ export function payerAtProvider({ accounts, payers, servers }: Pick<Facts, "acco
     : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
 }
 
+const byProvider: Readonly<Record<string, string>> = {
+  anthropic: "claude-opus-5-5", google: "gemini-4-argon", openai: "gpt-6.2-sol",
+};
+
 export function selection(facts: Facts) {
   const { form, routes, choice, servers, longest } = facts, catalogue = withOwn(facts.catalogue, servers);
-  const offered = catalogue.providers.flatMap(({ models }) => models).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
+  const offered = catalogue.providers.flatMap(({ id, models }) => {
+    const preferred = models.find(model => model.id === byProvider[id]);
+    return preferred ? [preferred, ...models.filter(model => model !== preferred)] : models;
+  }).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
   const names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
@@ -152,8 +159,8 @@ export function selection(facts: Facts) {
       const thinks = least > route.least(model, null);
       return longest < least
         ? blockedBy("hard-output-limit-unsupported",
-          `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
-          `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
+          `${thinks ? "启用思考模式时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
+          `${thinks ? "With thinking enabled, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
         : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }
     return { work: "answers", model, route, level, answer, payer, providerName, destination: route.address(model.id), pictures, bytes };

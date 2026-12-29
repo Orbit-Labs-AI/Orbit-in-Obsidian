@@ -63,12 +63,14 @@ export class Runs {
   readonly swarm: Swarm;
   readonly askBacks: AskBackManager;
   readonly proposals: ProposalManager;
-  constructor(context: Context, session: string) {
+  readonly #finished: (request: RequestKey) => void;
+  constructor(context: Context, session: string, finished: (request: RequestKey) => void) {
     this.#context = context;
     this.session = session;
     this.swarm = new Swarm(context);
     this.askBacks = new AskBackManager(context);
     this.proposals = new ProposalManager(context);
+    this.#finished = finished;
   }
 
   async open(): Promise<void> {
@@ -289,7 +291,9 @@ export class Runs {
       if (!tries) this.#report(error);
       await this.#pause(AGAIN, `end:${run.run}`);
     }
-    if (!this.#context.signal.aborted) this.#context.emit(requestEnded, null);
+    if (this.#context.signal.aborted) return;
+    this.#finished(run.request);
+    this.#context.emit(requestEnded, null);
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {

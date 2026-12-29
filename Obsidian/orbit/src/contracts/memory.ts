@@ -446,7 +446,7 @@ export const memoryItem = on.item({
     made: on.part({ name: { zh: "由它总结出来的", en: "Made from it" }, place: "folded", order: 130, as: "rows" }),
   },
   creates: {
-    by: createEntry, name: { zh: "写下一条记忆", en: "Write down a memory" }, needs: ["text"], missing: { zh: "写下一句话就能记住。", en: "One sentence is enough." },
+    by: createEntry, name: { zh: "写下一条记忆", en: "Write down a memory" }, needs: ["text"], asks: { zh: "要记住什么？", en: "What should be remembered?" }, missing: { zh: "写下一句话就能记住。", en: "One sentence is enough." },
     act: (values: Of<typeof createEntry.input>) => act(createEntry, values, []), made: ({ entry }: Of<typeof createEntry.output>) => entry,
   },
 });

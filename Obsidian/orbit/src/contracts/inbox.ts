@@ -14,7 +14,7 @@ export const kinds = {
   decide: { zh: "等你决定", en: "To decide", calls: true },
   mention: { zh: "提到了你", en: "Mentions", calls: true },
   answer: { zh: "等你回复", en: "To answer", calls: true },
-  message: { zh: "给你的留言", en: "Messages", calls: true },
+  message: { zh: "给你的消息", en: "Messages", calls: true },
   assigned: { zh: "交给你的", en: "Given to you", calls: false },
   due: { zh: "快到期的", en: "Due soon", calls: false },
   update: { zh: "可以更新", en: "Updates", calls: false },
@@ -81,9 +81,9 @@ const soloHoldLines: Record<Hold, Name> = {
 
 const teamHoldLines: Record<Hold, Name> = {
   newer: { zh: "当前版本无法读取此记录，请更新 Orbit 后查看；条目保持占位不结清。", en: "This build cannot read this record; update Orbit to view it. Kept held without closing." },
-  pending: { zh: "此记录的前序变更尚未同步到本机，完整到达前保持占位。", en: "Earlier changes for this record have not arrived yet; kept held until sync completes." },
-  damaged: { zh: "此记录暂时损坏或无法解析，已保留占位不会静默消失。", en: "This record is damaged or unreadable and stays held instead of silently vanishing." },
-  conflict: { zh: "此记录有并存版本或冲突变更，需要选择保留哪一版。", en: "This record has competing versions that wait for a choice." },
+  pending: { zh: "这条记录的前序修改尚未同步到这台设备，完整到达前保持占位。", en: "Earlier changes for this record have not arrived yet; kept held until sync completes." },
+  damaged: { zh: "这条记录暂时损坏或无法解析，已保留占位不会静默消失。", en: "This record is damaged or unreadable and stays held instead of silently vanishing." },
+  conflict: { zh: "这条记录有并存版本或冲突修改，需要选择保留哪一版。", en: "This record has competing versions that wait for a choice." },
 };
 
 export function classifyHold(open: readonly Open[]): Hold | null {
@@ -121,7 +121,7 @@ const foundEntry = shape(found);
 export type Found = Of<typeof foundEntry>;
 const listed = shape({
   ...found, source: text(100, { zh: "由谁给出", en: "What gave it" }), read: flag({ zh: "调用者已读", en: "The caller has read it" }),
-  until: orNull(moment({ zh: "推迟到什么时候", en: "Put off until then" })),
+  until: orNull(moment({ zh: "稍后提醒到什么时候", en: "Snooze until then" })),
 });
 export type Listed = Of<typeof listed>;
 
@@ -170,7 +170,7 @@ const snapshotCounts = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 1
 const listKinds = {
   waiting: { zh: "正在等的", en: "What waits now" },
   progress: { zh: "动态进度", en: "Work progress" },
-  away: { zh: "推迟和收起的", en: "What was put off or put away" },
+  away: { zh: "已收起和稍后提醒", en: "Put away or snoozed" },
 } as const;
 const listOf = one(listKinds);
 const settledEntry = shape({
@@ -200,7 +200,7 @@ export const reports = collection({
 export const reportWork = operation({
   id: "inbox.report", feature: "inbox.agent-report", does: "write", agent: "may",
   name: { zh: "提交本地汇总报告", en: "Post a local agent completion report" },
-  what: { zh: "向本机收件箱提交去重的 Agent 完成汇总，附带关联笔记和任务链接，不需要团队名单。", en: "Posts a deduplicated local completion summary with linked notes and tasks to the inbox without requiring a team roster." },
+  what: { zh: "向这台设备的收件箱提交去重的 Agent 完成汇总，附带关联笔记和任务链接，不需要团队名单。", en: "Posts a deduplicated local completion summary with linked notes and tasks to the inbox without requiring a team roster." },
   input: shape({
     summary: text(200, { zh: "本次完成工作的摘要", en: "Short summary of what was finished" }),
     paths: maybe(list(text(1_024), 20, { zh: "相关笔记路径", en: "Related note paths" })),
@@ -250,7 +250,7 @@ export const saveSnapshot = operation({
 export const ring = operation({
   id: "inbox.ring", feature: "inbox.snooze", does: "write", silent: true, agent: "may",
   name: { zh: "收件箱到点", en: "The hour has come" },
-  what: { zh: "推迟的条目到点或新的一天开始时，在这台设备上重新读取收件箱。", en: "Reads the inbox of this device again when a put off entry is due or a new day begins." },
+  what: { zh: "稍后提醒的条目到点或新的一天开始时，在这台设备上重新读取收件箱。", en: "Reads the inbox of this device again when a snoozed entry is due or a new day begins." },
   input: shape({ at: moment({ zh: "到点的时间", en: "The hour that has come" }) }),
   writes: [writes(clock, { create: true, fields: ["rang"] })],
 });
@@ -258,7 +258,7 @@ export const ring = operation({
 export const listWaiting = operation({
   id: "inbox.list", feature: "inbox.agent-list", does: "read", agent: "may",
   name: { zh: "查看收件箱", en: "List what waits" },
-  what: { zh: "列出等使用者处理的事；已收起和推迟的另外列出。", en: "Lists what waits for the person. What was put away or put off is a list of its own." },
+  what: { zh: "列出等使用者处理的事；已收起和稍后提醒的另外列出。", en: "Lists what waits for the person. Put-away and snoozed entries are listed separately." },
   input: shape({
     of: maybe(one(listKinds, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
     search: maybe(text(200, { zh: "标题、内容、位置或名字里的文字", en: "Words in the title, the line, the place or the name" })),
@@ -287,7 +287,7 @@ const panelCount = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_00
 export const countPanels = operation({
   id: "inbox.count-panels", feature: "inbox.board-counts", does: "read", agent: "may",
   name: { zh: "按分类统计收件箱", en: "Count inbox by category" },
-  what: { zh: "按任务、决策、审阅、提及、讨论和留言统计等待处理与未读条目，与看板使用同一规则。", en: "Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, discussions and notices using the same rule as the board." },
+  what: { zh: "按任务、决策、审阅、提及、讨论和消息统计等待处理与未读条目，与看板使用同一规则。", en: "Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, threads, and messages using the same rule as the board." },
   input: shape({}),
   output: shape({
     task: panelCount,
@@ -303,20 +303,20 @@ export const countPanels = operation({
 export const updateEntries = operation({
   id: "inbox.update", feature: "inbox.todo-read", does: "write", agent: "may",
   name: { zh: "整理收件箱", en: "Sort the inbox" },
-  what: { zh: "把条目标为已读或未读、收起、放回或推迟。事情本身不变；有新的一轮时会再次出现。Agent 的已读与使用者的分开。", en: "Marks entries as read or unread, puts them away, back or off. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read." },
+  what: { zh: "把条目标为已读或未读、收起、放回或设为稍后提醒。事情本身不变；有新的一轮时会再次出现。Agent 的已读与使用者的分开。", en: "Marks entries as read or unread, puts them away or back, or snoozes them. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read." },
   input: shape({
     entries: list(shape({ entry: entryKey, round }), limits.atOnce, { zh: "哪些条目", en: "Which entries" }),
     set: either(
       shape({ read: flag({ zh: "是否已读", en: "Whether it has been read" }) }),
       shape({ away: flag({ zh: "收起，或放回列表", en: "Put away, or back into the list" }) }),
-      shape({ until: moment({ zh: "推迟到什么时候，最多 30 天", en: "Put off until then, 30 days at most" }) }),
+      shape({ until: moment({ zh: "稍后提醒到什么时候，最多 30 天", en: "Snooze until then, 30 days at most" }) }),
     ),
     private: maybe(flag({ zh: "条目的标记记入私密日志", en: "Keep marks for private entries in the private log" })),
   }),
   writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
-  refuses: { "wrong-time": { zh: "只能推迟到之后 30 天以内的时间", en: "It can be put off for up to 30 days" } },
+  refuses: { "wrong-time": { zh: "稍后提醒时间不能超过 30 天后", en: "Entries can be snoozed for up to 30 days" } },
   says: ({ entries, set }, language) => {
-    const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["推迟", "Put off"];
+    const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["稍后提醒", "Snooze"];
     return language === "zh" ? `${zh} ${entries.length} 条` : `${en}: ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
   },
   replaces: [
@@ -329,7 +329,7 @@ export const updateEntries = operation({
 export const takeOver = operation({
   id: "inbox.take-over", feature: "inbox.reminder-import", does: "write", agent: "never", uses: [oldVersion, oldDevice],
   name: { zh: "接管旧版的收件箱标记", en: "Take over the marks of the old inbox" },
-  what: { zh: "这台设备切换时读一次旧版的已读、收起和推迟标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away and put off marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
+  what: { zh: "这台设备切换时读一次旧版的已读、收起和稍后提醒标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away, and snoozed marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
   input: shape({}), output: taken,
   writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
   says: (_, language) => language === "zh" ? "接管旧版的收件箱标记" : "Take over the marks of the old inbox",
@@ -350,7 +350,7 @@ export const inboxView = view({
 });
 
 export const inboxModule = contract({
-  id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
+  id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和设为稍后提醒的条目。", en: "Lists what waits for you, and remembers what you have read, put away, or snoozed." },
   collections: [clock, marks, reports, snapshots],
   operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, takeOver, updateEntries },
   points: [waiting, progress],
@@ -364,7 +364,7 @@ export const inboxModule = contract({
     give(deviceTakers, { id: "inbox.take-over", feature: "inbox.reminder-import", data: { name: takeOver.name, take: takeOver } }),
   ],
   skill: {
-    zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或推迟，entry 和 round 原样取自 inbox.list。",
-    en: "Use inbox.list when the person asks what there is to do. Reading is not doing: putting an entry away or marking it as read neither finishes a task nor answers a comment. Put entries away or off only when the person asks for it, with entry and round as inbox.list gave them.",
+    zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或设为稍后提醒，entry 和 round 原样取自 inbox.list。",
+    en: "Use inbox.list when the person asks what there is to do. Reading is not doing: putting an entry away or marking it as read neither finishes a task nor answers a comment. Put entries away or snooze them only when the person asks for it, with entry and round as inbox.list gave them.",
   },
 });

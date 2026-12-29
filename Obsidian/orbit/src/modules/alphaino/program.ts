@@ -214,7 +214,10 @@ export class Program implements Driver {
 
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
   #may(me: Speaker, { request, run, as }: Handoff): boolean {
-    return this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(sendQuestion, { request, run }).yes);
+    const active = this.#context.get(requests, request);
+    if (active?.state !== "working") return false;
+    const solo = this.#context.workspace.kind === "solo" && !active.from;
+    return me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, solo ? "permission" : undefined).yes;
   }
 
   #stamp({ packet, chat }: Reading): { readonly base: string; readonly sources: ReadonlyMap<string, string> } {

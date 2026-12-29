@@ -152,7 +152,7 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     const leafSel = lineOf(keys.get(leafId)!);
     await screen.run((sel: string) => { document.querySelector(sel)!.scrollIntoView({ block: "center" }); }, leafSel);
     await screen.rest(120);
-    await screen.click(await screen.at(`${leafSel} .orbit-unfolding-action`));
+    await screen.run((sel: string) => { const one = document.querySelector<HTMLElement>(sel)!; one.focus(); one.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }, leafSel);
     await clickText(screen, "Archive");
     await until(screen, "task archived", (id: string) => board.get(id).archived === true, leafId);
     await until(screen, "toast cleared or foot ready", () => {
@@ -176,13 +176,12 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     await screen.key("Escape");
     await until(screen, "archived row is back", (sel: string) => !document.querySelector(".orbit-menu") && document.querySelector(sel), leafSel);
     const total = await screen.run(() => document.querySelector(".orbit-list")!.getAttribute("aria-rowcount"));
-    await screen.click(await screen.at(".orbit-page-more button"));
-    await clickText(screen, "Filter", ".orbit-menu", false);
+    await screen.click(await screen.at("[data-tool='board.filter'] > button"));
     await clickText(screen, "Overdue", ".orbit-popover", false);
     await screen.key("Escape");
-    await until(screen, "the filter is named", () => document.querySelector(".orbit-page-narrowed")?.textContent?.includes("Overdue"));
-    await screen.click(await screen.at(".orbit-page-narrowed button"));
-    await until(screen, "filtered tasks restored", (n: string | null) => !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") === n, total);
+    await until(screen, "the filter is named", () => document.querySelector(".orbit-page-counts [data-on]")?.textContent?.includes("Overdue"));
+    await screen.click(await screen.at(".orbit-page-counts [data-on]"));
+    await until(screen, "filtered tasks restored", (n: string | null) => !document.querySelector(".orbit-page-counts [data-on]") && document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") === n, total);
     deepStrictEqual(await screen.run(() => board.errors), []);
   });
 
@@ -312,8 +311,7 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     ok(statusView.foots >= 1, "open columns show where they end");
     ok(statusView.strips.includes("done"), "finished column stands as a strip");
 
-    await screen.click(await screen.at(".orbit-page-more button"));
-    await clickText(screen, "Group and order", ".orbit-menu");
+    await screen.click(await screen.at("[data-tool='board.arrange'] > button"));
     await until(screen, "Display popover", () => Boolean(document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent?.includes("Group by")));
     await clickText(screen, "Status");
     await clickText(screen, "Priority");

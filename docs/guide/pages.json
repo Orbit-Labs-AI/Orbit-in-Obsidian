@@ -2061,6 +2061,7 @@
             "mention.recipients",
             "mention.question",
             "context.pack",
+            "context.freshness",
             "context.privacy"
           ]
         },
@@ -4857,6 +4858,7 @@
         "comment.agent-read",
         "comment.agent-write",
         "editor.find-drafts",
+        "embed.read",
         "genui.skill",
         "logs.agent-read",
         "mention.places",
@@ -4872,6 +4874,20 @@
       "features": [
         "diagram.old-crop",
         "sync.merge-tasks"
+      ]
+    },
+    {
+      "why": "Shown inline in a note with its title, state and menu; commands and the card speak for themselves.",
+      "features": [
+        "embed.act",
+        "embed.block",
+        "embed.card",
+        "embed.form",
+        "embed.insert",
+        "embed.link",
+        "embed.paper",
+        "embed.places",
+        "embed.titles"
       ]
     }
   ]

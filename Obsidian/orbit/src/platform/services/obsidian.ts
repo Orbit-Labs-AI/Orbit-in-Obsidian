@@ -41,6 +41,8 @@ import {
   type Themes,
   type Workers,
 } from "../../contracts/services.ts";
+import { obsidianSettings } from "../../contracts/config.ts";
+import { createObsidianSettings } from "./obsidian-settings.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
 import { installLinkGuard, rememberLinks, updateLinks, type LinkGuardHost, type RememberedNote } from "./link-guard.ts";
 import { createObsidianCopies } from "./copies.ts";
@@ -55,11 +57,13 @@ import { createObsidianProcesses, type ProcessesController } from "./processes.t
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { copies, noteLinks, ownWays, type Copies, type NoteLinks, type OwnWays } from "../../contracts/lifecycle.ts";
 import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { templateHost, type TemplateHost } from "../../contracts/template.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
@@ -202,9 +206,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const time = createClock(window, document, signal, !desktop);
 
   let guard: Guard | undefined;
-  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true);
+  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true, desktop);
   const filesCtrl = createObsidianFiles({
     protection: protectedFiles,
+    desktop,
     app,
     clock: time,
     emit: (sig, change) => { bridge.emit(sig, change); },
@@ -336,6 +341,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   };
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
     offer<NoteLinks>(noteLinks, linksWithRepair),
     offer<Copies>(copies, copiesSvc),
     offer<OwnWays>(ownWays, ownWaysCtrl.service),
@@ -349,6 +355,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
     offer<SkillTexts>(skillTexts, bundledSkillTexts),
+    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);

@@ -1,5 +1,5 @@
 import {
-  conflictHelp, conflictReceipts, conflicts, readConflict, resolveFileConflict,
+  checksum, conflictHelp, conflictReceipts, conflicts, readConflict, resolveFileConflict,
   type ConflictFiles, type ConflictKey, type ConflictLedger, type ConflictVersion,
 } from "../../../contracts/conflict.ts";
 import type { ManagedNotes } from "../../../contracts/docmodel.ts";
@@ -8,7 +8,6 @@ import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type 
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { canonical } from "../../../shared/old.ts";
 import { sha256 } from "../../../kernel/index.ts";
-import { checksum } from "./join.ts";
 import { receiptKey } from "./records.ts";
 import { alternatives, decoded } from "./review.ts";
 
@@ -24,15 +23,15 @@ const waiting = () => new Refusal("waiting", conflictHelp.waiting);
 const busy = () => new Refusal("busy", conflictHelp.busy);
 const shared = (key: ConflictKey): key is Key<"conflict"> => key.startsWith("conflict:");
 
-export function choices(context: Context, ledger: ConflictLedger, files: ConflictFiles) {
+export function choices(context: Context, ledger: ConflictLedger, files: ConflictFiles | undefined) {
   const choosing = new Set<ConflictKey>();
   let guard: Guard | undefined, notes: ManagedNotes | undefined;
-  context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
 
   async function inspect(found: Found, eye: Eye) {
     const { entry, issue } = found, { path, conflict } = entry;
     const rule = guard, generation = rule?.generation;
-    if (!rule) throw waiting();
+    if (!rule || !files) throw waiting();
     const personal = !shared(conflict) || eye.get(conflicts, conflict)?.$.private;
     const check = () => {
       eye.signal.throwIfAborted();
@@ -91,6 +90,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
   }
 
   async function settle(input: Input, turn: Turn): Promise<Answer> {
+    if (!files) throw waiting();
     const { conflict, take, review } = input;
     const receipt = turn.get(conflictReceipts, receiptKey(conflict));
     if (receipt?.stage === "saved" && receipt.intent.request === turn.key && receipt.intent.review === review &&
@@ -145,6 +145,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
           }
           kept = true;
           await verify(seen.sum);
+          const release = files.backed?.(path, seen.bytes);
           try {
             await notes.write({
               file: path, undo: "own step", make(now) {
@@ -157,7 +158,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
           } catch (error) {
             if (!(error instanceof Refusal) || !["broken", "spills"].includes(error.code)) throw error;
             await verify(seen.sum);
-          }
+          } finally { release?.(); }
         }
         if (!written && !await files.replace(path, seen, next, turn.by, turn.signal, { guardKept: kept, check })) throw stale();
       }

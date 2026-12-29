@@ -110,7 +110,7 @@ export type IncidentEntry = Of<typeof incidentEntry>;
 export const incidentDays = collection({
   id: "logs.incidents",
   feature: "logs.incidents",
-  name: { zh: "本机错误与拒绝日志", en: "Local error and refusal log" },
+  name: { zh: "这台设备的错误与拒绝日志", en: "Device error and refusal log" },
   place: "device",
   most: logLimits.incidentDays,
   key: { day: key("day") },
@@ -334,12 +334,12 @@ export const clearIncidents = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机错误日志", en: "Clear local error log" },
-  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears local error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的错误日志", en: "Clear device error log" },
+  what: { zh: "由本人点击清空这台设备上的错误与拒绝日志，不影响工作空间记录。", en: "Clears error and refusal entries on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ clearedDays: whole(0, 1_000_000), clearedEntries: whole(0, 1_000_000) }),
   writes: [writes(incidentDays, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机错误日志。", en: "Only the person in the window can clear local error logs." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的错误日志。", en: "Only the person in the window can clear this device’s error log." } },
   example: { input: {} },
 });
 
@@ -349,12 +349,12 @@ export const clearRuns = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清空本机运行记录", en: "Clear local run traces" },
-  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears local agent run traces on this device when clicked by the person; workspace acts are untouched." },
+  name: { zh: "清空这台设备的运行记录", en: "Clear device run traces" },
+  what: { zh: "由本人点击清空这台设备上的 Agent 运行记录，不影响工作空间记录。", en: "Clears agent run traces on this device when clicked by the person; workspace acts are untouched." },
   input: shape({}),
   output: shape({ cleared: whole(0, 1_000_000) }),
   writes: [writes(runs, { delete: true })],
-  refuses: { "person-only": { zh: "只有本人可以在窗口中清空本机运行记录。", en: "Only the person in the window can clear local run traces." } },
+  refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的运行记录。", en: "Only the person in the window can clear this device’s run traces." } },
   example: { input: {} },
 });
 

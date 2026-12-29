@@ -15,6 +15,7 @@ export interface AroundPictures {
   ending(): boolean;
   track(of: string): () => void;
 }
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
   readonly host: VisibilityAround;
   readonly looks: Looks;

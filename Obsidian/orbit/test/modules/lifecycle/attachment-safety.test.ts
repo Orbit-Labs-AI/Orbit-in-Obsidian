@@ -27,8 +27,11 @@ class Index implements NoteLinks {
     const relative = posix.join(posix.dirname(from), link);
     return this.uses(from).find(path => path === link || path === relative) ?? null;
   }
-  follow() { return null; }
-  write(p: string) { return p; }
+  follow(link: string, from: string, mayRead: (path: string) => boolean) {
+    const path = this.leads(link, from);
+    return path && mayRead(path) ? { path, found: true } : null;
+  }
+  write(path: string) { return path; }
   watch(changed: () => void) {
     this.listeners.add(changed);
     return () => { this.listeners.delete(changed); };

@@ -1,28 +1,25 @@
-import { act, detailModule, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
+import { act, detailModule, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
+import { noteMarks } from "./editor.ts";
+import { lintRules } from "./lint.ts";
 import { command, contract, flag, give, list, maybe, one, operation, orNull, point, shape, text, whole } from "../kernel/index.ts";
 import type { Key, Name, Of, Stay, Stop, Words } from "../kernel/index.ts";
 
 export { act };
 export type { Act, Line, Mark, Said, Step };
 
-/** An item as a note may name it. Tasks, decisions, reviews and projects come from `detail.items` by themselves; only what has no page of its own there is given here, such as a thread or a message. */
 export interface LinkedKind {
-  /** The word before the colon of its key and in its address: `thread` for `thread:7f3k` and `obsidian://orbit?thread=7f3k`. */
   readonly kind: string;
   readonly name: Name;
   readonly icon: string;
   readonly opens: (item: Key) => Act;
 }
-/** What is said of an item at this moment, never more than this reader may see. */
 export type LinkedNow =
   | {
       readonly is: "here";
       readonly title: string;
       readonly state?: { readonly words: Name; readonly mark: Mark };
-      /** One sentence of facts, for the card. */
       readonly says?: Line;
-      /** What can be done here. A card shows the one that `next` names; the others stand in its menu. */
       readonly steps: readonly Step[];
       readonly next?: string;
     }
@@ -65,7 +62,7 @@ export const listItems = operation({
     since,
     items: list(shape({
       ...known, at: place, as: form,
-      words: text(1_000, { zh: "笔记里写的字", en: "The words that stand in the note" }),
+      words: text(1_000, { zh: "笔记里写的字", en: "The text shown in the note" }),
       old: flag({ zh: "笔记里写的不是现在的标题", en: "The words in the note are no longer its title" }),
     }), 500),
     left: whole(0, 1_000_000, { zh: "没有列出的条数", en: "How many aren't listed" }),
@@ -97,7 +94,7 @@ export const updateLink = operation({
     "no-note": noNote,
     "no-block": { zh: "这种条目没有实时块。", en: "This kind of item has no live block." },
     "not-alone": { zh: "它在句子、标题或表格里，只能是链接。", en: "It stands in a sentence, a heading or a table, where it can only be a link." },
-    moved: { zh: "这个条目已经不在原处，什么也没有改。", en: "The item no longer stands there. Nothing was changed." },
+    moved: { zh: "这个条目已不在原处，未作任何修改。", en: "The item no longer stands there. Nothing was changed." },
   },
   example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab", item: "task:it12bhwxblp5xmmv", as: "card" } },
 });
@@ -143,21 +140,41 @@ export const openHere = operation({
 });
 export type ItemInNote = Of<typeof listItems.output>["items"][number];
 
-/** Everything that the module declares in the end. A piece moves its own part into the module when it brings the code, and the last one takes this away. */
-export const toBuild = {
-  "embed-link": { operations: { openHere }, gives: [command(openHere, { needs: "note", icon: "square-arrow-out-up-right" })] },
-  "embed-card": { operations: { updateLink } },
-  "embed-insert": { operations: { listPlaces, openPicker, updateTitles }, gives: [command(openPicker, { needs: "note", icon: "list-plus" })] },
-} as const;
+export const embedRules = [
+  {
+    id: "embed.stale-title",
+    level: "hint" as const,
+    name: { zh: "过时的条目标题", en: "Outdated item titles" },
+    why: { zh: "条目改名后，更新笔记里写的旧标题，便于不带 Orbit 阅读。", en: "Updates old item titles in a note after the item was renamed, for readers without Orbit." },
+  },
+] as const;
 
 export const embedModule = contract({
   id: "embed",
   name: { zh: "嵌入条目", en: "Embedded items" },
-  what: { zh: "让任务、决策和讨论直接出现在正文里，标题和状态随时更新。", en: "Lets tasks, decisions and threads stand in the text of a note, with their title and state always up to date." },
+  what: { zh: "让任务、决策和讨论直接出现在正文里，标题和状态随时更新。", en: "Lets tasks, decisions, and threads appear directly in a note, with their title and state kept up to date." },
   needs: [detailModule, docmodelModule],
-  operations: { getLink, listItems },
+  operations: { getLink, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles },
   points: [linkedKinds],
-  gives: [give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} })],
+  gives: [
+    give(noteMarks, { id: "embed.marks", feature: "embed.link", data: { order: 70 } }),
+    give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} }),
+    command(openHere, { needs: "note", icon: "square-arrow-out-up-right" }),
+    command(openPicker, { needs: "note", icon: "list-plus" }),
+    give(lintRules, { id: "embed.rules", feature: "embed.titles", data: { rules: embedRules } }),
+    give(detailParts, {
+      id: "embed.where",
+      feature: "embed.places",
+      data: {
+        on: "every",
+        name: { zh: "提到它的笔记", en: "Notes that name it" },
+        place: "folded",
+        order: 80,
+        as: "rows",
+        says: { one: { zh: "1 篇笔记提到它", en: "1 note names it" }, many: { zh: "{n} 篇笔记提到它", en: "{n} notes name it" } },
+      },
+    }),
+  ],
   skill: {
     zh: "笔记里提到任务、决策或讨论时，用 embed.get 取它的 Markdown 照抄进去，不要自己抄标题和状态，它们会过时。读到一篇有很多条目的笔记时，用 embed.list 一次看完它们现在的状态。",
     en: "When a note names a task, a decision or a thread, take its Markdown from embed.get and copy it in; never type its title and state yourself, since they grow old. For a note with many items, embed.list tells the present state of all of them at once.",

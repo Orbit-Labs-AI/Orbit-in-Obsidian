@@ -1,4 +1,4 @@
-import { collection, command, contract, either, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
+import { collection, command, contract, either, files, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
@@ -276,7 +276,7 @@ export const taskKind = {
   },
   views: {
     today: { layout: "today" },
-    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["assignees", "due"], levels: true, done: 0 },
+    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due"], levels: true, done: 0 },
     table: { layout: "table", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due", "priority", "project", "waits"], levels: true, done: 0 },
     columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], fields: ["waits", "assignees", "priority", "due"], levels: true, done: "all", showCanceled: true },
   },
@@ -329,7 +329,7 @@ export type MoveInput = Of<typeof moveCard.input>
 export const refusals = {
   ...moveCard.refuses, "to-archive": { zh: "归档请用任务的“更多”", en: "Archive it under More of the task" },
   sorted: { zh: "按手动排序时才能调整先后", en: "The order can be changed only in manual order" },
-  "different-parents": { zh: "这两行属于不同的父任务", en: "These two rows have different parents" }, "different-cells": { zh: "这两行在不同的分组里", en: "These two rows stand in different groups" },
+  "different-parents": { zh: "这两行属于不同的父任务", en: "These two rows have different parents" }, "different-cells": { zh: "这两行在不同的分组里", en: "These two rows are in different groups" },
   "no-group": { zh: "这里没有分组", en: "There are no groups here" }, "would-clear-others": { zh: "它在这个字段里有几个值，请在任务里修改", en: "It has several values here; change them in the task" },
   closed: { zh: "它已经结束，请先重新打开", en: "It is closed; reopen it first" }, "only-done": { zh: "放到这里只会改状态，其他请另外修改", en: "Here only the state changes; change the rest by itself" },
   cycle: { zh: "不能放到它自己的子任务下面", en: "It can't go below its own subtask" }, "read-only": { zh: "这里不能修改", en: "This can't be changed here" },
@@ -478,6 +478,32 @@ export const copyViewLink = operation({
   says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 
+export const refreshBoard = operation({
+  id: "board.refresh", feature: "board.refresh", does: "read", agent: "may",
+  name: { zh: "刷新看板", en: "Refresh board" },
+  what: { zh: "重新读取本地记录和笔记并更新当前看板视图，离线或关闭同步时同样可用。", en: "Rereads local records and notes and updates the current board view, even offline or with sync off." },
+  input: shape({}),
+  output: shape({ refreshed: flag(), at: number(0, 1e15) }),
+})
+
+export const createMemberNote = operation({
+  id: "board.create-member-note", feature: "board.visit-view", does: "reach", agent: "may", uses: [files], when: { workspace: "team" },
+  name: { zh: "生成个人看板笔记", en: "Create personal board note" },
+  what: { zh: "为团队成员生成一篇包含看板链接与公开待办任务的笔记；绝不包含私密任务，从不覆盖已有文件。", en: "Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files." },
+  input: shape({
+    person: text(80, { zh: "成员标识", en: "Member identity" }),
+    name: maybe(text(120, { zh: "显示名称", en: "Display name" })),
+    folder: maybe(text(400, { zh: "目标文件夹", en: "Target folder" })),
+  }),
+  output: shape({ path: text(1_000), link: text(100_000) }),
+  refuses: {
+    "team-only": { zh: "成员任务笔记仅在团队空间中可用", en: "Member board notes are only available in a team workspace" },
+    missing: { zh: "请指定一位成员", en: "Specify a member" },
+    "not-written": { zh: "无法写入成员任务笔记，请检查目标路径后重试", en: "Could not write the member board note; check the folder and try again" },
+  },
+  says: ({ name, person: who }, language) => language === "zh" ? "生成成员任务笔记：" + (name || who) : "Create member board note for " + (name || who),
+})
+
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, picture: true, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
@@ -513,16 +539,18 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
+    command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),
+    way("menu", refreshBoard, { id: "board.refresh-menu", at: "board", icon: "refresh-cw" }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
   ],
   labels: refusals,
   skill: {
-    zh: "要知道一个人看到什么，用 board.list，数量和他屏幕上的一致；按条件查任务用 task.list。只有使用者想看时才用 board.open。改任务用 task 的操作，不要移动卡片。保存视图用 board.create-view，不要替团队设为共享。",
-    en: "Use board.list for what a person sees; its counts are those on his screen. To find tasks by a condition use task.list. Use board.open only when the person wants to look. Change tasks with the operations of task, never by moving cards. Save a view with board.create-view, and share one with the team only when he says so.",
+    zh: "要了解使用者看到什么，用 board.list，数量与屏幕上的显示一致；按条件查任务用 task.list。只有使用者想看时才用 board.open。改任务用 task 的操作，不要移动卡片。保存视图用 board.create-view，不要擅自替团队设为共享。",
+    en: "Use board.list for what a person sees; its counts match what is on their screen. To find tasks by a condition, use task.list. Use board.open only when the person wants to view it. Change tasks with task operations rather than moving cards. Save a view with board.create-view, and share it with the team only when they ask.",
   },
 })

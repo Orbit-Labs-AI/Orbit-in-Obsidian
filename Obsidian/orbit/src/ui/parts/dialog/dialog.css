@@ -10,12 +10,6 @@
     box-shadow: none;
   }
 
-  .orbit-dialog-cover {
-    position: absolute;
-    inset: 0;
-    background: var(--orbit-cover);
-  }
-
   .orbit-dialog {
     position: absolute;
     pointer-events: auto;
@@ -141,10 +135,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child {
-    margin-inline-start: 0;
-  }
-
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
   }
@@ -187,6 +177,16 @@
     margin-inline: -11px;
   }
 
+  /* In an empty page only the field in use has an edge. Its words stand in the line of the page all the time. */
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
+    margin-inline: -11px;
+  }
+
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {
+    border-color: transparent;
+    background: none;
+  }
+
   .orbit-dialog-text {
     display: grid;
     align-content: start;
@@ -223,11 +223,6 @@
     .orbit-dialog-tools,
     .orbit-dialog-move {
       transition: opacity var(--orbit-quick);
-    }
-
-    .orbit-dialog-head:not(:hover, :focus-within) > .orbit-dialog-tools,
-    .orbit-dialog-head:not(:hover, :focus-within) .orbit-dialog-move {
-      opacity: 0;
     }
   }
 
@@ -331,10 +326,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 8px;
-  }
-
-  .orbit-dialog-news[data-tone="danger"] {
-    color: var(--orbit-crit);
   }
 
   .orbit-dialog-foot {

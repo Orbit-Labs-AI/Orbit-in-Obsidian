@@ -395,7 +395,7 @@ export const askAgents = operation({
   does: "reach",
   agent: "asks",
   name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
-  what: { zh: "针对笔记段落、评论、任务或留言向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  what: { zh: "针对笔记段落、评论、任务或消息向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
   input: either(
     shape({
       sending: sendingKey,
@@ -423,7 +423,7 @@ export const openAskBox = operation({
   does: "read",
   agent: "may",
   name: { zh: "就此处向 Agent 提问", en: "Ask an agent here" },
-  what: { zh: "不改动笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place or as a comment." },
+  what: { zh: "不修改笔记，打开小输入框就当前段落或所选文字向 Agent 提问，回答可写在下方、替换原文或作为评论。", en: "Opens the small ask box for the current paragraph or selection without editing the note; the answer goes below, in place, or as a comment." },
   input: shape({
     path: maybe(text(1_100)),
     at: maybe(text(4_000)),
@@ -499,7 +499,7 @@ export const deleteSending = operation({
   does: "write",
   agent: "never",
   name: { zh: "放弃尚未发出的请求", en: "Discard a request that wasn’t sent" },
-  what: { zh: "停止仍未开始的请求并清除本地记录；不会改动已发出的文字。", en: "Stops any missing requests so none begins later and removes the device record without changing sent words." },
+  what: { zh: "停止仍未开始的请求并清除这台设备的记录；不会修改已发出的文字。", en: "Stops any pending requests so none start later and removes this device’s record without changing sent words." },
   input: shape({ key: sendingKey }),
   writes: [writes(sendings, { delete: true })],
   refuses: { open: refusals.open, unsure: refusals.unsure, "other-person": refusals["other-person"] },

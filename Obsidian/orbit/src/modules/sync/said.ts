@@ -12,7 +12,8 @@ export interface Said { /** None while Orbit is at work: that is neither good no
 export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
   emptied: "you", uncertain: "you", checkout: "you", clash: "you", many: "you", unexpected: "you",
   later: "orbit", open: "orbit", busy: "orbit", restore: "orbit",
-  private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule",
+  rights: "rule", protected: "rule", "top-level": "rule", "team-file": "rule", "unverified-device": "rule", attributes: "rule",
+  unsigned: "rule", "move-blocked": "rule", "kept-copy": "rule", private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule",
 };
 
 /** Somebody has chosen that these stay here, so nothing is missing and nothing has to be said of them. */
@@ -60,9 +61,10 @@ export function said(now: Status): Said {
 }
 
 export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && phase !== "settled" && cause && cause !== "off" ? waysOut[cause] : null;
-/** What the status bar says; nothing where Git doesn't carry this vault, because Obsidian Sync has a sign of its own. */
 export function item(now: Status): { readonly words: Words | null; readonly tone: "quiet" | "attention" } {
-  if (!now.by.includes("git")) return { words: null, tone: "quiet" };
+  if (!now.by.includes("git")) return now.conflicts
+    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to review" : "{n} conflicts to review"], { n: now.conflicts }), tone: "attention" }
+    : { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
   return { words: short, tone: asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
 }

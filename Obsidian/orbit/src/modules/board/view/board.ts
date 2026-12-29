@@ -12,6 +12,7 @@ import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/autho
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted } from "../cache.ts"
+import { ACCOUNT_CHANGED, assertAuthorStays } from "../many.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
@@ -69,6 +70,8 @@ export class Board {
   readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
   readonly counts: Live<Tally>
+  /** On a phone the acts of a row open with the row, and the rest waits under More. */
+  readonly phone: Live<boolean>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
@@ -105,6 +108,7 @@ export class Board {
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
+    this.phone = derived(() => host.hands.value.form === "phone")
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {
@@ -189,7 +193,13 @@ export class Board {
       life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
-      stay.on(identityChanged, () => { this.#identityTick.value += 1 })
+      stay.on(identityChanged, () => {
+        this.#identityTick.value += 1
+        if (this.chosen.peek().size > 0) this.chosen.value = new Set()
+      })
+    }
+    if (shared) {
+      life.own(shared.onRefresh(() => { this.refreshNow() }))
     }
 
     const day = () => { this.today.value = localDay(clock.now()) }
@@ -260,6 +270,14 @@ export class Board {
   }
 
   place(_layout?: string) { return `${this.opened.visit ? "visit:" : ""}board/${this.stay.me}/${this.opened.start.value}` }
+  actor(): string {
+    return this.stay.by?.person ?? this.stay.me
+  }
+  refreshNow() {
+    this.#now = new WeakMap()
+    this.loadFailed.value = null
+    this.#watch()
+  }
   retry() {
     this.loadFailed.value = null
     this.#watch()
@@ -349,7 +367,7 @@ export class Board {
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
   clearFilters() { this.set({ filters: undefined }) }
-  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, swimlane: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -419,18 +437,20 @@ export class Board {
   }
 
   restore({ key, title, revision, along, stays }: InTrash, event: Event): Promise<Came> {
+    const startedAs = this.actor()
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
     const left = stays.length ? pair(stayedInTrash(stays).names) : null
     const said = left ? () => n ? fill(words.restoredWithLeft, { title, n, left }) : fill(words.restoredLeft, { title, left }) : () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })
-    return this.#during(keys, this.#send({ key, title }, back, event, said).then(came => {
+    return this.#during(keys, this.#send({ key, title }, back, event, said, undefined, undefined, startedAs).then(came => {
       if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
       return came
     }))
   }
   /** A change that a layout of another module asks for. */
   async does({ key, title }: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean> {
-    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says)))
+    const startedAs = this.actor()
+    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says), undefined, undefined, startedAs))
     if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
     return came === "done"
   }
@@ -439,14 +459,18 @@ export class Board {
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
   async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after, detail }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void; readonly detail?: Words | undefined } = {}): Promise<Came> {
-    const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
+    const startedAs = this.actor(), tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
       await before
+      if (!this.alone && this.actor() !== startedAs) {
+        toast(ground, { ...about, text: pair(ACCOUNT_CHANGED) })
+        return "refused"
+      }
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
         if (!row) { toast(ground, { ...about, text: this.stay.fate(taskRecords, item.key) === "deleted" ? fill(words.gone, { title: item.title }) : words.hidden }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail)
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail, startedAs)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -462,9 +486,10 @@ export class Board {
     const detail: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined
     return this.act({ ...item, title }, () => step.act({ words: said, along }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks, detail })
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words, startedAs?: string): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
+      if (startedAs !== undefined) assertAuthorStays(startedAs, this.actor(), this.stay.workspace.kind)
       const { act } = await this.#call(what, event)
       if (!act) return "done"
       this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)
