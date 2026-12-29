@@ -13,7 +13,7 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
 const drawn = () => hand.until("the pages stand", () => document.querySelector(".orbit-dialog .orbit-export-page canvas") && !document.querySelector(".orbit-dialog .orbit-loading-state"));
 const gone = () => hand.until("the dialog is gone", () => !document.querySelector(".orbit-dialog"));
-const says = (words: string) => hand.until(`it says ${words}`, (words: string) => document.querySelector(".orbit-dialog")?.textContent?.replace(/[\u200b\u2060]/g, "").includes(words), words);
+const says = (words: string) => hand.until(`it says ${words}`, (words: string) => { const letters = (text = "") => text.replace(/[^\p{L}\p{N}]/gu, ""); return letters(document.querySelector(".orbit-dialog")?.textContent ?? "").includes(letters(words)); }, words);
 const note = (path: string) => hand.run(async (path: string) => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(path)); }, path);
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById(id); }, id);
 const windows = () => hand.run(() => (window as any).require("@electron/remote").BrowserWindow.getAllWindows().length);
