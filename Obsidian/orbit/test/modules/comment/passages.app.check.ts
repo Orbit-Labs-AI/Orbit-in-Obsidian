@@ -241,12 +241,20 @@ async function recovery(): Promise<void> {
       await picture(session, display ? "display" : "inline");
       await close();
     }
-    await drag(session, "The fee", "crowns");
     await session.host.eval(async () => {
       const { workspace } = (globalThis as any).app, original = workspace.getLeavesOfType("markdown")[0];
       const next = workspace.getLeaf("split");
       await next.setViewState(original.getViewState(), { focus: true });
-      workspace.setActiveLeaf(next, { focus: true });
+      workspace.setActiveLeaf(original, { focus: true });
+    });
+    await drag(session, "The fee", "crowns");
+    await session.host.eval(async () => {
+      const { workspace } = (globalThis as any).app, [first, second] = workspace.getLeavesOfType("markdown");
+      if (!first.view.contentEl.contains(getSelection()!.anchorNode)) throw new Error("selection is not in the first pane");
+      workspace.setActiveLeaf(second, { focus: true });
+      getSelection()!.removeAllRanges();
+      await new Promise(done => requestAnimationFrame(done));
+      if (workspace.activeLeaf !== second || second.view.getMode() !== "preview") throw new Error("second Reading pane is not active");
     });
     await command(session);
     const split = await until(session, "second pane", now => now.ready);
