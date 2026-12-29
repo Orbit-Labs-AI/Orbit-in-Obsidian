@@ -17,7 +17,6 @@ const contents = () => Promise.all(files.map(name => readFile(join(session.plugi
 async function versions(form: "desktop" | "phone", version: string) {
   await hand.run(async () => {
     const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
-    app.vault.setConfig("settingsPopoutWindow", false);
     await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
   });
   await hand.reach("Version and updates", () => [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Version and updates" || one.getAttribute("aria-label") === "Version and updates"));

@@ -73,7 +73,6 @@ const saved = async (theme: string) => {
 };
 const openGeneral = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "general" }); });
 const general = async () => {
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await openGeneral();
 };
 /** The row of the look, marked so that a finger finds it too. */

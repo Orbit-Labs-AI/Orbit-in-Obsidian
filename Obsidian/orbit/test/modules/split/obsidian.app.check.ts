@@ -972,7 +972,6 @@ if (scenario === "solo-private") {
   step("settings page shows split live status summary card", async () => {
     await hand.run(async () => {
       const app = (window as any).app;
-      app.vault.setConfig("settingsPopoutWindow", false);
       const { orbit } = app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "files" });
     });
