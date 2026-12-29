@@ -11,7 +11,7 @@ export type LeftOut = "type-off" | "other-types-off" | "too-large" | "hidden" | 
 
 export const phases = ["not-set-up", "settled", "working", "offline", "paused", "stopped", "failed"] as const;
 export const stopCauses = [
-  "off", "no-git", "too-old", "not-repository", "subfolder", "shallow", "no-remote", "no-branch", "no-author", "detached", "moved", "separate-history", "rewritten",
+  "off", "no-git", "too-old", "not-repository", "subfolder", "shallow", "no-remote", "no-branch", "no-author", "detached", "moved", "checked-out", "separate-history", "rewritten",
   "unfinished", "conversion", "signs", "hooks", "addresses", "ownership", "damaged", "no-space",
   "authentication", "forbidden", "hook-refused", "rejected", "offline", "timeout",
   "old-sync", "second", "plugins", "unguarded", "policy", "name-clash", "unread-log", "volume", "locked", "owner", "held", "unknown",
@@ -24,6 +24,7 @@ export interface CarrierState {
   readonly says: Name | null;
   /** Why it doesn't go on. Each has a way out in modules/sync/ways-out.ts. */
   readonly cause?: StopCause | null;
+  readonly ownCommits?: OwnCommits;
   readonly way?: AnyOperation;
 }
 
@@ -81,6 +82,8 @@ export interface Transport {
   choices(path: string): { readonly version: string; readonly actions: readonly HeldAction[] } | null;
   /** False if either side is another than the version that was shown. */
   choose(path: string, version: string, action: HeldAction, signal: AbortSignal): Promise<boolean>;
+  keepBranch(head: string, signal: AbortSignal): Promise<boolean>;
+  followAgain(head: string, signal: AbortSignal): Promise<boolean>;
   place(path: string): FilePlace | null;
   use(...choice: [on: true, guard: Guard, receive?: (paths: readonly string[]) => Promise<void>] | [on: false, guard: null]): void;
   nudge(): void;
@@ -130,6 +133,30 @@ export const syncNow = operation({
   example: { input: {} },
 });
 
+const head = text(64, { zh: "刚才查看的本地分支提交编号", en: "The local commit just shown" });
+const ownCommits = shape({ head, reason: one(heldReasons), kept: flag() });
+export type OwnCommits = Of<typeof ownCommits>;
+
+const keepName = { zh: "保留我的分支", en: "Keep my branch" };
+export const keepBranch = operation({
+  id: "sync.keep-branch", feature: "sync.exact-commit", does: "reach", agent: "asks", uses: [transport], when: { device: "computer" },
+  name: keepName,
+  what: { zh: "让此分支保留本地提交，不再为这次提交询问。仍可在同步页选择重新跟随。", en: "Keep these commits on this branch without asking again. You can still choose Follow again on the sync page." },
+  input: shape({ head }), output: shape({ accepted: flag() }),
+  says: (_, language) => keepName[language],
+  example: { input: { head: "a".repeat(40) } },
+});
+
+const followName = { zh: "重新跟随", en: "Follow again" };
+export const followAgain = operation({
+  id: "sync.follow-again", feature: "sync.exact-commit", does: "reach", agent: "asks", uses: [transport], when: { device: "computer" },
+  name: followName,
+  what: { zh: "把本地提交另存为 orbit-kept- 开头的分支，让当前分支和暂存区跟随共享版本。不改动任何文件。", en: "Save your commits on a branch named orbit-kept-… and move the current branch and index to the shared version. No files change." },
+  input: shape({ head }), output: shape({ accepted: flag() }),
+  says: (_, language) => followName[language],
+  example: { input: { head: "a".repeat(40) } },
+});
+
 export const syncStatus = operation({
   id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may",
   name: { zh: "了解同步进度", en: "See what is in step" },
@@ -138,7 +165,7 @@ export const syncStatus = operation({
   output: shape({
     by: list(one("git", "obsidian-sync"), 2),
     phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
-    file: orNull(shape({ at: one(places), says })),
+    file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
@@ -191,7 +218,7 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { syncChoose, syncHeld, syncNow, openSync, syncStatus },
+  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
   gives: [
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
