@@ -242,7 +242,7 @@ export const syncStatus = operation({
   what: { zh: "说明这台设备用什么同步、修改是否已发出、为什么停下、有几项等人决定；也可以只问一个文件到了哪里。", en: "Says what keeps this device in step, whether its changes are out, why it stopped and how many things wait for a person; or where one file has arrived." },
   input: shape({ file: maybe(path) }),
   output: shape({
-    paused: maybe(paused), holds: maybe(holds), damaged: maybe(flag()),
+    paused: maybe(paused), holds: maybe(holds), damaged: maybe(flag()), teamGit: maybe(words),
     by: list(one("git", "obsidian-sync"), 2),
     phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), since: orNull(moment()), says, cause: orNull(one(...stopCauses)),
     file: orNull(shape({ at: one(places), says })), ownCommits: orNull(ownCommits),

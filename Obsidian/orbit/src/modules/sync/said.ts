@@ -72,6 +72,7 @@ export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && 
 /** What the status bar says; nothing where Git doesn't carry this vault, because Obsidian Sync has a sign of its own. */
 export function item(now: Status): { readonly words: Words | null; readonly tone: "quiet" | "attention" } {
   if (now.damaged) return { words: ["检查同步设置", "Check sync settings"], tone: "attention" };
+  if (now.teamGit) return { words: ["需设置 Git 同步", "Set up Git sync"], tone: "attention" };
   if (!now.by.includes("git")) return { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
   return { words: short, tone: now.paused?.long || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };

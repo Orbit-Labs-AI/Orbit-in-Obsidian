@@ -51,10 +51,10 @@ class Road implements Transport {
   async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined } = {}) {
+async function open(t: TestContext, { phone = false, team = false, carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined } = {}) {
   const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard"].includes(of.id)), "me");
   device.setup = () => ({
-    person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
+    person: "me", workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : []],
   });
   const orbit = await device.open();
@@ -164,6 +164,21 @@ test("a burst of changes is told once, and nobody listens after the module has e
   strictEqual(told, 1);
   await device.close();
   strictEqual(road.watched, 0);
+});
+
+test("a shared workspace never counts personal Sync or an unconfigured computer as a team carrier", { tags: ["sync.method-choice", "sync.settled-check"] }, async t => {
+  for (const phone of [true, false]) {
+    const { call, road } = await open(t, { phone, team: true, carrier: "obsidian-sync" });
+    const status = await call(syncStatus, {});
+    deepStrictEqual(status.by, []);
+    ok(status.teamGit?.en.includes("Git") && status.teamGit.zh.includes("Git"));
+    strictEqual((await call(syncSettle, {})).settled, false);
+    strictEqual(road.rounds, 0);
+  }
+  const { call, world, orbit } = await open(t, { team: true });
+  strictEqual((await call(syncSettle, {})).settled, true);
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" }));
+  strictEqual((await call(syncSettle, {})).settled, false);
 });
 
 test("a phone, which has no Git, still says what keeps it in step", { tags: ["sync.status-op"] }, async t => {

@@ -70,6 +70,7 @@ export default implement(syncModule, async context => {
       syncNow: { async run(_, turn) {
         const now = carrier();
         const stopped = actions.snapshot();
+        if (stopped.teamGit) return { ...look(now), phase: "stopped" as const, says: stopped.teamGit };
         if (stopped.paused || stopped.holds) return { ...look(now), phase: "paused" as const };
         await now.now(turn.signal);
         return look(now);
@@ -84,11 +85,12 @@ export default implement(syncModule, async context => {
         return {
           ...control,
           by: [...actions.byGit() ? ["git" as const] : [], ...actions.byNative() ? ["obsidian-sync" as const] : []],
-          phase: stopped ? "paused" : state.phase, waiting: state.waiting, says: stopped ? null : state.says,
-          since: control.paused?.since ?? state.since as Moment | null, cause: stopped ? null : state.cause ?? null,
+          phase: control.teamGit ? "stopped" : stopped ? "paused" : state.phase, waiting: state.waiting,
+          says: control.teamGit ?? (stopped ? null : state.says),
+          since: control.paused?.since ?? state.since as Moment | null, cause: stopped || control.teamGit ? null : state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
           ownCommits: state.ownCommits ?? null,
-          held: held.filter(([, why]) => !meant(why)).length, asks: decisions + Number(!!control.damaged) + (control.holds?.filter(row => row.interrupted).length ?? 0) + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+          held: held.filter(([, why]) => !meant(why)).length, asks: decisions + Number(!!control.damaged || !!control.teamGit) + (control.holds?.filter(row => row.interrupted).length ?? 0) + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
         };
       },
     },

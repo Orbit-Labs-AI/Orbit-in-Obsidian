@@ -221,7 +221,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
     const host: Running["host"] = {
       person: { ...who, id }, profile: account,
-      disk, carrier: forRecords(git ?? carrier, sync),
+      disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       local, device: identity, clock: time,
       privacy: { tell },
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
@@ -231,7 +231,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const { form } = options.device, name = deviceName(options.device);
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
-    const proof = backupProof(() => syncVault(app), identity);
+    const proof = backupProof(() => space.kind === "solo" ? syncVault(app) : null, identity);
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git && gitHost && desktop) {
       const previous = desktop.deviceSync(gitHost.options, (version, bytes) => local.write(new Map([["sync/aside/" + version, bytes]])));

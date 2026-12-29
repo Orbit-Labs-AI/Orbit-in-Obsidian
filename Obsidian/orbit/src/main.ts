@@ -197,7 +197,6 @@ export default class OrbitPlugin extends Plugin {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       this.#services = services;
-      this.#watchSync(shell, services, language);
       this.#pages = pages;
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
@@ -232,6 +231,8 @@ export default class OrbitPlugin extends Plugin {
       return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
+      this.#clearWarning?.();
+      this.#clearWarning = undefined;
       const previous = this.#window;
       if (previous) shown.clear();
       this.running = undefined;
@@ -302,6 +303,7 @@ export default class OrbitPlugin extends Plugin {
           this.pages = pages;
           this.fields = editor.fields;
           this.running = running;
+          if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services, language);
           this.#diagramStop?.();
           const syncDiagrams = () => diagrams.host.applySettings({
             orbitTheme: running.orbit.me.setting(diagramOrbitTheme),

@@ -156,7 +156,11 @@ export const page: Draw = (screen, stay) => {
       status.holds?.map(row => h(ActionRow, { key: row.operation, label: pair(row.for) },
         h(StateMark, { state: "waiting", label: fill(row.interrupted ? ["{name}未完成", "{name} was interrupted"] : ["正在{name}", "{name} in progress"], { name: pair(row.for) }) }),
         row.interrupted && h(Button, { label: ["继续同步现有修改", "Resume with the changes so far"], onPress: attempt(() => stay.call(syncRelease, { token: row.token })) }))),
-      !status.by.length && !status.damaged && none(computer),
+      status.teamGit && !status.damaged && h(EmptyState, {
+        kind: "off", icon: "git-branch", reason: ["需要 Git 同步", "Git sync required"], detail: pair(status.teamGit),
+        ...(computer && { primary: { label: settings, onPress: openSetting } }),
+      }),
+      !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
       settled && [
         stands(said(status)),

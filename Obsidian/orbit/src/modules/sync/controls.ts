@@ -26,12 +26,24 @@ export async function controls(context: Context, tell: () => void) {
       throw error;
     }
   };
-  const byGit = () => !!road && !invalid() && context.setting(gitCarries);
-  const byNative = () => context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync";
+  const team = context.workspace.kind === "team";
+  const nativeHere = () => context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync";
+  const byGit = () => !!road && !invalid() && context.setting(gitCarries) && !(team && nativeHere());
+  const byNative = () => !team && nativeHere();
+  const needsGit = () => !team || byGit() ? null : !road ? {
+    zh: "团队仓库必须通过 Git 同步。请在电脑上打开此仓库并设置 Git。",
+    en: "A shared workspace needs Git sync. Open this vault on a computer and set up Git.",
+  } : nativeHere() ? {
+    zh: "请先在 Obsidian 设置中断开此仓库的个人同步，再启用 Git 同步。Obsidian Sync 不能在成员之间传递修改。",
+    en: "Disconnect personal Sync for this vault in Obsidian settings, then enable Git sync. Obsidian Sync cannot deliver changes between members.",
+  } : {
+    zh: "团队仓库必须通过 Git 同步。请在同步设置中核对远端地址并启用 Git 同步。",
+    en: "A shared workspace needs Git sync. Check the remote and enable Git in Sync settings.",
+  };
   const snapshot = () => {
     const now = context.now(), pause = context.get(stops, "pause");
     const held = [...context.all(stops)].filter(row => row.token !== "pause");
-    const since = pause?.since, until = pause?.until ?? null;
+    const since = pause?.since, until = pause?.until ?? null, teamGit = needsGit();
     const current = since && (!until || Date.parse(until) > now) ? { since, until, long: !until && now - Date.parse(since) > day } : null;
     return {
       ...(current && { paused: current }),
@@ -40,6 +52,7 @@ export async function controls(context: Context, tell: () => void) {
         return { operation: row.operation, for: row.for, token: interrupted ? row.token : "", interrupted };
       }) }),
       ...(invalid() && { damaged: true }),
+      ...(teamGit && { teamGit }),
     };
   };
   const update = () => {
@@ -83,6 +96,7 @@ export async function controls(context: Context, tell: () => void) {
     const no = (says: Name) => ({ settled: false, says });
     const state = snapshot();
     if (state.damaged) return no(damaged);
+    if (state.teamGit) return no(state.teamGit);
     if (state.holds) return no(state.holds[0]!.for);
     if (state.paused || reserved.size) return no(paused);
     if (byNative()) {
