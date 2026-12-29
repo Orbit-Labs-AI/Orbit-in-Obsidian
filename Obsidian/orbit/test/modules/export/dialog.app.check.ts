@@ -50,18 +50,34 @@ await walk(session, hand, "export-dialog", ready, [
     assert.deepEqual(await hand.run(() => document.querySelectorAll(".modal-container .modal").length), 0);
     await hand.picture("1-pdf-en");
   }],
+  ["Markdown keeps the selected reader and properties across a format change", async () => {
+    await hand.press("Markdown", "Markdown");
+    await hand.press("reader", "GitHub and the like");
+    await hand.press("other editor", "Any other editor, or a mail");
+    await hand.press("properties", "No properties");
+    await hand.reach("include author", () => document.querySelector(".orbit-layer .orbit-checkbox"));
+    await hand.key("Escape");
+    await says("1 property");
+    await hand.press("PDF", "PDF");
+    await drawn();
+    await hand.press("Markdown", "Markdown");
+    await says("Any other editor, or a mail");
+    await says("1 property");
+    await hand.press("PDF", "PDF");
+    await drawn();
+  }],
   ["paper and pages are chosen by clicks, and the file has them", async () => {
     await answer(join(out, "Harbour.pdf"));
     await hand.press("paper", "A4");
     await hand.press("A5", "A5");
     await says("A5");
-    await hand.press("what follows the saving", "Links and saving");
+    await hand.press("the options", "Options");
     await hand.reach("open when saved", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1));
     await hand.until("nothing is opened on this computer", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1)!.getAttribute("aria-checked") === "false");
-    await hand.press("what follows the saving", "Links and saving");
+    await hand.press("the options", "Options");
     await drawn();
     await hand.reach("the number below the first page", () => document.querySelector('.orbit-dialog [data-page="1"] .orbit-export-number'));
-    await says("Pages 2-");
+    await hand.until("the range begins with page 2", () => document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-action-row input")?.value.startsWith("2-"));
     await hand.picture("2-pages-en");
     await hand.press("export", "Export");
     await gone();
@@ -74,7 +90,9 @@ await walk(session, hand, "export-dialog", ready, [
     await answer(join(out, "Harbour.docx"));
     await command("orbit:export.run-word");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
+    await hand.press("the options", "Options");
     await says("differences in Word");
+    await hand.press("the options", "Options");
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
     await hand.until("both diagrams stand in the sheet", () => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].filter(one => one.naturalWidth > 200).length === 2);
     await hand.picture("3-word-en");
@@ -157,7 +175,7 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.press("close", "取消");
     await gone();
   }],
-  ["on a phone it is Word alone, and the file lands in the vault", async () => {
+  ["on a phone without printing, Word saves in the vault", async () => {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
     await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
     await new Promise(done => setTimeout(done, 2500));
@@ -168,7 +186,9 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
+    await hand.press("options", "选项");
     await says("1.16");
+    await hand.press("preview", "预览");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
     await gone();

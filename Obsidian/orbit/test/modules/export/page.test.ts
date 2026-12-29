@@ -10,7 +10,8 @@ before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]
 after(() => { chrome?.close(); files?.close(); });
 declare const bench: Bench;
 
-const CONTROLS = ".orbit-dialog button, .orbit-dialog [role=button], .orbit-dialog [role=radio], .orbit-layer [role=radio], .orbit-layer [role=option], .orbit-dialog [role=switch]";
+const CONTROLS = ".orbit-dialog button, .orbit-dialog [role=button], .orbit-dialog [role=radio], .orbit-layer [role=radio], .orbit-layer [role=option], .orbit-layer [role^=menuitem], .orbit-dialog [role=switch]";
+const range = () => document.querySelector<HTMLInputElement>(".orbit-action-row input")?.value;
 async function use(t: TestContext, query: string, work: (one: { screen: Screen; until<A extends unknown[]>(test: (...all: A) => boolean, ...all: A): Promise<void>; press(words: string): Promise<void> }) => Promise<void>, [width, height, touch] = [1100, 800, false] as [number, number, boolean]) {
   const screen = await chrome.page(`${files.url}/test/modules/export/page/index.html?lang=en${query}`);
   t.after(() => screen.close());
@@ -30,14 +31,49 @@ async function use(t: TestContext, query: string, work: (one: { screen: Screen; 
     for (let turn = 0; turn < 100; turn += 1) { const at = await screen.run(spot, words, CONTROLS); if (at) { await screen.rest(60); await screen.click((await screen.run(spot, words, CONTROLS)) ?? at); await screen.rest(60); return; } await new Promise(done => setTimeout(done, 40)); }
     throw new Error(`no "${words}" in ${await screen.run(() => document.body.innerText.slice(0, 900))}`);
   };
-  await until(() => document.querySelector(".orbit-export-page canvas, .orbit-export-sheet") !== null && getComputedStyle(document.querySelector(".orbit-dialog")!).visibility === "visible");
+  await until(() => document.querySelector(".orbit-export-page canvas, .orbit-export-sheet, .orbit-export-md-main > *") !== null && getComputedStyle(document.querySelector(".orbit-dialog")!).visibility === "visible");
   await work({ screen, until, press });
   deepStrictEqual(await screen.run(() => bench.errors), []);
 }
 const open = () => document.querySelector(".orbit-dialog") !== null;
 
 describe("the export dialog in a real window", { concurrency: 3 }, () => {
-  test("paper is chosen by a press on its word, the preview follows, and Mod+Enter saves with it", { tags: ["export.pdf-dialog", "export.pdf-paper"] }, t => use(t, "", async ({ screen, until, press }) => {
+  for (const width of [1100, 390]) for (const format of ["pdf", "docx", "md"]) {
+    test(`one row and at most one warning below the ${format} preview at ${width}`, { tags: ["export.pdf-dialog"] }, t => use(t, "&links&format=" + format, async ({ screen }) => {
+      const layout = await screen.run(() => {
+        const body = document.querySelector(".orbit-dialog-text")!, look = body.querySelector(".orbit-export-look")!;
+        const alerts = [...body.querySelectorAll(".orbit-alert-bar")];
+        const tools = [...body.querySelectorAll<HTMLElement>(":scope > .orbit-segmented, :scope > .orbit-action-row, .orbit-disclosure-line")];
+        const rows = new Set(tools.map(tool => Math.round(tool.getBoundingClientRect().top)));
+        return [body.querySelectorAll(".orbit-editable-word").length, alerts.length,
+          alerts.every(alert => !!(look.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          rows.size, tools.every(tool => tool.getBoundingClientRect().bottom <= look.getBoundingClientRect().top)];
+      });
+      deepStrictEqual(layout, [0, format === "docx" ? 0 : 1, true, 1, true]);
+    }, [width, 844, width === 390]));
+  }
+
+  test("Markdown keeps the reader, source and properties across formats and offers one way to omit embedded notes", t => use(t, "&links&format=md", async ({ screen, until, press }) => {
+    await press("GitHub and the like");
+    await press("Any other editor, or a mail");
+    await press("No properties");
+    await until(() => !!document.querySelector(".orbit-layer .orbit-checkbox"));
+    await screen.click(await screen.at(".orbit-layer .orbit-checkbox"));
+    await screen.key("Escape");
+    await press("Source");
+    await press("Word");
+    await until(() => !!document.querySelector(".orbit-export-sheet"));
+    await press("Markdown");
+    await until(() => !!document.querySelector('.orbit-action-row [aria-pressed="true"]'));
+    ok(await screen.run(() => document.querySelector(".orbit-action-row")!.textContent!.includes("Any other editor, or a mail")));
+    await press("Leave them out");
+    await until(() => document.querySelector(".orbit-alert-bar")?.textContent?.includes("Include them") === true);
+    strictEqual(await screen.run(() => document.querySelectorAll(".orbit-alert-bar").length), 1);
+    await press("1 property");
+    await until(() => !!document.querySelector(".orbit-layer .orbit-checkbox"));
+  }));
+
+  test("paper is chosen in a menu, the preview follows, and Mod+Enter saves with it", { tags: ["export.pdf-dialog", "export.pdf-paper"] }, t => use(t, "", async ({ screen, until, press }) => {
     await press("A4");
     await press("A5");
     await until(() => bench.printed.at(-1)?.pageSize === "A5" && document.querySelector(".orbit-dialog")!.textContent!.includes("A5"));
@@ -101,12 +137,13 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector(".orbit-export-page canvas") !== null);
     const seen: string[] = [];
     for (let turn = 0; turn < 18; turn += 1) { await screen.key("Tab"); seen.push(await here()); }
-    for (const words of ["A4", "Portrait", "All 5 pages", "1", "Page breaks", "Fonts", "Cancel", "Export"]) ok(seen.includes(words), `${words}: ${seen}`);
+    for (const words of ["A4", "Portrait", "All 5 pages", "Options", "1", "Cancel", "Export"]) ok(seen.includes(words), `${words}: ${seen}`);
     strictEqual(seen.filter(one => /^\d$/.test(one)).length <= 2, true, "the pages are one stop, however many there are");
     await to("1");
     await screen.key("ArrowRight");
     await screen.key(" ");
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Pages 1, 3-5") && document.querySelector("[data-page='2']")!.hasAttribute("data-left-out"));
+    await until(() => document.querySelector("[data-page='2']")!.hasAttribute("data-left-out"));
+    deepStrictEqual([await screen.run(range), await here()], ["1, 3-5", "2"]);
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-look")!.hasAttribute("data-close"));
   }));
@@ -121,20 +158,64 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await screen.click(await middle(".orbit-export-page canvas"));
     await until((before: number) => Math.abs(document.querySelector(".orbit-export-page")!.getBoundingClientRect().width - before) < 1, before);
     await screen.click(await middle("[data-page='2'] .orbit-export-number"));
-    await until(() => document.querySelector("[data-page='2']")!.hasAttribute("data-left-out") && document.querySelector(".orbit-dialog")!.textContent!.includes("Pages 1, 3-5"));
+    await until(() => document.querySelector("[data-page='2']")!.hasAttribute("data-left-out"));
+    strictEqual(await screen.run(range), "1, 3-5");
   }));
 
-  test("one line says what links carry out of the vault, and its word keeps the text only", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
+  test("some pages are chosen in the menu, and the cursor stands in the field for their numbers", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until, press }) => {
+    await press("All 5 pages");
+    await press("Some pages");
+    await until(() => document.activeElement?.matches(".orbit-action-row input") === true);
+    await screen.type("2-3");
+    await until(() => bench.printed.length > 0 && [...document.querySelectorAll("[data-left-out]")].map(one => (one as HTMLElement).dataset.page).join() === "1,4,5");
+  }));
+
+  for (const lang of ["en", "zh"]) test(`what one chooses each time stands in one line, every control as high as the next, in ${lang}`, { tags: ["export.pdf-dialog"] }, t => use(t, "&links&lang=" + lang, async ({ screen }) => {
+    const lines = await screen.run(() => [...document.querySelectorAll(".orbit-dialog-text > .orbit-segmented, .orbit-action-row .orbit-picker, .orbit-action-row .orbit-segmented")].filter(one => one.compareDocumentPosition(document.querySelector(".orbit-export-look")!) & Node.DOCUMENT_POSITION_FOLLOWING).map(one => { const { top, height } = one.getBoundingClientRect(); return [Math.round(top), Math.round(height)].join(" high "); }));
+    strictEqual(lines.length, 4);
+    strictEqual(new Set(lines).size, 1, lines.join(", "));
+  }));
+
+  test("the options stand beside the pages, which stay in sight and follow them; what was changed can be put back", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until, press }) => {
+    await press("Options");
+    const [pages, side] = await screen.run(() => [".orbit-export-look", ".orbit-disclosure-body"].map(find => { const { left, right, height } = document.querySelector(find)!.getBoundingClientRect(); return { left, right, height }; }));
+    ok(pages!.right <= side!.left && pages!.right - pages!.left > 400 && Math.abs(pages!.height - side!.height) < 1, JSON.stringify([pages, side]));
+    await press("Normal");
+    await press("Wide");
+    await until(() => bench.printed.at(-1)?.margin === "wide");
+    await press("Restore all defaults");
+    await until(() => bench.printed.at(-1)?.margin === "normal");
+  }));
+
+  test("narrow Options warns about vault links after switching from Word and exports only the requested PDF page", { tags: ["export.pdf-dialog"] }, t => use(t, "&links&format=docx", async ({ screen, until, press }) => {
+    await press("Options");
+    await press("Word");
+    await press("PDF");
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
-    await press("text only");
+    strictEqual(await screen.run(() => document.querySelector(".orbit-export-look") === null), true);
+    await press("Keep the text only");
+    await until(() => bench.printed.at(-1)?.internalLinks === "plain");
+    await press("All 5 pages");
+    await press("Some pages");
+    await screen.click(await screen.at(".orbit-setting-line input[data-first]"));
+    await screen.type("2");
+    await press("Export");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    strictEqual(await screen.run(() => bench.printed.at(-1)?.pageRange), "2");
+  }, [620, 900, false]));
+
+  test("one line says what links carry out of the vault, and its button keeps the text only", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
+    await press("Keep the text only");
     await until(() => bench.printed.at(-1)?.internalLinks === "plain");
     await until(() => !document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
   }));
 
   test("own text for the header is typed where the choices are", { tags: ["export.pdf-header"] }, t => use(t, "", async ({ screen, until, press }) => {
-    const part = async (name: string) => { await screen.run((name: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-disclosure button, .orbit-disclosure [role=button], .orbit-disclosure summary")].find(one => one.textContent!.trim().startsWith(name))!.click(); }, name); await screen.rest(120); };
-    await part("Header and footer");
+    await press("Options");
     await press("Nothing");
+    await press("Custom…");
+    await until(() => document.activeElement?.matches(".orbit-setting-line input") === true);
     await screen.type("Draft {{date}}");
     await screen.rest(120);
     await screen.key("Enter");
@@ -163,4 +244,26 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
       deepStrictEqual(wrong, []);
     }, [width, height, touch]));
   }
+
+  test("below 860 px, Preview and Options switch as tabs while format sits on the right", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until, press }) => {
+    const bar = await screen.run(() => {
+      const tabs = [...document.querySelectorAll<HTMLElement>(".orbit-action-row .orbit-segmented-option")].map(el => el.innerText.trim());
+      const picker = document.querySelector<HTMLElement>(".orbit-action-row .orbit-picker-trigger")?.innerText.trim() ?? "";
+      return { tabs, picker };
+    });
+    deepStrictEqual(bar, { tabs: ["Preview", "Options"], picker: "PDF" });
+    await press("Options");
+    await until(() => document.querySelector(".orbit-setting-line") !== null && document.querySelector(".orbit-export-look") === null);
+    await press("Normal");
+    await press("Wide");
+    await press("Preview");
+    await until(() => bench.printed.at(-1)?.margin === "wide" && document.querySelector(".orbit-export-page canvas") !== null);
+    await press("Options");
+    await until(() => document.querySelector(".orbit-setting-line") !== null && document.querySelector(".orbit-export-look") === null);
+    await press("Wide");
+    await press("Narrow");
+    await press("Export");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    deepStrictEqual(await screen.run(() => [bench.written, bench.printed.at(-1)?.margin]), [["/Users/lin/Documents/Harbour.pdf"], "narrow"]);
+  }, [390, 844, true]));
 });

@@ -1,35 +1,127 @@
 @layer orbit.parts {
+  .orbit-export-window .orbit-dialog-words {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+
   .orbit-dialog-body:has(.orbit-export-look) {
     display: flex;
     flex-direction: column;
   }
 
-  /* The pages take what the lines around them leave of the window. */
   .orbit-dialog-text:has(> .orbit-export-look) {
     flex: 1 1 700px;
     min-block-size: min-content;
-    grid-template: "format facts" auto "look look" minmax(300px, 1fr) / auto minmax(0, 1fr);
+    grid-template: "format . tools folds" auto "look look look look" minmax(300px, 1fr) / auto minmax(0, 1fr) minmax(0, max-content) auto;
     align-content: stretch;
-    gap: 6px 22px;
+    gap: 12px 16px;
+  }
+
+  .orbit-dialog-text:has(> .orbit-export-look ~ .orbit-disclosure[data-open]) {
+    grid-template: "format tools tools folds" auto
+                   "look look side side" minmax(300px, 1fr) / auto minmax(0, 1fr) minmax(0, 240px) 104px;
   }
 
   .orbit-dialog-text:has(> .orbit-export-look) > * { grid-column: 1 / -1; }
-  .orbit-dialog-text > .orbit-segmented:first-child:has(~ .orbit-export-look) { grid-area: format; }
-  .orbit-dialog-text > .orbit-segmented:first-child + .orbit-sentence-pattern:has(~ .orbit-export-look) { grid-area: facts; align-self: center; }
-  .orbit-dialog-text > .orbit-export-look ~ :is(.orbit-loading-state, .orbit-failed-state) { grid-area: look; z-index: 1; }
 
-  .orbit-dialog-text:has(> .orbit-export-look[data-markdown]) {
-    grid-template: none;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-auto-rows: auto;
+  .orbit-dialog-text:has(> .orbit-export-look ~ .orbit-disclosure[data-open]) > .orbit-export-look {
+    grid-column: 1 / 3;
+    margin-inline-end: 0;
+    padding-inline-end: 0;
   }
 
-  .orbit-dialog-text:has(> .orbit-export-look[data-markdown]) > .orbit-segmented:first-child { grid-area: auto; grid-column: 1; grid-row: 1; }
-  .orbit-dialog-text:has(> .orbit-export-look[data-markdown]) > .orbit-segmented:first-child + .orbit-sentence-pattern { grid-area: auto; grid-column: 2; grid-row: 1; align-self: center; }
-  .orbit-dialog-text:has(> .orbit-export-look[data-markdown]) > .orbit-segmented:not(:first-child) { grid-column: 1; justify-self: start; }
-  .orbit-dialog-text:has(> .orbit-export-look[data-markdown]) > .orbit-segmented:not(:first-child) + .orbit-editable-word { grid-column: 2; justify-self: end; align-self: center; }
-  .orbit-dialog-text > .orbit-export-look[data-markdown] { grid-area: auto; grid-column: 1 / -1; min-block-size: 320px; }
-  .orbit-dialog-text > .orbit-export-look[data-markdown] ~ :is(.orbit-loading-state, .orbit-failed-state) { grid-area: auto; grid-column: 1 / -1; }
+  .orbit-dialog-text > .orbit-segmented:has(~ .orbit-export-look) { grid-area: format; align-self: center; }
+  .orbit-dialog-text > .orbit-export-look ~ :is(.orbit-loading-state, .orbit-failed-state) { grid-area: look; z-index: 1; }
+
+  .orbit-dialog-text:has(> .orbit-export-look) > .orbit-action-row {
+    position: static;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .orbit-dialog-text > .orbit-action-row:has(~ .orbit-export-look) { grid-area: tools; flex-wrap: nowrap; justify-content: end; }
+  .orbit-action-row:has(~ .orbit-export-look) > * { flex: 0 1 auto; min-inline-size: 0; inline-size: auto; }
+  .orbit-export-window .orbit-action-row .orbit-picker {
+    max-inline-size: 180px;
+  }
+
+  .orbit-export-window .orbit-field:not(.orbit-text *) {
+    margin-inline: 0;
+  }
+
+  .orbit-export-window .orbit-action-row .orbit-field-frame {
+    inline-size: auto;
+    min-inline-size: 0;
+  }
+
+  .orbit-export-window .orbit-action-row .orbit-plain-field {
+    max-inline-size: 112px;
+  }
+
+  .orbit-export-window .orbit-picker-trigger {
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  .orbit-export-window .orbit-picker-val {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-inline-size: 0;
+  }
+
+  .orbit-export-window .orbit-alert-bar {
+    grid-column: 1 / -1;
+  }
+
+  .orbit-dialog-text > .orbit-export-look ~ .orbit-disclosure { display: contents; }
+  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-line { grid-area: folds; gap: 8px; }
+  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-line > .orbit-disclosure-word { margin-inline: 0; }
+
+  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-body {
+    --orbit-column: 160px;
+    grid-area: side;
+    block-size: 0;
+    min-block-size: 100%;
+    align-content: start;
+    gap: 24px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin-inline-end: -24px;
+    padding: 8px 24px 16px 0;
+  }
+
+  .orbit-export-window .orbit-setting-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 52%);
+    align-items: center;
+    gap: 12px;
+  }
+
+  .orbit-export-window .orbit-setting-line-value {
+    display: grid;
+    gap: 8px;
+  }
+
+  .orbit-export-window .orbit-setting-line-label {
+    font-size: var(--orbit-body);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-export-window .orbit-disclosure-body {
+    gap: 12px;
+  }
+
+  .orbit-export-window .orbit-dialog[data-page] .orbit-dialog-foot > .orbit-button:not([data-tone="main"]) {
+    display: none;
+  }
+
+  .orbit-export-window .orbit-dialog[data-page] .orbit-dialog-foot > .orbit-button[data-tone="main"] {
+    flex: 1 1 100%;
+    min-block-size: 44px;
+  }
 
   .orbit-export-look {
     grid-area: look;
@@ -37,7 +129,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     margin-inline: -24px;
-    padding: 6px 24px 4px;
+    padding: 8px 24px 4px;
   }
 
   .orbit-dialog[data-page] .orbit-export-look {
@@ -50,7 +142,7 @@
   .orbit-export-look ~ .orbit-loading-state {
     place-self: center;
     inline-size: auto;
-    padding: 6px 14px;
+    padding: 8px 16px;
     border-radius: var(--orbit-round);
     background: var(--orbit-ground);
     box-shadow: 0 0 0 1px var(--orbit-line);
@@ -74,11 +166,10 @@
 
   .orbit-export-look[data-sheets]:empty::before { inline-size: min(100cqi, (100cqb - var(--orbit-target) - 4px) * 0.707); }
 
-  /* Whole sheets beside each other; a press brings one to reading size, with the others above and below it. */
   .orbit-export-pages {
     --orbit-export-sheet: min(var(--orbit-export-wide), 100cqi, (100cqb - var(--orbit-target) - 4px) * var(--orbit-export-ratio));
     display: flex;
-    gap: 26px;
+    gap: 24px;
     inline-size: max-content;
     min-inline-size: 100%;
     justify-content: center;
@@ -98,10 +189,10 @@
     aspect-ratio: var(--orbit-export-ratio);
     margin-block-end: calc(var(--orbit-target) + 4px);
     cursor: zoom-in;
-    scroll-margin: 6px;
+    scroll-margin: 8px;
   }
 
-  [data-close] > .orbit-export-pages > .orbit-export-page { margin-block-end: 18px; cursor: zoom-out; }
+  [data-close] > .orbit-export-pages > .orbit-export-page { margin-block-end: 16px; cursor: zoom-out; }
   [data-tall] > .orbit-export-pages > .orbit-export-page { cursor: default; }
 
   .orbit-export-page > canvas {
@@ -109,11 +200,6 @@
     inline-size: 100%;
     block-size: 100%;
     transition: opacity var(--orbit-quick);
-  }
-
-  .orbit-export-page-html {
-    overflow: hidden;
-    cursor: default;
   }
 
   .orbit-export-frame {
@@ -127,7 +213,7 @@
 
   .orbit-export-number {
     position: absolute;
-    inset-block-start: calc(100% + 3px);
+    inset-block-start: calc(100% + 4px);
     inset-inline-start: 50%;
     translate: -50% 0;
     display: inline-flex;
@@ -143,10 +229,8 @@
   }
 
   .orbit-export-number:hover { background: var(--orbit-near); color: var(--orbit-ink); }
-  [data-close] .orbit-export-number,
-  .orbit-export-look[data-markdown]:empty::before { display: none; }
+  [data-close] .orbit-export-number { display: none; }
 
-  /* A ring that is filled while the page goes into the file: seen once one has begun to choose. */
   .orbit-export-number::before {
     content: "";
     position: absolute;
@@ -196,13 +280,48 @@
   .orbit-export-sheet li { display: list-item; }
   .orbit-export-sheet li[data-task] { list-style: none; margin-inline-start: -1.2em; }
   .orbit-export-sheet blockquote { padding-inline-start: 1em; border-inline-start: 1px solid currentcolor; }
-  .orbit-export-sheet :is(pre, [data-box]) { padding: 10px 14px; white-space: pre-wrap; }
+  .orbit-export-sheet :is(pre, [data-box]) { padding: 12px 16px; white-space: pre-wrap; }
   .orbit-export-sheet [data-box] { white-space: normal; }
   .orbit-export-sheet table { inline-size: 100%; border-collapse: collapse; }
   .orbit-export-sheet :is(th, td) { padding: 4px 8px; border: 1px solid color-mix(in srgb, currentcolor 25%, transparent); vertical-align: top; text-align: start; }
   .orbit-export-sheet img { max-inline-size: 100%; block-size: auto; }
   .orbit-export-sheet hr { block-size: 1px; margin-block: 1.4em; background: color-mix(in srgb, currentcolor 30%, transparent); }
 
+  @media (hover: none) {
+    .orbit-export-number::before { opacity: 1; }
+  }
+
+  .orbit-export-look:is([data-blocked], [data-markdown]):empty::before { display: none; }
+
+  @container orbit (max-width: 859.98px) {
+    .orbit-dialog-text:has(> .orbit-export-look) {
+      grid-template: "tools" auto "look" minmax(300px, 1fr) / minmax(0, 1fr);
+    }
+
+    .orbit-dialog-text > .orbit-action-row:has(~ .orbit-export-look) > .orbit-action-row-end {
+      margin-inline-start: auto;
+    }
+
+    .orbit-export-window .orbit-dialog-body { scroll-padding-block-start: calc(var(--orbit-target) + 24px); }
+
+    .orbit-export-window .orbit-dialog-text > .orbit-action-row {
+      position: sticky;
+      inset-block-start: -2px;
+      inset-block-end: auto;
+      flex-wrap: nowrap;
+      justify-content: space-between;
+      z-index: 2;
+    }
+
+    .orbit-export-window .orbit-alert-bar .orbit-button { min-block-size: 44px; }
+
+    .orbit-export-pages {
+      --orbit-export-sheet: min(var(--orbit-export-wide), 100cqi);
+      flex-direction: column;
+      align-items: center;
+      inline-size: 100%;
+    }
+  }
   .orbit-export-md {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(220px, 280px);
@@ -314,7 +433,7 @@
     overflow-wrap: anywhere;
   }
 
-  @container orbit-export (inline-size < 700px) {
+  @container orbit-export (inline-size < 900px) {
     .orbit-export-md {
       grid-template-columns: minmax(0, 1fr);
     }
