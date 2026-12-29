@@ -115,4 +115,3 @@ test("core-107: lifecycle.archive moves a note into excluded Archive/ while unas
   assert.equal(has("Archive/Plans/Old.md"), true);
   assert.equal(has("Plans/Old.md"), false);
 });
-
