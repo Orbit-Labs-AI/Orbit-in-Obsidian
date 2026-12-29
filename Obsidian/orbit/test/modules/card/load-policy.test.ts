@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  cardModule, fetchCard, getCard, githubSources, loadCard, pathExclusions, refreshCards, setOnline,
+  cardModule, fetchCard, fetchOnline, getCard, githubSources, loadCard, pathExclusions, refreshCards, setOnline,
   type GitHubSource, type PathExclusion,
 } from "../../../src/contracts/card.ts";
 import { web } from "../../../src/contracts/services.ts";
-import { contract, give, offer, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, offer, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import type { CardDesk } from "../../../src/modules/card/parts.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
 import { World } from "../../kit/world/world.ts";
@@ -168,4 +168,16 @@ test("a long metadata attribute does not stall reading the rest of the page head
   assert.deepEqual(sent, [url]);
   assert.equal(result.state, "ok");
   assert.match(JSON.stringify(result.card), /Salt marsh/);
+});
+
+test("with Fetch link cards online off an uncached card on an opened note contacts no site until allowed", { tags: ["card.load-policy", "card.offline"] }, async t => {
+  const { orbit, world, sent } = await reading(t);
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: false } }));
+  const miss = (await world.finish(orbit.me.call(getCard, link))).out;
+  assert.equal(miss.state, "press");
+  assert.deepEqual(sent, [], "cache miss on note open stays local while card.fetch-online is off");
+  await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: true } }));
+  const allowed = (await world.finish(orbit.me.call(getCard, link))).out;
+  assert.equal(allowed.state, "ok");
+  assert.deepEqual(sent, [url]);
 });

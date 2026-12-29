@@ -285,3 +285,32 @@ test("Path containment rejects lowercase drives, dot segments and uncaptured inv
   assert.deepEqual(target.bytes("__proto__"), Uint8Array.of(4));
   assert.deepEqual(target.bytes("toString"), Uint8Array.of(6));
 });
+
+test("A file path and its descendant cannot coexist on one device, while git replaces one with the other atomically", () => {
+  const source = new DeviceFolder();
+  const target = new DeviceFolder();
+  target.write("records/state", Uint8Array.of(1));
+  assert.throws(() => target.write("records/state/entry.json", Uint8Array.of(2)), /conflicts/);
+  target.write("records/other/entry.json", Uint8Array.of(3));
+  assert.throws(() => target.write("records/other", Uint8Array.of(4)), /conflicts/);
+  assert.deepEqual(target.paths(), ["records/other/entry.json", "records/state"]);
+
+  source.write("records/state/entry.json", Uint8Array.of(5));
+  const add = source.capture(["records/state/entry.json"]);
+  assert.throws(() => add.file(target, "records/state/entry.json"), /conflicts/);
+  assert.deepEqual(target.paths(), ["records/other/entry.json", "records/state"]);
+
+  source.write("records/state", null);
+  const swap = source.capture(["records/state/entry.json", "records/state"]);
+  assert.equal(swap.git(target), "delivered");
+  assert.deepEqual(target.paths(), ["records/other/entry.json", "records/state/entry.json"]);
+  assert.deepEqual(target.bytes("records/state/entry.json"), Uint8Array.of(5));
+  assert.equal(target.bytes("records/state"), null);
+
+  source.write("records/state/entry.json", null);
+  source.write("records/state", Uint8Array.of(6));
+  const back = source.capture(["records/state", "records/state/entry.json"]);
+  assert.equal(back.git(target), "delivered");
+  assert.deepEqual(target.paths(), ["records/other/entry.json", "records/state"]);
+  assert.deepEqual(target.bytes("records/state"), Uint8Array.of(6));
+});

@@ -68,6 +68,7 @@ const named = {
   found: { zh: "找到了", en: "Found" },
 } as const satisfies Record<string, Name>;
 
+const selectionError = (code: string) => new Refusal(code, openFromSelection.refuses![code]!);
 const countOf = (n: number): Name => n === 1 ? named.countOne : { zh: named.count.zh.replace("{n}", String(n)), en: named.count.en.replace("{n}", String(n)) };
 
 const parsePicks = (raw: string): readonly Pick[] => {
@@ -141,7 +142,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
 
   const keyFor = async (path: string, ui: Screens, eye: Look): Promise<FileKey> => {
     await register.ready;
-    if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", openFromSelection.refuses!.private!);
+    if (!register.now || register.now.privacy(path, eye) === "unknown") throw selectionError("private");
     const existing = register.now.keyOf(path, eye);
     if (existing) return existing;
     if (eye.by.agent) throw new Refusal("missing", refusal.noNote);
@@ -168,7 +169,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
         void anchorsNow().then(engine => {
           if (mine !== turn || context.signal.aborted) return;
           if (!engine) return show([]);
-          stop = watchTaskPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) } as Anchors, same, file, show);
+          stop = watchTaskPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) }, same, file, show);
         });
       };
       readers.add(restart);
@@ -185,15 +186,20 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
     open: task => void getStay(getScreens()).call(openItem, { item: task }),
   });
 
+  const selection = (ui: Screens, path: string) => {
+    const picked = ui.notes.picked();
+    return picked?.path === path && picked.spans.length ? picked : null;
+  };
+
   const fromSelection = async (input: Of<typeof openFromSelection.input>, eye: Eye): Promise<Of<typeof openFromSelection.output>> => {
     const ui = getScreens(), current = ui.note.value;
     const path = input.path ?? current?.path;
-    if (!path) throw new Refusal("no-note", openFromSelection.refuses!["no-note"]!);
-    const picked = ui.notes.picked();
-    if (!picked || picked.path !== path || !picked.spans.length) throw new Refusal("no-selection", openFromSelection.refuses!["no-selection"]!);
+    if (!path) throw selectionError("no-note");
+    const picked = selection(ui, path);
+    if (!picked) throw selectionError("no-selection");
     const engine = await anchorsNow();
-    if (!engine) throw new Refusal("anchors-off", openFromSelection.refuses!["anchors-off"]!);
-    if (picked.spans.every(span => isPlainCheckboxLine(picked.text, span))) throw new Refusal("checkbox-line", openFromSelection.refuses!["checkbox-line"]!);
+    if (!engine) throw selectionError("anchors-off");
+    if (picked.spans.every(span => isPlainCheckboxLine(picked.text, span))) throw selectionError("checkbox-line");
     const file = await keyFor(path, ui, eye);
     const { version } = engine.see(file, picked.text);
     const reads = await Promise.all(picked.spans.slice(0, 20).map(async span => (await engine.read(file, version, span)).read));
@@ -216,8 +222,8 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
     const notice = toast(ui.here, {
       key: "task.choose-again", lasting: true, text: words.choose,
       action: { label: words.useSelection, onPress: async () => {
-        const picked = ui.notes.picked();
-        if (!engine || !picked || picked.path !== info.path || !picked.spans.length) throw new Refusal("no-selection", refusal.noSelection);
+        const picked = selection(ui, info.path);
+        if (!engine || !picked) throw new Refusal("no-selection", refusal.noSelection);
         const span = picked.spans[0]!;
         const { version } = engine.see(file, picked.text);
         const { read } = await engine.read(file, version, span);
