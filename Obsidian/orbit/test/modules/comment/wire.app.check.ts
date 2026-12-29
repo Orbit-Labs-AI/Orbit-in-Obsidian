@@ -253,7 +253,7 @@ export async function runCommentWireAppCheck() {
 
     await openNoteAndRunCommand(session, PRIVATE_PATH);
     const local = await waitDialog(session, "private composer", snap => snap.open && snap.hasComposer && snap.focused);
-    assert.match(local.text, /stay on this device|只保存在这台设备/);
+    assert.match(local.text, /kept with your private notes|和你的私密笔记保存在一起/);
     await session.host.type(PRIVATE_TEXT);
     await sendModEnter(session);
     await waitDialog(session, "private discussion", snap => snap.entries === 1 && snap.text.includes(PRIVATE_TEXT));
