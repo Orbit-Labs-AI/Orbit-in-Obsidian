@@ -187,8 +187,8 @@
     background: var(--background-modifier-hover);
   }
   .orbit-text:focus-visible {
-    outline: 2px solid var(--orbit-focus, var(--background-modifier-border-focus));
-    outline-offset: 1px;
+    box-shadow: 0 0 0 2px var(--orbit-focus, var(--background-modifier-border-focus));
+    outline: none;
   }
   .orbit-text.is-edited {
     border: 0;
