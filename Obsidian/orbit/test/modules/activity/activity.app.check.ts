@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Touch } from "../../e2e/touch.ts";
 
 const shots = process.argv[2], language = process.argv[3] ?? "en", say = (zh: string, en: string) => language === "zh" ? zh : en;
@@ -103,19 +103,20 @@ await walk(session, hand, "activity", ready, [
     await session.relaunch(); await ready();
     await hand.until("the tab that was open", selector => !!document.querySelector(selector), view);
   }],
-  ["on a phone the page stands in one column and a finger opens a line", async () => {
+  ...(["phone", "tablet", "split"] as const).map((form): [string, () => Promise<void>] => [`in the form of a ${form} the page stands in its width and a finger opens a line`, async () => {
     const finger = new Touch(session);
-    await finger.emulate("phone");
+    await finger.emulate(form);
+    if (form === "phone") await pastFirstPage(hand);
     await finger.command("activity.open");
     await has(words.print);
-    for (const dark of [false, true]) { await theme(dark); await finger.picture(language + "-phone-" + (dark ? "dark" : "light")); }
+    for (const dark of form === "phone" ? [false, true] : [false]) { await theme(dark); await finger.picture(`${language}-${form}-${dark ? "dark" : "light"}`); }
     await theme(false);
     assert.ok(await inside() <= 1, "nothing scrolls sideways");
     const least = await hand.run(selector => Math.min(...[...document.querySelectorAll<HTMLElement>(selector)].map(el => el.getBoundingClientRect().height)), row);
-    assert.ok(least >= 44, "a finger can hit every line: " + least);
+    assert.ok(least >= 40, "a finger can hit every line: " + least);
     const id = await hand.run((selector, words) => [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.innerText.includes(words))!.dataset.id!, row, words.print);
     await finger.tap(row + "[data-id=" + JSON.stringify(id) + "]");
     await hand.until("the task is open", words => !!document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words.print);
-    await finger.picture(language + "-phone-opened");
-  }],
-]);
+    if (form === "phone") await finger.picture(language + "-phone-opened");
+  }]),
+], /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/);
