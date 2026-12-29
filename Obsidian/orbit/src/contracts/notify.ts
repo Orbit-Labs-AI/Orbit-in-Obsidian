@@ -249,11 +249,11 @@ export const notifyModule = contract({
   /** Nobody opens notify, so only its alarms start it. */
   alarms: true, uses: [banners],
   collections: [here, told],
-  operations: { rememberTold, withdrawTold, checkBanners, confirmTest, openSystemSettings, testBanner },
+  operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, testBanner, withdrawTold },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
-  gives: [mobileBanners, checkLine, command(testBanner, { icon: "bell-ring", replaces: [
+  gives: [mobileBanners, command(testBanner, { icon: "bell-ring", replaces: [
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
-  ] })],
+  ] }), checkLine],
   skill: {
     zh: "使用者没有收到横幅时，用 notify.check 查明原因，再把解决办法告诉他。不要替他发送测试横幅。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
     en: "If a banner is missing, use notify.check and explain what can help. Only the person can send a test. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
