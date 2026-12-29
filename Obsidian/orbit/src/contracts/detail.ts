@@ -274,7 +274,7 @@ export const dropBlank = operation({
 });
 
 export const copyLink = operation({
-  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "never", uses: [clipboard],
+  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "may", uses: [clipboard],
   name: { zh: "复制链接", en: "Copy link" },
   what: { zh: "把条目的链接放进剪贴板；写了位置，打开后就停在那里。", en: "Puts a link to the item into the clipboard; with a place it opens there." },
   input: place, says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
