@@ -34,6 +34,8 @@ export interface Head {
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean, string?][]; held?: [ActId, "signature" | "device"][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
+type HeldReason = "signature" | "device";
+interface HeldAct { readonly raw: Act; readonly line: Act; readonly past: boolean; readonly mine: boolean; reason: HeldReason; readonly signer: string | null; readonly key: string; readonly seen: boolean }
 const HEAD = "kernel/head.json";
 const QUESTIONS = "ops.questions";
 export const IMAGES = "kernel:images";
@@ -185,8 +187,8 @@ export class Store {
   readonly #sharedMasks = new Map<ActId, [Act, boolean]>();
   readonly #approved = new WeakSet<Act>();
   readonly #proven = new Set<string>();
-  readonly #unconfirmed = new Map<ActId, { readonly raw: Act; readonly line: Act; readonly past: boolean; readonly mine: boolean; reason: "signature" | "device"; readonly signer: string | null }>();
-  readonly #unconfirmedRestore = new Map<ActId, "signature" | "device">();
+  readonly #unconfirmed = new Map<ActId, HeldAct[]>();
+  readonly #unconfirmedRestore = new Map<ActId, HeldReason>();
   readonly #proofWatchers = new Set<() => void>();
   #prover: ActProver | undefined;
   #proofQueued = false;
@@ -197,11 +199,11 @@ export class Store {
     this.#prover = judge;
     const again = () => { if (!signal.aborted && this.#prover === judge) this.#proofChanged(true); };
     signal.addEventListener("abort", () => { if (this.#prover === judge) { this.#prover = undefined; this.#proofChanged(false); } }, { once: true });
-    this.#proofChanged(false);
+    this.#proofChanged(true);
     return again;
   }
   unconfirmed(): readonly Unconfirmed[] {
-    return [...this.#unconfirmed.values()].map(({ line, reason, signer }) => ({ act: line, reason, signer }));
+    return [...this.#unconfirmed.values()].flat().map(({ line, reason, signer }) => ({ act: line, reason, signer }));
   }
   watchProof(hear: () => void, signal: AbortSignal): () => void {
     if (signal.aborted) return () => {};
@@ -222,7 +224,7 @@ export class Store {
       const rebuild = this.#proofForce;
       this.#proofForce = false;
       if (this.#stop.aborted) return;
-      this.#recheckUnconfirmed();
+      await this.#recheckUnconfirmed();
       for (const id of this.#proven) {
         const image = this.#images.get(id);
         if (image?.file) this.#obsolete.add(image.file);
@@ -252,34 +254,75 @@ export class Store {
     if (!this.#prover) return "wait";
     try { return this.#prover(key, act); } catch { return "wait"; }
   }
-  #admitsAct = (act: Act): boolean => this.#decide(act) === "yes";
-  #holdAct(raw: Act, line: Act, past: boolean, mine: boolean, verdict: ProofAnswer): void {
-    const reason: "signature" | "device" = verdict === "no" ? "signature" : "device";
+  #admitsAct = (act: Act): boolean => {
+    const verdict = this.#decide(act);
+    return verdict === "yes" || verdict === "wait" && this.#order.seen.has(act.act);
+  };
+  #holdAct(raw: Act, line: Act, past: boolean, mine: boolean, verdict: ProofAnswer, seen = false): void {
+    const reason: HeldReason = verdict === "no" ? "signature" : "device";
     const signer = this.log.signers.get(line) ?? null;
-    const prior = this.#unconfirmed.get(line.act);
-    if (prior && prior.line === line && prior.reason === reason) return;
-    if (prior && prior.signer && !signer && prior.line !== line) return;
-    this.#unconfirmed.set(line.act, { raw, line, past, mine, reason, signer });
+    const key = (signer ?? "") + "|" + canonical(line);
+    const list = this.#unconfirmed.get(line.act) ?? [];
+    const at = list.findIndex(one => one.key === key);
+    if (at >= 0) {
+      const prev = list[at]!;
+      if (prev.reason !== reason || prev.seen !== seen) { list[at] = { ...prev, reason, seen }; this.#proofTell(); }
+      return;
+    }
+    if (list.length >= 32) return;
+    list.push({ raw, line, past, mine, reason, signer, key, seen });
+    this.#unconfirmed.set(line.act, list);
     this.#proofTell();
   }
-  #recheckUnconfirmed(): void {
-    let changed = false;
-    for (const [id, held] of [...this.#unconfirmed]) {
-      if (this.#order.seen.has(id) || this.#order.blocked.has(id)) { this.#unconfirmed.delete(id); changed = true; continue; }
-      const verdict = this.#decide(held.line);
-      if (verdict === "yes") { this.#unconfirmed.delete(id); changed = true; this.#intake(held.raw, held.line, held.past, held.mine); }
-      else {
-        const reason: "signature" | "device" = verdict === "no" ? "signature" : "device";
-        if (held.reason !== reason) { this.#unconfirmed.set(id, { ...held, reason }); changed = true; }
+  async #recheckUnconfirmed(): Promise<void> {
+    let changed = false, told = false;
+    if (this.#unconfirmed.size) {
+      const ids = new Set(this.#unconfirmed.keys());
+      const found = await this.log.findAll(ids, this.#admitsAct);
+      for (const [id, act] of found) {
+        if (!this.#unconfirmed.has(id) || this.#order.seen.has(id) || this.#order.blocked.has(id)) continue;
+        const line = this.#readAct(act, false);
+        if (!line || this.#decide(line) !== "yes") continue;
+        this.#unconfirmed.delete(id);
+        changed = true;
+        told = true;
+        this.#intake(act, line, false, false);
       }
     }
+    for (const [id, list] of [...this.#unconfirmed]) {
+      const kept: HeldAct[] = [];
+      let accepted = false;
+      for (const held of list) {
+        const line = this.#readAct(held.raw, held.mine);
+        if (!line) { changed = true; continue; }
+        const verdict = this.#decide(line);
+        const reason: HeldReason = verdict === "no" ? "signature" : "device";
+        if (verdict === "yes") {
+          if (!held.seen && !this.#order.seen.has(id) && !this.#order.blocked.has(id)) {
+            changed = true;
+            told = true;
+            accepted = true;
+            this.#intake(held.raw, line, held.past, held.mine);
+            break;
+          }
+          if (held.seen) { changed = true; continue; }
+        }
+        if (!held.seen && (this.#order.seen.has(id) || this.#order.blocked.has(id))) { changed = true; continue; }
+        if (line !== held.line || reason !== held.reason) { changed = true; kept.push({ ...held, line, reason }); }
+        else kept.push(held);
+      }
+      if (accepted || !this.#unconfirmed.has(id)) continue;
+      if (!kept.length) { this.#unconfirmed.delete(id); changed = true; }
+      else this.#unconfirmed.set(id, kept);
+    }
     if (changed) this.#proofTell();
+    if (told) this.#tell();
   }
   async #restoreUnconfirmed(): Promise<void> {
     const ids = new Set([...this.#unconfirmedRestore.keys()].filter(id => !this.#unconfirmed.has(id) && !this.#order.seen.has(id) && !this.#order.blocked.has(id)));
     this.#unconfirmedRestore.clear();
     if (!ids.size) return;
-    const found = await this.log.findAll(ids);
+    const found = await this.log.findAll(ids, this.#admitsAct);
     for (const act of found.values()) this.#receive(act, false);
   }
 
@@ -671,8 +714,21 @@ export class Store {
       }
     }
     for (const entry of [...this.#incoming, ...this.#order.blocked.values()]) {
-      entry[0] = redact(entry[0], this.#order.erasedScope(this.privateAct(entry[0].act)), this.#order.name);
+      entry[0] = this.#inherit(entry[0], redact(entry[0], this.#order.erasedScope(this.privateAct(entry[0].act)), this.#order.name));
     }
+    let redactedHeld = false;
+    for (const [id, list] of [...this.#unconfirmed]) {
+      const erased = this.#order.erasedScope(false);
+      const next = list.map(held => {
+        const raw = this.#inherit(held.raw, redact(held.raw, erased, this.#order.name));
+        const line = this.#inherit(held.line, redact(held.line, erased, this.#order.name));
+        if (raw === held.raw && line === held.line) return held;
+        redactedHeld = true;
+        return { ...held, raw, line };
+      });
+      this.#unconfirmed.set(id, next);
+    }
+    if (redactedHeld) this.#proofTell();
   }
   async #scrubErased(): Promise<void> {
     while (this.#scrubbedEpoch < this.#scrubEpoch) {
@@ -777,6 +833,7 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
+    this.log.admit = act => this.#admitsAct(act);
     if (team) {
       this.log.checkWriter = act => act.do.some(c => !!this.#schemas.get(c.in)?.teamRight || !!this.#schemas.get(c.in)?.proven);
       this.teamRights = new TeamRights({
@@ -1102,7 +1159,7 @@ export class Store {
   }
   commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
     const reachesOnly = what.op === "store.erase" && what.do.length > 0 && what.do.every(c => c.in === "ops.reaches");
-    if (this.#team && !this.#host.keys && !privateOnly && what.do.some(c => this.#proven.has(c.in)))
+    if (this.#team && !this.#host.keys && this.#host.device?.key === null && !privateOnly && what.do.some(c => this.#proven.has(c.in)))
       throw new Refusal("not-allowed", {
         en: "This device cannot sign, so approvals, votes, decisions and member names written here would not count for anyone. Use a device that can sign.",
         zh: "这台设备无法签名，在这里作出的通过、投票、决定和成员改名都不会被别人计入。请在能签名的设备上操作。",
@@ -1298,7 +1355,7 @@ export class Store {
     const best = new Map<ActId, Act>();
     for (const line of acts) {
       const prev = best.get(line.act);
-      if (!prev || line.do.length > prev.do.length) best.set(line.act, line);
+      if (!prev || this.#admitsAct(line) && !this.#admitsAct(prev) || this.#admitsAct(line) === this.#admitsAct(prev) && line.do.length > prev.do.length) best.set(line.act, line);
     }
     let shared: Act | undefined, mine: Act | undefined;
     for (const line of best.values()) for (const { act } of this.#order.take(line, true, this.#mark)) {
@@ -1378,9 +1435,14 @@ export class Store {
       if (failed) return this.#again();
       if (this.#late) {
         if (!this.ready) this.#restore(acts);
-        this.#order.repair(acts);
+        this.#order.repair(acts, act => this.#admitsAct(act));
         for (const image of this.#images.values()) this.#obsolete.add(image.file);
         this.#images.clear();
+      }
+      for (const act of acts) {
+        if (!this.#order.seen.has(act.act) || !this.#needsProof(act) || this.#ownAct(act)) continue;
+        const verdict = this.#decide(act);
+        if (verdict === "no" || verdict === "device") this.#holdAct(act, act, false, false, verdict, true);
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
@@ -1608,7 +1670,7 @@ export class Store {
       ...(this.#pendingEraseFiles().length && { pendingEraseFiles: this.#pendingEraseFiles() }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()].map(([act, past]) => { const signer = this.log.signers.get(act); return [act, past, ...(signer !== undefined ? [signer] : [])] as [Act, boolean, string?]; }), skips: [...order.skipped], names: [...order.names], first: [...order.first],
-      ...(this.#unconfirmed.size && { held: [...this.#unconfirmed].map(([id, one]) => [id, one.reason] as [ActId, "signature" | "device"]) }),
+      ...(this.#unconfirmed.size && { held: [...this.#unconfirmed].flatMap(([id, list]) => list.length ? [[id, list[0]!.reason] as [ActId, HeldReason]] : []) }),
       images: [...this.#images], more: this.#more(),
     };
     const text = JSON.stringify(head);
@@ -1649,7 +1711,7 @@ export class Store {
     for await (const batch of this.log.all()) for (const act of batch) {
       if (!this.#order.erasedScope(this.privateAct(act.act)).has(key) && act.do.some(c => c.in === of.id && c.id === id)) acts.push(act);
     }
-    return [...this.#order.replay(acts)].sort(this.#order.compare);
+    return [...this.#order.replay(acts, act => this.#admitsAct(act))].sort(this.#order.compare);
   }
   state(): string {
     return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()]])).join());

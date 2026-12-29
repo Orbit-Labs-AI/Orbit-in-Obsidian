@@ -603,9 +603,10 @@ export function proves(
   if (!current) return "wait";
   if (key === me.key) return device === me.device && person === me.person ? "yes" : "no";
   const row = list.get(key), claimed = row?.card ?? found.get(key)?.card;
-  if (!claimed || claimed.device !== device || claimed.person !== person) return "no";
+  if (!claimed) return "device";
+  if (claimed.device !== device || claimed.person !== person) return "no";
   for (const other of list.values()) {
-    if (other.source === key || other.answer !== "yes" || !other.card) continue;
+    if (other.source === key || other.answer !== "yes" || !other.card || isGone(list, me, other.source)) continue;
     if (other.card.device === device && other.card.key !== key) return "no";
   }
   if (row?.answer === "no") return "no";

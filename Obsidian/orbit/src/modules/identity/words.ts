@@ -136,6 +136,7 @@ export const W = {
   removedToast: ["已移除“{name}”。", "Removed {name}."],
   openPage: ["打开身份与设备", "Open Identity and devices"],
   unconfirmed: ["未确认", "Not confirmed"],
+  unconfirmedCount: ["{n} 条未确认", "{n} not confirmed"],
   unconfirmedSignature: ["没有有效签名", "No valid signature"],
   unconfirmedDevice: ["来自尚未确认的设备，确认后计入", "From a device nobody has confirmed; it counts once you confirm it"],
   unconfirmedWho: ["{who}，{at}", "{who}, {at}"],

@@ -3,7 +3,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   checked, collection, command, contract, flag, give, kernelProof, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Of, Stamp } from "../kernel/index.ts";
+import type { By, Of, Stamp, Unconfirmed } from "../kernel/index.ts";
 import type { AgentId, DeviceId, GroupId, KeyText, OldName, PersonId, Source } from "./identity-team.ts";
 export { GITHUB_LOGIN, personOfLogin, type AgentId, type DeviceId, type GroupId, type KeyText, type OldName, type PersonId, type Source } from "./identity-team.ts";
 import { waiting } from "./inbox.ts";
@@ -457,6 +457,8 @@ export interface IdentityReads {
   wasVouched?(key: KeyText, device: DeviceId, person: PersonId): boolean;
   /** Whether every device card that is here has been heard. If not, `identityChanged` tells when: what can't be taken back waits for that. */
   isCurrent?(): boolean;
+  /** Acts on the proven collections that do not count, each with why. */
+  unconfirmed?(): readonly Unconfirmed[];
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({

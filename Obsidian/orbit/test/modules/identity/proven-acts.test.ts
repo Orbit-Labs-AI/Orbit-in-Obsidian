@@ -322,7 +322,7 @@ test("a device that cannot sign refuses writes to the proven collections with wh
   const net = new Net(6207);
   const records = orbit.kernel.contract({ id: "records", ...RECORDS, collections: [...RECORDS.collections, orbit.identityTeam.people] });
   const inst = await orbit.kernel.Orbit.open({
-    disk, local, clock: net.clock, device: { id: "deadbeefdeadbeef" }, hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
+    disk, local, clock: net.clock, device: { id: "deadbeefdeadbeef", key: null }, hash: async (s: string) => orbit.diskMod.hash(s), privacy: { tell: () => {} },
     random: (len: number) => Array.from({ length: len }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[net.pick(36)]).join(""),
   }, [{ of: records, load: async () => ({ default: orbit.kernel.implement(records, () => ({})) }) }], { workspace: { kind: "team", name: "ExamTeam" }, person: "ann" });
   t.after(() => inst.close());

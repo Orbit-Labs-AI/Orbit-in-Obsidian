@@ -279,12 +279,27 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         wakeInbox(context);
         schedulePublish();
       });
-    context.live(devices, {}, () => { refresh(); proofChanged(); });
+    context.live(devices, {}, refresh);
     if (team) context.live(people, {}, () => { refresh(); places!.again(); });
     const previous = new Map<Source, Rec<typeof known>>();
+    let proofRows = new Map<string, string>();
     context.live(known, {}, (rows, change, caller) => {
       if (over()) return;
-      proofChanged();
+      const nextProof = new Map<string, string>();
+      let impact = false, removal = false;
+      for (const row of rows) {
+        const state = JSON.stringify([row.answer, row.gone, row.until ?? null, row.card?.gone ?? null]);
+        nextProof.set(row.source, state);
+        const was = proofRows.get(row.source);
+        if (was === state) continue;
+        if (was !== undefined) {
+          impact = true;
+          if (row.gone || row.answer === "no" || (row.card?.gone?.length ?? 0) > 0) removal = true;
+        } else impact = true;
+      }
+      proofRows = nextProof;
+      if (removal) proofChanged(true);
+      else if (impact || change.all) proofChanged(false);
       const own = now().get(me.key);
       if (own && rules.hasLeft(own)) {
         announce(caller);
@@ -330,6 +345,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const isPrivate = ({ act }: { readonly act?: string }) => act !== undefined && context.isPrivateAct(act);
     const isCurrent = () => context.newest(devices)?.read === heard || (isAwaited = true, false);
+    const proof = context.use(kernelProof);
     const reads: IdentityReads = {
       here() {
         const list = effective(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, undefined, undefined, generatedName).get(me.key)!;
@@ -380,11 +396,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act) : rules.vouches(now(), me, key, device, person),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent,
+      unconfirmed: () => proof.unconfirmed(),
     };
-    const proof = context.use(kernelProof);
     const judge: ActProver = (key: string, act: Act) => rules.proves(now(), me, claims, key, act.device, act.by.person, act.act, isCurrent());
     const proofChanged = proof.share(judge, context.signal);
     const unconfirmed = { read: () => proof.unconfirmed(), watch: (hear: () => void, signal: AbortSignal) => proof.watch(hear, signal) };
+    proof.watch(() => { void context.work.once("identity:unconfirmed", "now", async turn => { announce(turn); }); }, context.signal);
 
     const unanswered = () => {
       const list = effective();

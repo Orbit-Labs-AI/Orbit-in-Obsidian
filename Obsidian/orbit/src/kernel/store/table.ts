@@ -249,7 +249,7 @@ export class Table {
     return allowed;
   }
   replay(acts: Iterable<Act>, authors: Table = this): void {
-    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(stampOf(line), c);
+    for (const line of this.#order.replay(acts, line => authors.admits(line))) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(stampOf(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);

@@ -184,24 +184,24 @@ export class Order {
     this.first.clear();
   }
 
-  repair(acts: Iterable<Act>): void {
+  repair(acts: Iterable<Act>, prefer?: (act: Act) => boolean): void {
     this.forget();
-    for (const act of this.replay(acts)) this.#request(act);
+    for (const act of this.replay(acts, prefer)) this.#request(act);
   }
 
-  *replay(acts: Iterable<Act>): Iterable<Act> {
-    const lines = new Map<ActId, Act>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
+  *replay(acts: Iterable<Act>, prefer?: (act: Act) => boolean): Iterable<Act> {
+    const lines = new Map<ActId, { act: Act; ok: boolean }>(), wait = new Map<ActId, number>(), after = new Map<ActId, ActId[]>(), ready: ActId[] = [];
     for (const act of acts) if (this.seen.has(act.act)) {
-      const root = this.name(act.act), prev = lines.get(root);
-      if (!prev || act.do.length > prev.do.length) lines.set(root, act);
+      const root = this.name(act.act), prev = lines.get(root), ok = prefer ? prefer(act) : true;
+      if (!prev || ok && !prev.ok || ok === prev.ok && act.do.length > prev.act.do.length) lines.set(root, { act, ok });
     }
-    for (const [id, act] of lines) {
+    for (const [id, { act }] of lines) {
       const need = new Set(act.do.flatMap(parents).map(this.name).filter(key => lines.has(key) && key !== id));
       if (!need.size) ready.push(id); else wait.set(id, need.size);
       for (const key of need) { if (!after.has(key)) after.set(key, []); after.get(key)!.push(id); }
     }
     for (const id of ready) {
-      yield lines.get(id)!;
+      yield lines.get(id)!.act;
       for (const key of after.get(id) ?? []) {
         const left = wait.get(key)! - 1;
         if (left) wait.set(key, left); else ready.push(key);
