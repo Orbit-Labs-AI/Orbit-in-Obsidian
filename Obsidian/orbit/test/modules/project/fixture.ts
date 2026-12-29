@@ -26,10 +26,11 @@ export async function open({ team = false, person = "ada", world = new World(5),
   const orbit: Orbit = await device.open(), end = new AbortController(), { me } = orbit;
   for (const { of } of [...modules.filter(({ of }) => of.id === "access"), signals]) await world.finish(orbit.part(of.id).start());
   for (const name of ["document", "project", "task", "decision", "detail", "board"]) await world.finish(orbit.part(name).start());
-  const told: Told[] = [], errors: unknown[] = [], calls: string[] = [];
+  const told: Told[] = [], errors: unknown[] = [], calls: string[] = [], reads = new Map<string, number>();
   const during = (signal: AbortSignal): Stay => {
     const one = orbit.stay(me, signal);
-    return Object.create(one, { call: { value: (of: Operation, ...more: unknown[]) => { calls.push(of.id); return (one.call as (...all: unknown[]) => unknown)(of, ...more); } } }) as Stay;
+    const all: Stay["all"] = of => { reads.set(of.id, (reads.get(of.id) ?? 0) + 1); return one.all(of); };
+    return Object.create(one, { all: { value: all }, call: { value: (of: Operation, ...more: unknown[]) => { calls.push(of.id); return (one.call as (...all: unknown[]) => unknown)(of, ...more); } } }) as Stay;
   };
   const desk: Desk = new Desk({
     stay: during(end.signal), during: signal => during(AbortSignal.any([end.signal, signal])), pressed: () => orbit.press(), tell: note => { told.push(note); }, report: error => { errors.push(error); },
@@ -43,7 +44,7 @@ export async function open({ team = false, person = "ada", world = new World(5),
     await world.finish(orbit.store.commit({ by: { person }, via: "window", op: "project.connect", do: [orbit.store.table(projects).change(project, Object.fromEntries(paths.map((path, at) => [`folders/f${at}`, path])))] }));
     await world.run();
   };
-  return { world, device, orbit, vault, me, desk, told, errors, calls, call, task, show, folders, blank: () => desk.top as Blank };
+  return { world, device, orbit, vault, me, desk, told, errors, calls, reads, call, task, show, folders, blank: () => desk.top as Blank };
 }
 export type Here = Awaited<ReturnType<typeof open>>;
 

@@ -55,6 +55,17 @@ describe("the page of a project", () => {
     assert.equal(says(page, TASKS), "0 of 9 tasks done");
   });
 
+  test("after an act on its tasks each module reads them once, however much of the page speaks of them", { tags: ["project.page"] }, async () => {
+    const at = await open(), project = await make(at), print = await at.task("Print", { project }), page = await at.show(project);
+    await at.call(createDecision, { question: "Which paper?", options: [{ words: "A" }, { words: "B" }], waiting: [print] });
+    await at.world.run();
+    assert.equal(says(page, DECISIONS), "1 decision to make");
+    at.reads.clear();
+    await at.task("Bind", { project });
+    await at.world.run();
+    assert.deepEqual([rows(page, TASKS).length, at.reads.get(tasks.id)], [2, 2]);
+  });
+
   test("the one act is a new task, which is in the project and stands there at once; without a task nothing speaks of tasks", { tags: ["project.page"] }, async () => {
     const at = await open(), project = await make(at), page = await at.show(project), view = viewOf(at, page);
     assert.deepEqual([view.main()?.data.add?.name.en, view.arranged.value.words.en, view.arranged.value.centre, view.arranged.value.add.includes(TASKS)], ["New task", "{state}.", ["about"], false]);
@@ -181,6 +192,10 @@ describe("the notes of a project", () => {
     await at.folders(project, "Guides", "Guides/Harbour");
     const page = await at.show(project), [line] = now(page).lines;
     assert.deepEqual([line?.words.en, line?.with, line?.mends?.field, line?.mends?.name.en], ["The folder “{folder}” isn’t on this device.", { folder: "Guides/Harbour" }, "folders", "Choose another"]);
+    at.vault.seedFolder("Guides/Harbour");
+    at.vault.create("Guides/Harbour/Tides.md", "");
+    await at.world.run();
+    assert.deepEqual([now(page).lines, says(page, "notes")], [[], "1 note"]);
   });
 });
 

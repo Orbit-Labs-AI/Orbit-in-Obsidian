@@ -27,14 +27,43 @@ export function ofProject(context: Context): PartCode {
       return { row, outcome, day: closes ? localDay(closes) as Day : null };
     }).sort((a, b) => Number(!!a.outcome) - Number(!!b.outcome) || (a.day ?? "~").localeCompare(b.day ?? "~") || (a.row.key < b.row.key ? -1 : 1));
   };
-  const followed = (item: Key, stay: Stay, show: (found: ReturnType<typeof read>) => void): Stop => {
-    let gone: ReadonlyMap<string, DeletedPlace> = new Map(), over = false;
-    const tell = () => { if (!over) show(read(item as ProjectKey, stay, gone)); };
-    stay.on(turned, tell);
-    const stop = [stay.live(decisions, {}, tell), stay.live(tasks, {}, tell), stay.answer(deletedPlaces, {}, ({ places }) => { gone = new Map(places.map(one => [one.key, one])); tell(); })];
-    return () => { over = true; for (const end of stop) end(); };
+  type Found = ReturnType<typeof read>;
+  interface Reading { readonly hear: Set<(found: Found) => void>; found: Found | null; stop: Stop }
+  const readings = new WeakMap<Stay, Map<Key, Reading>>();
+  /** Rows and words of one page come from one reading, once for all that changes in one go. */
+  const followed = (item: Key, stay: Stay, show: (found: Found) => void): Stop => {
+    const all = readings.get(stay) ?? new Map<Key, Reading>();
+    readings.set(stay, all);
+    let reading = all.get(item);
+    if (reading) { reading.hear.add(show); if (reading.found) show(reading.found); }
+    else {
+      const made: Reading = { hear: new Set([show]), found: null, stop: () => {} };
+      let gone: ReadonlyMap<string, DeletedPlace> = new Map(), queued = false;
+      const tell = () => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!made.hear.size || stay.signal.aborted) return;
+          made.found = read(item as ProjectKey, stay, gone);
+          for (const one of [...made.hear]) one(made.found);
+        });
+      };
+      stay.on(turned, tell);
+      const stop = [stay.live(decisions, {}, tell), stay.live(tasks, {}, tell), stay.answer(deletedPlaces, {}, ({ places }) => {
+        const next = new Map(places.map(one => [one.key, one]));
+        if (next.size || gone.size) { gone = next; tell(); }
+      })];
+      made.stop = () => { for (const end of stop) end(); };
+      all.set(item, reading = made);
+    }
+    return () => {
+      if (!reading.hear.delete(show) || reading.hear.size) return;
+      reading.stop();
+      all.delete(item);
+    };
   };
-  const line = ({ row, outcome, day }: ReturnType<typeof read>[number]): Row => ({
+  const line = ({ row, outcome, day }: Found[number]): Row => ({
     key: row.key, title: row.question, item: { key: row.key, title: row.question, revision: row.$.revision }, mark: outcome ? "done" : "todo",
     ...outcome ? { under: { words: chosen, with: { answer: answer(row, outcome).join(context.say({ zh: "、", en: ", " })) } } } : day && { under: { words: until, with: { day: { day } } } },
   });

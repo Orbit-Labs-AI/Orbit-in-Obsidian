@@ -97,7 +97,11 @@ export function page(context: Context, asked: Asked): ItemCode {
         const sign = JSON.stringify(now, (name, value) => name === "act" ? undefined : value);
         if (sign !== last) { last = sign; show(now); }
       };
-      stay.on(filesChanged, tell);
+      stay.on(filesChanged, ({ files, moved }) => {
+        const own = Object.values(stay.get(projects, key)?.folders ?? {}).map(folder => `${folderKey(folder)}/`);
+        const come = [...files.filter(({ is }) => is !== "changed").map(({ path }) => path), ...moved.flatMap(({ from, to }) => [from, to])].map(path => `${folderKey(path)}/`);
+        if (come.some(path => own.some(folder => folder.startsWith(path) || path.startsWith(folder)))) tell();
+      });
       waiting.add(tell);
       const stop = [stay.live(projects, {}, tell), stay.rights(tell), names.follow(stay, tell)];
       return () => { over = true; waiting.delete(tell); for (const end of stop) end(); };
