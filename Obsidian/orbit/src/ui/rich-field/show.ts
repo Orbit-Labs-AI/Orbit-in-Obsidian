@@ -1,5 +1,6 @@
 import type { App } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
+import { renderedMarks } from "./rendered.ts";
 import { inDialog } from "./core.ts";
 import { noteOf } from "./field.ts";
 import { renderStrangerMarkdown } from "./strangers.ts";
@@ -192,6 +193,7 @@ export async function draw(
     }
   }
   configureCheckboxes(next, Boolean(options.interactiveCheckboxes));
+  renderedMarks(app, next);
   el.replaceChildren(...next.childNodes);
 }
 

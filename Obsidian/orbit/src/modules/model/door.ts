@@ -34,9 +34,23 @@ const keyReasons: Readonly<Record<string, HostRefusalReason>> = {
 };
 
 const refusedWith: Readonly<Record<number, HostRefusalReason>> = {
-  400: "refused", 401: "key-refused", 402: "used-up", 403: "refused", 404: "gone", 413: "too-large", 422: "refused", 429: "used-up",
+  400: "refused", 401: "key-refused", 402: "payment", 403: "denied", 404: "gone", 413: "too-large", 422: "refused", 429: "rate-limit",
 };
 const doubtsKey = new Set([400, 401, 403]);
+
+async function invalidKey(out: NetAnswer["out"]): Promise<boolean> {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let body = "", size = 0;
+  try {
+    for await (const part of out) {
+      size += part.byteLength;
+      if (size > 64_000) return false;
+      body += decoder.decode(part, { stream: true });
+    }
+    const details: unknown = JSON.parse(body + decoder.decode())?.error?.details;
+    return Array.isArray(details) && details.some(detail => detail?.reason === "API_KEY_INVALID");
+  } catch { return false; }
+}
 
 const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
 const notFor = ({ by }: Look, refuses: typeof reserveRequest.refuses | typeof settleRequest.refuses): void => {
@@ -210,19 +224,21 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
               if (refused) {
                 left = false;
                 if (doubtsKey.has(answer.status)) context.work.once(`check:${payer.account}`, "now", async caller => { await caller.call(checkAccount, { account: payer.account }); });
+                if (answer.status === 400 && handle.api === "google-generative-ai" && await invalidKey(answer.out)) throw ended("key-refused");
                 throw ended(refused);
               }
+              if (answer.status >= 500 && answer.status < 600) throw ended("service");
               if (answer.status !== 200 || !type.startsWith("text/event-stream")) throw ended("broken");
               say({ kind: "status", exchangeId, status: 200, contentType: type });
-              await flow.carry(exchangeId, answer.out, say, live).catch(() => { throw ended("broken"); });
+              await flow.carry(exchangeId, answer.out, say, live).catch(() => { throw ended("stream-cut"); });
             } catch (error) {
               throw live.aborted && live.reason instanceof Refusal ? live.reason : error;
             }
           }, scope);
         } catch (error) {
           const said = error instanceof Refusal ? error.code : "broken";
-          if (reserved && !left) await count(exchangeId, null, said === "used-up" ? "used-up" : undefined);
-          const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
+          if (reserved && !left) await count(exchangeId, null, said === "used-up" || said === "payment" || said === "rate-limit" ? "used-up" : undefined);
+          const reason = until.aborted || closed ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
         } finally {
           cut();

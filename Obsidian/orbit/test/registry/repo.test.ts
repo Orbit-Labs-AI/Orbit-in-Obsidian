@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { importStagingRegistry, verifyStagingParity } from "../../scripts/registry/import.ts";
 import { loadRepoRegistry } from "../../scripts/registry/repo.ts";
+import { assertLocalBudget } from "../kit/timing.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
 const realRegistryDir = join(repoRoot, "Obsidian", "orbit", "registry");
@@ -41,12 +42,12 @@ function makeRepoFixture(prepare?: (root: string) => void): string {
   return root;
 }
 
-test("repository check:registry passes cleanly with under 2 seconds of work and leaves every feature unproven without zone quality reader", async () => {
+test("repository check:registry passes cleanly with under 2 seconds of local CPU time and leaves every feature unproven without zone quality reader", async t => {
   const before = process.cpuUsage();
   const res = await loadRepoRegistry(repoRoot);
   const used = process.cpuUsage(before), elapsed = (used.user + used.system) / 1000;
   assert.deepEqual(res.errors, []);
-  assert.ok(elapsed < 2000, `expected under 2000 ms, took ${Math.round(elapsed)} ms`);
+  assertLocalBudget(t, elapsed, 2000, "repository registry CPU time");
   assert.equal(res.summary.proven, 0);
   assert.equal(res.summary.originsTotal, 1270);
   assert.equal(res.summary.originsUnmapped, 1270 - res.summary.originsOwned);

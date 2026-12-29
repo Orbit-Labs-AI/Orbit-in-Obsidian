@@ -401,6 +401,7 @@ export interface NoteMarksData {
 }
 
 export interface NoteMarksCode {
+  rendered?(root: HTMLElement, reading: boolean): void;
   watch(host: NoteMarkHost): () => void;
   onClick?(innermostListeningMark: NoteMarkClick): void;
   onHover?(click: NoteMarkClick | null): void;
