@@ -1,6 +1,6 @@
 import { Component, MarkdownRenderer, Platform, TFile, type App, type Plugin } from "obsidian";
 
-import { exportFolder } from "./export-files.ts";
+import { saveVaultExport } from "./export-files.ts";
 
 export interface RenderedDiagramImage {
   readonly svg: string;
@@ -155,14 +155,7 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     },
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
-      const dir = folderPath?.replace(/\/+$/, "") || "/";
-      const { files, folders } = await app.vault.adapter.list(dir);
-      const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
-      const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
-      let candidate = folder.reserve(defaultName, "docx");
-      while (await app.vault.adapter.exists(candidate)) candidate = folder.reserve(defaultName, "docx");
-      await app.vault.createBinary(candidate, new Uint8Array(bytes).buffer);
-      return candidate;
+      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath);
     },
   };
 }

@@ -1,7 +1,7 @@
 import { cleanName } from "../shared/export-name.ts";
 import { folderKey } from "../shared/home.ts";
 
-export type ExportExtension = "pdf" | "docx";
+export type ExportExtension = "pdf" | "docx" | "zip";
 
 export function exportName(title: string, format: ExportExtension): string {
   const name = cleanName(title);
@@ -27,3 +27,26 @@ export function exportFolder(path: string, names: readonly string[], join: (dir:
 }
 
 export type ExportFolder = ReturnType<typeof exportFolder>;
+
+export interface VaultTarget {
+  readonly adapter: {
+    list(path: string): Promise<{ readonly files: readonly string[]; readonly folders: readonly string[] }>;
+    exists(path: string): Promise<boolean>;
+  };
+  createBinary(path: string, data: ArrayBuffer): Promise<unknown>;
+}
+
+export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal) {
+  const dir = folderPath?.replace(/\/+$/, "") || "/";
+  const { files, folders } = await vault.adapter.list(dir);
+  const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
+  const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
+  let candidate = folder.reserve(title, format);
+  while (await vault.adapter.exists(candidate)) {
+    signal?.throwIfAborted();
+    candidate = folder.reserve(title, format);
+  }
+  signal?.throwIfAborted();
+  await vault.createBinary(candidate, Uint8Array.from(bytes).buffer);
+  return candidate;
+}

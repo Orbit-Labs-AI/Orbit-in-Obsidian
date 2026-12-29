@@ -18,6 +18,7 @@ import {
   type Plugin,
 } from "obsidian";
 
+import { createMarkdownPlace, type PackMarkdown, type MarkdownPlace } from "./markdown-place.ts";
 import type { ExportExtension, ExportFolder } from "./export-files.ts";
 
 export type PdfPaperSize = "A3" | "A4" | "A5" | "B5" | "Letter" | "Legal" | "Tabloid" | "Custom" | "Single";
@@ -172,6 +173,7 @@ export interface PdfRenderHost {
 }
 
 export interface ExportHostAdapter extends PdfRenderHost {
+  markdownPlace?(pack: PackMarkdown): MarkdownPlace;
   availability(): ExportAvailability;
   /** The language of Orbit. */
   getLanguage(): string;
@@ -317,6 +319,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     isMacOS: Boolean(Platform.isMacOS),
     availability,
     desktop: loadDesktop,
+    markdownPlace: pack => createMarkdownPlace(loadDesktop, app.vault, pack),
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {
