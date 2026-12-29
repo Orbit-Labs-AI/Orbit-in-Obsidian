@@ -23,6 +23,7 @@ export interface BuildStorage {
 
 export interface Starts {
   serial<T>(run: () => Promise<T>): Promise<T>;
+  io<T>(run: () => Promise<T>): Promise<T>;
   read(): Mark | undefined;
   write(value: Mark | undefined): void;
 }
@@ -93,14 +94,15 @@ export class BuildMemory {
       if (now !== good[name]) continue;
       await this.#put(name, good[name]!, failed[name]!);
     }
-    let failedCount = 0, goodCount = 0, other = false;
+    let allFailed = true, allGood = true, other = false;
     for (const name of buildFiles) {
       const now = await this.#disk.read(name);
-      if (now === failed[name]) failedCount++;
-      else if (now === good[name]) goodCount++;
-      else other = true;
+      const failedMatch = now === failed[name], goodMatch = now === good[name];
+      if (!failedMatch) allFailed = false;
+      if (!goodMatch) allGood = false;
+      if (!failedMatch && !goodMatch) other = true;
     }
-    if (other || failedCount === buildFiles.length || goodCount === buildFiles.length) await this.#clear();
+    if (other || allFailed || allGood) await this.#clear();
   }
 
   async capture(version: string): Promise<Snapshot> {
@@ -139,28 +141,35 @@ export class BuildMemory {
 
   async recover(): Promise<Snapshot | undefined> {
     const pending = await this.#disk.loadRestoring();
-    if (!pending) return;
+    if (!pending) {
+      for (const name of buildFiles) await this.#disk.discard(name);
+      return;
+    }
     await this.check(pending.good.receipt, pending.good.contents);
     const contents = {} as Record<BuildFile, string>;
-    const state = {} as Record<BuildFile, "good" | "failed">;
+    const goodMatch = {} as Record<BuildFile, boolean>;
+    const failedMatch = {} as Record<BuildFile, boolean>;
+    let other = false;
     for (const name of buildFiles) {
       const data = await this.#disk.read(name);
       contents[name] = data;
-      if (await matches(data, pending.good.receipt.files[name])) state[name] = "good";
-      else if (await matches(data, pending.failed.files[name])) state[name] = "failed";
-      else { await this.#clear(); return; }
+      goodMatch[name] = await matches(data, pending.good.receipt.files[name]);
+      failedMatch[name] = await matches(data, pending.failed.files[name]);
+      if (!goodMatch[name] && !failedMatch[name]) other = true;
     }
-    if (buildFiles.every(name => state[name] === "good")) {
+    if (other) { await this.#clear(); return; }
+    if (buildFiles.every(name => goodMatch[name])) {
       await this.check(pending.good.receipt);
       await this.#clear();
       return pending.good;
     }
-    if (buildFiles.every(name => state[name] === "failed")) {
+    if (buildFiles.every(name => failedMatch[name])) {
       await this.#clear();
       return;
     }
     for (const name of swapOrder) {
-      if (state[name] === "good") continue;
+      if (goodMatch[name]) continue;
+      await this.#disk.discard(name);
       await this.#put(name, contents[name]!, pending.good.contents[name]!);
     }
     await this.check(pending.good.receipt);
@@ -179,7 +188,12 @@ export class BuildMemory {
       current[name] = now;
     }
     const pending = swapOrder.filter(name => current[name] !== good.contents[name]);
-    if (!pending.length) { await this.check(good.receipt); return; }
+    if (!pending.length) {
+      for (const name of buildFiles) await this.#disk.discard(name);
+      await this.check(good.receipt);
+      return;
+    }
+    for (const name of pending) await this.#disk.discard(name);
     await this.#disk.saveRestoring({ failed: failed.receipt, good });
     try {
       for (const name of pending) await this.#retry(() => this.#disk.stage(name, good.contents[name]!));
@@ -196,7 +210,7 @@ export class BuildMemory {
 type After = (ms: number, done: () => void) => Stop;
 type Result = "stable" | "failed" | "closed" | "restoring";
 export function observeLaunch(memory: BuildMemory, version: string, starts: Starts, offer: (restore: () => Promise<void>) => void, report: (error: unknown) => void, adopted?: (version: string) => void) {
-  const state = memory.recover().then(async restored => {
+  const state = starts.io(() => memory.recover()).then(async restored => {
     if (restored) {
       if (restored.receipt.version !== version) adopted?.(restored.receipt.version);
       return { snapshot: restored, version: restored.receipt.version };
@@ -231,7 +245,7 @@ export function observeLaunch(memory: BuildMemory, version: string, starts: Star
         finish("restoring");
         return starts.serial(async () => {
           requireBuild(starts.read()?.id === mark.id);
-          await memory.restore(failed, count);
+          await starts.io(() => memory.restore(failed, count));
           starts.write(undefined);
         });
       });

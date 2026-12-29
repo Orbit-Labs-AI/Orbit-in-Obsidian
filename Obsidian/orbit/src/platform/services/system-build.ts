@@ -10,9 +10,22 @@ const attempts = "orbit:attempt", rollback = "orbit:rollback", maxProgramBytes =
 function storage(app: App, supports: BuildStorage["supports"], desktop: boolean, signal: AbortSignal, id: string): BuildStorage {
   const { adapter, configDir } = app.vault;
   const folder = configDir + "/plugins/orbit/";
-  const stagedPath = (name: BuildFile) => folder + ".orbit-" + name + ".part";
-  const path = async (name: BuildFile) => {
+  const checkName = (name: BuildFile) => {
     requireBuild(buildFiles.includes(name) && /^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
+  };
+  const stagedPath = (name: BuildFile) => {
+    checkName(name);
+    return folder + ".orbit-" + name + ".part";
+  };
+  async function plainStaged(target: string, exists: boolean) {
+    if (!desktop) return;
+    const { verifyPhysicalPath } = await import("../desktop/paths.ts");
+    await verifyPhysicalPath((adapter as FileSystemAdapter).getBasePath(), target, {
+      allowProtected: true, requireFile: exists, singleLink: exists,
+    });
+  }
+  const path = async (name: BuildFile) => {
+    checkName(name);
     const file = folder + name;
     if (desktop) {
       const { requirePlainFile } = await import("../desktop/paths.ts");
@@ -32,9 +45,10 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     signal.throwIfAborted();
     const installed = await path(name);
     const target = staged ? stagedPath(name) : installed;
-    if (staged && desktop) {
-      const { verifyPhysicalPath } = await import("../desktop/paths.ts");
-      await verifyPhysicalPath((adapter as FileSystemAdapter).getBasePath(), target, { allowProtected: true });
+    if (staged) {
+      await plainStaged(target, true);
+      const stat = await adapter.stat(target);
+      requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= maxProgramBytes);
     }
     const bytes = await adapter.readBinary(target);
     requireBuild(bytes.byteLength > 0 && bytes.byteLength <= maxProgramBytes);
@@ -58,10 +72,7 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
       signal.throwIfAborted();
       await path(name);
       const temp = stagedPath(name);
-      if (desktop) {
-        const { verifyPhysicalPath } = await import("../desktop/paths.ts");
-        await verifyPhysicalPath((adapter as FileSystemAdapter).getBasePath(), temp, { allowProtected: true });
-      }
+      await plainStaged(temp, false);
       requireBuild(!await adapter.exists(temp));
       try {
         await adapter.write(temp, content);
@@ -90,7 +101,11 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     },
     async discard(name) {
       const temp = stagedPath(name);
-      if (await adapter.exists(temp)) await adapter.remove(temp);
+      if (!await adapter.exists(temp)) return;
+      await plainStaged(temp, true);
+      const stat = await adapter.stat(temp);
+      requireBuild(stat?.type === "file" && stat.size <= maxProgramBytes);
+      await adapter.remove(temp);
     },
   };
 }
@@ -115,6 +130,10 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
     async serial(run) {
       requireBuild(id);
       return navigator.locks.request("orbit:build:" + id, { signal }, run);
+    },
+    async io(run) {
+      requireBuild(id);
+      return navigator.locks.request("orbit:build-io:" + id, { signal }, run);
     },
     read: () => app.loadLocalStorage(attempts),
     write: mark => app.saveLocalStorage(attempts, mark ?? null),
