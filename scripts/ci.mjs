@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { parseArgs, stripVTControlCharacters } from "node:util";
@@ -164,17 +164,19 @@ export function packageGroupArgs(group, packageTests) {
 export function parseCli(argv, env = process.env) {
   const { values, positionals } = parseArgs({
     args: argv,
-    options: { phase: { type: "string" }, mode: { type: "string" } },
+    options: { phase: { type: "string" }, mode: { type: "string" }, ledger: { type: "string" } },
     allowPositionals: true
   });
   if (positionals.length > 1) {
-    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [ref]");
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [--ledger FILE] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
+  const ledgerPath = values.ledger ?? (env.ORBIT_PROVENANCE_LEDGER || undefined);
+  const withLedger = result => ledgerPath ? { ...result, ledgerPath } : result;
   const raw = values.phase ?? "all";
   if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily" || raw === "coverage") {
     if (values.mode) throw new Error("--mode is only valid with --phase group");
-    return { ref, phase: raw, group: null, mode: null };
+    return withLedger({ ref, phase: raw, group: null, mode: null });
   }
   if (raw === "group" || raw.startsWith("group:")) {
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
@@ -183,7 +185,7 @@ export function parseCli(argv, env = process.env) {
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
-    return { ref, phase: "group", group, mode };
+    return withLedger({ ref, phase: "group", group, mode });
   }
   throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, coverage, or group:<name>)`);
 }
@@ -381,7 +383,11 @@ export function verify(ref, io = {}) {
   const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
   verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
   if (phase === "fast") {
-    const result = (io.checkProvenance ?? checkProvenance)();
+    const provenanceLedger = io.ledgerPath ?? env.ORBIT_PROVENANCE_LEDGER;
+    if (provenanceLedger && (!existsSync(provenanceLedger) || !statSync(provenanceLedger).isFile())) {
+      throw new Error(`Ledger file not found: ${provenanceLedger}`);
+    }
+    const result = (io.checkProvenance ?? checkProvenance)(provenanceLedger ? { ledgerPath: provenanceLedger } : undefined);
     if (!result.ok) throw new Error(`Provenance check failed:\n${result.errors.join("\n")}`);
   }
   const hostedRound = phase === "fast" && push;
@@ -466,7 +472,7 @@ export function verify(ref, io = {}) {
 if (import.meta.main) {
   try {
     const cli = parseCli(process.argv.slice(2), process.env);
-    verify(cli.ref, { phase: cli.phase, group: cli.group, mode: cli.mode ?? "full" });
+    verify(cli.ref, { phase: cli.phase, group: cli.group, mode: cli.mode ?? "full", ...(cli.ledgerPath ? { ledgerPath: cli.ledgerPath } : {}) });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

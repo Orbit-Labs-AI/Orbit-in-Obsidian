@@ -486,6 +486,10 @@ test("parseCli supports default, fast, changed, windows, daily, group:<name>, CI
   assert.throws(() => parseCli(["--phase", "group"], {}), /Unknown package test group/);
   assert.throws(() => parseCli(["--phase", "group:ui-1", "--mode", "bogus"], {}), /Unknown package test mode/);
   assert.throws(() => parseCli(["--phase", "fast", "--mode", "changed"], {}), /--mode is only valid/);
+  assert.deepEqual(parseCli(["--ledger", "ledger.md"], {}), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "ledger.md" });
+  assert.deepEqual(parseCli(["--ledger=ledger.md", "--phase", "fast"], {}), { ref: "origin/next", phase: "fast", group: null, mode: null, ledgerPath: "ledger.md" });
+  assert.deepEqual(parseCli([], { ORBIT_PROVENANCE_LEDGER: "env-ledger.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "env-ledger.md" });
+  assert.deepEqual(parseCli(["--ledger", "cli.md"], { ORBIT_PROVENANCE_LEDGER: "env.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "cli.md" });
   assert.throws(() => parseCli(["a", "b"], {}), /Usage:/);
 });
 
@@ -533,6 +537,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       phase: options.phase,
       group: options.group,
       mode: options.mode,
+      ledgerPath: options.ledgerPath,
       execPath: "node",
       log: options.log ?? (() => {}),
       discoverPackageTests: options.discoverPackageTests ?? (() => samplePackageTests),
@@ -549,8 +554,8 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       checkTitle: title => steps.push(`checkTitle:${title}`),
       checkRange: (base, head) => steps.push(`checkRange:${base}..${head}`),
       checkLicenses: manifests => steps.push(`checkLicenses:${manifests.map(([name]) => name).join(",")}`),
-      checkProvenance: () => {
-        steps.push("checkProvenance");
+      checkProvenance: call => {
+        steps.push(call?.ledgerPath ? "checkProvenance:" + call.ledgerPath : "checkProvenance");
         return options.provenance ?? { ok: true, errors: [] };
       },
       checkLineEndings: () => {
@@ -623,6 +628,19 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   assert.throws(() => runRecorded(["README.md"], {
     phase: "fast", provenance: { ok: false, errors: ["unapproved package", "missing attribution"] }
   }), /unapproved package[\s\S]*missing attribution/);
+  const fastInputs = { phase: "fast", env: { GITHUB_ACTIONS: "true", PR_HEAD: "prhead99", PR_TITLE: "docs(registry): add term" } };
+  const ledgerDir = mkdtempSync(join(tmpdir(), "orbit-ci-ledger-"));
+  const ledgerFile = join(ledgerDir, "provenance.md");
+  writeFileSync(ledgerFile, "## 7. Adapted-File Ledger\n");
+  try {
+    const withCliLedger = runRecorded(["Obsidian/orbit/registry/words.jsonl"], { ...fastInputs, ledgerPath: ledgerFile });
+    assert.ok(withCliLedger.steps.includes("checkProvenance:" + ledgerFile));
+    const withEnvLedger = runRecorded(["Obsidian/orbit/registry/words.jsonl"], { phase: "fast", env: { ...fastInputs.env, ORBIT_PROVENANCE_LEDGER: ledgerFile } });
+    assert.ok(withEnvLedger.steps.includes("checkProvenance:" + ledgerFile));
+    assert.throws(() => runRecorded(["Obsidian/orbit/registry/words.jsonl"], { ...fastInputs, ledgerPath: join(ledgerDir, "missing.md") }), /Ledger file not found/);
+  } finally {
+    rmSync(ledgerDir, { recursive: true, force: true });
+  }
   const pushed = runRecorded(["scripts/ci.mjs"], {
     phase: "fast",
     env: { GITHUB_EVENT_NAME: "push", PR_TITLE: "", PR_HEAD: "", PR_BASE: "before99" }

@@ -434,6 +434,12 @@ function isPlaceholder(value) {
   return !clean || /^(?:\(none(?:\s+yet)?\)|none|n\/a|—|-+|tbd|todo|\?)$/i.test(clean);
 }
 
+function confirmsBeaverStripped(value) {
+  const clean = stripCell(value);
+  return /^(?:yes|true|verified|stripped)\b/i.test(clean)
+    || /^(?:n\/a\b[\s(—–-]*)?(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?beaver\s+(?:code|imports?|files?|dependencies)\b/i.test(clean);
+}
+
 function hasArchivedConsentReference(cell) {
   const clean = stripCell(cell);
   if (isPlaceholder(clean)) return false;
@@ -512,8 +518,8 @@ export function checkAdaptedLedger(markdown, options = {}) {
     if (isPlaceholder(commit) || !/\b[0-9a-f]{7,40}\b/i.test(commit)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Source Commit must be a 7-40 char git SHA`);
     }
-    if (!/^(?:yes|true|verified|stripped)\b/i.test(beaver)) {
-      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes")`);
+    if (!confirmsBeaverStripped(beaver)) {
+      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes" or an explicit zero-Beaver statement)`);
     }
     if (requireConsent && !hasArchivedConsentReference(consent)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): MIT Consent Recorded must cite an archived reference (URL, PR/issue #id, commit SHA, or signed file)`);
