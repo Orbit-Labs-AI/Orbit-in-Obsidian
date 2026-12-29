@@ -6,7 +6,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 export class Clock extends World {
-  override run(until = this.now + 25) { return super.run(until); }
+  override run(until = this.now + 300) { return super.run(until); }
 }
 
 /** Keeps some decisions from one person, as a rule for private records does. */
@@ -29,8 +29,8 @@ export function hands() {
   let context: Context | undefined;
   const of = contract({ id: "tool", name: { zh: "代办", en: "Hands" }, uses: [agentEntry] });
   const module: Module = { of, load: async () => ({ default: implement(of, given => { context ??= given; return {}; }) }) };
-  return { module, open: (from: Caller) => context!.use(agentEntry).open({
-    from, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }),
+  return { module, open: (from: Caller, at?: "own-chat") => context!.use(agentEntry).open({
+    from, ...at && { answer: { at } }, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: () => ({ yes: true }),
   }) };
 }
 
@@ -39,8 +39,9 @@ export async function desk(settings: Partial<Of<typeof createDecision.input>> = 
   class Team extends Device {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
   }
+  const notices: string[] = [];
   let decision: DecisionKey;
-  const open = async (person: string, device: Device = new Team(world, all, person)) => {
+  const open = async (person: string, device: Device = new Team(world, all, person, { privacy: { tell: message => notices.push(message.en) } })) => {
     const orbit = await device.open(), { me } = orbit;
     for (const { of } of [...more, ...all.filter(one => one.of.id === "access")]) await world.finish(orbit.part(of.id).start());
     await world.finish(orbit.part("decision").start());
@@ -68,5 +69,5 @@ export async function desk(settings: Partial<Of<typeof createDecision.input>> = 
   decision = await ask(settings);
   await meet();
   const start = async (closes?: Of<typeof startVote.input>["closes"]) => { await a.call(startVote, { decision, ...closes !== undefined && { closes } }); await meet(); };
-  return { a, b, decision, world, meet, open, start, ask };
+  return { a, b, decision, world, meet, open, start, ask, notices };
 }
