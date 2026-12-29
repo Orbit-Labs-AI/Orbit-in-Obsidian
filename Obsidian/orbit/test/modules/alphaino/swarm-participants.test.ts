@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, drivers, type Driver, type DriverData } from "../../../src/contracts/agent.ts";
-import { sendQuestion } from "../../../src/contracts/alphaino.ts";
+import { alphainoModule, sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { comments } from "../../../src/contracts/comment.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
 import type { WorkerChannel } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
 import { talk } from "../../../src/modules/alphaino/talk.ts";
-import { contract, implement, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
+import { contract, implement, Refusal, switchModule, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
 import { piece, type Sent } from "./door.ts";
 import { Lab } from "./lab.ts";
 
@@ -386,6 +386,35 @@ test("closing a talk ends it at once, whatever its worker does", { tags: ["alpha
   now.close();
   assert.deepEqual(await Promise.race([now.ended, Promise.resolve("still waiting")]), { why: "interrupted" }, "a closed talk no longer waits for its worker");
   assert.deepEqual(posted.at(-1), { kind: "close", forget: true });
+});
+
+test("switching AlphainO off while parts run ends every part, its worker and its model call", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const lab = await openLab(t);
+  await lab.soon(lab.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 4 } }));
+  const held: Sent[] = [];
+  let turns = 0, rootHeld: Sent | undefined;
+  lab.door.play = sent => {
+    if (isRoot(lab, sent.answer)) {
+      if (++turns === 1) {
+        sent.bytes(piece([1, 2, 3, 4, 5].map(one => call(`p${one}`, `Bay ${one}: count the buoys.`))));
+        return sent.end();
+      }
+      rootHeld = sent;
+      return;
+    }
+    held.push(sent);
+  };
+  const sent = await lab.ask(), root = sent.ask.request;
+  await lab.until("three parts asked the model", () => held.length === 3 && rootHeld !== undefined);
+  assert.equal(lab.workers.started.length, 4, "the request and three parts hold every worker of the pool");
+  await lab.soon(lab.orbit.me.call(switchModule, { for: "device", module: alphainoModule.id, on: false }, { press: lab.orbit.press() }));
+  for (const one of [...held, rootHeld!]) {
+    one.say("Seven buoys.");
+    one.end();
+  }
+  await lab.pass(6_000);
+  assert.ok(lab.door.opened.every(one => one.closed > 0), "no model call is left open");
+  assert.equal(lab.workers.activeCount, 0, "no worker is left");
 });
 
 test("the production worker keeps the limits of the swarm and the boundaries of the person", { tags: ["agent.swarm", "alphaino.program"] }, async t => {

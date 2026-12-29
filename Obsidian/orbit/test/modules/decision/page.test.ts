@@ -379,12 +379,12 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       return key;
     }, PAPER);
     await open(key);
-    await shows("Question has two versions");
+    await shows("Two versions of the question");
     await picture("two-versions");
     const [here, other] = await screen.run((key: DecisionKey) => { const row = votes.row(key); return [row.question, (row.$.open[0] as unknown as { value: string }).value]; }, key);
     deepStrictEqual([here, other].toSorted(), ["Which paper for the cover?", "Which paper for the plates?"]);
     deepStrictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog button.orbit-answers-press:not([aria-disabled=true])").length), 0, "no answer can be pressed");
-    await press("Take the other one");
+    await press("Keep this one");
     await until((key: DecisionKey) => votes.row(key).$.open.length === 0, key);
     strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), other);
     await shows("Voting");
@@ -405,8 +405,8 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
       return theirs;
     }, PAPER);
     await open(key);
-    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("has two versions");
-    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep the one here|Take the other one/.test(words))), []);
+    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("Two versions of the options");
+    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep this one/.test(words))), []);
   }));
 
   test("at rest one thing stands out: while a vote runs at most four quiet actions, one folded line and no open field, for the act is the press on an answer", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {
