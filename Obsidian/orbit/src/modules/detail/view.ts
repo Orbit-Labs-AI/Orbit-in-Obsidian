@@ -408,7 +408,7 @@ export class PageView extends View {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
         send: async typed => await page.confirm(typed, press()) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
       });
-      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; }, text: () => composer.field.text }));
       composer.field.focus();
     } });
   }

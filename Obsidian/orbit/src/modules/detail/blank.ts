@@ -119,6 +119,9 @@ export class Blank {
   }
 
   get writing(): boolean { return !this.busy.peek() && this.touched && (this.#timer !== null || this.#full); }
+  unsavedText(): string {
+    return Object.values(this.values.peek()).flatMap(value => typeof value === "string" && value.trim() ? [value.trim()] : []).join("\n\n");
+  }
   async keeps(): Promise<boolean> { await this.#keep(false); return !this.#full; }
   keep(): Promise<unknown> { return this.#keep(false); }
   async drop(): Promise<void> {

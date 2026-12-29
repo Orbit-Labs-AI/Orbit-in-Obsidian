@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
+import { blanks, copyLink, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -978,4 +978,5 @@ test("task.default-due: empty page begins with the default due day, clearing kee
   blank().change("title", "Zero setting");
   const zero = await world.finish(desk.create(blank(), "click")) as TaskKey;
   strictEqual(me.get(tasks, zero)?.due, null);
+  strictEqual(copyLink.agent, "may");
 });
