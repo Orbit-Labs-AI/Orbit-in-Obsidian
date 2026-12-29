@@ -19,6 +19,7 @@ export class WorkingCopy {
   #branch = "";
   #head = "";
   get head() { return this.#head; }
+  get apart() { return !!this.points.track && this.#head !== this.points.track && this.#head !== this.points.shared; }
   readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
   #mark = "";
   #policy = "";
@@ -37,8 +38,8 @@ export class WorkingCopy {
     const { folder, common } = this.#repo, entries = await readdir(folder);
     if (entries.includes("HEAD.lock") || !ownLock && entries.includes("index.lock")) throw new Trouble("locked");
     if (entries.some(name => operation.test(name))) throw new Trouble("unfinished");
-    const paths = [...this.#watch, join(folder, "HEAD"), join(folder, "index"), join(folder, "config.worktree"),
-      join(common, "config"), join(common, "packed-refs"), join(common, "refs/heads", this.#branch)];
+    const paths = [...this.#watch, join(folder, "HEAD"), join(folder, "config.worktree"),
+      join(common, "config"), join(common, "packed-refs"), join(folder, "index"), join(common, "refs/heads", this.#branch)];
     return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s =>
       path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : s.isDirectory() && path.endsWith(".git") ? s.dev + ":" + s.ino : String(s.ctimeNs), error => {
       if (error.code !== "ENOENT") throw error;
@@ -119,10 +120,15 @@ export class WorkingCopy {
     const { shared, track } = this.points;
     if (shared === track) return;
     await this.verify(signal);
-    if (this.#head === track) await this.#repo.follow(this.#branch, track, shared, async () => {
+    const moved = this.#head === track && await this.#repo.follow(this.#branch, track, shared, async () => {
       await this.#alone();
       if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
     }, signal);
+    if (moved) {
+      this.#head = shared;
+      const mark = await this.#signature();
+      if (mark.split("/").slice(0, -2).join("/") === this.#mark.split("/").slice(0, -2).join("/")) this.#mark = mark;
+    }
     await this.advance({ track: shared }, signal);
   }
 

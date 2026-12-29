@@ -51,6 +51,7 @@ export const heldReasons = {
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
   emptied: { zh: "文件内容被清空或替换为零，远端仍保留原文", en: "This file is empty or filled with zeros. The server still has the previous contents" },
+  checkout: { zh: "此文件恢复到了本地分支的旧版本。请选择发出此版本或采用远端版本", en: "This matches the older local branch. Choose whether to send it or use the server version" },
   uncertain: { zh: "写入期间文件又有改动，已保留两个版本，请选择要使用的版本", en: "The file changed during installation. Both versions are safe. Choose which one to use" },
   "type-off": { zh: "它由 Git LFS 等工具转换，Orbit 暂不同步", en: "A tool such as Git LFS converts it, which Orbit can't do yet" },
   "other-types-off": { zh: "Obsidian Sync 没有开启“同步所有其他文件类型”", en: "“Sync all other types” is off in Obsidian Sync" },

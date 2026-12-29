@@ -87,6 +87,22 @@ test("an unpushed commit shares its contents without its private history; stagin
   assert.doesNotMatch(await s.at(s.server, "log", "--oneline", "main"), /unpublished history/);
 });
 
+test("discard on a divergent personal branch needs an explicit choice before it changes the server", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await a.git("commit", "--allow-empty", "-qm", "personal");
+  await b.write("Peer.txt", "peer");
+  await b.now(); await a.now();
+  assert.match(a.carrier.state.says?.en ?? "", /branch/);
+  await a.git("clean", "-fd");
+  await a.now();
+  assert.equal(await s.there("Peer.txt"), "peer");
+  const review = a.carrier.choices("Peer.txt")!;
+  assert.deepEqual(review.actions, ["send", "take"]);
+  assert.equal(await a.carrier.choose("Peer.txt", review.version, "take", t.signal), true);
+  assert.equal(await a.read("Peer.txt"), "peer");
+});
+
 test("a new exclusion in either copy never enters even the private snapshot", { tags: ["sync.skipped-files"] }, async t => {
   const s = await shared(t);
   let armed = false;

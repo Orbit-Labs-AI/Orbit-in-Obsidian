@@ -145,6 +145,7 @@ class Repository extends Recorder {
       }
       await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
       moved = true;
+      return true;
     } finally {
       if (await twins(next, lock)) await rm(lock);
       if (moved || !await twins(next, index)) await rm(next, { force: true });
