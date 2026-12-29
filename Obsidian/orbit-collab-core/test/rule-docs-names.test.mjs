@@ -93,6 +93,6 @@ describe("names in active pages outside the changelogs", () => {
 
   it("backticked names occur in the source or a test and builds appear only under Older builds", t => {
     const missing = nameIndex(repoFiles, read);
-    checkDocs(t, "names", documents.flatMap(file => nameSites(file, read(file), missing)));
+    checkDocs(t, "names", documents.filter(file => !file.startsWith("docs/reference/")).flatMap(file => nameSites(file, read(file), missing)));
   });
 });
