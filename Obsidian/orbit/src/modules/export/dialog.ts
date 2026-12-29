@@ -35,7 +35,7 @@ const words = {
   changes: ["Word 中有 {count} 项不同", "{things} in Word"],
   same: ["内容都会写进 Word，没有省略。", "Everything goes into Word; nothing is left out."],
   goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
-  vault: ["文件会保存在这个仓库里。", "The file will be saved in this vault."],
+  vault: ["这台设备可以导出 Word，文件会保存在这个仓库里；PDF 要在电脑上的 Obsidian 中导出。", "This device can export to Word, and the file will be saved in this vault. For a PDF, use Obsidian on a computer."],
 } satisfies Record<string, Words>;
 
 const LOOK = "orbit-export-look";
@@ -57,15 +57,15 @@ function facts(session: ExportSession): Words | null {
 
 function preview(session: ExportSession): Child {
   const { isWord } = session, why = session.failed.value, doing = session.doing.value, ready = isWord ? session.look.value : session.printed.value;
-  if (why) return h(FailedState, { cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } });
   const waits = doing ?? (session.drawing.value || !ready ? isWord ? words.reading : words.drawing : null);
   const now = session.options.now.value, look = session.look.value;
   return [
     !isWord && now.internalLinks === "obsidian" && session.vaultLinks.value > 0 && h(AlertBar, { key: "links", text: words.links, exits: [{ label: words.plain, onPress: () => { session.options.text("internalLinks").value = "plain"; } }] }),
-    waits ? h(LoadingState, { key: "waits", kind: "inline", label: waits, delay: 0, deadline: 0 }) : sentence(facts(session)!, {}, "side"),
+    why ? h(FailedState, { key: "failed", cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } })
+      : waits ? h(LoadingState, { key: "waits", kind: "inline", label: waits, delay: 0, deadline: 0 }) : sentence(facts(session)!, {}, "side"),
     !isWord ? place("pdf", (element, life) => { session.show(element, life); })
       : !look ? place("blank", () => {})
-      : place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme); }),
+      : place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula); }),
     isWord && look && !session.whole.value && sentence(words.goesOn, {}, "side"),
   ];
 }

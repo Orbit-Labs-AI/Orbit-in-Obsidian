@@ -75,7 +75,7 @@ describe("the export as a module", () => {
     try {
       assert.deepEqual([one.module!.canPrint, one.pdf.builtinState.proto.printToPdf(one.pdf.note("Other.md")), one.pdf.builtinState.calls], [false, undefined, 1]);
       const declared = (exportModule.gives ?? []).filter(gift => gift.to === ways).map(({ id, when }) => [id, when?.device]);
-      assert.deepEqual(declared.filter(([, device]) => device === "computer").map(([id]) => id), ["export.run-pdf", "export.quick-pdf"]);
+      assert.deepEqual(declared.filter(([, device]) => device === "computer").map(([id]) => id), ["export.quick-pdf", "export.run-pdf"]);
     } finally { await one.end(); }
   });
 });

@@ -1,5 +1,6 @@
 import { isStillCellObject, stillTextToRuns, type Still, type StillCell, type StillDocument, type StillImageData, type StillRun, type StillText } from "../../shared/still.ts";
 import type { StillTheme } from "../../shared/still-theme.ts";
+import type { Formula } from "../../platform/export-adapter.ts";
 import type { Life } from "../../ui/index.ts";
 
 /** More is not drawn: it is a look at the document, and a long one must not hold up the window. */
@@ -7,7 +8,7 @@ const MOST = 150;
 const MARKS = [["bold", "b"], ["italic", "i"], ["underline", "u"], ["struck", "s"], ["highlight", "mark"], ["code", "code"], ["sup", "sup"], ["sub", "sub"]] as const;
 
 /** The document as Word will show it: the same blocks, fonts and sizes, without pages. False if it goes on after what is drawn. */
-export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = [] }: StillDocument, { fonts, sizes, colors, spacing }: StillTheme): boolean {
+export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = [] }: StillDocument, { fonts, sizes, colors, spacing }: StillTheme, formula: Formula): boolean {
   const add = <K extends keyof HTMLElementTagNameMap>(to: HTMLElement, tag: K, text = "") => {
     const node = place.ownerDocument.createElement(tag);
     node.className = "orbit";
@@ -33,7 +34,7 @@ export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = 
       link.style.color = colors.link;
       write(link, one.runs);
     } else if (one.is === "footnote") add(to, "sup", String(footnotes.findIndex(({ id }) => id === one.id) + 1));
-    else if (one.is === "math") add(to, "i", one.latex);
+    else if (one.is === "math") to.append(formula(one.latex, false));
     else if (one.is === "picture") picture(to, one.data, one.says, one.widthPx);
     else add(to, "br");
   };
@@ -87,7 +88,7 @@ export function drawSheet(place: HTMLElement, life: Life, { blocks, footnotes = 
         return;
       }
       case "code": add(to, "pre", one.code).style.cssText = `background: ${colors.codeBg}; color: ${colors.codeText}; font: ${sizes.codePt}pt "${fonts.mono.primary}", monospace`; return;
-      case "math": add(add(to, "p"), "i", one.latex).parentElement!.style.textAlign = "center"; return;
+      case "math": add(to, "div").append(formula(one.latex, true)); return;
       case "picture": {
         const line = add(to, "p");
         line.style.textAlign = one.align ?? "center";

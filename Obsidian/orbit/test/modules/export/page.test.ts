@@ -82,11 +82,13 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => !document.querySelector(".orbit-dialog"));
   }));
 
-  test("by keyboard alone: the arrows change the format, and Tab reaches every choice and Export", t => use(t, "", async ({ screen, until }) => {
+  test("by keyboard alone: arrows and Enter change the format, and Tab reaches every choice and Export", t => use(t, "", async ({ screen, until }) => {
     await until(() => document.activeElement?.textContent === "PDF");
     await screen.key("ArrowRight");
+    await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-sheet") !== null);
     await screen.key("ArrowLeft");
+    await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-page canvas") !== null);
     const seen: string[] = [];
     for (let turn = 0; turn < 16; turn += 1) { await screen.key("Tab"); seen.push(await screen.run(() => (document.activeElement as HTMLElement).innerText.trim() || document.activeElement!.getAttribute("role") || "")); }
@@ -119,7 +121,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
         const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), look = document.querySelector(".orbit-export-look")!.getBoundingClientRect(), found: string[] = [];
         if (frame.left < 0 || frame.right > innerWidth + 1 || frame.bottom > innerHeight + 1) found.push("the window");
         if (look.height < 200) found.push(`the look is ${look.height} high`);
-        for (const one of document.querySelectorAll<HTMLElement>(".orbit-dialog *")) { const { left, right, width } = one.getBoundingClientRect(); if (width && (left < frame.left - 1 || right > frame.right + 1)) found.push(one.className); }
+        for (const one of document.querySelectorAll<HTMLElement>(".orbit-dialog :not(.orbit-dialog-edge)")) { const { left, right, width } = one.getBoundingClientRect(); if (width && (left < frame.left - 1 || right > frame.right + 1)) found.push(one.className); }
         for (const one of [...document.querySelectorAll<HTMLElement>(".orbit-dialog button, .orbit-dialog [role=button], .orbit-dialog [role=radio]")]) { one.scrollIntoView({ block: "nearest" }); const { left, top, width, height } = one.getBoundingClientRect(), hit = document.elementFromPoint(left + width / 2, top + height / 2); if (width && !(hit && (one.contains(hit) || hit.contains(one)))) found.push(`covered: ${one.innerText}`); }
         return found;
       });

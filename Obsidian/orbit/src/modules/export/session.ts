@@ -1,4 +1,4 @@
-import type { ExportNoteRef, PdfPrintOptions } from "../../platform/export-adapter.ts";
+import type { ExportNoteRef, Formula, PdfPrintOptions } from "../../platform/export-adapter.ts";
 import type { StillTheme } from "../../shared/still-theme.ts";
 import { asWritten, counted, derived, fill, state, type Life, type Live, type State, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
@@ -13,7 +13,7 @@ import { themeForLanguage } from "./word/themes.ts";
 
 export type Format = "pdf" | "docx";
 type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
-type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme };
+type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
 const words = {
@@ -51,7 +51,7 @@ export class ExportSession {
   readonly #life: Life;
   #preview: PdfPreview | null = null;
   #filled: PdfPreview | null = null;
-  #job: { readonly theme: string; readonly document: PrintDocument } | null = null;
+  #job: { readonly theme: string; readonly print: PrintDocument } | null = null;
   #work: Promise<void> | null = null;
 
   constructor(module: ExportModule, life: Life, files: readonly ExportNoteRef[], title: string, format: Format) {
@@ -129,8 +129,8 @@ export class ExportSession {
   }
 
   async #inspect() {
-    const found = await this.#module.inspect(this.files, this.title);
-    this.look.value = { found, theme: themeForLanguage(found.doc.meta.language) };
+    const [found, formula] = await Promise.all([this.#module.inspect(this.files, this.title), this.#module.adapter.formulas()]);
+    this.look.value = { found, formula, theme: themeForLanguage(found.doc.meta.language) };
   }
 
   async #print() {
@@ -140,16 +140,16 @@ export class ExportSession {
       if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
       if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
       try {
-        if (this.#job?.theme !== now.theme || !this.#job.document.ready) {
+        if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
           this.#drop();
-          this.#job = { theme: now.theme, document: this.#module.pdf.createDocument(this.files, this.title) };
-          await this.#job.document.build(now);
+          this.#job = { theme: now.theme, print: this.#module.pdf.createDocument(this.files, this.title) };
+          await this.#job.print.build(now);
         }
-        const { document } = this.#job;
-        await document.apply(now);
-        const bytes = await document.printToBytes(now), info = await preview.show(bytes);
+        const { print } = this.#job;
+        await print.apply(now);
+        const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
-        this.vaultLinks.value = document.vaultLinks(this.separate);
+        this.vaultLinks.value = print.vaultLinks(this.separate);
         if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
       } catch (error) {
         this.#drop();
@@ -158,7 +158,7 @@ export class ExportSession {
     }
   }
 
-  #drop() { this.#job?.document.destroy(); this.#job = null; }
+  #drop() { this.#job?.print.destroy(); this.#job = null; }
 
   async #saveWord() {
     const { signal } = this.#life, { multiMode, openAfterExport } = this.options.now.peek();
@@ -200,11 +200,12 @@ export class ExportSession {
     if (!path) return false;
     await pdf.rememberSettings(now, desktop.dirnamePath(path));
     await this.#settle();
-    const printed = this.printed.peek(), document = this.#job?.document;
-    if (this.#life.ended || !printed || !document) return true;
+    const printed = this.printed.peek(), print = this.#job?.print;
+    if (this.#life.ended) return true;
+    if (printed?.key !== settingsKey(now) || !print) throw new Error("The print window could not be opened.");
     const some: PdfPrintOptions = { ...now, pageRange: range.text, pageCount: printed.info.pages };
     let { bytes } = printed;
-    if (range.text) await (this.#work = this.#alone(async () => { bytes = await document.printToBytes(some); }));
+    if (range.text) await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     if (this.#life.ended) return true;
     await desktop.writeFile(path, bytes);
     this.#told(1, path);

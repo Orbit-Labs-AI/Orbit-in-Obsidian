@@ -368,6 +368,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       container.appendChild(p);
     },
     async finishRenderMath(): Promise<void> {},
+    formulas: async () => latex => { const node = doc.createElement("i"); node.textContent = latex; return node; },
     parseFrontmatter: () => null,
     parseLinktext(linktext: string) {
       const hash = linktext.indexOf("#");

@@ -7,7 +7,10 @@ import {
   TFolder,
   getFrontMatterInfo,
   getLanguage,
+  finishRenderMath,
+  loadMathJax,
   loadPdfJs,
+  renderMath,
   parseLinktext,
   parseYaml,
   requireApiVersion,
@@ -145,6 +148,9 @@ export interface PdfJsLib {
   getDocument(params: { data: Uint8Array }): { promise: Promise<PdfJsDocument> };
 }
 
+/** Draws one formula, in a line or on a line of its own. */
+export type Formula = (latex: string, block: boolean) => HTMLElement;
+
 export interface ExportHostAdapter {
   readonly isMacOS: boolean;
   availability(): ExportAvailability;
@@ -163,6 +169,7 @@ export interface ExportHostAdapter {
   createRenderLifetime(): ExportRenderLifetime;
   renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
   finishRenderMath(): Promise<void>;
+  formulas(): Promise<Formula>;
   parseFrontmatter(markdown: string): Record<string, unknown> | null;
   parseLinktext(linktext: string): { path: string; subpath: string };
   resolveLink(linkpath: string, sourcePath: string): string | null;
@@ -381,12 +388,15 @@ export function createObsidianExportAdapter(plugin: Plugin): ExportHostAdapter {
       await MarkdownRenderer.render(app, markdown, container, sourcePath, comp);
     },
 
-    async finishRenderMath() {
-      const mod = await import("obsidian");
-      const finish = (mod as unknown as { finishRenderMath?: () => Promise<void> }).finishRenderMath;
-      if (typeof finish === "function") {
-        await finish();
-      }
+    finishRenderMath: () => finishRenderMath(),
+
+    async formulas() {
+      await loadMathJax();
+      return (latex, block) => {
+        const drawn = renderMath(latex, block);
+        void finishRenderMath();
+        return drawn;
+      };
     },
 
     parseFrontmatter(markdown) {

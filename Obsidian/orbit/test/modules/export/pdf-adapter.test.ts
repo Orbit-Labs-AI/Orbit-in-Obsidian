@@ -58,7 +58,6 @@ export class TFolder {
   isRoot() { return this.path === "" || this.path === "/"; }
 }
 state.TFolder = TFolder;
-export function debounce(fn) { return Object.assign((...a) => fn(...a), { cancel() {} }); }
 export function getFrontMatterInfo() { return { exists: false, frontmatter: "" }; }
 export function getLanguage() { return state.language; }
 export async function loadPdfJs() { return {}; }
@@ -66,7 +65,9 @@ export function parseLinktext(text) { return { path: text, subpath: "" }; }
 export function parseYaml() { return null; }
 export function requireApiVersion() { return true; }
 export function setIcon() {}
-export function setTooltip() {}
+export async function loadMathJax() {}
+export async function finishRenderMath() {}
+export function renderMath() { return {}; }
 `;
 
 const state: MockObsidianControl = {

@@ -7,7 +7,7 @@ import { Hand, walk } from "../../e2e/hand.ts";
 import { collectText, validateDocxPackage } from "./word/ooxml-validator.ts";
 
 const [shots] = process.argv.slice(2);
-const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
+const guide = `---\nauthor: 林澈\n---\n\n## 停泊费用\n\n小型帆船每晚停泊费为 **40 克朗**，即 $f = 4 \\cdot l$，见 [[Rules|规定]]。%%只给自己看%%\n\n> [!note] 冬季开放时间\n> 十一月至次年三月仅开放东侧泊位。\n\n| 船型 | 每晚 |\n| --- | ---: |\n| 小型帆船 | 40 |\n| 机动艇 | 65 |\n\n- [x] 更新码头指示牌\n- [ ] 核对冬季费率表\n\n${"港口全年开放，夜间请减速。\n\n".repeat(80)}`;
 const session = await openOrbitApp({ name: "export-dialog", deadlineMs: 170_000, seedFiles: { "Harbour.md": guide, "Rules.md": "# Rules\n", "Set/One.md": "# One\n", "Set/Two.md": "# Two\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "")), out = join(session.vault, "..", "exported");
 const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportModule && (window as any).app.commands.commands["orbit:export.run-word"]);
@@ -23,6 +23,8 @@ const answer = (file: string | null, folder: string | null = null) => hand.run((
   dialog.showSaveDialog = async () => (${JSON.stringify(file ? { canceled: false, filePath: file } : { canceled: true })});
   dialog.showOpenDialog = async () => (${JSON.stringify(folder ? { canceled: false, filePaths: [folder] } : { canceled: true })});
 })()`); }, file, folder);
+/** What a step before has left open is closed, so that one failure stays one. */
+const fresh = async () => { if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) await hand.key("Escape", "Escape", 27); await gone(); };
 const menuOf = async (path: string) => {
   await hand.run((path: string) => { const { app } = window as any; app.workspace.leftSplit.expand(); app.internalPlugins.getEnabledPluginById("file-explorer").revealInFolder(app.vault.getAbstractFileByPath(path)); }, path);
   await hand.press("the file", path.split("/").at(-1)!.replace(/\.md$/, ""), "right", 0);
@@ -44,11 +46,12 @@ await walk(session, hand, "export-dialog", ready, [
   }],
   ["paper and pages are chosen by clicks, and the file has them", async () => {
     await answer(join(out, "Harbour.pdf"));
-    await hand.press("paper", "A4");
+    await hand.press("paper", "US Letter");
     await hand.press("A5", "A5");
     await says("148 × 210");
     await hand.press("pages", "All pages");
     await hand.press("some of them", "Some pages");
+    await hand.run(() => { document.querySelector('.orbit-dialog [data-page="2"]')!.scrollIntoView({ block: "center" }); });
     await hand.clickOn('.orbit-dialog [data-page="2"]');
     await says("Exports 2-");
     await hand.picture("2-pages-en");
@@ -59,10 +62,12 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the print window is closed", async (before: number) => (window as any).require("@electron/remote").BrowserWindow.getAllWindows().length === before, before);
   }],
   ["Word shows the document and what is left out, and the file holds the text without it", async () => {
+    await fresh();
     await answer(join(out, "Harbour.docx"));
     await command("orbit:export.run-word");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await says("differences in Word");
+    await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
     await hand.picture("3-word-en");
     await hand.press("export", "Export");
     await gone();
@@ -71,6 +76,7 @@ await walk(session, hand, "export-dialog", ready, [
     assert.ok(text.includes("小型帆船每晚停泊费为") && !text.includes("只给自己看"));
   }],
   ["the menu of a folder exports each note into a file of its own, with the paper of the last time", async () => {
+    await fresh();
     await answer(null, out);
     await menuOf("Set");
     await hand.press("the entry", "Export…");
@@ -113,7 +119,7 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.run");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
-    await says("文件会保存在这个仓库里");
+    await says("PDF 要在电脑上的 Obsidian 中导出");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
     await gone();

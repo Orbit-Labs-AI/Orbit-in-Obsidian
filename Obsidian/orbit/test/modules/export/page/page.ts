@@ -60,6 +60,7 @@ export function start() {
     isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getLanguage: () => lang, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
     getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : GUIDE; },
     resolveLink: () => null, parseFrontmatter: () => ({ author: "Lin" }), formatDateNow: () => ({ date: "2026-12-29", time: "10:00" }), readOldChoices: async () => ({}),
+    formulas: async () => (latex: string) => { const drawn = document.createElement("i"); drawn.textContent = latex.replace("\\cdot", "·"); return drawn; },
     loadPdfJs: async () => ({ getDocument: ({ data }: { data: Uint8Array }) => {
       const { width, height, total } = JSON.parse(new TextDecoder().decode(data)) as { width: number; height: number; total: number };
       return { promise: Promise.resolve({ numPages: total, destroy() {}, getPage: async (page: number) => ({
@@ -83,6 +84,7 @@ export function start() {
       async build() { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Printing took too long."); document.ready = true; },
       async printToBytes(options: PdfPrintOptions) {
         if (bench.slow) await new Promise(done => setTimeout(done, bench.slow));
+        if (bench.fail) throw new Error("Printing took too long.");
         bench.printed.push(options);
         const [width, height] = options.pageSize === "A5" ? [420, 595] : options.pageSize === "Letter" ? [612, 792] : [595, 842];
         return new TextEncoder().encode(JSON.stringify({ width: options.landscape ? height : width, height: options.landscape ? width : height, total: pages, fill: " ".repeat(90_000) }));
