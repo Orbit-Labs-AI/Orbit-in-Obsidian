@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, type Child } from "../../component.ts";
-import { composing, openLayer, tabbable, type Layer } from "../../layers.ts";
+import { composing, openLayer, tabbable, type Layer, type LayerOptions } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
@@ -55,10 +55,23 @@ export const Popover = component({
     head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
 });
 
-type Slip = { readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: () => void) => Child };
+type Hold = NonNullable<LayerOptions["holds"]>;
+export type CloseSlip = (() => void) & { readonly hold?: (check: Hold) => () => void };
+type Slip = { readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child };
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
 export function popover({ title, head, draw }: Slip): Opens {
-  const open = ({ at, ground, life, spot }: From) => openLayer(ground, life, { kind: "popover", anchor: at, spot, draw: layer => createElement(Popover, { title, head, layer }, draw(() => layer.close())) });
+  const open = ({ at, ground, life, spot }: From) => {
+    let holds: Hold | undefined;
+    const hold = (check: Hold) => {
+      holds = check;
+      return () => { if (holds === check) holds = undefined; };
+    };
+    return openLayer(ground, life, {
+      kind: "popover", anchor: at, spot,
+      holds: (...args) => holds?.(...args) ?? false,
+      draw: layer => createElement(Popover, { title, head, layer }, draw(Object.assign(() => layer.close(), { hold }))),
+    });
+  };
   return Object.assign(open, { opens: "dialog" } as const);
 }
