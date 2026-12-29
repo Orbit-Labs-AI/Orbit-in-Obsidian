@@ -57,7 +57,7 @@ test("notify.news: each of two people hears the other once, never their own acts
     override setup(): Setup {
       const base = super.setup();
       return { ...base, services: [...base.services!, offer(banners, {
-        state: "allowed", inFront: false, ask: async () => "allowed",
+        os: "mac", state: "allowed", inFront: false, ask: async () => "allowed",
         show: async one => { this.sent.push(one); return true; },
       })] };
     }

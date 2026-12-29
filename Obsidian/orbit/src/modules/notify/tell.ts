@@ -4,6 +4,7 @@ import { words, type Matter } from "../../contracts/notify.ts";
 import type { Banners } from "../../contracts/services.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { toast, type Screens } from "../../ui/index.ts";
+import { help } from "./check.ts";
 
 type Toast = ReturnType<typeof toast>;
 
@@ -37,6 +38,8 @@ export function tell(track: (note: Toast) => void, context: Context, ui: Screens
   return true;
 }
 
-export function refusal(track: (note: Toast) => void, ui: Screens | undefined) {
-  if (ui?.here) track(toast(ui.here, { key: "notify.refused", text: [words.refused.zh, words.refused.en], tone: "warn" }));
+export function refusal(track: (note: Toast) => void, ui: Screens | undefined, system?: Banners) {
+  if (!ui?.here || !system) return;
+  const steps = help(system);
+  track(toast(ui.here, { key: "notify.refused", text: [words.refused.zh, words.refused.en], detail: [steps.zh, steps.en], tone: "warn" }));
 }

@@ -158,18 +158,19 @@ export const thisDevice = "here:notify" satisfies Key<"here">;
 
 const matter = key("matter", { zh: "哪一件事的编号", en: "The key of the matter" });
 export const rememberTold = operation({
-  id: "notify.keep-told", feature: "notify.receipts", does: "write", silent: true, agent: "may",
+  id: "notify.keep-told", feature: "notify.receipts", does: "write", silent: true, agent: "never",
   name: { zh: "记住通知过什么", en: "Remember what was told" },
   what: { zh: "在这台设备上记住哪些事已经通知过。先记住再弹出横幅；系统没有接收时，再把它们去掉。", en: "Remembers on this device what has been told. It is noted before the banner is shown, and taken back if the system refuses it." },
   input: shape({
     told: list(shape({ matter, group: text(40), inboxItem: maybe(text(40)), quiet: maybe(flag()) }), limits.remembered),
+    test: maybe(one(["seen", "sent"])),
     sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
   }),
-  writes: [writes(told, { create: true, fields: ["group", "inboxItem", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
+  writes: [writes(told, { create: true, fields: ["group", "inboxItem", "at"] }), writes(here, { create: true, fields: ["sources", "refused", "test"] })],
 });
 
 export const withdrawTold = operation({
-  id: "notify.withdraw-told", feature: "notify.receipts", does: "write", silent: true, agent: "may",
+  id: "notify.withdraw-told", feature: "notify.receipts", does: "write", silent: true, agent: "never",
   name: { zh: "撤回没能发出的通知记录", en: "Withdraw receipts for a refused banner" },
   what: { zh: "系统拒绝横幅时，让其中的事能在下次重新通知。", en: "When the system refuses a banner, make those matters eligible for another try." },
   input: shape({ back: list(matter, limits.atOnce) }),
@@ -189,9 +190,9 @@ export const states = {
   none: banners.missing,
 } as const satisfies Record<string, Name>;
 export const steps = {
-  mac: { zh: "打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，样式选“横幅”。", en: "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose the Banners style." },
-  windows: { zh: "打开“设置 → 系统 → 通知”，为 Obsidian 开启通知。", en: "Open Settings → System → Notifications and turn on notifications for Obsidian." },
-  linux: { zh: "在系统的通知设置中允许 Obsidian。", en: "Allow Obsidian in the notification settings of your system." },
+  mac: { zh: "打开“系统设置 → 通知 → Obsidian”，开启“允许通知”，样式选“横幅”，并检查专注模式。", en: "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose Banners. Check Focus as well." },
+  windows: { zh: "打开“设置 → 系统 → 通知”，为 Obsidian 开启通知，并检查“请勿打扰”。", en: "Open Settings → System → Notifications and enable Obsidian. Check Do not disturb as well." },
+  linux: { zh: "在系统的通知设置中允许 Obsidian，并检查免打扰模式。", en: "Allow Obsidian in system notification settings and check Do not disturb." },
 } as const satisfies Record<string, Name>;
 
 export const checkBanners = operation({
@@ -203,7 +204,7 @@ export const checkBanners = operation({
   example: { input: {} },
 });
 export const testBanner = operation({
-  id: "notify.send-test", feature: "notify.banner-test", does: "reach", agent: "never", uses: [banners],
+  id: "notify.send-test", feature: "notify.banner-test", does: "reach", agent: "never", uses: [banners], when: { device: "computer" },
   name: { zh: "发送测试横幅", en: "Send a test banner" },
   what: { zh: "弹出一条测试横幅；系统还没有允许时先请求允许。成功后，之前没能弹出的事会再通知一次。", en: "Shows a test banner, and asks the system for permission first if it hasn’t been given. Once it works, what couldn’t be shown before is told again." },
   input: shape({}), output: shape({ state: one(states) }),
@@ -243,27 +244,18 @@ export const quietHours = setting({
   words: [{ zh: "免打扰 勿扰 静音 夜间 周末 下班", en: "do not disturb quiet mute night weekend after work" }, { zh: "晚上别弹通知", en: "no notifications at night" }],
 });
 
-// A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into notifyModule; the last one removes this.
-
-export const toBuild = {
-  check: {
-    operations: { checkBanners, confirmTest, openSystemSettings, testBanner },
-    gives: [checkLine, command(testBanner, { icon: "bell-ring", replaces: [
-      "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
-    ] })],
-  },
-} as const;
-
 export const notifyModule = contract({
   id: "notify", name: { zh: "通知", en: "Notifications" }, what: { zh: "你不在看 Obsidian 时，把等你处理的事用系统横幅告诉你；每件事只说一次。", en: "Tells you with a banner of the system what waits for you while you aren’t looking at Obsidian, and each thing only once." },
   /** Nobody opens notify, so only its alarms start it. */
   alarms: true, uses: [banners],
   collections: [here, told],
-  operations: { rememberTold, withdrawTold },
+  operations: { rememberTold, withdrawTold, checkBanners, confirmTest, openSystemSettings, testBanner },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
-  gives: [mobileBanners],
+  gives: [mobileBanners, checkLine, command(testBanner, { icon: "bell-ring", replaces: [
+    "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
+  ] })],
   skill: {
-    zh: "使用者没有收到横幅时，先请他查看收件箱和设备上的横幅设置。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
-    en: "If a banner is missing, suggest checking the Inbox and the banner settings on this device. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
+    zh: "使用者没有收到横幅时，用 notify.check 查明原因，再把解决办法告诉他。不要替他发送测试横幅。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
+    en: "If a banner is missing, use notify.check and explain what can help. Only the person can send a test. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",
   },
 });

@@ -6,6 +6,7 @@ import { groupMinutes, here, limits, notifyModule, quietHours, rememberTold, sys
 import { banners } from "../../contracts/services.ts";
 import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
+import { check } from "./check.ts";
 import { reminder, waitingMatter } from "./matters.ts";
 import { followNews } from "./news.ts";
 import { pace, restUntil } from "./pace.ts";
@@ -19,7 +20,8 @@ export default implement(notifyModule, context => {
   let identity: IdentityReads | undefined, daily: Matter | undefined;
   let ready = false, blocked: string | undefined;
   const schedule = () => context.work.once("tell", "soon", deliver, context.own);
-  const news = followNews(context, schedule);
+  const news = followNews(context, schedule), tests = check(context, system);
+  system?.changed?.(schedule, context.signal);
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
@@ -113,7 +115,7 @@ export default implement(notifyModule, context => {
       const back = receipts.map(one => one.matter);
       await caller.call(withdrawTold, { back }, { expect: back.map(key => context.own.get(told, key)!.$.revision) });
       await caller.call(rememberTold, { told: [], refused: true });
-      refusal(track, ui);
+      refusal(track, ui, system);
       break;
     }
   }
@@ -121,16 +123,23 @@ export default implement(notifyModule, context => {
   return {
     alarms: schedule,
     operations: {
+      ...tests.operations,
+      confirmTest(tx, { seen }) {
+        const test = seen ? "seen" : "missed";
+        if (!tx.get(here, thisDevice)?.test) throw new Refusal("not-allowed", notifyModule.name);
+        tx.change(here, thisDevice, { test });
+      },
       rememberTold(tx, input) {
         if (tx.by.agent) throw new Refusal("not-allowed", rememberTold.name);
         for (const { matter, group, quiet, inboxItem } of input.told) {
           if (tx.get(told, matter)) continue;
           tx.create(told, { group, ...(inboxItem && { inboxItem }), ...(!quiet && { at: tx.now }) }, { key: matter });
         }
-        if (input.sources || input.refused !== undefined) {
-          const patch = { ...(input.sources && { sources: input.sources }), ...(input.refused !== undefined && { refused: input.refused ? tx.now : null }) };
+        if (input.sources || input.refused !== undefined || input.test) {
+          const data = { ...(input.sources && { sources: input.sources }), ...(input.test && { test: input.test }) };
+          const patch = { ...data, ...(input.refused !== undefined && { refused: input.refused ? tx.now : null }) };
           if (tx.get(here, thisDevice)) tx.change(here, thisDevice, patch);
-          else tx.create(here, { ...(input.sources && { sources: input.sources }), ...(input.refused && { refused: tx.now }) }, { key: thisDevice });
+          else tx.create(here, { ...data, ...(input.refused && { refused: tx.now }) }, { key: thisDevice });
         }
       },
       withdrawTold(tx, { back }) {
@@ -139,6 +148,7 @@ export default implement(notifyModule, context => {
       },
     },
     gives: {
+      "notify.test": tests.lines,
       "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
     },
   };

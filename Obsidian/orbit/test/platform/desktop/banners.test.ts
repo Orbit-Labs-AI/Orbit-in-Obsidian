@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Gesture } from "../../../src/kernel/index.ts";
 import { desktopBanners } from "../../../src/platform/desktop/banners.ts";
 
 function desk(os = "win32") {
@@ -73,15 +72,15 @@ test("no permission request without a gesture; a native error before acceptance 
   assert.equal(service.state, "undecided");
   assert.equal(await show(), false);
   assert.deepEqual(events, []);
-  assert.equal(await service.ask({} as Gesture), "allowed");
+  assert.equal(await service.ask(), "allowed");
   const result = show();
   live[0]!.onerror!();
   assert.equal(await result, false);
   assert.ok(live[0]!.closed);
-  await service.openSettings!({} as Gesture);
+  await service.openSettings!();
   assert.deepEqual(events, ["ask", "ms-settings:notifications"]);
   const mac = desk("darwin");
-  await mac.service.openSettings!({} as Gesture);
+  await mac.service.openSettings!();
   assert.match(mac.events[0]!, /^x-apple.systempreferences:/);
   assert.equal(desk("linux").service.openSettings, undefined);
 });

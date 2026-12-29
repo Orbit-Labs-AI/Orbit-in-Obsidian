@@ -19,7 +19,7 @@ async function open(privateNote = false, before = 0) {
   let events!: Context, accept = true, attempts = 0;
   const world = new World(37), sent: Banner[] = [];
   const service = {
-    state: "allowed" as BannerState, inFront: false,
+    os: "mac" as const, state: "allowed" as BannerState, inFront: false,
     async show(value: Banner) {
       attempts++;
       if (accept) sent.push(value);
@@ -110,7 +110,7 @@ test("a refused submission releases receipts and retries outstanding matters onl
   assert.ok(device.orbit.me.get(here, thisDevice)?.refused);
   assert.equal([...device.orbit.me.all(told)].length, 0);
   accept(true);
-  await world.finish(device.orbit.me.call(rememberTold, { told: [], refused: false }));
+  await world.finish(device.orbit.me.call(rememberTold, { told: [], refused: false }, { press: device.orbit.press() }));
   assert.equal(sent.length, 2);
   await device.close();
 });

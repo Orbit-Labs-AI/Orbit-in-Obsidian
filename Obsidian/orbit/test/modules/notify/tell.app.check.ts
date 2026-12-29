@@ -95,4 +95,24 @@ await walk(session, hand, "notify", ready, [["Inbox, foreground toast, backgroun
   assert.equal((await notices()).length, 3);
   await restart();
   assert.equal((await notices()).length, 3);
+}], ["the test page, the person's answer and platform help", async () => {
+  await front(true);
+  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
+  await call("config.open", { page: "notify" });
+  await hand.until("send a test banner", () => document.body.innerText.includes("Send a test banner"));
+  await hand.press("test banner", "Send a test banner");
+  await hand.until("acknowledge", () => document.body.innerText.includes("I didn’t see it"));
+  assert.equal((await call("notify.check", {})).state, "sent");
+  await hand.picture("acknowledge");
+  await hand.press("missed", "I didn’t see it");
+  await hand.until("notification settings", () => document.body.innerText.includes("Focus"));
+  assert.equal((await call("notify.check", {})).state, "missed");
+  for (const [width, dark] of [[1100, false], [390, true]] as const) {
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
+    await hand.run(dark => {
+      document.body.classList.toggle("theme-dark", dark);
+      document.body.classList.toggle("theme-light", !dark);
+    }, dark);
+    await hand.picture("settings-" + width);
+  }
 }]]);
