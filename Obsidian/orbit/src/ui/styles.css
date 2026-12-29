@@ -68,4 +68,5 @@
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";
+@import "../modules/mention/buttons.css";
 @import "../modules/component/styles.css";

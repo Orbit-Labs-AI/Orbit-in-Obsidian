@@ -9,7 +9,7 @@ import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { componentModule } from "../contracts/component.ts";
 import { config } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
-import { decisionModule, decisions } from "../contracts/decision.ts";
+import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
@@ -24,16 +24,19 @@ import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
+import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
@@ -53,7 +56,7 @@ export const modules: readonly Module[] = [
   { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
-  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision)), load: () => import("./decision/index.ts") },
+  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
@@ -68,12 +71,14 @@ export const modules: readonly Module[] = [
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: logsModule, load: () => import("./logs/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
+  { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
