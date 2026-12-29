@@ -1,4 +1,4 @@
-import { projects } from "../../contracts/project.ts";
+import { projects, type ProjectKey } from "../../contracts/project.ts";
 import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
   type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
@@ -176,7 +176,15 @@ export function reads(work: Work): Reads {
     deletedPlaces(_, eye) {
       let all = 0;
       for (const _row of eye.deletedOf(tasks)) all++;
-      return { all, places: work.index(eye).gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({ key, title, parent, project, beforeMove })) };
+      const index = work.index(eye);
+      const seesTask = (key: TaskKey | null) => key && (index.rows.has(key) || !!work.deleted(eye, key)) ? key : null;
+      const seesProject = (key: ProjectKey | null) => key && eye.get(projects, key) ? key : null;
+      return {
+        all,
+        places: index.gone().slice(0, limits.places).map(({ key, title, parent, project, beforeMove }) => ({
+          key, title, parent: seesTask(parent), project: seesProject(project), beforeMove: seesProject(beforeMove),
+        })),
+      };
     },
     listDeleted({ limit = 100, after }, eye) {
       const trash = new Trash(work, eye), solo = context.workspace.kind === "solo";

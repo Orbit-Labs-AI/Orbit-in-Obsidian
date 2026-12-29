@@ -177,7 +177,9 @@ export function writes(work: Work): Writes {
     },
     splitTask: {
       async look({ task, into }, eye) {
-        return into.some(part => part.step !== undefined) ? eye.text(tasks, task, "description") : null;
+        if (into.every(part => part.step === undefined)) return null;
+        need(eye, task);
+        return eye.text(tasks, task, "description");
       },
       do(tx, { task, into }, read: { text: string; revision: string } | null) {
         if (!into.length) throw invalid();
