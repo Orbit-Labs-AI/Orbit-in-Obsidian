@@ -4,7 +4,7 @@ import { roomOf, watchRoom } from "./layers.ts";
 import type { End, Life } from "./life.ts";
 import { mount } from "./mount.ts";
 import { Button } from "./parts/button/button.ts";
-import { px } from "./place.ts";
+import { clamp, px } from "./place.ts";
 import type { Words } from "./words.ts";
 
 const menuGap = 80, target = 44, inset = 12;
@@ -47,8 +47,9 @@ export function selectionAction(ui: Screens, label: Words, run: (picked: Picked)
       }
       const height = Math.max(target, box.getBoundingClientRect().height);
       const low = bottom - inset - height, high = selection.top - menuGap - height;
-      const above = low < selection.bottom + menuGap && high >= room.top + inset;
-      box.style.top = px(above ? high : low);
+      const roomAbove = selection.top - room.top, roomBelow = bottom - selection.bottom;
+      const above = low < selection.bottom + menuGap && (high >= room.top + inset || roomAbove > roomBelow);
+      box.style.top = px(clamp(above ? high : low, room.top + inset, Math.max(room.top + inset, low)));
       box.style.right = px(win.innerWidth - room.left - room.width + inset);
     };
     const cancel = () => { held = null; place(); };
