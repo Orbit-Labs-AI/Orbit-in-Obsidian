@@ -10,10 +10,14 @@ import { paths } from "./imports.ts";
 type Attempt = {
   seconds: number; exit: number | null; signal: NodeJS.Signals | null; timedOut: boolean; log: string; pictures: string[];
 };
-type Check = {
+export type AppCase = { file: string; part: string | null };
+export type Check = {
   file: string; part: string | null; state: "passed" | "moody" | "failed" | "missing"; why: string | null; tries: Attempt[];
 };
-type Options = { atOnce: number; json?: string | undefined };
+type Options = {
+  atOnce: number; json?: string | undefined;
+  packageDir?: string; previousDir?: string; selection?: readonly AppCase[];
+};
 
 const walk = "test/e2e/person.app.check.ts";
 const elapsed = (start: number) => Math.round(performance.now() - start) / 1000;
@@ -40,15 +44,14 @@ function parts(api: API, dir: string, file: string): (string | null)[] {
   }
 }
 
-function discover(dir: string): Check[] {
+export function discoverApps(dir: string): AppCase[] {
   const files = paths(dir, "test/**/*.app.check.ts");
   if (!files.length) throw new Error("No .app.check.ts files found");
   const api = new API();
   try {
     return files.sort((a, b) => Number(b === walk) - Number(a === walk)).flatMap(file =>
-      parts(api, dir, file).map((part): Check => ({
-        file: "Obsidian/orbit/" + file, part, state: "missing", why: "Not run.", tries: [],
-      })));
+      parts(api, dir, file).map(part => ({ file, part })),
+    );
   } finally {
     api.close();
   }
@@ -119,7 +122,7 @@ function diagnosis(tail: string, attempt: Attempt) {
   return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
-export async function runApps(dir: string, { atOnce, json }: Options) {
+export async function runApps(dir: string, { atOnce, json, packageDir, previousDir, selection }: Options) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const commit = process.env.ORBIT_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000 }).trim();
@@ -128,7 +131,7 @@ export async function runApps(dir: string, { atOnce, json }: Options) {
   const checks: Check[] = [];
   const run = { schema: 1, commit, machine: machine === "mini" || machine === "here" ? machine : "other", startedAt, seconds: 0, state: "broken", checks };
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "orbit-apps-")));
-  const build = join(scratch, "build");
+  const build = packageDir ? resolve(dir, packageDir) : join(scratch, "build");
   const output = json ? dirname(resolve(json)) : scratch;
   const controller = new AbortController();
   const stop = controller.signal;
@@ -151,6 +154,7 @@ export async function runApps(dir: string, { atOnce, json }: Options) {
     const log = "logs/" + stem + ".txt";
     try {
       const env = { ...process.env, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
+      if (previousDir) Object.assign(env, { ORBIT_PREVIOUS_BUILD: resolve(dir, previousDir) });
       const args = check.part ? [file, check.part] : [file];
       const { tail, ...result } = await launch(dir, args, env, file === walk ? 320_000 : 210_000, stop, join(profile, "output"));
       const record: Attempt = { ...result, log, pictures: [] };
@@ -188,17 +192,27 @@ export async function runApps(dir: string, { atOnce, json }: Options) {
     mkdirSync(join(output, "pictures"), { recursive: true });
     save();
     if (!Number.isSafeInteger(atOnce) || atOnce < 1) throw new Error("--at-once must be a positive integer");
-    checks.push(...discover(dir));
+    const planned = selection ?? discoverApps(dir);
+    if (!planned.length) throw new Error("No app checks selected");
+    for (const { file, part } of planned) {
+      if (!/^test\/(?:[\w-]+\/)*[\w.-]+\.ts$/.test(file) || (part !== null && !/^[\w-]+$/.test(part))) {
+        throw new Error("Invalid app check: " + file);
+      }
+      checks.push({ file: "Obsidian/orbit/" + file, part, state: "missing", why: "Not run.", tries: [] });
+    }
     save();
-    const built = await launch(dir, ["scripts/build.ts", "--out", build], process.env, 60_000, stop, join(scratch, "build.log"));
-    if (built.timedOut || built.exit !== 0) throw new Error("Build failed: " + built.tail.slice(-1500));
+    if (!packageDir) {
+      const built = await launch(dir, ["scripts/build.ts", "--out", build], process.env, 60_000, stop, join(scratch, "build.log"));
+      if (built.timedOut || built.exit !== 0) throw new Error("Build failed: " + built.tail.slice(-1500));
+    }
     const retry = new Set<Check>();
     async function first(check: Check) {
       if (!stop.aborted && await attempt(check)) retry.add(check);
     }
-    const person = checks.filter(check => check.file === "Obsidian/orbit/" + walk);
-    for (const check of person) await first(check);
-    let index = person.length;
+    let index = 0;
+    if (!selection) {
+      while (checks[index]?.file === "Obsidian/orbit/" + walk) await first(checks[index++]!);
+    }
     const workers = Array.from({ length: Math.min(atOnce, checks.length - index) }, async () => {
       try {
         while (index < checks.length && !stop.aborted) await first(checks[index++]!);

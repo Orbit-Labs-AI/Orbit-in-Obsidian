@@ -21,11 +21,11 @@ const begin = `import * as fs from "node:fs";
   fs.writeFileSync(root + "/owned", part, { flag: "wx" });
   console.log("running", part);`;
 
-function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build) {
+function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build, options = "") {
   const root = fixture(t, { "scripts/build.ts": buildSource, "package.json": '{"type":"module"}', ...files });
   const command = `import { runApps } from ${JSON.stringify(runner)};
     ${before}
-    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2 });`;
+    process.exitCode = await runApps(process.cwd(), { json: "results/run.json", atOnce: 2, ${options} });`;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", command], {
     cwd: root, env: { ...process.env, ORBIT_COMMIT: commit, ORBIT_GATE_MACHINE: "mini" }, encoding: "utf8", timeout: 15_000,
   });
@@ -85,6 +85,29 @@ test("discover parts, walk first, retry reds serially after the last check, keep
     assert.match(excerpt, /bad /);
     assert.match(excerpt, /last line/);
   }
+});
+
+test("a package run uses those bytes without building and runs just its ordered parts", t => {
+    const { root, report, exit, output } = run(t, {
+        "supplied/main.js": "production",
+        "test/e2e/person.app.check.ts": "throw Error('not selected')",
+        "test/changed.app.check.ts": begin,
+        "test/update.ts": begin + 'console.log(fs.readFileSync(process.env.ORBIT_PREVIOUS_BUILD + "/main.js", "utf8"));',
+        "old/main.js": "previous",
+    }, "", "throw Error('must not build')", `packageDir: "supplied", previousDir: "old", selection: [
+        {file: "test/changed.app.check.ts", part: "changed"},
+        {file: "test/update.ts", part: null}
+    ]`);
+    assert.equal(exit, 0, output);
+    assert.deepEqual(report.checks.map((item: { file: string }) => item.file), [
+        "Obsidian/orbit/test/changed.app.check.ts", "Obsidian/orbit/test/update.ts",
+    ]);
+    assert.match(readFileSync(join(root, "results", report.checks[1].tries[0].log), "utf8"), /previous/);
+});
+
+test("an empty package selection cannot be green", t => {
+    const { exit } = run(t, { "test/a.app.check.ts": begin }, "", build, "selection: []");
+    assert.equal(exit, 2);
 });
 
 test("a retry that passes does not block a train", t => {
