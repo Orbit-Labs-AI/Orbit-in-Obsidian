@@ -18,7 +18,7 @@ const { applyCommunityPlugins } = require("../../../../orbit-sync/src/config-app
 };
 
 function runGit(cwd: string, args: readonly string[]): string {
-  return execFileSync("git", args, {
+  return execFileSync("git", ["-c", "maintenance.auto=false", "-c", "gc.auto=0", ...args], {
     cwd,
     encoding: "utf8",
     env: {
@@ -170,7 +170,7 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       assert.equal(JSON.parse(readFileSync(join(devC, "Collaboration", "log", "events", "2026-09", "day7.json"), "utf8")).id, "ev-7");
       assert.ok(readFileSync(join(devC, "Orbit", "log", "devA", "day1.jsonl"), "utf8").includes("New dev.24 task"));
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

@@ -673,7 +673,7 @@ export const openDrafts = operation({
   agent: "may",
   name: { zh: "打开未发送草稿", en: "Open unsent drafts" },
   what: {
-    zh: "打开本机未发送草稿弹窗，查看草稿内容、回到原处继续写或直接删除并支持撤销。",
+    zh: "打开这台设备的未发送草稿弹窗，查看草稿内容、回到原处继续写，或直接删除并支持撤销。",
     en: "Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.",
   },
   input: shape({
@@ -797,7 +797,7 @@ export const editorStatus = operation({
     mode: one(["native", "plain"], { zh: "当前编辑框模式", en: "Active field mode" }),
     missing: list(text(120, { zh: "缺失的内部能力名", en: "Missing host internal name" }), 40),
     openFields: whole(0, 500, { zh: "当前打开的编辑框数量", en: "Number of open fields" }),
-    drafts: whole(0, 200, { zh: "本机未发送草稿数", en: "Local unsent drafts count" }),
+    drafts: whole(0, 200, { zh: "这台设备的未发送草稿数", en: "Unsent drafts on this device" }),
     triggers: list(text(80, { zh: "已注册的触发器编号", en: "Registered trigger IDs" }), 100),
   }),
   example: {
@@ -830,7 +830,7 @@ export const editorModule = contract({
   fixed: true,
   alarms: true,
   name: { zh: "编辑器", en: "Editor" },
-  what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。", en: "Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats." },
+  what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与设备本地草稿。", en: "Provides one rich text field and device-local drafts for notes, dialogs, comments, tasks, and chats." },
   collections: [drafts],
   operations: {
     ageDrafts,

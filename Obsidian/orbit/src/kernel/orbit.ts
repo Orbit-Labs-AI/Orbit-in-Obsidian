@@ -19,7 +19,7 @@ export interface Speaker {
   readonly by: By;
   readonly via: string;
   became<O>(operation: Operation<any, O, any>, key: string): Promise<Outcome<O>>;
-  may<I>(operation: Operation<I, any, any>, input?: I): May;
+  may<I>(operation: Operation<I, any, any>, input?: I, check?: "permission"): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
 export interface AgentEntry {
@@ -475,7 +475,7 @@ export class Orbit {
     const speaker: Speaker = {
       by, via, signal,
       became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key),
-      may: (operation, input) => this.#gate.may(caller, operation, input),
+      may: (operation, input, check) => this.#gate.may(caller, operation, input, undefined, check),
       call: (operation, input, options) => {
         const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : this.#source(caller);
         if (!counts) return this.#gate.call(operation, input, from, options);
