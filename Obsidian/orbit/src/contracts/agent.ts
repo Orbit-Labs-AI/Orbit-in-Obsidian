@@ -498,9 +498,7 @@ export interface Handoff {
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
-  /** The part workers this driver offers, whatever the ask. */
   workers?(): ReadonlyMap<string, PartWorker>;
-  /** The workers that may take a part of this ask. */
   participants?(ask: Ask): ReadonlyMap<string, PartWorker>;
   terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;

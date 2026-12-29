@@ -155,7 +155,6 @@ export class Runs {
     return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
   }
 
-  /** Every driver of this device may offer a part worker for this ask; the driver of the root comes first. */
   async #participants(ask: Ask, root: Item<DriverData, Driver>, code: Driver): Promise<ReadonlyMap<string, PartWorker> | undefined> {
     const all = new Map<string, PartWorker>(code.participants?.(ask));
     for (const item of this.#drivers) {
@@ -164,7 +163,6 @@ export class Runs {
     }
     return all.size ? all : undefined;
   }
-  /** The part workers of this device by agent name, for a part that goes on after a restart. */
   async #crew(): Promise<ReadonlyMap<string, PartWorker>> {
     const all = new Map<string, PartWorker>();
     for (const item of this.#drivers) for (const [agent, worker] of (await item.load().catch(() => undefined))?.workers?.() ?? []) if (!all.has(agent)) all.set(agent, worker);

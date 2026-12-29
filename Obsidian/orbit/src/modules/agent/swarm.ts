@@ -18,7 +18,6 @@ const keyOf = (root: RequestKey, slot: number): PartKey => `part:${digest(JSON.s
 const runOf = (part: PartKey): RunKey => `run:${digest(part)}`;
 const running = (row: SwarmPartRow) => isActive(row.state);
 const isWhy = (code: string): code is Why => Object.hasOwn(reasons, code);
-/** Why a part ended without an answer: what its worker was refused with, where that is a reason of a request. */
 const whyOf = (error: unknown): Why => error instanceof Refusal ? isWhy(error.code) ? error.code : "rule" : "provider";
 
 export function rowsOf(look: Pick<Eye, "get">, root: RequestKey): SwarmPartRow[] {
@@ -83,7 +82,6 @@ export class Swarm {
     };
   }
 
-  /** After a restart: what was at work is closed as interrupted, and what was waiting goes on. */
   async resume(crew: () => Promise<ReadonlyMap<string, PartWorker>>): Promise<void> {
     const rows = [...this.#context.all(swarmParts)];
     if (!rows.length) return;
@@ -111,7 +109,6 @@ export class Swarm {
     this.#next();
   }
 
-  /** Only the crew of a live root and the workers of its parts hold this. The row is written by the module itself, so that a run which has read something private may still hand out a part; `listParts` and `stopPart` keep other runs from it. */
   #branch(root: RequestKey, parent: RequestKey): Branch {
     return { start: async (input: Assignment, key: string) => {
       const live = this.#lives.get(root);
@@ -121,10 +118,8 @@ export class Swarm {
     } };
   }
 
-  /** Whether others may read what a voice is told: in a team, wherever its answer stands, unless that is the person's own. */
   #shared(voice: Speaker): boolean { return this.#context.workspace.kind === "team" && this.#context.look(voice).sharedAnswer; }
 
-  /** Whether others may read what a part that goes on after a restart is told: its answer would stand where the root's did. */
   #sharedAt(agent: string, part: PartKey, place: Place, signal: AbortSignal): Promise<boolean> {
     return this.#context.work.run({ lane: "now", signal }, from => {
       const voice = this.#context.use(agentEntry).open({
@@ -193,7 +188,6 @@ export class Swarm {
     await record(end);
   }
 
-  /** The parts of a root of this session end with it; those that went on after a restart belong to no run and stay. */
   ended(tx: Tx, root: RequestKey, retired: readonly RequestKey[]): void {
     const pending = rowsOf(tx, root).find(row => running(row) && row.session === this.#session);
     const updates: Update[] = pending ? [{ part: pending.part, state: "stopped" }] : [];
@@ -216,7 +210,7 @@ export class Swarm {
       if (row.part !== only && !targets.has(row.parent)) continue;
       targets.add(row.request);
       if (!running(row) || !keeps(row)) continue;
-      tx.change(swarmParts, row.part, { state: "stopped", endedAt: tx.now });
+      tx.change(swarmParts, row.part, { state: "stopped", endedAt: tx.now, prompt: "" });
       tx.onSaved(() => {
         const job = this.#jobs.get(row.part);
         if (!job) return;
@@ -234,7 +228,7 @@ export class Swarm {
       if (tx.by.person !== this.#context.me || row?.from) throw crewCannot("cross-person");
       if (!live || live.root !== root || live.signal.aborted || row?.run !== live.run || row.state !== "working") throw crewCannot("not-running");
       if (tx.by.agent && tx.by.agent.session !== live.run) throw crewCannot("not-trusted");
-      const rows = rowsOf(tx, root), named = name ? rows.find(one => one.name === name && one.parent === parent) : undefined;
+      const rows = rowsOf(tx, root), named = name ? rows.find(one => one.name === name && one.parent === parent && one.session === this.#session) : undefined;
       if (named) return { part: named.part, request: named.request, depth: named.depth };
       if (holdsSecret(title) || holdsSecret(prompt)) throw crewCannot("secret");
       const worker = live.workers.get(agent);
@@ -269,7 +263,7 @@ export class Swarm {
       if (row.run && row.run !== run) throw crewCannot("not-running");
       if (!running(row)) return;
       tx.change(swarmParts, part, {
-        run, state: state ?? "working", ...state && { endedAt: tx.now }, ...why && { why }, ...result && { result }, ...activity && { activity },
+        run, state: state ?? "working", ...state && { endedAt: tx.now, prompt: "" }, ...why && { why }, ...result && { result }, ...activity && { activity },
         ...cost && { cost: cost.cumulative ? cost : addCost(row.cost ?? null, cost) },
       });
     },

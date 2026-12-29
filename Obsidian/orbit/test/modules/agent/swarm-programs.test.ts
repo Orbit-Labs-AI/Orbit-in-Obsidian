@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { BUILT_IN, requests, requestsBy } from "../../../src/contracts/agent.ts";
+import { createQuestion } from "../../../src/contracts/alphaino.ts";
 import { answering, answers } from "../../../src/contracts/answer.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { atOnce, connectProgram, listParts, listPrograms, maxMinutes, programPaths, scanPrograms, startPart, stopPart, swarmParts, type Assignment, type ProgramKind } from "../../../src/contracts/crew.ts";
@@ -10,6 +13,7 @@ import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/i
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { piece } from "../alphaino/door.ts";
+import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
 import { NOTE, NOW, parts } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 import { desk, gone, isAlive, ready, refusedAs } from "./program-lab.ts";
@@ -17,15 +21,13 @@ import { desk, gone, isAlive, ready, refusedAs } from "./program-lab.ts";
 const BUOYS = "How many buoys float in the harbour? Answer with the number alone.";
 const RINGS = "How many mooring rings lie on the quay?";
 const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
-/** A computer whose agent has tools, as every request that may hand out a part has. */
 const withTools = { more: [toolPart] };
-const withPlans = (at: Lab) => { at.orbit.me.live(plans, {}, () => undefined); return at; };
+const withPlans = <T extends Lab>(at: T): T => { at.orbit.me.live(plans, {}, () => undefined); return at; };
 
 interface Seen { readonly kind: string; readonly pid?: number; readonly input?: string; readonly killed?: boolean }
 const call = (key: string, prompt: string, agent: string) => ({ functionCall: { name: "swarm", args: { key, title: `Part ${key}`, prompt, agent } } });
 const rowsOf = (at: Lab, root: string) => [...at.orbit.me.all(swarmParts)].filter(row => row.root === root).toSorted((a, b) => a.title.localeCompare(b.title));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
-/** Lets the programs of the computer work in real time while the clock of the test moves on. */
 async function until(at: Lab, what: string, is: () => boolean, ms = 8_000): Promise<void> {
   for (const end = Date.now() + ms; !is(); ) {
     if (Date.now() > end) throw new Error(`not in time: ${what}`);
@@ -36,7 +38,6 @@ async function until(at: Lab, what: string, is: () => boolean, ms = 8_000): Prom
 const press = (at: Lab) => ({ press: at.orbit.press() });
 const started = (seen: readonly Seen[]) => seen.filter(one => one.pid !== undefined);
 const inputs = (seen: readonly Seen[]) => Object.fromEntries(seen.filter(one => one.input !== undefined).map(one => [one.kind, one.input]));
-/** Asks the built-in agent in a comment of its own, as the person does. */
 const askRoot = async (at: Lab, text = "How many labels?", key = "asked") => {
   const sent = at.on(await at.question(`@{AlphainO} ${text}`, key), key), port = requestsBy(at.orbit.me, () => at.orbit.press());
   const offered = await at.soon(port.offer(sent));
@@ -45,7 +46,6 @@ const askRoot = async (at: Lab, text = "How many labels?", key = "asked") => {
   if (refused !== null) throw new Error(`refused: ${refused}`);
   return sent;
 };
-/** Opens the device again, as after a restart: the clock moves on as it does in life, without the kit letting every timer of the computer go off at once. */
 async function reopen(at: Lab): Promise<void> {
   await at.device.close();
   let opened = false, failure: unknown;
@@ -61,7 +61,6 @@ async function reopen(at: Lab): Promise<void> {
 
 const versions: Readonly<Record<ProgramKind, string>> = { claude: "2.1.358 (Claude Code)", codex: "codex-cli 0.180.0", agy: "1.6.5", pi: "1.12.0" };
 const enc = new TextEncoder(), dec = new TextDecoder();
-/** A computer whose programs are scripts: no process is started, and every start with its input and its end is on record. */
 async function scripted(t: TestContext): Promise<{ at: Lab; seen: Seen[]; acts(act: string, answer?: string): void }> {
   const fake = createFakeProcesses({ signal: new AbortController().signal, maxConcurrent: 4 });
   const seen: Seen[] = [];
@@ -283,4 +282,43 @@ test("a part that goes on after a restart is closed as time when it takes longer
   await until(at, "the part ended", () => rowsOf(at, root).some(row => row.title === "Part two" && row.state === "failed"));
   assert.deepEqual(rowsOf(at, root).map(row => [row.title, row.state, row.why]), [["Part one", "failed", "interrupted"], ["Part two", "failed", "time"]]);
   assert.equal(resumed.killed, true);
+});
+
+test("a run that has read a private chat turn hands out a part, and the part answers", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const at = withPlans(await new Lab({ more: [toolPart] }).open());
+  t.after(() => at.device.close());
+  let turns = 0, partRan = false;
+  at.door.play = sent => {
+    if (sent.answer !== at.door.opened[0]) { partRan = true; sent.say("Part."); return sent.end(); }
+    if (++turns === 1) { sent.bytes(piece([{ functionCall: { name: "swarm", args: { key: "p1", title: "Part p1", prompt: "Count buoys." } } }])); return sent.end(); }
+    sent.say("Root.");
+    sent.end();
+  };
+  const { out } = await at.soon(at.orbit.me.call(createQuestion, { words: "Count buoys with swarm." }));
+  const sent = at.request({ key: out.turn, words: "Count buoys with swarm.", about: [{ on: { to: "item", item: out.turn }, seen: null, words: null, why: "here" }] });
+  await at.send(sent);
+  await at.ends(sent, 15_000);
+  assert.equal(partRan, true);
+  assert.deepEqual([...at.orbit.me.all(swarmParts)].map(row => [row.agent, row.state, row.why, row.result]), [["alphaino", "answered", null, "Part."]]);
+});
+
+test("Antigravity by ACP and Pi by RPC take parts, Pi with a subscription profile and no model of its own", { tags: ["agent.swarm", "agent.programs"] }, async t => {
+  const at = withPlans(await desk(t, withTools));
+  await at.install("agy", "pi");
+  at.acts("plan");
+  await at.check();
+  await at.connect("agy", "pi");
+  mkdirSync(join(at.dir, folderFor(piOwner({ device: at.orbit.store.device, me: at.orbit.person }), selectPi(null, { slot: 1, add: "openai-codex" })).slice(2)), { recursive: true });
+  await at.real(at.orbit.me.call(scanPrograms, { kinds: ["pi"], pi: { slot: 1, add: "openai-codex" } }, press(at)));
+  await at.connect("pi");
+  let turns = 0;
+  at.door.play = sent => {
+    if (++turns === 1) { sent.bytes(piece([call("gulls", "How many gulls sit on the masts?", "agy"), call("rings", RINGS, "pi")])); return sent.end(); }
+    sent.say("The parts answered.");
+    sent.end();
+  };
+  const sent = await askRoot(at), root = sent.ask.request;
+  await until(at, "the request is answered", () => at.state(sent)[0] === "answered");
+  assert.deepEqual(rowsOf(at, root).map(row => [row.agent, row.state, row.why, row.result]), [["agy", "answered", null, "Nine boats pay."], ["pi", "answered", null, "Nine boats pay."]]);
+  assert.deepEqual(started(at.seen()).map(one => one.kind).toSorted(), ["agy", "pi"]);
 });

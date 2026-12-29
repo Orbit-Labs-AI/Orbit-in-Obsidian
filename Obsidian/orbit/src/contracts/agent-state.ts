@@ -50,5 +50,4 @@ export const reasons = {
   tools: { zh: "这个程序没有按要求关闭自己的工具，Orbit 停止了它，没有采用它的回答。", en: "This program kept its own tools switched on, so Orbit stopped it and used none of its answer." },
 } as const satisfies Record<string, Words>;
 export type Why = keyof typeof reasons;
-/** The refusal that carries the reason why a run or a part ended without an answer. */
 export const without = (why: Why): Refusal => new Refusal(why, reasons[why]);

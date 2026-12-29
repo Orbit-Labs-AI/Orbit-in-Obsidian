@@ -12,6 +12,7 @@ import { piAccount } from "./pi-profile.ts";
 import type { Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
+const ownModel = (program: ProgramSummary): string | undefined => program.models.find(one => one.model === OWN_MODEL)?.model ?? program.models[0]?.model;
 /** The moment in which a program that is stopped can cancel what it has under way with its provider. */
 const LEAVES = 500;
 
@@ -33,7 +34,6 @@ export class Starts {
 
 export interface Parts { readonly programs: Programs; readonly answers: Pick<Answering, "begin">; readonly starts: Starts; readonly harness: Harness }
 type Heard = Extract<Said, { readonly kind: "answered" | "failed" }>;
-/** What one start of the program needs: the request and its run, the terms, and the reader whose door it may get. */
 interface Asked { readonly request: RequestKey; readonly run: RunKey; readonly signal: AbortSignal; readonly terms: Terms; readonly as?: Reader }
 
 /** Asks a program that is installed on this computer, once for each run, and writes its answer as that of the agent with its name. */
@@ -126,7 +126,6 @@ export class ProgramDriver implements Driver {
     return draft.finish(shared && sharedAtPublication(ask, shared, latest));
   }
 
-  /** The agents of this device that may take a part of this ask: this program, for the person's own question. */
   participants(ask: Ask): ReadonlyMap<string, PartWorker> {
     return ask.asker === this.#context.me && ask.to.person === this.#context.me ? this.workers() : new Map();
   }
@@ -139,24 +138,23 @@ export class ProgramDriver implements Driver {
     const program = known.about(this.#kind);
     if (!program.connected || !program.executable) throw crewCannot("not-connected");
     if (program.bounds === "unbounded-own" && at.shared) throw crewCannot("unbounded");
-    try { this.#terms({ model: input.model, thinking: input.thinking }, program); } catch { throw crewCannot("model"); }
+    try { this.#terms({ model: input.model ?? ownModel(program), thinking: input.thinking }, program); } catch { throw crewCannot("model"); }
     return true;
   }
 
-  /** A part gets its brief alone: nothing of the root's question, its sources or its conversation goes to the program. */
   async #part(part: PartWork): Promise<{ readonly text: string }> {
     const { programs: known } = this.#parts, program = known.about(this.#kind);
     if (!program.connected || !program.executable) throw without("changed");
     const folder = this.#kind === "pi" ? await known.preparePi(program.executable, part.signal) : undefined;
     if (folder === null) throw without("signed-out");
-    const terms = this.#terms({ model: part.model, thinking: part.thinking }, program);
+    const terms = this.#terms({ model: part.model ?? ownModel(program), thinking: part.thinking }, program);
     const activity = `Answering with ${program.models.find(one => one.model === terms.model)?.name ?? terms.model}`.slice(0, crewLimits.maxActivity);
     await part.progress(activity);
     const heard = await this.#ask(
       { request: part.request, run: part.run, signal: part.signal, terms },
       { kind: this.#kind, executable: program.executable, ...folder && { folder }, model: terms.model === OWN_MODEL ? null : terms.model, thinking: terms.thinking },
       me => me.may(askProgram, { request: part.request, run: part.run }).yes,
-      () => ({ text: part.prompt }),
+      async () => ({ text: part.prompt }),
       () => undefined,
       cost => { void part.progress(activity, cost); },
     );

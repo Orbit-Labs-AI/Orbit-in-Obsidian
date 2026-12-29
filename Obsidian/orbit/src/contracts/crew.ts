@@ -237,7 +237,7 @@ export const atOnce = setting({
   level: "advanced",
   at: "agents/runs",
   order: 10,
-  type: whole(1, crewLimits.maxAtOnce, { zh: "个子任务", en: "subtasks" }),
+  type: whole(1, 8, { zh: "个子任务", en: "subtasks" }),
   normal: 2,
   name: { zh: "并行 Swarm 子任务", en: "Parallel Swarm subtasks" },
   short: { zh: "并行子任务", en: "Parallel subtasks" },
@@ -247,7 +247,7 @@ export const atOnce = setting({
     { zh: "Agent 太占电脑", en: "agents slow down my computer" },
   ],
   says: {
-    some: { zh: "每个请求同时最多运行 {<n> 个 Swarm 子任务}。", en: "Each request runs up to {<n|subtask|subtasks>} at once." },
+    some: { zh: "这台设备上每个请求同时最多运行 {<n> 个 Swarm 子任务}。", en: "On this device each request runs up to {<n|subtask|subtasks>} at once." },
   },
 });
 
@@ -505,7 +505,6 @@ export interface Branch {
 export interface Crew extends Branch {
   join(text: string): Promise<string>;
 }
-/** Where the answer of the root will stand. `shared`: others may read it. */
 export interface PartPlace { readonly shared: boolean }
 export interface PartWork extends Branch, Assignment {
   readonly root: RequestKey;
@@ -545,7 +544,7 @@ export const updatePart = operation({
     result: maybe(text(200_000)),
     endedAt: maybe(moment()),
   }),
-  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title"] })],
+  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title", "prompt"] })],
   refuses: { "not-running": crewRefusals["not-running"] },
   example: { input: { part: "part:k7m2q9xd4p", activity: "Reading note" } },
 });
@@ -562,7 +561,7 @@ export const stopPart = operation({
     en: "Stops one active swarm part and its children while other parts continue.",
   },
   input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which part to stop" }) }),
-  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt"] })],
+  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt", "prompt"] })],
   refuses: {
     "not-trusted": crewRefusals["not-trusted"],
     "not-running": crewRefusals["not-running"],
