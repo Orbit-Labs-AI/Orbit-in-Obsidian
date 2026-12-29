@@ -17,6 +17,7 @@ import { diagramModule } from "../contracts/diagram.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
+import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule } from "../contracts/git.ts";
@@ -29,6 +30,7 @@ import { identityModule, known, memberFolders, people } from "../contracts/ident
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { mentionLinks, mentionModule } from "../contracts/mention.ts";
 import { messageModule } from "../contracts/message.ts";
@@ -40,6 +42,7 @@ import { reviewModule } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
+import { templateModule } from "../contracts/template.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
@@ -72,6 +75,7 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
+  { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: gitModule, load: () => import("./git/index.ts") },
@@ -85,6 +89,7 @@ export const modules: readonly Module[] = [
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
   { of: messageModule, load: () => import("./message/index.ts") },
@@ -95,6 +100,7 @@ export const modules: readonly Module[] = [
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
 ];
