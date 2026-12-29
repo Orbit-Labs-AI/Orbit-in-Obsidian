@@ -24,7 +24,7 @@ export function leadsIn(links: NoteLinks, old: string, target: string): Leads {
   const cache = new Map<string, string | null>();
   const name = (path: string, from: string, as: Kind) => {
     const key = JSON.stringify([path, from]);
-    if (!cache.has(key)) cache.set(key, links.markdown(path, from));
+    if (!cache.has(key)) cache.set(key, links.markdown?.(path, from) ?? null);
     const raw = cache.get(key);
     return raw ? address(raw, path, as) : filePart(path, as);
   };
@@ -39,7 +39,7 @@ export function leadsIn(links: NoteLinks, old: string, target: string): Leads {
 }
 
 export function redirected(links: NoteLinks, tree: MarkdownTree, from: string, old: string, parts: Parts, target: string) {
-  const link = from === target ? null : links.markdown(target, from);
+  const link = from === target ? null : links.markdown?.(target, from) ?? null;
   return relead(tree, to => !!to && links.leads(to, from) === old, parts, as => {
     if (target === from) return "";
     if (!link) throw new Refusal("no-note", { zh: "找不到目标笔记。", en: "The destination note is missing." });
@@ -55,7 +55,7 @@ function pointing(link: string, anchor: string) {
 
 export function leaveBehind(links: NoteLinks, old: string, target: string, leave: Leave, anchors: readonly string[], ids: ReadonlyMap<string, string>, keep: boolean) {
   if (!keep && leave === "nothing") return "";
-  const link = links.markdown(target, old);
+  const link = links.markdown?.(target, old) ?? null;
   if (!link) throw new Refusal("no-note", { zh: "找不到目标笔记。", en: "The destination note is missing." });
   if (leave === "live") return (anchors.length ? anchors : [""]).map(anchor => "!" + pointing(link, anchor)).join("\n\n");
   if (keep && ids.size) return [...ids].map(([was, now]) => pointing(link, "^" + now) + " ^" + was).join("\n\n");

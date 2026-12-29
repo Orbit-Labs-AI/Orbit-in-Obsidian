@@ -173,9 +173,9 @@ test("vault.links writes the target through Obsidian with the source path and th
   const { service } = createObsidianLinks({ app: fake.app, signal: stop.signal });
   try {
     for (result of ["[[Sea Level]]", "[[../Notes/Sea Level]]", "[Sea Level](Notes/Sea%20Level.md)"])
-      assert.equal(service.markdown(path, from), result);
-    assert.equal(service.markdown("Notes", from), null);
-    assert.equal(service.markdown("Missing.md", from), null);
+      assert.equal(service.markdown?.(path, from), result);
+    assert.equal(service.markdown?.("Notes", from), null);
+    assert.equal(service.markdown?.("Missing.md", from), null);
   } finally { stop.abort(); }
 });
 
