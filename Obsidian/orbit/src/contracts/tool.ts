@@ -34,7 +34,7 @@ export const getHelp = operation({
 export const change = shape({
   operation: text(200, { zh: "哪个操作，例如 task.create；名称和字段用 tool.get-help 查", en: "Which operation, such as task.create; tool.get-help tells names and fields" }),
   input: json(limits.input, { zh: "这个操作的输入", en: "The input of that operation" }),
-  expect: maybe(list(text(1_600), 50, { zh: "读到的 revision；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
+  expect: maybe(list(text(1_600), 50, { zh: "读到的版本号；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
 });
 export type Change = Of<typeof change>;
 /** Stands in the input of a later change for something that an earlier one returns: `{ "$step": 1, "get": "task" }`. */
@@ -196,7 +196,7 @@ export const declineSteps = operation({
   refuses: { over: refusals.over },
 });
 export const keepPlan = operation({
-  id: "tool.keep-plan", feature: "tool.changes", does: "write", silent: true, agent: "asks",
+  id: "tool.keep-plan", feature: "tool.changes", does: "write", silent: true, agent: "never",
   name: { zh: "记录 Agent 的修改", en: "Record the changes of an agent" },
   what: { zh: "只由 Orbit 自己记录：每一步开始之前和结束之后各记一次，旧的记录到期清理。", en: "Recorded only by Orbit itself, before each change begins and after it ends; old ones are cleared away." },
   input: shape({ plan, as: shape({ ...kept, on: orNull(key("request")), chosen: plans.fields.chosen, asked: plans.fields.asked, question: orNull(key("question")) }) }),
@@ -205,7 +205,7 @@ export const keepPlan = operation({
 });
 
 export const forgetPlan = operation({
-  id: "tool.forget-plan", feature: "tool.changes", does: "write", silent: true, agent: "asks",
+  id: "tool.forget-plan", feature: "tool.changes", does: "write", silent: true, agent: "never",
   name: { zh: "清理旧的修改记录", en: "Clear an old change record" },
   what: { zh: "只由 Orbit 清理已结束且超过保留数量的修改记录。", en: "Orbit alone removes finished records beyond the retention limit." },
   input: shape({ plan }), writes: [writes(plans, { delete: true })],
@@ -275,7 +275,7 @@ export const deleteAccess = operation({
   input: shape({ access }), writes: [writes(accesses, { delete: true })],
 });
 export const markAccess = operation({
-  id: "tool.mark-access", feature: "tool.programs", does: "write", silent: true, agent: "asks",
+  id: "tool.mark-access", feature: "tool.programs", does: "write", silent: true, agent: "never",
   name: { zh: "记下最近一次使用", en: "Record the last use" }, what: { zh: "只由 Orbit 自己记录，每小时最多一次。", en: "Recorded only by Orbit itself, once an hour at most." },
   input: shape({ access, at: moment() }), writes: [writes(accesses, { fields: ["used"] })], refuses: { "not-allowed": onlyOrbit },
 });

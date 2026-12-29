@@ -21,10 +21,10 @@ const layered = (of: Setting) => {
 
 /** Which layer decides about a value: this device before me, me before the team. */
 export function explained<T>(stay: Look & Pick<Stay, "me" | "workspace"> & { setting(of: any): any; say?(name: Name): string }, of: Setting<T>, team: boolean, identity?: IdentityReads): SettingExplain<T> {
-  const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
+  const { module, value } = layered(of), mine = personSettings(module, stay.workspace.kind === "solo", stay.me, of.private);
   const teamOnly = team && of.for === "team" && of.when?.role === "maintainer";
-  const layers = [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
-  const found = layers.find(([scope, from, id]) => (!teamOnly || scope === "team") && id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = value(stay, settings, module) ?? null;
+  const layers = of.private ? [["person", settings, mine]] as const : [["device", deviceSettings, module], ["person", settings, mine], ["team", settings, module]] as const;
+  const found = layers.find(([scope, from, id]) => (!teamOnly || scope === "team") && id !== undefined && (value(stay, from, id) ?? null) !== null), suggested = of.private ? null : value(stay, settings, module) ?? null;
   const wrote = found && stay.wrote(found[1] as typeof settings, found[2]!, "values", of.id);
   const by = authorOf(wrote), at = writtenAt(wrote);
   const label = wrote && by ? authorLabel(nameAuthor(wrote, {

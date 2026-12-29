@@ -1,14 +1,14 @@
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes, type Visibility,
+  type Ask, type Beside, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type InclusionReason, type OmissionReason, type Reader, type Takes, type Visibility,
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Key, type Operation } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Item, type Key, type Operation } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
 import { passageText, recordOf, revisionNow, taskHeader } from "./format.ts";
@@ -57,8 +57,8 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, { classify, scope }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes | undefined, beside?: readonly Item<unknown, Beside>[]];
+async function compose(checks: Checks, ...[context, as, ask, limit, { classify, scope }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -81,6 +81,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const focus = new Map<FileKey, Place>();
   const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
@@ -126,7 +127,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
     await stays(file, path);
     const value = await Note.read(call, file, path, hidden);
     notes.set(file, value);
-    value.add(packet, pick);
+    value.add(packet, pick, focus.get(file));
   }
 
   /** What a thread stands on: each passage as it was chosen and as it stands today, with the rights and the privacy of its own note. */
@@ -154,6 +155,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
       for (const { anchor, was, now } of out.passages) {
         const { row, file } = found.get(anchor)!, { path, hidden } = opened.get(file)!, words = row.chosen ?? row.read ?? was;
         if (!words || !quoteOf(words)) continue;
+        if (now.is === "here" && now.target && !focus.has(file)) focus.set(file, now.target.at as Place);
         const text = passageText(words, now, anchors.indexOf(anchor) + 1, anchors.length);
         packet.add({
           address: anchor, why, seen: null, kind: "passage", title: titleOf(path), private: hidden || row.$.private,
@@ -324,6 +326,15 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classify, 
   for (const why of ["here", "chosen"]) for (const h of ask.about) if (h.why === why) await include(picked(h));
   for (const note of notes.values()) note.headings(packet);
   for (const parent of parents) await include(parent);
+  if (own && !packet.full && beside.length) {
+    const near = [...new Set([...packet.addresses, ...ask.names.flatMap(({ target }) => "person" in target ? ["person:" + target.person] : [])])];
+    for (const one of beside) {
+      const extra = await (one.code ?? await one.load()).find(as, ask, near);
+      checks.push(extra.current);
+      for (const { text, ...source } of extra.sources) packet.add(source, [text]);
+      if (extra.left) packet.omit("memory", "", "too-long", "more memories: " + extra.left);
+    }
+  }
   for (const note of notes.values()) note.around(packet);
   for (const on of discussions) {
     try {

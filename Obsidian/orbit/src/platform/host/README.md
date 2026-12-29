@@ -37,6 +37,14 @@ In “Identity and devices”, open “Advanced” and choose “Start anew…�
 
 The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after you choose “Start anew…” does it receive the preceding public key with the new one. A copy carries no such link.
 
+## Requests from outside
+
+On a computer, [agent.mjs](../../../agent.mjs) accepts a UTF-8 JSON object of up to 1 MiB. Give it `operation` and `input`, and optionally `key`, `expect` (a list of revisions) and `dry`. The former `--mode auto`, `--mode collab` and `--mode personal` all target the same plugin. Neither a request file nor a link supplies a person, an approval or a press.
+
+Only a private ticket travels on the command line to `orbit:request`. The host checks the registered and open vaults, the request digest and the deadline. It claims the request once and publishes its reply by rename outside the vault. If no reply comes in two minutes, check the original operation for another minute with `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --became <ticket>`. This only looks for the reply. If the time has passed, inspect the vault before deciding what to do.
+
+An `obsidian://orbit` link with `open` still opens only a declared read-only destination. A link with `vault`, `operation` and URL-encoded JSON in `input` goes to the same Tools service as the command line. Tools identifies the source, checks access and handles any decision in Orbit. With Tools off, no operation runs.
+
 ## When work runs
 
 Startup and wake check the log. Vault events name individual changed paths. On desktop, returning to a visible window does not trigger another scan unless the clock or time zone changed. Phones also check on return. Without a resume or time-change event, a clock jump in a window that stays focused may go unnoticed until the next focus or visibility change. There is no polling.

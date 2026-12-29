@@ -217,6 +217,7 @@ export interface WriteTarget {
 }
 
 export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarget {
+  if (setting.private) return { scope: "person", writable: true, words: ["仅自己可见", "Only you"] };
   if (setting.for === "device") {
     return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
   }
@@ -253,13 +254,13 @@ export function lockWords(explain: SettingExplain): Words | undefined {
   const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
   if (who && wrote?.at) {
     return [
-      `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请他修改`,
+      `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请对方修改`,
       `${who} set this for the whole team on ${formatDay(wrote.at, "en")}; ask them to change it`,
     ];
   }
   if (who) {
     return [
-      `${who}为整个团队定下，可以请他修改`,
+      `${who}为整个团队定下，可以请对方修改`,
       `${who} set this for the whole team; ask them to change it`,
     ];
   }

@@ -55,6 +55,7 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
     for (let next = node.parent; next; next = next.parent) {
       if (!ts.isFunctionLike(next)) continue;
       if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isMethodDeclaration(next) && ts.isPrivateIdentifier(next.name)) return next.name.text;
       if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
         && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
       break;
@@ -146,7 +147,10 @@ export function boundaryErrors(dir: string) {
           shared.push(full);
         }
       }
-      for (const edge of imports(api, dir, file)) {
+      const sources = new Set<string>();
+      const edges = imports(api, dir, file, false, file === "src/platform/language.ts" ? undefined : name => sources.add(name));
+      for (const name of sources) errors.push(`${file}: ${name}: only platform/language.ts reads the host language`);
+      for (const edge of edges) {
         const problem = violation(file, source, edge);
         if (problem) errors.push(`${file}: ${edge.name || "import"}: ${problem}`);
       }

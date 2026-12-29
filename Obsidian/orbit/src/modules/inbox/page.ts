@@ -6,7 +6,7 @@ import { limits, listWaiting, progress, settledReasons, waiting, type Kind, type
 import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
-  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, Segmented, sentence, state, Time,
+  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
   type Child, type Fact, type From, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type InboxTab, type MarkChange } from "./entries.ts";
@@ -206,9 +206,9 @@ export const page = (context: Context): Draw => (screen, stay) => {
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
-      const writes = sourceOf(one)!.reply!(one, stay), label = fill(words.answer, { title: one.title })[language.value === "zh" ? 0 : 1];
+      const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
-        ...writes, shape: "short", label, hint: label, sendLabel: words.reply[language.value === "zh" ? 0 : 1], onCancel: closeReply,
+        ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => {
           if (sendingReply) return { failed: language.value === "zh" ? "正在发送，请稍候" : "Already sending" };
           if (!sourceOf(one)?.reply) return { failed: language.value === "zh" ? "回复目标暂不可用" : "Target unavailable" };
@@ -302,17 +302,20 @@ export const page = (context: Context): Draw => (screen, stay) => {
       }).join(language.value === "zh" ? "、" : ", ");
       return h(Page, {
         title: words.title,
-        ...renewing && { says: sentence(words.renewing, {}) },
+        ...some && hasUnread && { act: { label: words.all, icon: "check-check", onPress: readAll } },
         ...some && { find: { label: words.search, value: search } },
-        tools: some && hasUnread && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
-        controls: showControls ? [h(Segmented, { label: words.which, options: options.value, value: of })] : [],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        ...showControls && { views: { label: words.which, options: options.value, value: of } },
+        ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },
+        news: [
+          renewing && sentence(words.renewing, {}),
+          problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
+          !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
+          showMissing && answer && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } }),
+          newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
+          settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
+        ],
+        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
-      problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
-      !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
-      showMissing && answer && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } }),
-      newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
-      settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));
     };

@@ -1,5 +1,6 @@
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
+export { sha256, sha256Url, uuidOf } from "./sha256.ts";
 export { same } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys } from "./store/host.ts";
 export { anonymous, profile, profilePrefix, writeWhole } from "./store/host.ts";
@@ -9,8 +10,8 @@ export type { AnyOperation, AnyProperty, DeclaredSignal, Fence, FenceData, FileC
 export { looking } from "./gate.ts";
 export type { Asked, Call, Doing, Done, Eye, Guard, May, Options, Outcome, Plan } from "./gate.ts";
 export { implement, leaving, offer, Orbit } from "./orbit.ts";
-export { agentEntry } from "./orbit.ts";
-export type { AgentEntry, Context, Handlers, HandlersOf as Implementation, Item, ModuleState, Offered, Provider, Read, Reach, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
+export { agentEntry, runtimeDiagnostics } from "./orbit.ts";
+export type { AgentEntry, ProblemEvent, RuntimeDiagnostics, Context, Handlers, HandlersOf as Implementation, Item, ModuleState, Offered, Provider, Read, Reach, ServiceCall, Setup, Speaker, Speaker as Caller, Stay, Stop, Watch, Write } from "./orbit.ts";
 export { agree, deviceSettings, personSettings, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings } from "./own.ts";
 export { byPerson, checked, day, each, either, flag, json, key, list, long, maybe, moment, named, number, one, orNull, privateFile, Refusal, set, shape, text, whole } from "./store/schema.ts";
 export type { ByPerson, Checked, Day, Each, Fields, Json, JsonSchema, Key, Language, ListChange, Long, LongText, Maybe, Mistake, Moment, Name, Named, Of, Reason, Shape, Solid, Type, Words } from "./store/schema.ts";

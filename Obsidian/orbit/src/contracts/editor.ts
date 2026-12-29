@@ -211,7 +211,10 @@ export interface ComposerHandle extends ShownHandle {
   discard(): Promise<void>;
   changed(base: DraftBase): void;
   settle(): Promise<SettleResult>;
+  /** While what was sent is at work, the button of an empty field ends it; words that are written meanwhile can be sent as always. Null: nothing is at work. */
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface TextHandle extends ShownHandle {
   readonly el: HTMLElement;
@@ -286,6 +289,7 @@ export interface PicksUpdate {
 }
 
 export interface NotePickAction {
+  /** Empty: its button stands elsewhere, and here only Mod+Enter does it. */
   readonly label: string;
   readonly ariaLabel?: string;
   readonly icon?: string;
@@ -427,6 +431,8 @@ export interface NotePanelSpec {
   readonly pickId?: string;
   readonly key?: string;
   readonly label?: string;
+  /** A sign at the end of the line instead of lines below the paragraph: nothing comes between it and the next one. */
+  readonly beside?: true;
   render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
 }
 

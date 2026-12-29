@@ -6,7 +6,7 @@ import type { StillPaperSize } from "../../shared/still-theme.ts";
 import { detectImageKind, readImageDimensions } from "./image-size.ts";
 import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
 import { walkStill } from "./still-walk.ts";
-import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
+import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "../../shared/word-export.ts";
 
 /** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
 export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
@@ -75,7 +75,7 @@ function buildNoteWays(
           data: { kind: "png", bytes: drawn.png },
           width: drawn.width,
           height: drawn.height,
-          says: drawn.title || (adapter.getLanguage().startsWith("zh") ? "示意图" : "Diagram"),
+          says: drawn.title || (adapter.paperLocale().startsWith("zh") ? "示意图" : "Diagram"),
         };
       },
     }),
@@ -181,11 +181,11 @@ const WARNINGS: Readonly<Record<WordExportWarningCode, { readonly zh: string; re
   "invalid-url": { zh: "链接地址无效，只保留文字", en: "Links with an invalid address kept as text" },
   "missing-bookmark": { zh: "文档内链接找不到目标，只保留文字", en: "Links inside the document without a target kept as text" },
   "missing-footnote": { zh: "脚注标记找不到对应的脚注", en: "Footnote marks without a footnote" },
-  "duplicate-footnote": { zh: "重复的脚注只保留第一条", en: "Of repeated footnotes only the first was kept" },
+  "duplicate-footnote": { zh: "重复的脚注只保留第一条", en: "Duplicate footnotes skipped; only the first was kept" },
   "unsupported-in-footnote": { zh: "脚注中有 Word 不支持的内容", en: "Content in footnotes that Word doesn't support" },
-  "svg-without-fallback": { zh: "SVG 图片在旧版 Word 中可能不显示", en: "SVG pictures that older versions of Word may not show" },
-  "empty-image": { zh: "图片没有内容", en: "Pictures without content" },
-  "invalid-image": { zh: "图片无法读取", en: "Pictures that could not be read" },
+  "svg-without-fallback": { zh: "SVG 图片在旧版 Word 中可能不显示", en: "SVG images that older versions of Word may not display" },
+  "empty-image": { zh: "图片没有内容", en: "Images without content" },
+  "invalid-image": { zh: "图片无法读取", en: "Images that could not be read" },
   "wide-table-scaled": null,
   "header-rowspan-ignored": { zh: "表头中的合并单元格已拆开", en: "Merged cells in table headers were split" },
   "table-cell-overflow": { zh: "表格的合并单元格已缩小", en: "Merged table cells were narrowed" },
@@ -213,16 +213,13 @@ export function describeWarnings(warnings: readonly WordExportWarning[]): readon
   });
 }
 
-export async function renderStillToWordBytes(doc: StillDocument, availableFonts?: ReadonlySet<string>, paperSize?: StillPaperSize): Promise<WordExportResult> {
-  const { exportWord, mergeTheme, themeForLanguage } = await import("./word/index.ts");
-  const base = themeForLanguage(doc.meta.language);
-  const theme = mergeTheme(base, {
-    ...(paperSize ? { paper: { size: paperSize } } : {}),
-    cover: { enabled: false },
-    contents: { enabled: false },
-    headerFooter: {
-      differentFirstPage: false,
-    },
-  });
-  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
+export async function renderStillToWordBytes(
+  doc: StillDocument,
+  availableFonts?: ReadonlySet<string>,
+  paperSize?: StillPaperSize,
+  renderWord?: WordHostAdapter["renderWord"],
+  signal?: AbortSignal,
+): Promise<WordExportResult> {
+  if (!renderWord) throw new Error("Word export renderer is not available.");
+  return renderWord(doc, availableFonts, paperSize, signal);
 }

@@ -13,7 +13,6 @@
 @import "./parts/key-hint/key-hint.css";
 @import "./parts/unfolding-action/unfolding-action.css";
 @import "./parts/toolbar/toolbar.css";
-@import "./parts/places/places.css";
 @import "./parts/window-sketch/window-sketch.css";
 @import "./parts/button/button.css";
 @import "./parts/action-row/action-row.css";
@@ -64,13 +63,18 @@
 @import "./parts/thread/thread.css";
 @import "./parts/margin/margin.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./contrast.css";
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
+@import "../modules/alphaino/page/page.css";
+@import "../modules/alphaino/kept-passage.css";
 @import "../modules/export/dialog.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
+@import "../modules/search/styles.css";
 @import "../modules/diagram/styles.css";
 @import "../modules/mention/buttons.css";
 @import "../modules/tool/view/question.css";
+@import "../modules/logs/logs.css";
 @import "../modules/component/styles.css";

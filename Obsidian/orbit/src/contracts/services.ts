@@ -1,5 +1,15 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+
+export const deviceAccess = {
+  auth: { net: "key" },
+  model: { net: "key" },
+  forge: { net: "connection" },
+  card: { web: "card.fetch-online" },
+  cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
+  export: { net: "never" },
+  agent: { processes: "agent.programs" },
+} as const;
 
 export interface NetRequest {
   readonly url: string;
@@ -36,14 +46,11 @@ export interface Net {
 
 export const net: Service<Net> = service<Net>("net", {
   en: "Network access is not available on this device.",
-  zh: "此设备当前无法访问网络。",
+  zh: "这台设备当前无法访问网络。",
 }, "named");
-
-type OperationCheckedPress = Gesture;
 
 export interface WebRequest {
   readonly url: string;
-  readonly press?: OperationCheckedPress | undefined;
   readonly kind: "head" | "page" | "picture";
   readonly most: number;
 }
@@ -63,7 +70,7 @@ export interface Web {
 
 export const web: Service<Web> = service<Web>("web", {
   en: "Public web pages are unavailable on this device.",
-  zh: "此设备无法访问公开网页。",
+  zh: "这台设备无法访问公开网页。",
 }, "named");
 
 export interface Secrets {
@@ -73,7 +80,7 @@ export interface Secrets {
 
 export const secrets: Service<Secrets> = service<Secrets>("secrets", {
   en: "Secure key storage is not available on this device.",
-  zh: "此设备不支持安全密钥存储。",
+  zh: "这台设备不支持安全密钥存储。",
 }, "named");
 
 export interface ProcessCommand {
@@ -84,22 +91,27 @@ export interface ProcessCommand {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** `program`: where it was found, by the name that stays through its updates. */
 export interface ProcessResult {
+  readonly program?: string;
   readonly code: number;
   readonly out: Uint8Array;
   readonly err: string;
 }
 
+/** Without `cwd` a program starts in an empty folder of its own outside the vault, which goes when it has ended. `files` lie in that folder, for nobody else to read. */
 export interface ProcessOpenCommand {
   readonly program: string;
   readonly args: readonly string[];
   readonly cwd?: string;
+  readonly files?: Readonly<Record<string, string>>;
   readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
   closeInput?(): Promise<void>;
+  readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
   readonly err?: Promise<string>;
   readonly ended: Promise<number>;
@@ -126,7 +138,7 @@ export interface Workers {
 
 export const workers: Service<Workers> = service<Workers>("workers", {
   en: "Background workers are not available on this device.",
-  zh: "此设备不支持后台工作线程。",
+  zh: "这台设备不支持后台工作线程。",
 }, "named", ["start"]);
 
 export interface Surroundings extends HostDevice {
@@ -200,7 +212,7 @@ export interface Clipboard {
 
 export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
   en: "Clipboard access is not available on this device.",
-  zh: "此设备不支持写入剪贴板。",
+  zh: "这台设备不支持写入剪贴板。",
 }, "named");
 
 export type BannerState = "allowed" | "undecided" | "blocked";
@@ -233,12 +245,12 @@ export const banners: Service<Banners> = service<Banners>("banners", {
 }, ["notify"]);
 
 export interface SaveAs {
-  save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
+  save(name: string, data: Uint8Array): Promise<string | null>;
 }
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   en: "Saving a file to another folder is not available on this device.",
-  zh: "此设备不支持将文件另存到其他位置。",
+  zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
 export interface Printing {

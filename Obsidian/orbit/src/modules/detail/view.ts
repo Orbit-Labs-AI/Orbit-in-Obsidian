@@ -31,9 +31,9 @@ const text = (value: unknown): string => value === null || value === undefined ?
 
 const words = {
   state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
-  refused: ["{field}没有改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["没有完成：{reason}", "It was not done: {reason}"], close: ["知道了", "Understood"],
-  loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
-  deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
+  refused: ["{field}未修改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["操作未完成：{reason}", "Action could not be completed: {reason}"], close: ["知道了", "Understood"],
+  loading: ["正在打开…", "Opening…"], away: ["这项内容尚未同步到这台设备。连接同步后会自动出现。", "This item hasn’t synced to this device yet. It will appear automatically once synced."], unknown: ["找不到这一条。它可能已删除，或你没有查看权限。", "This item can’t be found. It may have been deleted, or you may not have permission to view it."],
+  deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分暂时无法显示。", "This section could not be displayed."],
   anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
   withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
@@ -742,14 +742,14 @@ export class PageView extends View {
   go(item: Key) { return this.screen.desk.open({ item }); }
 
   written(name: string, shape: "line" | "long"): Child {
-    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
-    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
+    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
+    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
     if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
-        shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
+        shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
@@ -876,10 +876,10 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = () => screen.say(pair(asked!.name)), press = lastPress(element, life);
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", get label() { return label(); }, get hint() { return label(); }, draft: this.draft(slot), get sendLabel() { return screen.say(pair(step.name)); }, get sendEmpty() { return asked!.needed ? "" : screen.say(pair(step.name)); }, onCancel: () => { page.drop(); },
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
@@ -1157,10 +1157,13 @@ export class BlankView extends View {
     return saved;
   }
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
-    const { blank, screen } = this, label = screen.say(this.nameOf(name));
+    const { blank, screen } = this, label = this.nameOf(name);
     return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
-      const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
+      const field = screen.writing(life).field(element, {
+        get label() { return screen.say(label); }, get hint() { return screen.say(hint ? pair(hint) : label); },
+        text: String(blank.values.peek()[name] ?? ""), onInput: () => { blank.change(name, field.text); },
+        ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
+      });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }

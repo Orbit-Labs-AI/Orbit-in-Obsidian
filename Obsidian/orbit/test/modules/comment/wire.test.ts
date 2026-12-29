@@ -45,6 +45,7 @@ import {
   contract,
   implement,
   offer,
+  Orbit,
   Refusal,
   switchModule,
   undo,
@@ -185,6 +186,9 @@ interface HarnessOptions {
   readonly withGuard?: boolean;
   readonly extra?: readonly Module[];
   readonly onOpen?: (input: Json | undefined) => void;
+  readonly waitComment?: () => Promise<void>;
+  readonly waitDocument?: () => Promise<void>;
+  readonly waitGuard?: () => Promise<void>;
 }
 
 class WiredDevice extends Device {
@@ -220,7 +224,13 @@ async function createHarness(options: HarnessOptions = {}) {
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
-  const connected = registeredModules.filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id));
+  const connected = registeredModules
+    .filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id))
+    .map(m => m.of.id === documentModule.id && options.waitDocument
+      ? { of: m.of, load: async () => { await options.waitDocument!(); return m.load(); } }
+      : m.of.id === commentModule.id && options.waitComment
+        ? { of: m.of, load: async () => { await options.waitComment!(); return m.load(); } }
+        : m);
 
   let servicesKit!: TestServicesKit;
   const waitOnWorld = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
@@ -271,6 +281,7 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      cursor: () => activeNote.value ? { path: activeNote.value.path, text: NOTE_BODY, offset: 0 } : null,
       text: async () => NOTE_BODY,
       show: async () => {},
     },
@@ -284,7 +295,13 @@ async function createHarness(options: HarnessOptions = {}) {
     lines: () => [],
   });
 
-  const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+  const guard: Module = {
+    of: guardModule,
+    load: async () => {
+      if (options.waitGuard) await options.waitGuard();
+      return import("../../../src/modules/guard/index.ts");
+    },
+  };
   const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
   device = new WiredDevice(world, modules, "me", () => {
@@ -300,6 +317,17 @@ async function createHarness(options: HarnessOptions = {}) {
   const boot = async () => {
     await device.open();
     await world.finish(servicesKit.attach(device.orbit));
+  };
+  const bootEarly = async () => {
+    const opening = Orbit.open(device.host(), modules, device.setup());
+    await flush(world);
+    device.orbit = await opening;
+    const catching = device.orbit.caughtUp();
+    await flush(world);
+    await catching;
+    const attaching = servicesKit.attach(device.orbit);
+    await flush(world);
+    await attaching;
   };
   const open = async () => {
     await boot();
@@ -328,6 +356,7 @@ async function createHarness(options: HarnessOptions = {}) {
     picked,
     openedDialogs,
     boot,
+    bootEarly,
     open,
     getRegister,
     async reopenIn(next: NonNullable<HarnessOptions["workspace"]>) {
@@ -1258,4 +1287,232 @@ test("wire.ts passes identity.author, identity.byline, and identity.mine to the 
     await device.close();
     await servicesKit.dispose();
   }
+});
+
+const flush = (world: World) => world.run(world.now + 50);
+
+test("early comment window opens once when guard wakes late after document", { tags: ["comment.write"] }, async t => {
+  const gate = Promise.withResolvers<void>();
+  const h = await createHarness({
+    seed: 91,
+    withGuard: true,
+    initialNote: { path: NOTE_A, selected: false },
+    waitGuard: () => gate.promise,
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.bootEarly();
+  t.after(async () => { gate.resolve(); await h.dispose(); });
+
+  const opening = h.device.orbit.me.call(openNew, {});
+  await flush(h.world);
+  assert.equal(h.device.orbit.part(documentModule.id).state, "starting");
+  assert.equal(h.device.orbit.part(guardModule.id).state, "starting");
+  assert.equal(h.openedDialogs.length, 0);
+
+  gate.resolve();
+  const result = await h.world.finish(opening);
+  assert.equal(h.device.orbit.part(documentModule.id).state, "running");
+  assert.equal(h.device.orbit.part(guardModule.id).state, "running");
+  assert.deepEqual(result.out, { shown: "here" });
+  assert.equal(h.openedDialogs.length, 1);
+  const reg = await h.getRegister();
+  assert.deepEqual(h.openedDialogs[0]!.input, { on: reg.keyOf(NOTE_A, h.device.orbit.me), selected: false });
+});
+
+test("early comment window opens once when fileRegister wakes late across concurrent module starts", { tags: ["comment.write"] }, async t => {
+  const docGate = Promise.withResolvers<void>();
+  const buddy = contract({ id: "late-buddy", name: { en: "Late buddy", zh: "延迟模块" } });
+  const buddyModule: Module = { of: buddy, load: async () => ({ default: implement(buddy, () => ({})) }) };
+  const h = await createHarness({
+    seed: 92,
+    extra: [buddyModule],
+    initialNote: { path: NOTE_A, selected: false },
+    waitDocument: () => docGate.promise,
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.bootEarly();
+  t.after(async () => { docGate.resolve(); await h.dispose(); });
+
+  const opening = h.device.orbit.me.call(openNew, {});
+  await flush(h.world);
+  assert.equal(h.device.orbit.part(documentModule.id).state, "starting");
+  const buddyStart = h.device.orbit.part(buddy.id).start();
+  await flush(h.world);
+  await buddyStart;
+  await flush(h.world);
+
+  docGate.resolve();
+  const result = await h.world.finish(opening);
+  assert.deepEqual(result.out, { shown: "here" });
+  assert.equal(h.openedDialogs.length, 1);
+  const reg = await h.getRegister();
+  assert.deepEqual(h.openedDialogs[0]!.input, { on: reg.keyOf(NOTE_A, h.device.orbit.me), selected: false });
+});
+
+test("several early comment window requests while waking open only the last one", { tags: ["comment.write", "comment.jump"] }, async t => {
+  let guardGate: PromiseWithResolvers<void> | null = null;
+  const h = await createHarness({
+    seed: 93,
+    withGuard: true,
+    initialNote: { path: NOTE_A, selected: false },
+    waitGuard: () => guardGate?.promise ?? Promise.resolve(),
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(async () => { guardGate?.resolve(); await h.dispose(); });
+
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+  const firstThread = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "First" }))).out.thread;
+  const secondThread = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Second" }))).out.thread;
+
+  await h.device.close();
+  guardGate = Promise.withResolvers<void>();
+  await h.bootEarly();
+  h.openedDialogs.length = 0;
+
+  const r1 = h.device.orbit.me.call(openNew, {});
+  const r2 = h.device.orbit.me.call(openThread, { thread: firstThread });
+  const r3 = h.device.orbit.me.call(openThread, { thread: secondThread });
+  await flush(h.world);
+  assert.equal(h.openedDialogs.length, 0);
+
+  guardGate.resolve();
+  await h.world.finish(Promise.all([r1, r2, r3]));
+  assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ thread: secondThread }]);
+
+  await h.device.close();
+  guardGate = Promise.withResolvers<void>();
+  await h.bootEarly();
+  h.openedDialogs.length = 0;
+
+  const a1 = h.device.orbit.me.call(openThread, { thread: firstThread });
+  const a2 = h.device.orbit.me.call(openNew, {});
+  await flush(h.world);
+  assert.equal(h.openedDialogs.length, 0);
+
+  guardGate.resolve();
+  await h.world.finish(Promise.all([a1, a2]));
+  assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ on: file, selected: false }]);
+});
+
+test("several early comment window requests while comment itself wakes open only the last one", { tags: ["comment.write", "comment.jump"] }, async t => {
+  let commentGate: PromiseWithResolvers<void> | null = null;
+  const h = await createHarness({
+    seed: 95,
+    withGuard: true,
+    initialNote: { path: NOTE_A, selected: false },
+    waitComment: () => commentGate?.promise ?? Promise.resolve(),
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(async () => { commentGate?.resolve(); await h.dispose(); });
+
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+  const firstThread = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "First" }))).out.thread;
+  const secondThread = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Second" }))).out.thread;
+
+  await h.device.close();
+  commentGate = Promise.withResolvers<void>();
+  await h.bootEarly();
+  h.openedDialogs.length = 0;
+
+  const r1 = h.device.orbit.me.call(openThread, { thread: firstThread });
+  const r2 = h.device.orbit.me.call(openThread, { thread: secondThread });
+  await flush(h.world);
+  assert.equal(h.device.orbit.part(commentModule.id).state, "starting");
+  assert.equal(h.openedDialogs.length, 0);
+
+  commentGate.resolve();
+  await h.world.finish(Promise.all([r1, r2]));
+  assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ thread: secondThread }]);
+});
+
+test("closing Orbit drops an early comment window request without opening a dialog", { tags: ["comment.write", "comment.jump"] }, async t => {
+  let guardGate: PromiseWithResolvers<void> | null = null;
+  const h = await createHarness({
+    seed: 94,
+    withGuard: true,
+    initialNote: { path: NOTE_A, selected: false },
+    waitGuard: () => guardGate?.promise ?? Promise.resolve(),
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(async () => { guardGate?.resolve(); await h.dispose(); });
+
+  const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+  const thread = (await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "Pending" }))).out.thread;
+
+  await h.device.close();
+  guardGate = Promise.withResolvers<void>();
+  await h.bootEarly();
+  h.openedDialogs.length = 0;
+
+  const r1 = h.device.orbit.me.call(openNew, {});
+  const r2 = h.device.orbit.me.call(openThread, { thread });
+  await flush(h.world);
+  assert.equal(h.openedDialogs.length, 0);
+
+  await h.device.close();
+  guardGate.resolve();
+  await Promise.allSettled([r1, r2]);
+  assert.equal(h.openedDialogs.length, 0);
+});
+
+test("late guard still fails closed on unset team privateFolder, shared agents, headless, and missing notes without hanging", { tags: ["comment.write", "comment.agent-read"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const teamGate = Promise.withResolvers<void>();
+  const h = await createHarness({
+    seed: 96,
+    withGuard: true,
+    workspace: { kind: "team", name: "Crew" },
+    extra: [client],
+    initialNote: { path: NOTE_A, selected: false },
+    waitGuard: () => teamGate.promise,
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.put("Private/Chart.md", NOTE_BODY);
+  h.services.files.flush();
+  await h.bootEarly();
+  const stop = new AbortController();
+  t.after(async () => { stop.abort(); teamGate.resolve(); await h.dispose(); });
+
+  const unclassified = h.device.orbit.me.call(openNew, {});
+  await flush(h.world);
+  teamGate.resolve();
+  await assert.rejects(h.world.finish(unclassified), { reason: "private" });
+  assert.equal(h.openedDialogs.length, 0);
+
+  h.activeNote.value = { path: "Private/Chart.md", selected: false };
+  await h.world.finish(h.device.orbit.part("agent").start());
+  const agentRun = entry.open({ from: h.device.orbit.me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+  await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { reason: "private" });
+  await h.world.finish(h.device.orbit.me.call(openNew, {}));
+  assert.equal(h.openedDialogs.length, 1);
+
+  h.activeNote.value = null;
+  await assert.rejects(h.world.finish(h.device.orbit.me.call(openNew, {})), { reason: "no-note" });
+
+  const headlessGate = Promise.withResolvers<void>();
+  const headless = await createHarness({
+    seed: 97,
+    withGuard: true,
+    withUi: false,
+    initialNote: { path: NOTE_A, selected: false },
+    waitGuard: () => headlessGate.promise,
+  });
+  headless.services.files.put(NOTE_A, NOTE_BODY);
+  headless.services.files.flush();
+  await headless.bootEarly();
+  t.after(async () => { headlessGate.resolve(); await headless.dispose(); });
+  await assert.rejects(headless.world.finish(headless.device.orbit.me.call(openNew, {})), { reason: "off" });
 });

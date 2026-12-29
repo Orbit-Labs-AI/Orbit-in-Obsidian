@@ -28,7 +28,7 @@ const pending = ({ state, why }: Pick<KeptAnswer, "state" | "why">): boolean => 
 const joined = (a: Words, b: Words): Words => ({ zh: `${a.zh.replace(/[。.]$/, "")}。${b.zh}`, en: `${a.en.replace(/\.$/, "")}. ${b.en}` });
 function worded({ why, says, drew }: Pick<Kept, "why" | "says" | "drew">): Kept["says"] {
   const first = says ?? (why && keptWhys[why]);
-  return !drew || why === "private" ? says : first ? joined(first, drawsOnPrivate) : { ...drawsOnPrivate };
+  return !drew || why === "private" ? first : first ? joined(first, drawsOnPrivate) : { ...drawsOnPrivate };
 }
 
 interface Growing {
@@ -63,6 +63,11 @@ export class Answers implements Answering {
     this.#runs = runs;
     context.hear(leaving, async () => {
       for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
+    });
+    context.live(requests, { where: row => row.state === "stopped" || row.state === "failed" }, (rows, diff) => {
+      for (const key of diff.all ? rows.map(row => row.request) : diff.came) {
+        if (!this.#drafts.has(key) && context.get(answers, key)?.why === "broken") this.#resumePlacement(key);
+      }
     });
     context.items(privacy, all => { this.#classifiers = all; });
     const changed = () => {
@@ -119,6 +124,7 @@ export class Answers implements Answering {
       finally {
         this.#drafts.delete(request);
         this.#tell(request, null);
+        if (!draft.finishing) this.#resumePlacement(request);
         if (this.#changed.has(request) && !this.#context.signal.aborted) this.#retry();
       }
     }).catch(error => this.#report(error));
@@ -173,6 +179,7 @@ export class Answers implements Answering {
       case "file": return isNote ? { how: answer, place: on.file, since: null, ...unread } : { how: "comment", on: { item: on.file } };
       case "item": {
         const { item } = on;
+        if (item.startsWith("turn:")) return { how: "turn", turn: item as Key<"turn"> };
         if (item.startsWith("thread:")) {
           const row = visibleThread(this.#context, item as ThreadKey);
           return row ? { how: "reply", thread: row.thread, after: null } : null;
@@ -219,7 +226,29 @@ export class Answers implements Answering {
     if (draft.text !== text) this.#queuePreview(draft);
   }
 
+  #resumePlacement(request: RequestKey): void {
+    if (this.#context.signal.aborted) return;
+    this.#context.work.once(`partial:${request}`, "now", async from => {
+      const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
+      if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
+        !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+      let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
+      if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
+      if (isNote(ready.to)) {
+        const to = await previewNote(from, ready.to, ready.text);
+        if (!to || to.closing) return this.#keep(request, { ...ready, state: "kept", why: to ? "close" : "unsafe" }, row.$.revision);
+        ready = { ...ready, to };
+      }
+      try {
+        await this.#settle(request, ready, { signal: from.signal, from, isLive: () => !from.signal.aborted, expect: row.$.revision });
+      } catch (error) {
+        if (!(error instanceof Refusal) || !["unplaced", "moved", "uncertain", "no-place", "stale"].includes(error.code)) throw error;
+      }
+    });
+  }
+
   async #finish(draft: Growing, stillShared?: () => boolean): Promise<Why | null> {
+    if (draft.handoff.crew) draft.text = await draft.handoff.crew.join(draft.text);
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
     this.#context.work.forget(`preview:${request}`);
@@ -287,10 +316,12 @@ export class Answers implements Answering {
   #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, stillShared, from }: Turn): Speaker {
     return this.#context.use(agentEntry).open({
       agent: { id, ...(model !== null && { model }), ...(session !== null && { session }) }, from, signal,
+      ...way.chat && { answer: { at: "own-chat" as const } },
       bounds: ({ operation }) => isLive() && way.allows.includes(operation) && stillShared?.() !== false ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
     });
   }
   async #private(run: Speaker, to: Kept["to"]): Promise<boolean> {
+    if (to?.how === "turn") return true;
     if (!isNote(to) || !this.#classifiers.length) return false;
     const file = fileOf(to.place) as Key, { out: { path } } = await run.call(getBlocks, { file, budget: 200 });
     for (const item of this.#classifiers) if (await (item.code ?? await item.load()).classify(file, path) !== "private") return false;
@@ -322,6 +353,7 @@ export class Answers implements Answering {
           else this.#report(error);
         }
       }
+      if (!fate && row.to?.how === "turn" && ["missing", "deleted"].includes(failure?.code ?? "")) fate = { is: "gone" };
       if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };
       if (!fate) {
         const sure = failure && !IN_DOUBT.has(failure.code);

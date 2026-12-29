@@ -3,7 +3,7 @@ import {
   accesses, connectDialog, createAccess, deleteAccess, localDoor, saveSkill, skillTexts,
 } from "../../../contracts/tool.ts";
 import {
-  Refusal, type Context, type Gesture, type Line, type Lines, type ModuleState, type Name, type Rec,
+  type Context, type Speaker, type Line, type Lines, type ModuleState, type Name, type Rec,
 } from "../../../kernel/index.ts";
 import { screens } from "../../../ui/index.ts";
 
@@ -119,18 +119,11 @@ export function skillInstructions(
 
 export function saveSkillHandler(context: Context) {
   return {
-    async run(_input: Record<string, never>, turn: unknown) {
-      const press = (turn as { readonly press?: Gesture } | undefined)?.press;
-      if (!press) {
-        throw new Refusal("person-only", {
-          zh: "请在 Orbit 窗口中按下“保存外部说明”以选择保存位置。",
-          en: "Save the instructions from a press in Orbit to choose where the file goes.",
-        });
-      }
+    async run(_input: Record<string, never>, turn: Speaker) {
       const language: "zh" | "en" = context.has(screens) ? context.use(screens).host.language.peek() : "zh";
       const content = skillInstructions(context, language, context.workspace.kind === "team");
       const bytes = new TextEncoder().encode(content);
-      const path = await context.use(saveAs).save("orbit.md", bytes, press);
+      const path = await context.use(saveAs, turn).save("orbit.md", bytes);
       return { path: path ?? null };
     },
   };

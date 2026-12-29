@@ -9,7 +9,7 @@ import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
-import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import type { Asker } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
@@ -17,6 +17,7 @@ import {
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
@@ -25,7 +26,6 @@ import {
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
 import { drawnQuote, foldCommentText, foldQuote, passageView } from "./standing.ts";
-import { unaskedIn } from "./unasked.ts";
 import { onDevice, reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -204,7 +204,7 @@ function windowOf(
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      ? { kind: "agent", name, ...(named.model ? { model: modelTitle(named.model) } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
@@ -272,14 +272,20 @@ function windowOf(
 
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
-  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
-    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
-    own.on(element, "click", keep, { capture: true });
-    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
-    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
+    const writes = writesOf({ fileOf, bind(field, plain) {
+      let submit = plain;
+      own.effect(() => {
+        const current = asker.value;
+        if (!current) { submit = plain; return; }
+        const scope = own.child();
+        submit = current.box.send(element, scope, { ...field, busy: () => box.state === "sending" || box.state === "asking" });
+        return () => scope.end();
+      });
+      return (text, sending) => submit(text, sending);
+    } });
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -296,7 +302,8 @@ function windowOf(
     id, icon, label: both(name), onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
   }));
   const beneath = (on: CommentKey): Child => [
-    unasked.under(on),
+    asker.value && h(Native, { key: "unasked:" + on, mount: (element: HTMLElement, own: Life) =>
+      own.effect(() => asker.value?.box.under(on, element)) }),
     ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
   ];
   const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {
@@ -399,7 +406,7 @@ function windowOf(
             ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
         }),
-        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
+        composer: { key: selection, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
       }),
     ];
   };
@@ -435,7 +442,7 @@ function windowOf(
       scope === "private" && h(AlertBar, { key: "private", text: keeping.privateStart }),
       readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: aboutKey, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
       list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
@@ -523,7 +530,7 @@ function windowOf(
           return passageView(anchor, quote, now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
-        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
@@ -540,20 +547,32 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 
 export interface Shell {
   readonly about: Around["about"];
-  /** The open note and what is selected in it, taken at the moment of asking. */
-  here(eye: Look): Promise<WindowInput | null>;
+  readonly signal?: AbortSignal;
+  ready?(eye?: Look): Promise<unknown>;
+  here(eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
-    if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
-    await open(about);
-    return { shown: "here" } as const;
-  },
-  async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }) {
-    await open(input);
-    return { shown: "here" } as const;
-  },
-});
+export const commentWindow = ({ here, open, about: locate, ready, signal }: Shell) => {
+  let opening = 0;
+  const still = (turn: number) => turn === opening && !signal?.aborted;
+  return {
+    async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, () => still(turn));
+      if (!still(turn)) return { shown: "here" } as const;
+      if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
+      await open(about);
+      return { shown: "here" } as const;
+    },
+    async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }, eye?: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      await open(input);
+      return { shown: "here" } as const;
+    },
+  };
+};

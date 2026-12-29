@@ -3,25 +3,6 @@
     outline: none;
   }
 
-  .orbit-view:has(> .orbit-view-line) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-view-line {
-    flex: none;
-  }
-
-  .orbit-view-line > .orbit-root {
-    block-size: auto;
-  }
-
-  .orbit-view-page {
-    position: relative;
-    flex: 1 1 0;
-    min-block-size: 0;
-  }
-
   .orbit-picture {
     position: absolute;
     inset: 0;
@@ -53,23 +34,7 @@
     inline-size: 100%;
   }
 
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page .orbit-page-top {
-    padding-block-start: 8px;
-  }
-
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-    padding: 16px 64px;
-  }
-
-  @container orbit (inline-size < 860px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 20px;
-    }
-  }
-
-  @container orbit (inline-size < 510px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 14px;
-    }
+  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
+    visibility: hidden;
   }
 }

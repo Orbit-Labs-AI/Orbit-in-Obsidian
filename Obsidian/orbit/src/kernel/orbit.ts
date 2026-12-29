@@ -38,6 +38,23 @@ export interface AgentEntry {
     readonly bounds: (asked: { readonly operation: Operation; readonly input?: unknown; readonly changes?: readonly Change[] }) => May;
   }): Speaker;
 }
+export interface ProblemEvent {
+  readonly at: Moment;
+  readonly kind: "error" | "refused";
+  readonly where: string;
+  readonly code: string;
+  readonly private: true;
+}
+
+export interface RuntimeDiagnostics {
+  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
+}
+
+export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
+  en: "Runtime diagnostics are not connected on this device.",
+  zh: "这台设备尚未接入运行诊断服务。",
+}, ["logs"]);
+
 export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动智能体。" }, ["agent", "tool"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
@@ -73,7 +90,7 @@ export interface Context extends Watch {
   readonly work: Jobs;
   has(service: Service): boolean;
   now(): number;
-  use<T>(service: Service<T>, from?: Speaker): T;
+  use<T>(service: Service<T>, from?: Speaker | Eye): T;
   index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I, changed: () => void): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
@@ -113,7 +130,7 @@ interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; re
 type Reader = (value: any, act?: Act, local?: boolean, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, force?: boolean): void; stop(): void; current?: [unknown, Act | undefined, boolean, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+export interface Setup { readonly person?: string; readonly language?: keyof Words | (() => keyof Words); readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
 function requestOf(who: Caller, person: string): RequestVia | undefined {
@@ -122,14 +139,9 @@ function requestOf(who: Caller, person: string): RequestVia | undefined {
   return who.via === "window" || who.via === "note" ? who.via : undefined;
 }
 
-export type Provider<T> = T | { readonly for: (who: {
-  readonly module: string;
-  readonly by: By;
-  readonly signal: AbortSignal;
-  readonly readPrivate?: () => boolean;
-  readonly via?: RequestVia;
-  readonly localOperation?: string;
-}) => T };
+export type ServiceCall = { readonly via?: RequestVia; readonly localOperation?: string; readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean } &
+  ({ readonly pressed: true; readonly operation: string; takePress(): boolean } | { readonly pressed?: false });
+export type Provider<T> = T | { readonly for: (who: ServiceCall) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -164,11 +176,13 @@ export class Orbit {
   readonly #rights = new Set<(act?: Act, local?: boolean) => void>();
   readonly #states = new Set<() => void>();
   #environment: When;
-  readonly #language: keyof Words;
+  readonly #language: () => keyof Words;
   readonly person: string;
   readonly problems: { where: string; error: unknown }[] = [];
+  readonly #diagnostics = new Set<(event: ProblemEvent) => void>();
   readonly #gate: Gate;
   readonly #stop = new AbortController();
+  readonly #privateSettings = new Set<string>();
   readonly #parts = new Map<string, Part>();
   readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
@@ -186,13 +200,21 @@ export class Orbit {
 
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
-    this.#language = language;
+    this.#language = typeof language === "function" ? language : () => language;
     const { role: initialRole, ...restEnv } = environment ?? {};
     this.#environment = { workspace: workspace.kind, ...restEnv, ...(initialRole === "maintainer" ? { role: "maintainer" as const } : {}) };
     this.host = host;
     this.#root = host.local;
     this.person = person;
-    this.#services = new Map(services);
+    const diagnostics: RuntimeDiagnostics = {
+      watch: (hear, signal) => {
+        if (signal.aborted) return;
+        this.#diagnostics.clear();
+        this.#diagnostics.add(hear);
+        signal.addEventListener("abort", () => this.#diagnostics.delete(hear), { once: true });
+      },
+    };
+    this.#services = new Map<Service, unknown>([[runtimeDiagnostics, diagnostics], ...services]);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
@@ -227,7 +249,7 @@ export class Orbit {
       return value === null ? null : setting.type.check(value, name);
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo", this.work);
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", this.#privateSettings, this.work);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -253,6 +275,10 @@ export class Orbit {
       for (const of of module.of.collections ?? []) {
         if (collections.has(of.id)) throw new Error(`two collections are called ${of.id}`);
         collections.set(of.id, of);
+      }
+      for (const [id, option] of options(module.of)) if ("private" in option && option.private) {
+        if (option.for !== "person") throw new Error(`private setting ${id} must be personal`);
+        this.#privateSettings.add(id);
       }
       freeze(module.of);
       const part = new Part(around, module);
@@ -483,6 +509,13 @@ export class Orbit {
     if (error instanceof Unopened && this.problems.some(problem => problem.error instanceof Unopened && problem.error.collection === error.collection)) return;
     this.problems.push({ where, error });
     if (this.problems.length > 100) this.problems.shift();
+    if (!this.#diagnostics.size || where.startsWith("logs.")) return;
+    const code = error instanceof Refusal && /^[a-z0-9-]{1,80}$/.test(error.code) ? error.code : "failed";
+    const event: ProblemEvent = {
+      at: new Date(this.host.clock.now()).toISOString() as Moment, kind: error instanceof Refusal ? "refused" : "error",
+      where: /^[a-z][a-z0-9.-]{0,159}$/.test(where) ? where : "orbit", code, private: true,
+    };
+    for (const hear of this.#diagnostics) hear(event);
   }
 
   async #begin(id: string): Promise<void> { if (!this.#sound.has(id)) await writeWhole(this.host.local, `kernel/starting.${id}`, String((this.#ended.get(id) ?? 0) + 1)); }
@@ -513,9 +546,14 @@ export class Orbit {
     return { along: along.map(p => p.id), says };
   }
 
-  #value(module: string, name: string): unknown {
+  #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
-    const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
+    const solo = this.#workspace.kind === "solo", hidden = this.#privateSettings.has(name), id = personSettings(module, solo, this.person, hidden);
+    if (hidden) {
+      if (!id || person !== this.person || observe?.(settings.id, id) === false) return undefined;
+      const row = this.store.lookUp.get(settings, id);
+      return row?.$.private ? row.values[name] : undefined;
+    }
     return read(deviceSettings, module) ?? (id && read(settings, id))
       ?? (!solo && this.#soloPerson === this.person ? read(settings, `${module}@me`) : undefined) ?? read(settings, module);
   }
@@ -696,7 +734,7 @@ export class Orbit {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
       me: by.person, workspace: this.#workspace, signal,
       role: () => by.person === this.person ? this.#environment.role : undefined,
-      say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
+      say: (words, values = {}) => words[this.#language()].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
         draw(scope, operation.id, caller => show(answer, caller), act, local);
@@ -710,7 +748,7 @@ export class Orbit {
         tell();
       }),
       setting: of => {
-        const value = this.#value(of.id.split(".")[0]!, of.id);
+        const value = this.#value(of.id.split(".")[0]!, of.id, by.person, observe);
         return value === undefined ? of.normal : of.type.check(value, of.id);
       },
       isOn: of => this.#parts.get(of.id)?.on ?? false,
@@ -742,7 +780,7 @@ export class Orbit {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
-          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id) ?? one.normal);
+          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id, by.person, observe) ?? one.normal);
           if (previous && next.every((value, index) => value === previous![index])) return;
           previous = next;
           draw(scope, "settings", show, act, act?.do.every(c => c.in === deviceSettings.id));
@@ -825,9 +863,12 @@ export class Orbit {
       }),
       has: service => this.#has(part.id, service),
       now: () => this.host.clock.now(),
-      use: <T>(service: Service<T>, from?: Speaker): T => {
+      use: <T>(service: Service<T>, from?: Speaker | Eye): T => {
         living();
-        if (from && this.#callers.get(from)?.own) throw denied();
+        const inspection = from && !("call" in from) ? this.#gate.inspecting(from) : undefined;
+        if (from && !("call" in from) && (!inspection || inspection.signal.aborted || service.only !== "named")) throw denied();
+        const speaker = from && "call" in from ? from : undefined;
+        if (inspection?.own || speaker && this.#callers.get(speaker)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           get: (speaker, of, key) => {
@@ -870,20 +911,22 @@ export class Orbit {
           const cause = from && who.cause;
           const localOperation = cause && cause.device === this.store.device && cause.by.person === this.person
             && !cause.by.agent && (cause.via === "window" || cause.via === "note") && !cause.cause ? cause.op : undefined;
-          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate,
-            ...(via && { via }), ...(localOperation && { localOperation }),
-          }));
+          const press = from && turn.pressed?.owner === part.id ? turn.pressed : undefined;
+          const base = { module: part.id, by: who.by, signal: life, readPrivate, ...(via && { via }), ...(localOperation && { localOperation }) };
+          return provider.for(Object.freeze(press ? {
+            ...base, pressed: true as const, operation: press.operation, takePress: () => !life.aborted && press.take(),
+          } : { ...base, pressed: false as const }));
         };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
-          const turn = from ? source(from) : caller, life = both(turn);
+          const turn = inspection ?? (speaker ? source(speaker) : caller), life = both(turn);
           return held(service as Service<object>, given(turn, life) as object, life, () => {
             living();
             if (life.aborted) throw new Refusal("over", "the callback is over");
           }) as T;
         }
         if (!provider || typeof provider !== "object" || !("for" in provider)) return provider as T;
-        const turn = source(from), bind = () => given(turn, both(turn));
+        const turn = source(speaker), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
       },
       index: (of, make, changed) => {

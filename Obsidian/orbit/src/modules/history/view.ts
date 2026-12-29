@@ -10,7 +10,7 @@ import { hash } from "../../shared/markdown/units.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
-  LoadingState, mount, Page, PersonMark, Segmented, state, Time, toast,
+  LoadingState, LogBeside, mount, Page, PersonMark, Segmented, state, Time, toast,
   type Decision, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, type RestorePassage } from "./place.ts";
@@ -55,12 +55,12 @@ const WORDS = {
   month: ["30 天内", "Last 30d"],
   allPeople: ["全部成员", "Everyone"],
   allSources: ["全部来源", "All sources"],
-  restoreWhole: ["恢复此版本", "Restore this version"],
-  restored: ["已恢复旧版本，先前的内容已在本机保留 30 天。", "Restored the earlier version. What was there is kept on this device for 30 days."],
+  restoreWhole: ["恢复这个版本", "Restore this version"],
+  restored: ["已恢复旧版本，先前的内容已在这台设备上保留 30 天。", "Restored the earlier version. What was there is kept on this device for 30 days."],
   highlight: ["在笔记中高亮", "Highlight in the note"],
-  highlighted: ["已在笔记中定位到这处改动。", "Highlighted this change in the note."],
+  highlighted: ["已在笔记中定位到这处修改。", "Highlighted this change in the note."],
   bringBack: ["恢复这段文字", "Bring back this passage"],
-  commentsTitle: ["此版本上的评论（{n}）", "Comments written on this version ({n})"],
+  commentsTitle: ["这个版本上的评论（{n}）", "Comments written on this version ({n})"],
   openThread: ["打开讨论", "Open thread"],
   sourcesTitle: ["历史来源说明（{n}）", "History source status ({n})"],
   sourcesList: ["历史来源", "History sources"],
@@ -68,8 +68,8 @@ const WORDS = {
   noNote: ["请先选择一篇笔记以查看修改记录。", "Choose a note to browse its edit history."],
   emptyList: ["还没有符合条件的修改记录。", "No matching versions yet."],
   clearFilters: ["清除筛选", "Clear filters"],
-  propOnly: ["此版本仅修改了笔记属性：{keys}。", "Only note properties changed in this version: {keys}."],
-  propOnlyNoKeys: ["此版本仅修改了笔记属性。", "Only note properties changed in this version."],
+  propOnly: ["这个版本仅修改了笔记属性：{keys}。", "Only note properties changed in this version: {keys}."],
+  propOnlyNoKeys: ["这个版本仅修改了笔记属性。", "Only note properties changed in this version."],
   initialVersion: ["（初始版本）", "(Initial version)"],
   earlierVersion: ["旧版本", "Earlier version"],
   selectedVersion: ["所选版本", "Selected version"],
@@ -678,13 +678,11 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           h(Button, { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) }));
 
         const showListOnly = isNarrow && mobileView.value === "list";
-        const showDetailOnly = isNarrow && mobileView.value === "detail";
+        const versionRows = [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null];
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
-          tools: headerTools,
-          ...(path && !error.value ? { controls } : {}),
-          ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
+          news: [headerTools, !!path && !error.value && h(ActionRow, { label: WORDS.compareLabel }, controls)],
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
@@ -695,11 +693,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
               sourceDisclosure,
               loading.value && !all.length
                 ? h(LoadingState, { key: "initial-loading", label: WORDS.title })
-                : showListOnly
-                  ? [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null]
-                  : showDetailOnly || !isNarrow
-                    ? renderDetail()
-                    : [versionList],
+                : showListOnly ? versionRows : isNarrow ? renderDetail() : h(LogBeside, { list: renderDetail(), opened: versionRows }),
             ]);
       };
     });

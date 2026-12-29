@@ -806,7 +806,7 @@ test("Undo that takes back only a part says so, from the message and from the ke
     await world.finish(me.call(restoreTask, { tasks: [cover] }, { expect: [orbit.store.table(tasks).revision(cover)!] }));
     const { undo } = told.at(-1)!;
     await world.finish(way === "message" ? undo!(click) : page.undo(click));
-    deepStrictEqual([me.fate(tasks, book), told.at(-1)!.tone, told.at(-1)!.says.en], ["here", "warn", "Partly undone. The rest has been changed since and was left as it is."], way);
+    deepStrictEqual([me.fate(tasks, book), told.at(-1)!.tone, told.at(-1)!.says.en], ["here", "warn", "Partially undone. The remaining changes were edited since and left as is."], way);
   }
 });
 

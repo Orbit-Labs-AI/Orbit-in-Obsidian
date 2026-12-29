@@ -3,7 +3,7 @@ import type { NoteChange } from "../../../contracts/docmodel.ts";
 import { FileText } from "../../../shared/markdown/text.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { apply, reviewedPassage, type Clash } from "../../../shared/merge/index.ts";
-import { sha256 } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 import { checksum } from "./join.ts";
 
 type Take = ConflictChoice["take"];

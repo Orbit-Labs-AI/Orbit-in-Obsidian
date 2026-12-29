@@ -24,7 +24,7 @@ interface AgentRun {
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
-export interface Caller { readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string, scope?: "shared") => false | void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -178,6 +178,8 @@ export class Gate {
   readonly #protectedModules = new Set<string>();
   readonly #dependants = new Map<string, Set<string>>();
   readonly #rules = new Map<string, [Operation, Writes][]>();
+  readonly #inspections = new WeakMap<Eye, Caller>();
+  inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
@@ -408,15 +410,15 @@ export class Gate {
   }
 
   moduleReads(turns: () => Iterable<Caller>) {
-    const observe: NonNullable<Caller["observe"]> = (name, id) => {
-      if (this.#deciding) return this.#deciding.observe?.(name, id);
+    const observe: NonNullable<Caller["observe"]> = (name, id, scope) => {
+      if (this.#deciding) return this.#deciding.observe?.(name, id, scope);
       let hidden = false, external = false;
       for (const turn of turns()) {
         if (turn.own) continue;
         if (!turn.run) {
-          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id) === false) hidden = true;
-        } else if (this.#private(name, id, turn.run)) {
-          if (turn.run.shared) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id, scope) === false) hidden = true;
+        } else if (this.#private(name, id, turn.run, scope)) {
+          if (scope || turn.run.shared) hidden = true;
           else external ||= !!turn.external;
         }
       }
@@ -443,10 +445,10 @@ export class Gate {
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
     const { lookUp, archive } = this.#store;
-    const allowed = (of: AnyCollection, id: string) => {
+    const allowed = (of: AnyCollection, id: string, scope?: "shared") => {
       if (signal.aborted) return false;
       if (source && source === this.#judging) return this.#visible(by, of, id);
-      if (observe?.(of.id, id) === false) return false;
+      if (observe?.(of.id, id, scope) === false) return false;
       return source === "internal" ? this.#visible(by, of, id) : this.sees(by, of, id);
     };
     return {
@@ -472,7 +474,7 @@ export class Gate {
       all: function* (of, scope) {
         observe?.(of.id);
         const key = Object.keys(of.key ?? {})[0] ?? "id";
-        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
+        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key], scope)) yield row;
       },
       fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
       wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
@@ -498,7 +500,7 @@ export class Gate {
     return home;
   }
 
-  #private(name: string | typeof privateContent, id?: string, run?: AgentRun): boolean {
+  #private(name: string | typeof privateContent, id?: string, run?: AgentRun, scope?: "shared"): boolean {
     if (name === privateContent) {
       if (run && !run.shared) run.reads.abort();
       return true;
@@ -512,6 +514,7 @@ export class Gate {
     if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) {
       if (!owner || !run || !row || !of || this.#sight(owner, run.by, of, id, row)) return false;
     }
+    if (scope === "shared") return true;
     if (run?.shared && of?.lends && id && this.#store.visible(run.by, id)) {
       const live = table?.get(id);
       if (this.#isLent(of, live)) {
@@ -883,6 +886,11 @@ export class Gate {
       if (other?.on && !other.living) await other.start();
     }
     const living = home.living ?? await home.start(), doing = living.doing.get(operation.id)!;
+    let taken = false;
+    const press = !options.dry && pressed && options.press ? {
+      owner: home.id, operation: operation.id,
+      take() { if (taken) return false; taken = true; return true; },
+    } : undefined;
     stopped();
     if (caller.own || caller.run && !doing.look) allow(this.may(caller, operation, input));
     const step = <T>(work: () => T): T => {
@@ -894,14 +902,14 @@ export class Gate {
       }
     };
     let readPrivate = false;
-    const observe: NonNullable<Caller["observe"]> = (of, id) => {
+    const observe: NonNullable<Caller["observe"]> = (of, id, scope) => {
       if (of === privateContent && by.agent && !caller.run) return false;
-      if (this.#private(of, id, caller.run)) {
-        if (shared) return false;
+      if (this.#private(of, id, caller.run, scope)) {
+        if (scope || shared) return false;
         readPrivate = true;
         if (caller.external) throw privateRun();
       }
-      return caller.observe?.(of, id);
+      return caller.observe?.(of, id, scope);
     };
     const resolving = operation === resolveConflict;
     if (resolving || operation === stopWaiting) {
@@ -916,10 +924,12 @@ export class Gate {
       let last = this.#host.clock.now(), seen: unknown;
       try {
         seen = await this.#work.limit(60_000, signal, async turn => {
-          await this.#enter(living.signal, { ...caller, observe, signal: turn });
+          const active = { ...caller, observe, signal: turn, pressed: press };
+          await this.#enter(living.signal, active);
           stopped();
           allow(this.may(caller, operation, input));
           const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of)), may: (other: Operation) => this.may(caller, other) });
+          this.#inspections.set(eye, active);
           return this.#look(look(value, eye), call, () => { last = this.#host.clock.now(); });
         }, () => last);
       }
@@ -1132,7 +1142,7 @@ export class Gate {
       let last = this.#host.clock.now(), began = false;
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
-          const active = { ...caller, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {

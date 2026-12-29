@@ -183,10 +183,19 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle."
+          "search."
         ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
+        "zh": "怎样搜索",
+        "en": "how to search"
+      },
+      {
+        "of": [
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
+        ],
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -212,6 +221,30 @@ export const PAGES: readonly Page[] = [
           "zh": "文件列表",
           "en": "File list"
         }
+      },
+      {
+        "id": "search",
+        "module": "search",
+        "level": "main",
+        "name": {
+          "zh": "搜索",
+          "en": "Search"
+        }
+      },
+      {
+        "id": "search-more",
+        "level": "advanced",
+        "module": "search",
+        "name": {
+          "zh": "搜索记录和索引",
+          "en": "Search history and index"
+        },
+        "parts": [
+          {
+            "part": "search.index",
+            "after": "search.keep-recent"
+          }
+        ]
       },
       {
         "id": "folders",
@@ -259,10 +292,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle."
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -271,6 +306,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "写进笔记的内容",
         "en": "what is written into notes"
+      },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "最近的搜索和索引",
+        "en": "recent searches and the index"
       }
     ]
   },
@@ -566,6 +608,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "同时处理几个请求",
         "en": "how many requests run at once"
+      },
+      {
+        "of": [
+          "agent.daily-remote"
+        ],
+        "zh": "每天接收多少同事请求",
+        "en": "daily requests from teammates"
       },
       {
         "of": [

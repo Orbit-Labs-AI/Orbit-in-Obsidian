@@ -132,7 +132,7 @@ export const places = {
   general: ["basics", "window"],
   features: [],
   sync: ["method", "git"],
-  files: ["file-list", "file-list-more", "folders", "into-notes"],
+  files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
@@ -205,6 +205,7 @@ export interface Setting<T = any> {
   readonly type: SettingType<T> | Type<T>;
   readonly normal: T;
   readonly for: "team" | "person" | "device";
+  readonly private?: true;
   readonly level: "main" | "advanced";
   readonly at?: Place;
   readonly order?: number;

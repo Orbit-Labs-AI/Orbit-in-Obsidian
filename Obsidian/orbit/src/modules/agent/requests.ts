@@ -1,12 +1,14 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal, type RecordedRun, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
+import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { Swarm } from "./swarm.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
-const PREVIEWS = 128, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const PREVIEWS = 128, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
@@ -17,6 +19,7 @@ type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
 interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms; readonly permit?: Permit | undefined }
 interface Run {
+  readonly ownerAsked: boolean;
   readonly request: RequestKey;
   readonly run: RunKey;
   readonly driver: string | undefined;
@@ -25,11 +28,17 @@ interface Run {
   why: Why | null;
   ended: boolean;
   unread: number;
+  cost?: CostRecord;
   written?: Promise<void>;
 }
 
 export class Runs {
   readonly session: string;
+  askedByOwner({ person, agent }: By): boolean {
+    const live = this.#live;
+    return person === this.#context.me && agent?.id === BUILT_IN && !!live && live.run === agent.session &&
+      live.ownerAsked && !live.ended && !live.stop.signal.aborted;
+  }
   readonly #context: Context;
   readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
   readonly #asked = new Map<RunKey, Asked>();
@@ -37,18 +46,21 @@ export class Runs {
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
   #drivers: readonly Item<DriverData, Driver>[] = [];
+  #journal: ((event: RecordedRun) => void) | undefined;
   #live: Run | undefined;
 
-  constructor(context: Context, session: string) { this.#context = context; this.session = session; }
+  readonly swarm: Swarm;
+  constructor(context: Context, session: string) { this.#context = context; this.session = session; this.swarm = new Swarm(context); }
 
   async open(): Promise<void> {
     this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
-      this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
+      this.#drivers = all;
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
-    this.#context.live(requests, {}, rows => this.#follow(rows));
+    this.#context.defer(this.#context.items(runJournal, items => { this.#journal = items.find(one => one.module === "logs")?.code; }));
+    this.#context.defer(this.#context.live(requests, {}, rows => this.#follow(rows)));
   }
 
   /** Everything the run does goes through this caller, so what the kernel learns of the reading holds for the writing. Only an issued handoff has one. */
@@ -76,41 +88,46 @@ export class Runs {
     return run;
   }
 
+  hasAgent(agent: string): boolean {
+    return agent === BUILT_IN || this.#drivers.some(({ data }) => data.agent === agent);
+  }
+
   async terms(request: NewRequest, signal: AbortSignal, permit?: Permit): Promise<Terms> {
-    const driver = await this.#only().load();
-    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, permit, request.ask)));
+    const agent = request.ask.to.agent, item = this.#only(agent), driver = await item.load();
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: agent }, signal, item, permit, request.ask)));
     keepsWish(request, terms);
     return terms;
   }
 
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, permit?: Permit, ask?: Ask): Reader {
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, item: Item<DriverData, Driver>, permit?: Permit, ask?: Ask): Reader {
     const at = ask && placeOf(ask, this.#context, permit);
-    const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
+    const { sends } = item.data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => (!permit || permit.valid()) && (operation.does === "read" || operation === sends) ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
-    return { ...run, get: (of, key) => entry.get(run, of, key) };
+    return { ...run, speaker: run, get: (of, key) => entry.get(run, of, key) };
   }
 
-  #only(): Item<DriverData, Driver> {
-    const [one, more] = this.#drivers;
+  #only(agent: string): Item<DriverData, Driver> {
+    const matches = this.#drivers.filter(({ data }) => data.agent === agent);
+    const [one, more] = matches;
     if (!one || more) throw cannot("unavailable");
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer, unread }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread, cost }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
-    if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
-    return to === "publishing" ? [] : trim(tx);
+    if (to !== "failed" && row.state !== (to === "working" ? "waiting" : to === "publishing" ? "working" : "publishing")) throw cannot("over");
+    tx.change(requests, request, { ...cost && { cost }, ...to === "working" || to === "publishing" ? { state: to, unread } : { state: to, why, answer } });
+    return isActive(to) ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0, cost }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost } }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
   }
@@ -119,16 +136,16 @@ export class Runs {
     const active = rows.filter(row => isActive(row.state));
     for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
     if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
-    for (const row of active) {
+    for (const row of active.toSorted((a, b) => a.$.made.n - b.$.made.n)) {
       const { request, run, session, state } = row;
-      if (!run || this.#begun.has(run)) continue;
+      if (!run || this.#begun.has(run) || session === this.session && this.#live) continue;
       this.#begun.add(run);
       const asked = this.#asked.get(run);
+      this.#asked.delete(run);
       if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
-      else if (this.#live) void this.#end({ request, run }, "busy");
       else void this.#work(row, run, asked);
     }
-    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request)) this.#asked.delete(run);
+    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request && !isActive(row.state))) this.#asked.delete(run);
   }
 
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
@@ -147,11 +164,15 @@ export class Runs {
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
-    const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
-    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const { work, signal: open } = this.#context, longest = this.#context.setting(maxMinutes) * 60_000, deadline = this.#context.now() + longest;
+    const targetAgent = asked?.ask.to.agent ?? BUILT_IN;
+    const matchedDriver = this.#drivers.filter(({ data }) => data.agent === targetAgent);
+    const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me && !asked.permit, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
-    work.after(LONGEST, "limit", () => this.#break(live, "time"));
+    work.after(longest, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
+    this.#journal?.(record);
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
     this.#clear();
     if (live.written && !open.aborted && live.why !== "unclear") {
@@ -162,20 +183,30 @@ export class Runs {
     this.#clear();
     live.stop.abort();
     await this.#end(live, live.why ?? "no-answer");
+    this.#journal?.({ ...record, ended: this.#context.now() });
     this.#live = undefined;
+    if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }
 
   async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms, permit }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
     const { request, run } = live;
     try {
-      const code = await this.#only().load();
       if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
-      const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
+      const item = this.#only(ask.to.agent), code = await item.load();
+      if (isPast(until, this.#context.now())) return this.#break(live, "expired");
+      const fresh = await this.terms({ ask: { ...ask }, until }, signal, permit);
+      if (fresh.model !== terms.model || fresh.thinking !== terms.thinking || fresh.account !== terms.account || fresh.destination !== terms.destination || fresh.seal !== terms.seal) return this.#break(live, "changed");
+      if (signal.aborted) return;
+      await this.#move(live, "working");
+      const by = { person: this.#context.me, agent: { id: ask.to.agent, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context, permit), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => !permit || permit.valid() ? { yes: true } : { yes: false, code: "rule", says: cannot("rule").says } }));
+      const participants = !permit && ask.asker === this.#context.me && ask.to.person === this.#context.me ? code.participants?.(ask) : undefined;
       const handoff: Handoff = Object.freeze({
-        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, permit),
+        ...participants?.size && { crew: this.swarm.open(request, run, outer, signal, participants) },
+        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, item, permit),
         unread: (replies: number) => { live.unread = replies; },
+        used: (cost: CostRecord) => { live.cost = cost; },
         publish: (write: Write) => permit && !permit.valid() ? Promise.reject(cannot("rule")) : this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);

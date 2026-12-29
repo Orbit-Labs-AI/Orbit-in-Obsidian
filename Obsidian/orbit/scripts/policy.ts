@@ -34,6 +34,8 @@ const vaultReaders: Readonly<Record<string, readonly string[]>> = {
 
 export function forbiddenRead(file: string, method: string, reader: string | undefined) {
   if (file === "src/modules/lifecycle/index.ts" && reader === "proof" && method === "vault.read") return false;
+  if (file === "src/modules/search/keep.ts" && reader === "#readSharedNote" && method === "vault.read") return false;
+  if (file === "src/modules/lifecycle/lists.ts" && reader === "readSharedListFile" && method === "vault.read") return false;
   if (file === "src/platform/services/links.ts" && reader === "readFileText"
     && (method === "vault.read" || method === "vault.cachedRead")) return false;
   if (file === "src/platform/services/link-guard.ts" && reader === "references" && method === "vault.read") return false;
@@ -55,10 +57,10 @@ const allowed: Record<string, readonly string[]> = {
   platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic", "npm:fflate:static"],
   desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
   ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
-  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type", "npm:docx:dynamic", "npm:docx:type", "npm:docx/math:dynamic", "npm:docx/math:type"],
+  modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type"],
   workers: [
     "workers", "kernel", "shared", "contracts:type", "npm:@earendil-works/pi-durable", "npm:@earendil-works/pi-ai",
-    "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord",
+    "npm:@earendil-works/pi-schema", "npm:@earendil-works/chord", "npm:docx", "npm:docx/math",
   ],
 };
 

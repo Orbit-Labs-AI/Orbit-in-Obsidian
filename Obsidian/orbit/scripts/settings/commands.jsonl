@@ -94,3 +94,5 @@
 {"old":"team/orbit-diagrams/command/redraw","fate":"gone","says":{"zh":"主题改变时，示意图自己重绘。","en":"Diagrams redraw by themselves when the theme changes."}}
 {"old":"personal/orbit-diagrams/command/redraw","fate":"gone","says":{"zh":"主题改变时，示意图自己重绘。","en":"Diagrams redraw by themselves when the theme changes."}}
 {"old":"team/orbit-identity/command/create-attributed-note","fate":"gone","says":{"zh":"每篇新笔记都记下作者。","en":"Every new note records its author."}}
+{"id":"search.open","name":{"zh":"打开搜索","en":"Open search"}}
+{"id":"search.obsidian","name":{"zh":"用 Obsidian 搜索","en":"Search in Obsidian"}}

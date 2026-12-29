@@ -4,8 +4,7 @@ import type { ExportOmission } from "./note.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
-import type { WordExportWarning } from "./word/index.ts";
-import { defaultPaperForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, type WordExportWarning } from "../../shared/word-export.ts";
 
 export { describeWarnings, inspectNotesForWord, type Drawings, type WordInspectionResult } from "./prepare-word.ts";
 
@@ -51,6 +50,7 @@ export interface ExportRunOutput {
 }
 
 export interface ExportRunDeps {
+  readonly language: "zh" | "en";
   readonly adapter: ExportHostAdapter;
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: Pick<ExportPdfModule, "exportFile" | "exportSeparately" | "settings">;
@@ -85,14 +85,10 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
   cancelled: {
     zh: "导出已取消。",
-    en: "Export was cancelled.",
+    en: "Export was canceled.",
   },
 };
 
-function isZhLang(lang: string): boolean {
-  const n = lang.trim().toLowerCase();
-  return n === "zh" || n.startsWith("zh-");
-}
 
 function checkAborted(signal: AbortSignal | undefined, zh: boolean): void {
   if (signal?.aborted) {
@@ -155,7 +151,7 @@ export async function runExportOperation(
   deps: ExportRunDeps,
 ): Promise<ExportRunOutput> {
   const { adapter, wordAdapter, pdf, onProgress, signal } = deps;
-  const zh = isZhLang(adapter.getLanguage());
+  const zh = deps.language === "zh";
   checkAborted(signal, zh);
 
   const notes = resolveInputNotes(input.files, adapter, zh);
@@ -236,7 +232,13 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.getLanguage()));
+    const exported = await renderStillToWordBytes(
+      inspected.doc,
+      deps.fonts,
+      defaultPaperForLanguage(adapter.paperLocale()),
+      wordAdapter.renderWord,
+      signal,
+    );
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);

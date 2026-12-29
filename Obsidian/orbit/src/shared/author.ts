@@ -92,7 +92,7 @@ const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on ano
 const UNKNOWN_TEAM_WORDS: AuthorWords = ["尚未识别的人", "Somebody not known yet"];
 const UNKNOWN_SOLO_WORDS: AuthorWords = ["作者未知", "Author unknown"];
 const AGENT_WORDS: AuthorWords = ["Agent", "Agent"];
-const PERSONAL_OLD_WORDS: AuthorWords = ["早先的 Personal 版", "Earlier Personal version"];
+const PERSONAL_OLD_WORDS: AuthorWords = ["早先的个人版", "Earlier Personal version"];
 
 const unknownWords = (workspace: "solo" | "team"): AuthorWords =>
   workspace === "team" ? UNKNOWN_TEAM_WORDS : UNKNOWN_SOLO_WORDS;
@@ -310,8 +310,8 @@ export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {
 }
 
 export function authorLabel(named: NamedAuthor): AuthorWords {
-  if (named.kind === "agent" && named.behalf) {
-    return agentLabel(named.behalf, named.name);
-  }
-  return named.name;
+  if (named.kind !== "agent") return named.name;
+  const label = named.behalf ? agentLabel(named.behalf, named.name) : named.name;
+  const model = named.model?.trim();
+  return model ? [`${label[0]} · ${model}`, `${label[1]} · ${model}`] : label;
 }

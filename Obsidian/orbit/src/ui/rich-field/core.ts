@@ -9,7 +9,8 @@ export interface CoreOptions {
   readonly parent: HTMLElement;
   readonly shape: Shape;
   readonly text: string;
-  readonly hint: string;
+  readonly hint: Extension;
+  readonly language?: import("./words.ts").FieldLocale;
   readonly enterSends: boolean;
   readonly sends: boolean;
   readonly asksAgents?: boolean;
@@ -31,6 +32,17 @@ export interface Core {
 }
 
 export const byOrbit = Annotation.define<"box" | "draft" | "empty">();
+
+/** The bar of shortcuts above a real keyboard is lower than this, every keyboard on a screen higher. */
+const KEYBOARD_PX = 120, PHONE_PX = 600;
+const tallest = new WeakMap<Window, { readonly width: number; readonly height: number }>();
+/** Whether one writes on the keyboard of the screen, where Enter always makes a line. A window remembers how tall it was at this width: the keyboard takes its part away. */
+export function onScreenKeyboard(win: Window): boolean {
+  if (!win.matchMedia?.("(hover: none)").matches) return false;
+  const { innerWidth: width, innerHeight, screen } = win, had = tallest.get(win), height = had?.width === width ? Math.max(had.height, innerHeight) : innerHeight;
+  tallest.set(win, { width, height });
+  return Math.min(screen.width, screen.height) < PHONE_PX || height - (win.visualViewport?.height ?? innerHeight) > KEYBOARD_PX;
+}
 
 export const isComposingKey = (event: KeyboardEvent, view?: EditorView): boolean =>
   event.isComposing || event.keyCode === 229 || Boolean(view?.composing);
