@@ -11,7 +11,7 @@ import { find as findPlace, nameOf as markdownNameOf, placeOf, spotOf, type File
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { isOldDecisionFence, type BlockFence } from "./old.ts";
+import { isOldFence, type BlockFence } from "./old.ts";
 
 const HERE = "" as FileKey;
 
@@ -26,7 +26,7 @@ export function blockFenceOf(block: Block): BlockFence | null {
   if (block.kind !== "code" || block.fence === null) return null;
   const info = block.info.trim().split(/\s+/)[0]!.toLowerCase();
   if (info === "orbit") return "orbit";
-  return isOldDecisionFence(info) ? info : null;
+  return isOldFence(info) ? info : null;
 }
 
 export function isOrbitCode(block: Block): block is CodeBlock {

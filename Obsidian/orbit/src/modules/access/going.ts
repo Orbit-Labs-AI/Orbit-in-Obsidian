@@ -1,4 +1,5 @@
 import { crossings, noteCrossings, refusals, type Going, type HeldBack, type PlaceMay, type Touch, type Why } from "../../contracts/access.ts";
+import { personOfLogin } from "../../contracts/identity.ts";
 import type { Moving, SentChange } from "../../contracts/guard.ts";
 import { digest, filesChanged, type By, type Context, type Of, type Tx } from "../../kernel/index.ts";
 import { folderKey } from "../../shared/home.ts";
@@ -8,7 +9,7 @@ import type { Places } from "./places.ts";
 
 const waiting: Why = { code: "not-ready", says: refusals["not-ready"], ask: [], from: null };
 const denied = (answer: PlaceMay) => answer.yes ? undefined : answer;
-const reserved = /^(?:Orbit\/(?:log|state|data)\/|\.obsidian\/)/i;
+const reserved = /^(?:Orbit-Ob\/(?:log|state|data)\/|\.obsidian\/)/i;
 
 export function paired(files: readonly Moving[], moved: ReadonlyMap<string, string>) {
   const older = new Map<string, string[]>(), pairs = new Map<string, string>();
@@ -92,7 +93,8 @@ export function outgoing(context: Context, here: Places, local: Map<string, Held
   });
   const judge = (files: readonly Moving[], by: By, signal: AbortSignal, moves: ReadonlyMap<string, string>) =>
     judgeBatch(here, files, by, moves, ownsVote(context, by), signal, () => context.work.breathe());
-  const audit = async ({ files, person, commit, at }: SentChange) => {
+  const audit = async ({ files, person: login, commit, at }: SentChange) => {
+    const person = personOfLogin(login);
     if (here.maintains(person) || person === context.me) return;
     const held = await judge(files, { person }, context.signal, new Map());
     const rows = held.flatMap(({ path, from, code }) => !from || !["locked", "in-charge", "nobody", "protected"].includes(code)

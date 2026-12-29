@@ -6,6 +6,8 @@ import { versionHistory } from "./anchor.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 
+import { touching } from "./access-touches.ts";
+
 export const sources = {
   git: { zh: "Git", en: "Git" },
   "obsidian-sync": { zh: "Obsidian Sync", en: "Obsidian Sync" },
@@ -233,6 +235,7 @@ export const historyModule = contract({
     historyView,
     give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),
+    touching(restoreVersion, ({ path }) => [{ does: "edit", path }]),
     give(versionHistory, { id: "history.versions", feature: "history.note-timeline", data: {} }),
   ],
   skill: {

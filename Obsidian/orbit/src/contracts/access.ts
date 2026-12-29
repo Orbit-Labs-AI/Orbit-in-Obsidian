@@ -1,10 +1,11 @@
 import {
-  collection, command, contract, dialog, each, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
+  collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, setting, settings, settingsPart, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, Look, May, Of, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { touches, touching, type Deed, type Touch } from "./access-touches.ts";
 import { ensureFile, fileKey } from "./document.ts";
 import { decisions } from "./decision.ts";
+import { kinds } from "./component.ts";
 import type { Moving, SentChange } from "./guard.ts";
 import { known } from "./identity.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
@@ -204,7 +205,7 @@ export const listPlaces = operation({
   id: "access.list-places", feature: "access.rules", does: "read", agent: "may",
   name: { zh: "列出权限设置", en: "List permission settings" },
   what: { zh: "列出已设置规则的文件夹和笔记，可只看某个文件夹之内。", en: "Lists the folders and notes for which something is set, all or only those in one folder." },
-  input: shape({ under: maybe(text(1_000, { zh: "只看这个文件夹之内", en: "Only in this folder" })), after: maybe(text(1_000, { zh: "从上一页最后一个路径继续", en: "Go on after this path, the last one of the page before" })) }),
+  input: shape({ sharedOnly: maybe(flag({ zh: "仅显示可以共享的规则", en: "Only rules safe to share" })), under: maybe(text(1_000, { zh: "只看这个文件夹之内", en: "Only in this folder" })), after: maybe(text(1_000, { zh: "从上一页最后一个路径继续", en: "Go on after this path, the last one of the page before" })) }),
   output: shape({ rows: list(row, 200), all: whole(0, 1_000_000), enforced: flag() }),
   replaces: ["team/orbit-identity/operation/access.get"],
   example: { input: { under: "Finance" } },
@@ -380,15 +381,26 @@ export const noteCrossings = operation({
   writes: [writes(crossings, { create: true })],
 });
 
+export const ruleCreated = event({ id: "access.rule-created", feature: "access.history", of: places, is: "created",
+  name: { zh: "已设置权限", en: "Permissions set" } });
+export const ruleChanged = event({ id: "access.rule-changed", feature: "access.history", of: places, is: "changed",
+  name: { zh: "已修改权限", en: "Permissions changed" }, replaces: ["team/orbit-identity/event/orbit-access:changed"] });
+
 export const oldPlaceWriter = oldWriter(places, "access.policy-lines");
 
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
+  events: [ruleChanged, ruleCreated],
   collections: [crossings, places, editRequests], reads: [tasks, known, decisions, settings], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
   operations: { askToEdit, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
+    give(kinds, { id: "access.block", feature: "access.rules-block", order: 68, data: {
+      name: "access", icon: "folder-lock", words: { zh: "编辑权限", en: "Edit permissions" }, teamOnly: true,
+      when: { zh: "显示共享文件夹和笔记的负责人、职责与编辑规则。", en: "Show who looks after shared folders and notes, their responsibilities and who can edit." },
+      examples: [{ zh: "access: 编辑权限\nunder: 财务", en: "access: Edit permissions\nunder: Finance" }],
+    } }),
     foldersPart,
     give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
@@ -424,6 +436,6 @@ export interface LockPane {
 }
 export interface NoteLock {
   /** For each pane that shows a note, and again when the note in it changes. What it returns runs when the pane goes. */
-  watch(shown: (pane: LockPane) => () => void): () => void;
+  watch(shown: (pane: LockPane) => () => void, hint?: (path: string) => string | null): () => void;
 }
 export const noteLock = service<NoteLock>("host.note-lock", { zh: "此处无法锁定笔记。", en: "Notes can’t be locked here." }, ["access"]);

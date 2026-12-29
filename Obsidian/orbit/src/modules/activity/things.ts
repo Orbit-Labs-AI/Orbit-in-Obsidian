@@ -1,4 +1,5 @@
 import { limits, noteChanges, type Happened } from "../../contracts/activity.ts";
+import { places } from "../../contracts/access.ts";
 import { comments, openThread, threads, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { act, items, openItem, type Act, type ItemData } from "../../contracts/detail.ts";
 import { canRegisterPath, excludedFolders, fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -92,6 +93,10 @@ export class Things {
       const id = (of === threads ? key : row?.["thread"] ?? null) as ThreadKey | null, thread = of === threads ? row : id ? look.get(threads, id) : undefined, on = thread?.["on"];
       const said = of === comments && !gone ? (row?.["said"] as { readonly text?: string } | undefined)?.text : undefined, home = typeof on === "string" ? this.#home(look, on) : { path: null, under: null, place: null };
       return { ...home, item: id, part: of === comments && !gone ? key as Key : null, title: short(said ?? "") || home.under || "", under: said ? home.under : null, private: Boolean(row?.$.private || thread?.$.private) };
+    }
+    if (of === places && row && typeof row["path"] === "string") {
+      const path = typeof row["note"] === "string" ? this.#named(look, row["note"]) ?? row["path"] : row["path"];
+      return { item: null, part: null, path, title: short(path), under: short(folder(path)) || null, place: path, private: row.$.private };
     }
     const name = row?.[String(of.shownAs)], file = typeof name === "string" && kindOf(name) === "file" ? this.#named(look, name) : null;
     const base = { item: key as Key, part: null, private: Boolean(row?.$.private) };

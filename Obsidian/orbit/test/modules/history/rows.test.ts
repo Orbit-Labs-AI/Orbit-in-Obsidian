@@ -31,6 +31,16 @@ test("filters versions by time, source, person (team only) and since-last-look",
   assert.deepEqual(availablePeople(list).map(p => p.label), ["Ada", "Bob"]);
 });
 
+test("the Orbit-Editing trailer groups a writer’s same-day session across long pauses but never another session", { tags: ["access.history"] }, () => {
+  const version = (hour: string, session: string) => makeVersion({
+    id: "git:" + hour, source: "git", at: "2026-12-29T" + hour + ":00.000Z",
+    path: "Team docs/Review.md", message: "Save\n\nOrbit-Editing: " + session + " Team%20docs/Review.md#Plan",
+  });
+  const rows = buildDisplayRows([version("04:00", "123456789abc"), version("02:00", "123456789abc"), version("01:59", "fedcba987654")], { textVersions: new Map() });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]!.folded.length, 1);
+});
+
 test("folds equal-text versions across sources and same-person 30-minute sessions while staying expandable", { tags: ["history.note-timeline"] }, () => {
   const list: VersionInfo[] = [
     makeVersion({ id: "git:a", source: "git", at: "2026-12-29T11:00:00.000Z" }),

@@ -3,13 +3,14 @@ import {
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, known } from "../../contracts/identity.ts";
+import { changed as propertiesChanged, propertyReads } from "../../contracts/property.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import { tasks, type Home, type TaskKey } from "../../contracts/task.ts";
 import { settings, type Asked, type By, type Context, type Files, type Item, type May, type Point, type Stamp } from "../../kernel/index.ts";
 import { authorOf, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 import { cleaned, folderKey } from "../../shared/home.ts";
-import { ownsVote, voteChange, voteOnly } from "./exceptions.ts";
+import { ownsVote, uncertain, voteChange, voteOnly } from "./exceptions.ts";
 import { Judge, type Facts, type People, type Word, type Writer } from "./judge.ts";
 
 export interface Located { readonly row: Place; readonly path: string }
@@ -74,7 +75,8 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     };
   };
   const register = once(fileRegister, code => code.watch(changed)), keepers = once(maintainers, code => code.watch(changed));
-  const identity = once(identityReads);
+  const identity = once(identityReads), properties = once(propertyReads);
+  if (isTeam) context.hear(propertiesChanged, changed);
   if (isTeam) context.hear(identityChanged, changed);
   let others: readonly Item<unknown, PlaceRule>[] = [];
   context.defer(context.items(placeRules, items => { others = items; changed(); }));
@@ -97,7 +99,11 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     get enforced() {
       return isTeam && (context.setting(enforceRules) || oldEnforced && context.get(settings, "access")?.values[enforceRules.id] == null);
     },
-    people: () => ({ owner: null, unclear: true, authors: [] }),
+    people(path) {
+      const record = isTeam && properties()?.of(path);
+      if (!record) return uncertain;
+      return { owner: record.owner, authors: record.authors ?? [], unclear: record.owner === null };
+    },
     maintainers: () => isTeam ? keepers()?.people() ?? [] : [],
     nameOf(person) {
       const [zh, en] = nameAuthor({ person }, { me: context.me, workspace: context.workspace.kind, device: context.device, identity: identity(), nameOf: id => context.nameOf(id) }).name;

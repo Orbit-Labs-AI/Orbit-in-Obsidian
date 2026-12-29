@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of } from "../kernel/index.ts";
+import { places } from "./access.ts";
 import { comments, threads } from "./comment.ts";
 import { decisions } from "./decision.ts";
 import { registeredFiles } from "./document.ts";
@@ -128,7 +129,7 @@ export const activityModule = contract({
   collections: [here, noteDays],
   operations: { listActivity, markSeen, noteChanged, openActivity },
   /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
-  reads: [comments, decisions, projects, registeredFiles, reviews, runs, tasks, threads],
+  reads: [comments, decisions, places, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],
   gives: [
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),

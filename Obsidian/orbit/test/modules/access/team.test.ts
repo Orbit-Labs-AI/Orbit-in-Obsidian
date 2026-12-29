@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askToEdit, checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { accessBlock } from "../../../src/modules/access/block.ts";
+import { readOldBlock } from "../../../src/modules/component/old.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { tasks, cancelTask } from "../../../src/contracts/task.ts";
@@ -34,6 +36,29 @@ async function press(people: readonly string[], { proof, roles = ["alice"], with
 const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
 const rule = { path: "Finance", edits: "chosen", editors: { add: ["bob"] }, owners: { add: ["dan"] } } as const;
 const may = async (one: Home, path = "Finance/Budget.md") => one.write(path, "me");
+
+test("the old permissions fence and new access block list only shared rules under the requested folder and open them by path", { tags: ["access.rules-block"] }, async t => {
+  const { desks, close, world } = await press(["alice"], { proof: { alice: {} } });
+  t.after(close);
+  const alice = desks.alice!;
+  await alice.press(updateRule, { ...rule, duty: "Check totals" });
+  await alice.press(updateRule, { path: "Notes", edits: "owners" });
+  await world.run();
+  assert.equal(readOldBlock("orbit-access", " Finance/\nignored")?.block, 'access:\nunder: "Finance/"');
+  const here = { note: "Index.md", archived: false, workspace: "team" as const, me: alice.person, myAgents: [], today: "", language: "en" as const, nameOf: (key: string) => key };
+  const values = { under: "Finance" };
+  assert.deepEqual(accessBlock.wants(values, here).ask?.with, { under: "Finance", sharedOnly: true });
+  const { out } = await alice.press(listPlaces, { under: "Finance", sharedOnly: true });
+  const shown = accessBlock.shows(values, { answer: out, table: null }, here, "Access"), part = shown.parts[0];
+  assert.ok(part?.part === "list");
+  const rows = part.groups[0]!.rows;
+  assert.deepEqual(rows.map(row => row.open?.with), [{ path: "Finance" }]);
+  assert.equal(rows[0]!.facts[1]?.text, "Check totals");
+  await alice.press(updateSettings, { for: "team", set: { [privateFolder.id]: "Finance" } });
+  await world.run();
+  assert.equal((await alice.press(listPlaces, { under: "Finance", sharedOnly: true })).out.rows.length, 0);
+  assert.equal(accessBlock.shows(values, { answer: out, table: null }, { ...here, workspace: "alone" }, "").parts.length, 0);
+});
 
 test("asking to edit creates one linked task per person and place without granting a right, even after a second press", { tags: ["access.ask"] }, async t => {
   const { desks, meet, close } = await press(["alice", "bob"], { proof: { alice: {} }, withTasks: true });

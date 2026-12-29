@@ -287,6 +287,8 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "export.copy-markdown")) && { "export.copy-markdown": "copies a note to the clipboard without writing a file" },
+    "review.hand-in": "reads notes and submits review records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
     "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",

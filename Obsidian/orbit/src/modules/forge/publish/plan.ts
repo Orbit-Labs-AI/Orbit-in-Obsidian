@@ -1,3 +1,5 @@
+import { accessReads } from "../../../contracts/access.ts";
+import { checkReview, reviewModule } from "../../../contracts/review.ts";
 import { canRegisterPath, pagePrivacy, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { attempts, type Account } from "../../../contracts/forge-act.ts";
 import { checkNote, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
@@ -189,7 +191,21 @@ export async function makePlan(
   const validNote = !!info && !info.folder && /\.md$/i.test(path);
   if (!validNote) pushStop("no-note");
   if (validNote && isStaysHere(path, ctx, eye, fileReg)) pushStop("stays-here");
-  if (ctx.workspace.kind === "team" && eye.by.person !== ctx.me) pushStop("not-yours");
+  const permitted = (path: string) => {
+    let allowed = false;
+    ctx.items(accessReads, items => {
+      allowed = items.find(item => item.module === "access")?.code?.may({ does: "edit", path }, eye.by).yes === true;
+    })();
+    return allowed;
+  };
+  const pending = async (path: string, content: string) => {
+    if (ctx.workspace.kind !== "team") return false;
+    if (inReviewByFrontmatter(content)) return true;
+    if (!ctx.isOn(reviewModule)) return false;
+    const { out } = await ctx.own.call(checkReview, { path });
+    return out.exists && !out.approved && out.state !== "withdrawn";
+  };
+  if (eye.by.person !== ctx.me || validNote && !permitted(path)) pushStop("not-yours");
 
   const file: FileKey = (validNote && fileReg?.keyOf(path, eye)) || `file:${digest(path)}` as FileKey;
   const { prior, sameAs } = findPrior(eye, file, path, fileReg, ctx);
@@ -211,7 +227,7 @@ export async function makePlan(
     } catch { pushStop("no-note"); }
   }
   const legacyProperty = hasLegacyPublished(raw);
-  if (validNote && ctx.workspace.kind === "team" && inReviewByFrontmatter(raw)) pushStop("in-review");
+  if (validNote && !stops.includes("stays-here") && !stops.includes("not-yours") && await pending(path, raw)) pushStop("in-review");
 
   const ticked: Ticked = {
     keep: [...(input.ticked?.keep ?? prior?.ticked?.keep ?? [])],
@@ -235,16 +251,12 @@ export async function makePlan(
         pushStop("stays-here");
         continue;
       }
-      try {
-        const text = await readCheckedText(store, resolved, ctx, eye, fileReg);
-        if (text === null) { pushStop("stays-here"); continue; }
-        if (ctx.workspace.kind === "team" && inReviewByFrontmatter(text)) {
-          pushStop("in-review");
-          continue;
-        }
-        embedTexts.set(resolved, text);
-        includedNotes.push(resolved);
-      } catch {}
+      if (!permitted(resolved)) { pushStop("not-yours"); continue; }
+      const text = await readCheckedText(store, resolved, ctx, eye, fileReg);
+      if (text === null) { pushStop("stays-here"); continue; }
+      if (await pending(resolved, text)) { pushStop("in-review"); continue; }
+      embedTexts.set(resolved, text);
+      includedNotes.push(resolved);
     }
   }
 
@@ -336,7 +348,7 @@ export async function makePlan(
   let into: PublishPlan["into"] = null;
   const intoNumber = input.into ?? (prior && prior.as === as && chosenRepo && prior.repository.toLowerCase() === chosenRepo.toLowerCase() ? prior.number : undefined);
 
-  if (account && chosenRepo && repository(chosenRepo)) {
+  if (!stops.length && account && chosenRepo && repository(chosenRepo)) {
     try {
       const line = await session.lineOf(account);
       const repoReply = await line.get(`/repos/${chosenRepo}`, eye.signal);

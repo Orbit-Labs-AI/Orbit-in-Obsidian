@@ -84,7 +84,7 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
 
-test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts"] }, async t => {
+test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
   vault.put("Private/secret.md", "# Secret");
   vault.put("guide.md", "---\norbit_review_status: waiting\n---\n# Guide\nBody");

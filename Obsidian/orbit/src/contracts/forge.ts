@@ -4,6 +4,7 @@ import {
   attempts, checkRequests, clearCopies, copiesCleared, createComment, createIssue, facts, getAccount, getHead, getPull, getRepository, hostAddress, keepAttempt,
   mergePull, news, pulls, react, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews, updateItem, watchByItself,
 } from "./forge-act.ts";
+import { touching } from "./access-touches.ts";
 import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
 import { clipboard, net, secrets } from "./services.ts";
 import { projects, projectModule } from "./project.ts";
@@ -134,6 +135,7 @@ export const forgeModule = contract({
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
+    { ...touching(publishNote, ({ path }) => [{ does: "edit", path }]), id: "forge.publish-scope" },
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
   ],
 });

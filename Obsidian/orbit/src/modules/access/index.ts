@@ -1,6 +1,7 @@
 import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
+import { accessBlock } from "./block.ts";
 import { changesOf } from "./change.ts";
 import { confirmHere } from "./confirm.ts";
 import { watchLocks } from "./lock.ts";
@@ -111,6 +112,7 @@ export default implement(accessModule, context => {
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
     gives: {
+      "access.block": accessBlock,
       "access.going": outgoing(context, here, held),
       "access.old": oldPlaces,
       "access.places": may,

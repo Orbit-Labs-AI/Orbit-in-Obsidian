@@ -1,4 +1,5 @@
 import type { SourceId, VersionInfo, VersionMark } from "../../contracts/history.ts";
+import { localDay } from "../../shared/day.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 
 export type TimeRange = "all" | "24h" | "7d" | "30d";
@@ -45,6 +46,18 @@ export const DEFAULT_FILTERS: HistoryFilters = {
 };
 
 const SESSION_WINDOW_MS = 30 * 60 * 1000;
+
+function sessionOf(version: VersionInfo) {
+  if (version.source !== "git" || !version.message) return null;
+  for (const match of version.message.matchAll(/^Orbit-Editing: ([0-9a-f]{12}) ([^\s#]+)(?:#\S*)?\r?$/gm)) {
+    try {
+      if (decodeURIComponent(match[2]!) === version.path) return match[1]!;
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+    }
+  }
+  return null;
+}
 const DAY_MS = 86_400_000;
 
 export function authorKeyOf(by: VersionInfo["by"]): string | null {
@@ -233,13 +246,16 @@ export function buildDisplayRows(
 
     const prevAuthor = authorKeyOf(last.primary.by);
     const curAuthor = authorKeyOf(item.by);
-    const prevMs = Date.parse(last.primary.at);
+    const previous = last.folded.at(-1) ?? last.primary;
+    const priorSession = sessionOf(previous), currentSession = sessionOf(item);
+    const prevMs = Date.parse(previous.at);
     const curMs = Date.parse(item.at);
     const withinSession = Boolean(
       prevAuthor && curAuthor && prevAuthor === curAuthor
       && last.primary.isNew === item.isNew
       && Number.isFinite(prevMs) && Number.isFinite(curMs)
-      && Math.abs(prevMs - curMs) <= SESSION_WINDOW_MS
+      && localDay(prevMs) === localDay(curMs)
+      && (priorSession || currentSession ? priorSession === currentSession : Math.abs(prevMs - curMs) <= SESSION_WINDOW_MS)
       && !(marksMap.get(item.id)?.length),
     );
 
