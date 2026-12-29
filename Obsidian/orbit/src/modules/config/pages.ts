@@ -1,5 +1,7 @@
 import type { Page, PageId } from "../../contracts/config.ts";
 
+declare const ORBIT_USAGE: unknown;
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -756,13 +758,11 @@ export const PAGES: readonly Page[] = [
         "zh": "记录状态与本机诊断",
         "en": "record status and device diagnostics"
       },
-      {
-        "of": [
-          "telemetry."
-        ],
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
+        "of": ["telemetry."],
         "zh": "是否发送使用数据",
         "en": "whether usage data is sent"
-      }
+      }] : [])
     ],
     "parts": [
       "system.state",
@@ -770,16 +770,11 @@ export const PAGES: readonly Page[] = [
     ],
     "tells": "system.state",
     "groups": [
-      {
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
         "level": "main",
-        "parts": [
-          {
-            "part": "telemetry.sent",
-            "after": "telemetry.send"
-          }
-        ]
-      },
+        "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
+      }] as const : []),
       {
         "id": "tools",
         "level": "advanced",
