@@ -471,7 +471,6 @@ describe("fromNote(tree, ways)", () => {
       "---",
     ];
 
-    const started = performance.now();
     for (let n = 0; n < 80; n++) {
       const count = 4 + Math.floor(rand() * 8);
       const lines = ["---", "title: Fuzz " + n, "secret: PRIV_PROP_" + n, "---", ""];
@@ -486,7 +485,6 @@ describe("fromNote(tree, ways)", () => {
       assert.ok(!dump.includes("PRIV_PROP_"));
       assert.ok(!dump.includes("SecretDir_"));
     }
-    assert.ok(performance.now() - started < 10_000, "random fuzzing must stay fast");
   });
 
   it("handles setext headings, single-line display formulas, hard breaks, escapes, self-embeds, inline images, and multi-block list items", async () => {

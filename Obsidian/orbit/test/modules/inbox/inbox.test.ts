@@ -6,6 +6,7 @@ import { createLeavingFlush, markShownRead, readCachedSnapshot } from "../../../
 import { createTask, finishSeen, finishTask, moveTask, setPermission, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, Refusal, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
@@ -137,15 +138,14 @@ test("a source that fails is named and hides nothing of the others", async () =>
   assert.deepEqual([titles(entries), missing], [["answer Still here"], [{ source: "other.waiting", why: "审阅读不到" }]]);
 });
 
-test("ten thousand entries are listed, searched and counted well within a frame or two, and only the asked number leaves", async () => {
+test("ten thousand entries are listed in one walk, searched and counted, and only the asked number leaves", async t => {
   const many = Array.from({ length: 10_000 }, (_, n) => found(n)), { me } = await alone([giving(() => many)]);
   await me(listWaiting, {});
-  const begin = performance.now(), { entries, all } = await me(listWaiting, {}), took = performance.now() - begin;
+  const steps = countSteps(), { entries, all } = await me(listWaiting, {});
+  assertSteps(t, steps() / many.length, 90, "listing 10,000 entries, for each entry");
   assert.deepEqual([entries.length, all, entries[0]!.title], [limits.page, 10_000, "Page 0"]);
   assert.equal((await me(countWaiting, {})).count, 10_000);
   assert.deepEqual([(await me(listWaiting, { search: "page 77" })).all], [111]);
-  console.log("10,000 entries: " + took.toFixed(1) + " ms");
-  assert.ok(took < 250, took + " ms");
 });
 
 test("marks follow a person across two solo devices with different person IDs and name no person", { tags: ["inbox.account-marks", "store.account-state"] }, async () => {

@@ -20,7 +20,7 @@ import {
 import { writeWhole } from "../../../src/kernel/store/host.ts";
 import { stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { RegisterIndex } from "../../../src/modules/document/index-state.ts";
 import { documentEntry, VaultFiles } from "./harness.ts";
@@ -118,20 +118,9 @@ test("10,000 files start faster than reloading their image and perform zero note
   for (const row of orbit.store.lookUp.all(registeredFiles)) void row;
   await documentEntry.load();
   const part = orbit.part(documentModule.id);
-  let elapsedMs = Infinity, reloadMs = Infinity;
-  for (let run = 0; run < 3; run++) {
-    if (run) await world.finish(part.stop());
-    const starting = performance.now();
-    await world.finish(part.start());
-    elapsedMs = Math.min(elapsedMs, performance.now() - starting);
-    const reference = new Table(registeredFiles);
-    const loading = performance.now();
-    reference.overlay(image);
-    const count = [...reference.all()].length;
-    reloadMs = Math.min(reloadMs, performance.now() - loading);
-    strictEqual(count, COUNT);
-  }
-  assertLocalBudget(t, elapsedMs, reloadMs, "document start beyond loading the image, compared with one more load");
+  const steps = countSteps();
+  await world.finish(part.start());
+  assertSteps(t, steps() / COUNT, 25, "starting with 10,000 files whose image is loaded, for each file");
 
   let reg: FileRegister | undefined;
   const stop = orbit.me.items(fileRegister, items => { reg = items[0]?.code; });
@@ -139,15 +128,14 @@ test("10,000 files start faster than reloading their image and perform zero note
   stop();
   ok(reg);
 
-  const lookupStart = performance.now();
+  steps();
   for (const [k, path] of sampleKeys) {
     strictEqual(reg.keyOf(path, orbit.me), k);
     const state = reg.about(k, orbit.me);
     strictEqual(state.is, "here");
     strictEqual(state.path, path);
   }
-  const lookupMs = performance.now() - lookupStart;
-  assertLocalBudget(t, lookupMs, 5, "instant O(1) lookups");
+  assertSteps(t, steps() / sampleKeys.length, 200, "looking up one of 10,000 files");
   strictEqual(vault.counts.reads, 0);
   strictEqual(vault.counts.bytes, 0);
   strictEqual(vault.counts.writes, 0);
@@ -161,13 +149,12 @@ test("10,000 files start faster than reloading their image and perform zero note
   index.rebuild([...rows, ...aliases]);
   checks = 0;
   const moved = rows.slice(0, 500).map(row => ({ ...row, path: "Moved/" + row.path }));
-  const beforeMove = performance.now();
+  steps();
   index.apply(moved);
-  const moveMs = performance.now() - beforeMove;
+  assertSteps(t, steps() / moved.length, 200, "one move among 10,000 files with 2,000 aliases");
   strictEqual(checks, 1_500);
   for (const [i, row] of moved.entries()) {
     strictEqual(index.keyOf(row.path), index.canonical(aliases[i]!.file));
   }
-  t.diagnostic(`10,000 files, best of three: start ${elapsedMs.toFixed(2)} ms, image reload ${reloadMs.toFixed(2)} ms; 500 moves with 2,000 aliases ${moveMs.toFixed(2)} ms`);
   await world.finish(orbit.close());
 });

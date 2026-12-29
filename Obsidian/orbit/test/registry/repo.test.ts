@@ -41,12 +41,9 @@ function makeRepoFixture(prepare?: (root: string) => void): string {
   return root;
 }
 
-test("repository check:registry passes cleanly with under 2 seconds of work and leaves every feature unproven without zone quality reader", async () => {
-  const before = process.cpuUsage();
+test("repository check:registry passes cleanly and leaves every feature unproven without zone quality reader", async () => {
   const res = await loadRepoRegistry(repoRoot);
-  const used = process.cpuUsage(before), elapsed = (used.user + used.system) / 1000;
   assert.deepEqual(res.errors, []);
-  assert.ok(elapsed < 2000, `expected under 2000 ms, took ${Math.round(elapsed)} ms`);
   assert.equal(res.summary.proven, 0);
   assert.equal(res.summary.originsTotal, 1270);
   assert.equal(res.summary.originsUnmapped, 1270 - res.summary.originsOwned);

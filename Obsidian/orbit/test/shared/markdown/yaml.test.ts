@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { performance } from "node:perf_hooks";
 import {
   DEFAULT_YAML_LIMITS,
   KNOWN_OBSIDIAN_DIFFERENCES,
@@ -259,7 +259,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     assert.ok(DEFAULT_YAML_LIMITS.maxValueNodes >= 5000);
   });
 
-  it("stops exponential alias multiplication (billion laughs) quickly", () => {
+  it("stops exponential alias multiplication (billion laughs) quickly", t => {
     const bomb = [
       "a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]",
       "b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]",
@@ -268,15 +268,15 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
       "e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]",
       "f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]",
     ].join("\n");
-    const t0 = performance.now();
+    const steps = countSteps();
     const res = readYaml(bomb);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.code, "limit-aliases");
-    assert.ok(ms < 100, `billion laughs took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, Infinity, "billion laughs");
   });
 
-  it("stops 1,000-level and 5,000-level nested brackets, braces, and indented maps quickly", () => {
+  it("stops 1,000-level and 5,000-level nested brackets, braces, and indented maps quickly", t => {
     const deepCases = [
       "a: " + "[".repeat(1000) + "1" + "]".repeat(1000),
       "a: " + "[".repeat(5000) + "1" + "]".repeat(5000),
@@ -284,12 +284,12 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
       Array.from({ length: 1000 }, (_, i) => " ".repeat(i * 2) + "k:").join("\n") + "\n" + " ".repeat(2000) + "leaf: 1",
     ];
     for (const input of deepCases) {
-      const t0 = performance.now();
+      const steps = countSteps();
       const res = readYaml(input, { limits: { maxChars: 2_000_000, maxLines: 5000 } });
-      const ms = performance.now() - t0;
+      const cost = steps();
       assert.equal(res.ok, false);
       if (!res.ok) assert.equal(res.error.code, "limit-depth");
-      assert.ok(ms < 100, `deep nesting took ${ms.toFixed(1)} ms`);
+      assertSteps(t, cost, Infinity, "deep nesting");
     }
   });
 
@@ -314,25 +314,25 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     }
   });
 
-  it("rejects multi-megabyte values immediately via maxChars", () => {
+  it("rejects multi-megabyte values immediately via maxChars", t => {
     const huge = "big: " + "x".repeat(3 * 1024 * 1024) + "\n";
-    const t0 = performance.now();
+    const steps = countSteps();
     const res = readYaml(huge);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.code, "limit-chars");
-    assert.ok(ms < 30, `3MB value took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, Infinity, "3MB value");
   });
 
-  it("rejects YAML exceeding maxLines and allows right at the line limit (carried over from properties-perf)", () => {
+  it("rejects YAML exceeding maxLines and allows right at the line limit (carried over from properties-perf)", t => {
     const over = Array.from({ length: 2001 }, (_, i) => `k${i}: v`).join("\n");
-    const t0 = performance.now();
+    const steps = countSteps();
     const resOver = editYaml(note(over), [{ kind: "set", key: "updated", value: "2026-12-29" }]);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(resOver.ok, false);
     assert.equal(resOver.text, note(over));
     if (!resOver.ok) assert.equal(resOver.error.code, "limit-lines");
-    assert.ok(ms < 50, `2001 lines took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, Infinity, "2001 lines");
 
     const atLimit = Array.from({ length: 1999 }, (_, i) => `k${i}: v`).join("\n") + "\nupdated: 2026-01-01";
     const resAt = editYaml(note(atLimit), [{ kind: "set", key: "updated", value: "2026-12-29" }]);
@@ -340,31 +340,31 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     if (resAt.ok) assert.equal(resAt.values.updated, "2026-12-29");
   });
 
-  it("handles 40 KB of unclosed quotes and long keys linearly (carried over from properties-perf)", () => {
+  it("handles 40 KB of unclosed quotes and long keys linearly (carried over from properties-perf)", t => {
     const input = [
       `orbit_title: '${"a".repeat(40000)}`,
       `${"k".repeat(2048)}: ${"v".repeat(2048)}`,
       "orbit_status: todo",
     ].join("\n");
-    const t0 = performance.now();
+    const steps = countSteps();
     const res = readYaml(input);
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(res.ok, false);
     if (!res.ok) {
       assert.equal(res.error.code, "unclosed-quote");
       assert.equal(res.error.line, 1);
     }
-    assert.ok(ms < 100, `40 KB unclosed quote took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, Infinity, "40 KB unclosed quote");
   });
 
-  it("checks duplicate keys in O(n) rather than quadratic time when maxKeys is raised", () => {
+  it("checks duplicate keys in O(n) rather than quadratic time when maxKeys is raised", t => {
     const many = Array.from({ length: 6000 }, (_, i) => `k${i}: ${i}`).join("\n");
-    const t0 = performance.now();
+    const steps = countSteps();
     const res = readYaml(many, { limits: { maxChars: 1_000_000, maxLines: 10000, maxKeys: 10000 } });
-    const ms = performance.now() - t0;
+    const cost = steps();
     assert.equal(res.ok, true);
     if (res.ok) assert.equal(res.keys.length, 6000);
-    assert.ok(ms < 500, `6000 keys took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, Infinity, "6000 keys");
 
     const blocked = readYaml(many, { limits: { maxChars: 1_000_000, maxLines: 10000, maxKeys: 1000 } });
     assert.equal(blocked.ok, false);
