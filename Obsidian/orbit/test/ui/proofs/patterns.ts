@@ -868,7 +868,7 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
-    name: "thread unfolds resolved entries without reopening, keeps focus after Resolve and Stop, folds >1 entry actions into Menu, and shows detached AlertBar",
+    name: "thread unfolds resolved entries without reopening, keeps focus after Resolve and Stop, shows entry actions in one line under a pointer and in Menu under a finger, and shows detached AlertBar",
     async run({ screen }) {
       await screen.run(() => {
         const status = orbit.state<"open" | "working" | "resolved">("working");
@@ -920,14 +920,26 @@ export const patterns: readonly Proof[] = [
       await screen.rest(60);
 
       assert.equal(await screen.run(() => document.querySelector("#thr-r .orbit-thread-passage-note .orbit-state-mark")?.textContent), "未找到原文", "a lost passage says so in words");
-      assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 2, "1 action + More menu");
+      assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 4, "every action as a sign, then More");
 
+      await screen.run(() => { document.querySelector<HTMLElement>('#thr-r [data-entry="e1"]')!.focus({ preventScroll: true }); });
       await screen.click(await screen.at("#thr-r .orbit-thread-entry-actions button", 1));
-      await screen.rest(60);
-      assert.equal(await screen.run(() => document.querySelector(".orbit-menu") !== null), true, "overflow actions open Menu");
-      await screen.click(await screen.at(".orbit-menu [role='menuitem']", 0));
       await screen.rest(40);
-      assert.equal(await screen.run(() => (window as unknown as { thrR: { counts: { menuAct: number } } }).thrR.counts.menuAct), 1);
+      assert.equal(await screen.run(() => (window as unknown as { thrR: { counts: { menuAct: number } } }).thrR.counts.menuAct), 1, "desktop toolbar runs the action directly");
+
+      await screen.size(360, 760, true);
+      await screen.run(() => { (window as unknown as { thrR: { place: { value: string } } }).thrR.place.value = "thread:touch"; });
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelectorAll("#thr-r .orbit-thread-entry-actions button").length), 1, "under a finger quiet actions fold behind More");
+      await screen.click(await screen.at("#thr-r .orbit-thread-entry-actions button", 0));
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-menu") !== null), true, "touch More opens Menu");
+      await screen.click(await screen.at(".orbit-menu [role='menuitem']", 1));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => (window as unknown as { thrR: { counts: { menuAct: number } } }).thrR.counts.menuAct), 2, "touch Menu runs the action");
+      await screen.size(1100, 800, false);
+      await screen.run(() => { (window as unknown as { thrR: { place: { value: string } } }).thrR.place.value = "thread:a"; });
+      await screen.rest(60);
 
       await screen.click(await screen.at("#thr-r .orbit-thread-steps-head"));
       await screen.rest(30);
