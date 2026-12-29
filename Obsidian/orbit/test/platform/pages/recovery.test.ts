@@ -434,6 +434,7 @@ describe("Pages crash-safe recovery journal", () => {
     assert.equal(env.local.recoveryKeys().length, 0);
 
     env.processHook = () => {
+      env.disk.set(path, new Uint8Array());
       throw new Refusal("changed", { en: "Changed", zh: "已变化" });
     };
     await assert.rejects(
@@ -443,6 +444,10 @@ describe("Pages crash-safe recovery journal", () => {
     env.processHook = null;
     assert.equal(env.local.recoveryKeys().length, 0);
     run.dispose();
+    const next = env.start();
+    await next.ctrl.recover();
+    assert.equal(env.disk.get(path)!.length, 0);
+    next.dispose();
   });
 
   it("recovers carrier writeBytes overwrites of existing non-empty notes and clears record on success", async () => {
@@ -640,6 +645,58 @@ describe("Pages crash-safe recovery journal", () => {
     assert.equal(ok, true);
     assert.equal(fromUtf8(env.disk.get(path)!), original + "try2\n");
     assert.equal(env.local.recoveryKeys().length, 0);
+    restarted.dispose();
+  });
+
+  it("does not rewrite identical carrier bytes or overwrite a sync edit during the journal commit", async () => {
+    const env = createCrashEnv();
+    const path = "Notes/carrier.md";
+    const original = utf8("same");
+    env.disk.set(path, original);
+    const run = env.start();
+    const seesOriginal = (now: Uint8Array | null) => now !== null && fromUtf8(now) === "same";
+    let writes = 0;
+    env.writeBinaryHook = (_path, _bytes, write) => { writes++; write(); };
+    assert.equal(await run.ctrl.note(path, seesOriginal, original), true);
+    assert.equal(writes, 0);
+    const commit = env.local.write.bind(env.local);
+    env.local.write = async (put, remove) => {
+      await commit(put, remove);
+      if (put.size) env.disk.set(path, utf8("newer edit"));
+    };
+    assert.equal(await run.ctrl.note(path, seesOriginal, utf8("replacement")), false);
+    assert.equal(writes, 0);
+    assert.equal(fromUtf8(env.disk.get(path)!), "newer edit");
+    assert.equal(env.local.recoveryKeys().length, 0);
+    run.dispose();
+  });
+
+  it("retires an earlier torn write on a successful retry before a person empties the note", async () => {
+    const env = createCrashEnv();
+    const path = "Notes/retry.md";
+    const original = "Original words\n";
+    env.disk.set(path, utf8(original));
+    const run = env.start();
+    let attempts = 0;
+    env.processHook = (file, work) => {
+      if (!attempts++) {
+        work(fromUtf8(env.disk.get(file.path)!));
+        env.disk.set(file.path, new Uint8Array());
+      }
+      throw new Error("ENOSPC");
+    };
+    const turn = () => run.ctrl.service.turn(path, ORBIT, now => ({ write: now.raw + "more", then: saved => saved }), never());
+    await assert.rejects(turn(), /ENOSPC/);
+    assert.equal(env.local.recoveryKeys().length, 1);
+    env.processHook = null;
+    assert.equal(await turn(), true);
+    assert.equal(fromUtf8(env.disk.get(path)!), original + "more");
+    assert.equal(env.local.recoveryKeys().length, 0);
+    run.dispose();
+    env.disk.set(path, new Uint8Array());
+    const restarted = env.start();
+    await restarted.ctrl.recover();
+    assert.equal(env.disk.get(path)!.byteLength, 0);
     restarted.dispose();
   });
 

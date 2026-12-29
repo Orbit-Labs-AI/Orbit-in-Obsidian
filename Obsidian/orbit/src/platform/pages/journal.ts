@@ -108,45 +108,48 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
     return open;
   };
   const at = (id: string) => FOLDER + id + ".json";
+  const paths = new Map<string, string>();
+  const idsAt = (path: string) => [...paths].filter(([, note]) => note === path).map(([id]) => id);
+  const drop = async (ids: readonly string[]) => {
+    if (!ids.length) return;
+    const removing = ids.map(id => [id, paths.get(id)] as const);
+    for (const id of ids) paths.delete(id);
+    try {
+      await local().write(new Map(), ids.map(at));
+    } catch (error) {
+      for (const [id, path] of removing) if (path) paths.set(id, path);
+      throw error;
+    }
+  };
   return {
     async begin(entry) {
       const id = crypto.randomUUID();
       const record: PendingWrite = { ...entry, id, path: normalizeVaultPath(entry.path) };
-      await local().write(new Map([[at(id), JSON.stringify(record)]]));
-      return id;
+      paths.set(id, record.path);
+      try {
+        await local().write(new Map([[at(id), JSON.stringify(record)]]));
+        return id;
+      } catch (error) {
+        paths.delete(id);
+        throw error;
+      }
     },
-    async clear(id) {
-      await local().write(new Map(), [at(id)]);
-    },
+    clear: id => drop([id]),
+    removePath: path => drop(idsAt(normalizeVaultPath(path))),
     async move(from, to) {
-      const device = storage();
-      if (!device) return;
       const cleanFrom = normalizeVaultPath(from);
       const cleanTo = normalizeVaultPath(to);
-      if (cleanFrom === cleanTo) return;
-      const keys = await device.keys(FOLDER);
-      if (!keys.length) return;
-      const found = await device.read(keys);
+      const ids = idsAt(cleanFrom);
+      if (cleanFrom === cleanTo || !ids.length) return;
+      for (const id of ids) paths.set(id, cleanTo);
+      const device = local();
+      const found = await device.read(ids.map(at));
       const moved = new Map<string, string>();
-      for (const [key, value] of found) {
-        const entry = parsePending(value);
-        if (entry && entry.path === cleanFrom) moved.set(key, JSON.stringify({ ...entry, path: cleanTo }));
+      for (const id of ids) {
+        const entry = parsePending(found.get(at(id)));
+        if (entry && paths.get(id) === cleanTo) moved.set(at(id), JSON.stringify({ ...entry, path: cleanTo }));
       }
       if (moved.size) await device.write(moved);
-    },
-    async removePath(path) {
-      const device = storage();
-      if (!device) return;
-      const clean = normalizeVaultPath(path);
-      const keys = await device.keys(FOLDER);
-      if (!keys.length) return;
-      const found = await device.read(keys);
-      const drop: string[] = [];
-      for (const [key, value] of found) {
-        const entry = parsePending(value);
-        if (entry && entry.path === clean) drop.push(key);
-      }
-      if (drop.length) await device.write(new Map(), drop);
     },
     async all() {
       const device = local();
@@ -157,8 +160,10 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
       const broken: string[] = [];
       for (const [key, value] of found) {
         const entry = parsePending(value);
-        if (entry) out.push(entry);
-        else broken.push(key);
+        if (entry && key === at(entry.id)) {
+          paths.set(entry.id, entry.path);
+          out.push(entry);
+        } else broken.push(key);
       }
       if (broken.length) await device.write(new Map(), broken);
       out.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));

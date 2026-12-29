@@ -629,20 +629,28 @@ export class PagesEngine {
       const plan = this.#plan(page, next ?? now ?? "", panes);
       if (plan.clashes.length || (next === null && (page.leaving.size || plan.text !== plain(now ?? "")))) return false;
       if (now !== null) this.#rest.seedKnown(page.path, plain(now));
+      if (found && bytes && next !== null && bytesEqual(found, bytes)) {
+        this.#take(page, next, CARRIER);
+        return true;
+      }
       const journal = this.#adapter.journal;
       let entryId: string | undefined;
-      const shouldJournal = Boolean(journal && bytes !== null && found !== null && found.byteLength > 0 && !bytesEqual(found, bytes));
-      if (shouldJournal) {
-        entryId = await journal!.begin({
-          path: page.path,
+      if (journal && bytes && found?.byteLength) {
+        const path = page.path;
+        entryId = await journal.begin({
+          path,
           kind: "bytes",
-          was: encodeBytes(found!),
-          wanted: encodeBytes(bytes!),
+          was: encodeBytes(found),
+          wanted: encodeBytes(bytes),
           at: this.#adapter.clock.now(),
         });
-        if (page.gone || signal.aborted) {
-          await journal!.clear(entryId).catch(() => {});
-          return false;
+        let ready = false;
+        try {
+          const current = await this.#adapter.readBytes(path);
+          ready = !page.gone && !signal.aborted && path === page.path && current !== null && bytesEqual(found, current) && isSeen(current);
+          if (!ready) return false;
+        } finally {
+          if (!ready) await journal.clear(entryId);
         }
       }
       try {
@@ -650,7 +658,8 @@ export class PagesEngine {
         if (entryId) {
           const after = await this.#adapter.readBytes(page.path);
           if (page.gone || (after !== null && !isTruncatedBytes(after, found!, bytes!))) {
-            await journal!.clear(entryId);
+            if (page.gone) await journal!.clear(entryId);
+            else await journal!.removePath(page.path);
             entryId = undefined;
           } else {
             if (!signal.aborted && await this.#mendBytes(page.path, found!, bytes!)) {
@@ -953,7 +962,7 @@ export class PagesEngine {
           const wantedBytes = encodeUtf8(journalWanted!);
           if (after !== null && !isTruncatedBytes(after, wasBytes, wantedBytes)) {
             page.torn = undefined;
-            await journal!.clear(entryId);
+            await journal!.removePath(page.path);
             entryId = undefined;
           } else if (after === null && page.gone) {
             page.torn = undefined;
@@ -972,12 +981,16 @@ export class PagesEngine {
       }
       return true;
     } catch (error) {
+      if (!wrote && entryId) {
+        await journal!.clear(entryId);
+        entryId = undefined;
+      }
       if (this.#adapter.signal.aborted) throw error;
       if (page.gone || !await this.#adapter.exists(page.path)) {
         if (entryId && page.gone) await journal!.clear(entryId).catch(() => {});
         return false;
       }
-      if (page.torn) {
+      if (wrote && page.torn) {
         const wasRaw = journalWas ?? inMark(page.torn.was, page.torn.bom);
         const wantedRaw = journalWanted ?? inMark(page.torn.wanted, page.torn.bom);
         const mended = await this.#mend(page, wasRaw, wantedRaw);
