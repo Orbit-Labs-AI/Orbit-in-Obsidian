@@ -1,6 +1,6 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
+import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, updateAccount, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
@@ -114,6 +114,19 @@ test("after the account in use is removed the others are offered by name, and no
   await it.remove(home);
   match(it.says()!, /“Home” was removed, and this device has no other account at Google/);
   deepStrictEqual([it.names(), it.rows()], [["Connect an account"], []]);
+});
+
+test("an account that was renamed is called by its new name also after it was removed", { tags: ["auth.remove-account", "model.disclosure"] }, async () => {
+  const it = await open(), account = await it.connect("Google");
+  await it.connect("Home", second);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  await it.press(chooseAccount, { account });
+  await it.agree();
+  await it.press(updateAccount, { account, label: "Work" });
+  match(it.says()!, /now called “Work”/);
+  await it.agree();
+  await it.remove(account);
+  match(it.says()!, /“Work” was removed\. Choose which account to use at Google/);
 });
 
 test("a refused key and a check without a network each say what to do next", { tags: ["auth.key-check", "model.why-not"] }, async () => {

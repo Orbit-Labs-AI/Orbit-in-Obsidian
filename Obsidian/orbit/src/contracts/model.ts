@@ -163,7 +163,7 @@ export const createConsent = operation({
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
   what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
   input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
-  writes: [writes(consents, { create: true, fields: ["notice", "read"] })],
+  writes: [writes(consents, { create: true, fields: ["notice", "read"] }), writes(payers, { fields: ["label"] })],
   refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
 });
 export const listUsage = operation({

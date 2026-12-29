@@ -60,6 +60,8 @@ const into = async (selector: string, words: string) => {
 };
 const secret = '.orbit-dialog input[type="password"]', text = '.orbit-dialog input[type="text"]';
 const closed = () => pane.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
+/** The first Escape gives back what was typed, the next one closes. */
+const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => !!document.querySelector(".orbit-dialog")); turn += 1) { await pane.key("Escape", "Escape", 27); await wait(250); } await closed(); };
 /** A dialog that follows another stands in its place, so its title says which one it is. */
 const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
 /** The accounts stand behind one line that says how many there are. */
@@ -211,8 +213,7 @@ const trouble: [string, () => Promise<void>][] = [
     await press("connect", "Connect an account");
     await into(secret, second);
     await pane.until("the provider is chosen", () => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")?.innerText.trim() === "Google");
-    await pane.key("Escape", "Escape", 27);
-    await closed();
+    await leave();
   }],
   ["a key of another provider never leaves", async () => {
     const before = providers.asked.length;
