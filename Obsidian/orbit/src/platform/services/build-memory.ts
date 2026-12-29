@@ -144,8 +144,8 @@ export function observeLaunch(memory: BuildMemory, version: string, starts: Star
     else if (result === "failed") {
       if (tries === 1) await canOffer(2);
     } else {
-      starts.write(undefined);
-      await memory.keep(await snapshot());
+      try { await memory.keep(await snapshot()); }
+      finally { starts.write(undefined); }
     }
   }).catch(report);
   return {
