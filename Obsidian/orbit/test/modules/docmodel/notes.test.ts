@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { Transaction } from "@codemirror/state"
+import { lastEdit, trackNoteCommands } from "../../../src/ui/note-layer/index.ts"
 import type { Edit } from "../../../src/modules/docmodel/types.ts"
 import { nameOf, placeOf, spotOf } from "../../../src/shared/markdown/place.ts"
 import { FileText } from "../../../src/shared/markdown/text.ts"
@@ -21,6 +23,57 @@ async function desk(panes: number, text = TEXT) {
 const file = (pages: MemoryPages) => pages.files.get(PATH)!
 const typeAfter = (pane: TestPane, words: string, insert: string) => { const at = pane.text.indexOf(words) + words.length; pane.type({ from: at, to: at, insert }) }
 const words = (at: ReturnType<Awaited<ReturnType<typeof desk>>["at"]>, find: string, text: string): Edit => ({ do: "words", at, find, text })
+
+test("only the editor and the synchronous call of an Obsidian formatting command supply an exact edit", { tags: ["docmodel.places", "docmodel.patch"] }, async () => {
+  const { open: [pane], notes, at, version } = await desk(1, "First\n\nLast\n")
+  const other = (await desk(1, "Elsewhere\n")).open[0]!
+  const change = { from: 0, to: 0, insert: "> " }
+  const command = { id: "editor:toggle-blockquote", name: "Quote", editorCallback(_editor: unknown) {
+    other.dispatch({ changes: change })
+    pane!.dispatch({ changes: change })
+    return true
+  } }
+  const original = command.editorCallback
+  const stop = trackNoteCommands({ commands: { commands: { [command.id]: command } } } as never)
+  try {
+    assert.equal(command.editorCallback({ cm: pane }), true)
+    assert.equal(lastEdit(pane!)!.isExact, true)
+    assert.equal(lastEdit(other)!.isExact, false)
+    const done = await notes.patch({ path: PATH, by: AGENT, since: version, edits: [words(at("Last"), "Last", "Edited")] })
+    assert.ok(done.ok)
+    assert.equal(pane!.text, "> First\n\nEdited\n")
+    pane!.dispatch({ changes: change })
+    assert.equal(lastEdit(pane!)!.isExact, false)
+  } finally { stop() }
+  assert.equal(command.editorCallback, original)
+})
+
+test("a check, remote change, sync and history-free changes are not local formatting, even inside the command", { tags: ["docmodel.places"] }, async () => {
+  const { open: [pane] } = await desk(1, "First\n\nLast\n")
+  const command = { id: "editor:toggle-comments", name: "Comment", editorCheckCallback(checking: boolean, _editor: unknown) {
+    const changes = { from: 0, to: 0, insert: "%%" }
+    if (checking) pane!.dispatch({ changes })
+    else {
+      pane!.dispatch({ changes, annotations: Transaction.remote.of(true) })
+      assert.equal(lastEdit(pane!)!.isExact, false)
+      pane!.dispatch({ changes, userEvent: "orbit.sync" })
+      assert.equal(lastEdit(pane!)!.isExact, false)
+      pane!.dispatch({ changes, annotations: Transaction.addToHistory.of(false) })
+      assert.equal(lastEdit(pane!)!.isExact, false)
+      pane!.dispatch({ changes })
+      throw new Error("interrupted")
+    }
+  } }
+  const stop = trackNoteCommands({ commands: { editorCommands: { [command.id]: command } } } as never)
+  try {
+    command.editorCheckCallback(true, { cm: pane })
+    assert.equal(lastEdit(pane!)!.isExact, false)
+    assert.throws(() => command.editorCheckCallback(false, { cm: pane }), /interrupted/)
+    assert.equal(lastEdit(pane!)!.isExact, true)
+    pane!.dispatch({ changes: { from: 0, to: 0, insert: "%%" } })
+    assert.equal(lastEdit(pane!)!.isExact, false)
+  } finally { stop() }
+})
 
 test("a person types in the same paragraph while an agent changes a word of it: both stand, and one undo takes back only the agent's", { tags: ["docmodel.patch"] }, async () => {
   const { pages, notes, open: [pane, second], at, version } = await desk(2)
