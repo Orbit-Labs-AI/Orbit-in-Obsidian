@@ -39,9 +39,10 @@ describe("the export as a module", () => {
       const { orbit, world, opened } = one, call = (input: object) => world.finish(orbit.me.call(openExport, input as never));
       await call({ path: "Set/One.md" });
       await call({ path: "Set", format: "docx" });
+      await call({ path: "Other.md", format: "md" });
       await call({ paths: ["Other.md", "Set", "Set/One.md"] });
       assert.deepEqual(opened, [
-        [["Set/One.md"], undefined, "Set/One.md"], [["Set/One.md", "Set/Two.md"], "docx", "Set"], [["Other.md", "Set/One.md", "Set/Two.md"], undefined, undefined],
+        [["Set/One.md"], undefined, "Set/One.md"], [["Set/One.md", "Set/Two.md"], "docx", "Set"], [["Other.md"], "md", "Other.md"], [["Other.md", "Set/One.md", "Set/Two.md"], undefined, undefined],
       ]);
       await assert.rejects(() => call({ path: "Picture.png" }), (error: unknown) => error instanceof Refusal && error.code === "no-notes");
     } finally { await one.end(); }

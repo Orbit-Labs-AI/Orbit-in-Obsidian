@@ -4,7 +4,7 @@ import {
 } from "../../contracts/review.ts";
 import { Refusal, type Context, type Day, type Draw, type Implementation, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
+import { readFrontmatter } from "../../shared/markdown/yaml.ts";
 import {
   ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, TextField, toast,
   type Option, type PickerOption, type Screens, type Words,
@@ -50,12 +50,8 @@ const WORDS = {
 const REVIEWER_KEYS = ["reviewer", "reviewers", "审阅人", "核对人"];
 
 export function extractFrontmatterReviewers(raw: string): readonly string[] {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
-  if (!match) return [];
-  const parsed = readYaml(match[1]!);
-  if (!parsed.ok || !parsed.values) return [];
   const found: string[] = [];
-  for (const [k, v] of Object.entries(parsed.values)) {
+  for (const [k, v] of Object.entries(readFrontmatter(raw))) {
     if (!REVIEWER_KEYS.includes(k.trim().toLowerCase())) continue;
     if (typeof v === "string") {
       for (const part of v.split(/[,，]/u)) {

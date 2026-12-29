@@ -44,6 +44,7 @@ export class Tx {
   readonly #seed: string | undefined;
   readonly #random: (length: number) => string;
   readonly #within: Within;
+  readonly #authorize: ((operation: Operation, input?: unknown) => void) | undefined;
   readonly #visible: (() => Look) | undefined;
   readonly #read: Omit<Look, "by">;
   readonly #edits = new Map<string, Edit>();
@@ -57,7 +58,7 @@ export class Tx {
   readonly #saved: (() => void)[];
   readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window") {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], via = "window", authorize?: (operation: Operation, input?: unknown) => void) {
     this.#shared = shared;
     this.#saved = saved;
     this.#shown = shown;
@@ -69,6 +70,7 @@ export class Tx {
     this.#random = random;
     this.#owned = owned;
     this.#within = within;
+    this.#authorize = authorize;
     this.#visible = visible;
     this.#read = read;
   }
@@ -90,6 +92,11 @@ export class Tx {
     const parts = viewed(revision);
     this.#expect.set(parts[0] + "/" + parts[1], parts);
     return [parts[0], parts[1]];
+  }
+  authorize<I>(operation: Operation<I, any, any>, input?: I): void {
+    this.#check();
+    if (!this.#authorize) throw new Refusal("failed", "a caller is required");
+    this.#authorize(operation, input);
   }
   require(operation: Operation): void {
     if (operation.does !== "write") return;
@@ -284,6 +291,17 @@ export class Tx {
       this.#edits.delete(of.id + "/" + key);
       return edit.made || paths.length ? "deleted-here" : "nothing-new";
     }
+    const imported = edit.table.rows.get(key);
+    if (importing && imported && values) for (const state of of.oldStates ?? []) {
+      if (of.fields[state]?.merges !== "persons" || !paths.some(path => fieldOf(path) === state)) continue;
+      for (const field of of.countsFor?.[state] ?? []) {
+        const rivals = imported.heads.get(field);
+        if (!rivals || rivals.length < 2 || paths.some(path => fieldOf(path) === field)) continue;
+        const [settled, other] = all.heads(key, field);
+        if (!settled || other || settled.stamp.old || settled.unreadable || !same(settled.value, (values as Readonly<Record<string, unknown>>)[field])) continue;
+        if (rivals.some(head => !head.unreadable && same(head.value, settled.value))) imported.heads.set(field, [settled]);
+      }
+    }
     for (const path of paths) edit.force.add(path);
     return "taken";
   }
@@ -377,7 +395,7 @@ export class Tx {
       for (const [path, value] of Object.entries(set)) {
         if (force.has(path) || path === GONE) continue;
         const heads = table.heads(id, path), field = fieldOf(path), type = table.of.fields[field];
-        if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
+        if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && !table.of.signed?.includes(field) && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
       if (!made && !old && !Object.keys(set).length) {

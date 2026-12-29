@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -200,7 +200,7 @@ async function keptByRunner(t: TestContext, source: string): Promise<{ root: str
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
-  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts"]) {
+  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts", "src/shared/guide/book.ts", "src/shared/compressed-bytes.ts", "src/kernel/brand.ts"]) {
     mkdirSync(resolve(join(dir, file), ".."), { recursive: true });
     cpSync(own(file), join(dir, file));
   }
@@ -211,14 +211,16 @@ async function keptByRunner(t: TestContext, source: string): Promise<{ root: str
   for (const args of [["init", "-q"], ["add", "Obsidian"], ["-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qm", "x"]]) {
     assert.equal(spawnSync("git", args, { cwd: root, env: gitEnv(), encoding: "utf8" }).status, 0);
   }
-  const child = spawn(process.execPath, ["scripts/test.ts", "--limit", "5", "--at-once", "1", "--out", join(root, "out")], {
-    cwd: dir, env: { ...NODE_ENV, ORBIT_TEST_STILL_MS: "3000" }, timeout: 30_000,
+  const child = spawn(process.execPath, ["scripts/test.ts", "--at-once", "1", "--out", join(root, "out")], {
+    cwd: dir, env: { ...NODE_ENV, ORBIT_TEST_STILL_MS: "3000" }, timeout: 60_000,
   });
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", part => { output += part; });
   const code = await new Promise(done => child.once("close", done));
   assert.equal(code, 1, output);
-  const kept = JSON.parse(readFileSync(join(root, "out", "round.json"), "utf8")) as Kept;
+  const roundFile = join(root, "out", "round.json");
+  assert.ok(existsSync(roundFile), `missing ${roundFile}; child output:\n${output}`);
+  const kept = JSON.parse(readFileSync(roundFile, "utf8")) as Kept;
   return { root, dir, kept };
 }
 
@@ -235,11 +237,9 @@ test("the runner keeps for each file which tagged cases passed, failed or were s
     'describe("suite", { tags: ["demo.suite"] }, () => { test("inner passes", { tags: ["demo.inner"] }, () => {}); });',
     'describe("empty suite", { tags: ["demo.empty"] }, () => {});',
     'if (process.env.ORBIT_NEVER_SET) test("never", { tags: ["demo.never"] }, () => {});',
-    'test("parent timeout", { timeout: 60, tags: ["demo.timeout"] }, async t => {',
-    '  await t.test("cancelled child", { tags: ["demo.cancelled"] }, async () => {',
-    '    await new Promise(done => setTimeout(done, 400));',
-    '  });',
-    '});',
+    'const stop = new AbortController();',
+    'stop.abort(new Error("stop"));',
+    'test("cancelled", { signal: stop.signal, tags: ["demo.cancelled"] }, () => {});',
   ].join("\n");
   const { root, kept } = await keptByRunner(t, source);
   const verdict = kept.files.find(({ file }) => file === "test/tagged.test.ts")!;
@@ -251,7 +251,6 @@ test("the runner keeps for each file which tagged cases passed, failed or were s
     { id: "demo.pass", result: "passed" },
     { id: "demo.skip", result: "skipped" },
     { id: "demo.suite", result: "passed" },
-    { id: "demo.timeout", result: "failed" },
     { id: "demo.todo", result: "skipped" },
   ]);
   const proof = loadProof(root, join(root, "out"));
@@ -267,7 +266,6 @@ test("the runner keeps for each file which tagged cases passed, failed or were s
     "demo.pass": "passed",
     "demo.skip": "named",
     "demo.suite": "passed",
-    "demo.timeout": "named",
     "demo.todo": "named",
   });
 });

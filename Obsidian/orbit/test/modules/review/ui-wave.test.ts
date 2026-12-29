@@ -6,7 +6,7 @@ import { documentModule, fileRegister, type FileRegister } from "../../../src/co
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { inboxModule, waiting as waitingPoint } from "../../../src/contracts/inbox.ts";
 import {
-  openAsk, openWaiting, reviewModule, reviseReview, sendBackReview, submitReview,
+  openAsk, openWaiting, reviewModule, reviseReview, sendBackReview, submitReview, versionOf,
   type ReviewRow,
 } from "../../../src/contracts/review.ts";
 import { contract, files, filesChanged, give, implement, offer, type FileChange, type Module } from "../../../src/kernel/index.ts";
@@ -227,10 +227,11 @@ test("review.explorer-list and review.pull-requests scope by folder, cap badge a
 });
 
 test("review.trajectory provides timeline part and narrow line short form", { tags: ["review.trajectory", "review.line"] }, async () => {
-  const rig = await openRig(13, "solo", { "Notes/Spec.md": "# Spec\n\nFirst version." });
+  const firstText = "# Spec\n\nFirst version.";
+  const rig = await openRig(13, "solo", { "Notes/Spec.md": firstText });
   const sub = await rig.world.finish(rig.orbit.me.call(submitReview, { path: "Notes/Spec.md", note: "Initial draft" }));
   const press = rig.orbit.press();
-  await rig.world.finish(rig.orbit.me.call(sendBackReview, { review: sub.out.review, reason: "Clarify timeline" }, { press }));
+  await rig.world.finish(rig.orbit.me.call(sendBackReview, { review: sub.out.review, version: versionOf(firstText), reason: "Clarify timeline" }, { press }));
   rig.vault.seed("Notes/Spec.md", "# Spec\n\nSecond version.", 2000);
   await rig.world.finish(rig.orbit.me.call(reviseReview, { review: sub.out.review, note: "Added timeline" }));
 

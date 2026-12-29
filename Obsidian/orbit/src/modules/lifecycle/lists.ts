@@ -1,3 +1,4 @@
+import { readSharedFile } from "../../shared/privacy.ts";
 import { resolvedMembers } from "./members.ts";
 import type { FileRegister } from "../../contracts/document.ts";
 import {
@@ -408,19 +409,6 @@ export function planAttachmentList(options: {
   return { ok: true, changed, text, issues };
 }
 
-async function readSharedListFile(
-  vault: Files,
-  cleanListPath: string,
-  isPrivate: (path: string) => boolean,
-): Promise<string | null> {
-  if (isPrivate(cleanListPath)) return null;
-  const info = vault.get(cleanListPath);
-  if (!info || info.folder) return null;
-  const text = await vault.read(info.path);
-  if (isPrivate(info.path)) return null;
-  return text;
-}
-
 export async function syncAttachmentLists(options: {
   readonly vault: Files;
   readonly links: NoteLinks | undefined;
@@ -456,7 +444,7 @@ export async function syncAttachmentLists(options: {
     for (let pass = 0; pass < 2; pass++) {
       let before: string | null;
       try {
-        before = await readSharedListFile(vault, cleanListPath, isPrivate);
+        before = await readSharedFile(vault, cleanListPath, isPrivate);
       } catch {
         issues.push({ of: "list", path: cleanListPath, why: WHY_BROKEN_JSON });
         break;
@@ -523,7 +511,7 @@ export async function collectListIssues(options: {
     if (!info || info.folder) continue;
     let raw: string | null;
     try {
-      raw = await readSharedListFile(vault, cleanListPath, isPrivate);
+      raw = await readSharedFile(vault, cleanListPath, isPrivate);
     } catch {
       issues.push({ of: "list", path: cleanListPath, why: WHY_BROKEN_JSON });
       continue;

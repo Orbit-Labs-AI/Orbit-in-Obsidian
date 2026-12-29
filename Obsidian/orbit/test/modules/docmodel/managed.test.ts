@@ -322,6 +322,18 @@ test("a note is made whole, once, and never over one that is there", { tags: ["d
   await one.close()
 })
 
+test("a raw inverse must be exactly the approved note and binds the original bytes to the key", { tags: ["docmodel.managed-regions"] }, async t => {
+  const { one, notes } = await start(), me = one.orbit.me, work = forWork(me)
+  t.after(() => one.close())
+  const restore = (raw: string) => notes.create({ path: PAGE, key: "restore", text: "Original.\n", raw }, work)
+  assert.equal(await refused(one, restore("Unapproved.\n")), "broken")
+  assert.equal(one.pages.files.has(PAGE), false)
+  const raw = "\uFEFFOriginal.\r\n"
+  await one.world.finish(restore(raw))
+  assert.equal((await one.world.finish(notes.read({ file: PAGE, snapshot: true }, me))).raw, raw)
+  assert.equal(await refused(one, restore("Original.\n")), "reused")
+})
+
 test("two make the same note at once: one stands, the other is told", { tags: ["docmodel.managed-regions"] }, async () => {
   const { one, notes } = await start(), make = (who: Speaker, text: string) => notes.create({ path: PAGE, key: "page", text }, forWork(who))
   const both = await one.world.finish(Promise.allSettled([make(one.orbit.me, "Ada.\n"), make(one.agent, "Agent.\n")]))

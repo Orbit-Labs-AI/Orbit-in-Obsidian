@@ -23,6 +23,7 @@ import { Lab } from "../alphaino/lab.ts";
 export const agent = BUILT_IN;
 export const text = "@Alice/AlphainO please check this table", note = "file:table";
 const delivery = modules.find(({ of }) => of.id === "delivery");
+const taskParts = ["anchor", "detail", "editor", "project", "task"];
 
 export class Mac {
   readonly disk = new Disk();
@@ -70,11 +71,11 @@ export class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
-      ...this.tasks ? modules.filter(({ of }) => ["detail", "editor", "project", "task"].includes(of.id)) : [],
+      ...this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
-      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.provider || of.id !== "standindoor")) : [sample],
+      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && of.id !== "access" && (!this.tasks || !taskParts.includes(of.id)) && (!this.provider || of.id !== "standindoor")) : [sample],
       ...this.provider ? modules.filter(({ of }) => of.id === "auth" || of.id === "model") : [],
     ], { environment: { device: "computer" }, workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
       services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });

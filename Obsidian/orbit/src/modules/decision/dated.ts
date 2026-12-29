@@ -11,15 +11,16 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export const hourOf = (at: string, day: Day) => { const time = new Date(at); return time.toISOString() === endOfDay(day) ? null : pad(time.getHours()) + ":" + pad(time.getMinutes()); };
 
 export const datedDecisions = (context: Context): DatedSource => ({
-  read(look, { from, to, today, late }) {
-    const now = context.now(), team = context.workspace.kind === "team", me = look.by.person, rows = [...look.all(decisions)], replaced = links(rows), found: Dated[] = [];
+  read(look, { from, to, today, late, visibility }) {
+    const now = context.now(), team = context.workspace.kind === "team", me = look.by.person, rows = [...look.all(decisions, visibility)], replaced = links(rows), found: Dated[] = [];
+    if (visibility && !look.by.agent) for (const row of look.all(decisions)) if (row.$.private) rows.push(row);
     for (const row of rows) {
       const current = team ? poll(row, look, now) : null, closes = current?.closes ?? row.closes;
       const isDecided = settled(row, look, now, team) !== null, day = isDecided ? row.again : closes && localDay(closes) as Day;
       if (!day || row.archived || replaced.has(row.key) || (day < from || day > to) && !(late && day < today)) continue;
       found.push({
         item: row.key, sort: isDecided ? "again" : "closes", day, time: isDecided ? null : hourOf(closes!, day), title: row.question, under: null, project: null,
-        mark: null, over: false, mine: !current || (isDecided ? current.owner === me : !!showPoll(row, current, me, true).reminder), revision: row.$.revision,
+        mark: null, over: false, private: row.$.private, mine: !current || (isDecided ? current.owner === me : !!showPoll(row, current, me, true).reminder), revision: row.$.revision,
       });
     }
     return found;

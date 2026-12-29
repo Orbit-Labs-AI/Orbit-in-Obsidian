@@ -25,6 +25,7 @@ switch (name) {
   case "environment":
     process.exitCode = value && process.env.LANG !== value ? 2 : Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"));
     break;
+  case "--version": process.stdout.write("1.12.0\n"); break;
   case "inspect": process.stdout.write(JSON.stringify({ args: process.argv.slice(3), env: Object.keys(process.env) })); break;
   case "pipe": process.stdin.pipe(process.stdout); break;
   case "split": {
@@ -42,6 +43,13 @@ switch (name) {
     break;
   }
   case "hold": sleep(); break;
+  case "session": {
+    const own = spawn(process.execPath, [process.argv[1], "hold"], { detached: true, stdio: "ignore" });
+    own.unref();
+    process.stdout.write(String(own.pid));
+    sleep();
+    break;
+  }
   case "branch":
     process.stdout.write([process.ppid, process.pid, helper("hold").pid].join(",") + "\n");
     sleep();

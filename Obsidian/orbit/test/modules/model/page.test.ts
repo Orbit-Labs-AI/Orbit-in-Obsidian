@@ -7,6 +7,7 @@ import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
+import { searchAction } from "../../../src/modules/model/page.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
@@ -63,6 +64,16 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
   ok(first && "opens" in first && first.opens === connecting);
   strictEqual(it.lines().length, 1);
   await it.connect("Work");
+  if (form !== "computer") {
+    for (const [work, model] of [["vectors", "google/gemini-embedding-2"], ["ranking", "google/gemini-decision-1"]] as const) {
+      ok(!it.lines().some(line => line.id === "model." + work));
+      deepStrictEqual((await it.world.finish(it.orbit.me.call(listModels, { work }))).out.models, []);
+      const { out } = await it.world.finish(it.orbit.me.call(status, { work, model }));
+      strictEqual(out.blocked?.why, "not-on-phone");
+      strictEqual(out.terms, null);
+      await rejects(it.press(choose, { work, model }), { code: "gone" });
+    }
+  }
   deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
   await it.press(choose, { model: neon.model, level: neon.level });
   deepStrictEqual([it.names(), it.sentences()], [["Pay with “Work”", "Choose a model"], ["model.answers"]]);
@@ -102,6 +113,42 @@ test("connecting, choosing and agreeing follow each other, and only the one acco
   await it.press(chooseAccount, { account: third });
   await it.remove(third);
   strictEqual(await payer(), null, "he agreed to it long ago, so nothing would tell him that it pays now");
+});
+
+test("semantic search and ranking have distinct settings and switching one off leaves chat unchanged", { tags: ["model.search-models", "model.disclosure"] }, async () => {
+  const it = await open();
+  const account = await it.connect("Search");
+  await it.press(chooseAccount, { account });
+  await it.press(choose, { model: neon.model, level: neon.level });
+  const action = (id: string) => {
+    const line = it.lines().find(one => one.id === id);
+    ok(line?.kind === "act");
+    return line.act;
+  };
+  for (const work of ["vectors", "ranking"]) {
+    const select = action("model." + work);
+    ok("opens" in select && select.opens === choosing);
+    deepStrictEqual(select.input, { work });
+  }
+  await it.press(choose, { model: "google/gemini-embedding-2", work: "vectors" });
+  const line = it.lines().find(one => one.id === "model.vectors");
+  ok(line?.kind === "says");
+  const { review, off } = line.places;
+  ok(review && "act" in review && review.act && "opens" in review.act && review.act.opens === reading);
+  deepStrictEqual(review.act.input, { work: "vectors" });
+  const { out: selected } = await it.world.finish(it.orbit.me.call(status, { work: "vectors" }));
+  const says = { zh: "已达到限额。", en: "Monthly limit reached." };
+  const limited = searchAction("vectors", { ...selected, blocked: { why: "month-limit", says } });
+  ok(limited.kind === "says" && !limited.places.review);
+  const { reason, limit } = limited.places;
+  ok(reason && "words" in reason && reason.words === says);
+  ok(limit && "act" in limit && limit.act);
+  deepStrictEqual(limit.act.input, { page: "agents", setting: "model.month-limit" });
+  ok(off && "act" in off && off.act);
+  await it.take(off.act);
+  deepStrictEqual(action("model.vectors").input, { work: "vectors" });
+  const { out } = await it.world.finish(it.orbit.me.call(status, {}));
+  strictEqual(out.choice?.model, neon.model);
 });
 
 test("after the account in use is removed the others are offered by name, and none pays by itself", { tags: ["auth.remove-account", "model.account-in-use"] }, async () => {

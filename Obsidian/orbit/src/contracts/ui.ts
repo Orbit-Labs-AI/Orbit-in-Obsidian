@@ -1,4 +1,4 @@
-import { collection, command, contract, give, list, maybe, one, operation, setting, settingsPart, shape, text, writes, type Name } from "../kernel/index.ts";
+import { collection, command, contract, flag, give, list, maybe, one, operation, setting, settingsPart, shape, text, writes, type Name } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { surroundings, themeFiles, themes } from "./services.ts";
 
@@ -65,6 +65,19 @@ function oldLanguage(value: unknown): LanguageChoice {
   if (value === "zh" || value === "zh-CN") return "zh-CN";
   return value === "en" ? "en" : "obsidian";
 }
+
+export const newestMessage = operation({
+  id: "ui.newest-message", feature: "ui.components", does: "reach", agent: "never",
+  name: { zh: "到最新一条消息", en: "Go to the newest message" },
+  what: {
+    zh: "把键盘焦点移到窗口里最新的一条消息上，消息上的操作（例如撤销）于是用键盘也能按到，在笔记里也一样。",
+    en: "Moves the keyboard focus to the newest message in the window, so its action (such as Undo) can be used with the keyboard too, also from a note.",
+  },
+  input: shape({}),
+  output: shape({ focused: flag({ zh: "是否有一条消息", en: "Whether there was a message" }) }),
+  says: (_input, language) => language === "zh" ? "到最新一条消息" : "Go to the newest message",
+  example: { input: {} },
+});
 
 export const uiLanguage = setting({
   id: "ui.language", feature: "ui.language", type: one(languages), normal: "obsidian",
@@ -145,6 +158,7 @@ export interface NotesSpec extends Choosing<readonly string[]> {
 }
 
 export interface NoteChoice {
+  readonly headings?: readonly { readonly name: string; readonly from: number }[];
   readonly path: string;
   readonly changed: number;
   readonly also?: readonly string[];
@@ -206,10 +220,11 @@ export const uiModule = contract({
   labels: uiWords,
   collections: [looks],
   settings: [uiLanguage],
-  operations: { setLook, updateLook },
+  operations: { newestMessage, setLook, updateLook },
   gives: [
     lookPart,
     give(startsWithOrbit, { id: "ui.look-files", feature: "ui.look", data: null }),
+    command(newestMessage, { icon: "corner-down-right" }),
     command(setLook, { id: "ui.use-orbit-look", input: { look: "orbit" }, name: { zh: "使用 Orbit 的外观", en: "Use Orbit's own look" }, icon: "palette" }),
     command(setLook, { id: "ui.use-own-theme", input: { look: "own" }, name: { zh: "换回我自己的主题", en: "Go back to my own theme" }, icon: "palette" }),
   ],

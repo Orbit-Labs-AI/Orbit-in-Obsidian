@@ -95,7 +95,7 @@ describe("the two settings of the export", () => {
     } finally { await end(); }
   });
 
-  it("do not import old orbit-pdf choices at start, reading only the dialog's last options and avoiding cross-device conflicts", async () => {
+  it("use each old orbit-pdf choice until changed or reset, without writing on startup or conflicting across devices", async () => {
     const old = { replaceBuiltin: false, customCss: "p { color: red }", pageSize: "A3" };
     const world = new World(9), macA = new Device(world, modules, "lin-a"), macB = new Device(world, modules, "lin-b");
     const copy = (from: Device, to: Device) => { for (const path of from.disk.names()) { const data = from.disk.peek(path); if (data !== undefined) to.disk.put(path, data); } };
@@ -103,12 +103,17 @@ describe("the two settings of the export", () => {
     let b = await startExport(world, macB, { legacySettings: old });
     try {
       assert.deepEqual(a.values(), [true, ""]);
-      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss, a.module!.settings.pageSize], [true, "", "A3"]);
+      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss, a.module!.settings.pageSize], [false, old.customCss, "A3"]);
       assert.equal(a.orbit.me.get(settings, "export@me"), undefined);
       assert.equal(a.orbit.me.get(deviceSettings, "export"), undefined);
 
+      await world.finish(a.module!.pdf.rememberSettings({ ...a.module!.settings, pageSize: "A5" }));
+      await a.set(replaceBuiltinPdf, true);
+      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss], [true, old.customCss]);
+      await a.set(replaceBuiltinPdf, null);
       await a.set(pdfCustomCss, "p { color: red }");
       await a.set(pdfCustomCss, null);
+      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss], [true, ""]);
       copy(macA, macB);
       copy(macB, macA);
       await world.finish(a.orbit.still());
@@ -120,6 +125,7 @@ describe("the two settings of the export", () => {
       await b.end();
       a = await startExport(world, macA, { legacySettings: old });
       b = await startExport(world, macB, { legacySettings: old });
+      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss, a.module!.settings.pageSize], [true, "", "A5"]);
       assert.deepEqual(a.orbit.me.get(settings, "export@me")?.$.open ?? [], []);
       assert.deepEqual(b.orbit.me.get(settings, "export@me")?.$.open ?? [], []);
       await b.set(pdfCustomCss, "p { color: blue }");
@@ -127,10 +133,23 @@ describe("the two settings of the export", () => {
       await world.finish(a.orbit.still());
       assert.deepEqual(a.values(), [true, "p { color: blue }"]);
       assert.deepEqual(b.values(), [true, "p { color: blue }"]);
+      assert.equal(a.module!.settings.customCss, "p { color: blue }");
     } finally {
       await a.end();
       await b.end();
     }
+  });
+
+  it("still reads valid old choices after saving the dialog, but does not restore its old paper", async () => {
+    const world = new World(10), mac = new Device(world, modules);
+    const first = await startExport(world, mac);
+    try { await world.finish(first.module!.pdf.rememberSettings({ ...first.module!.settings, pageSize: "A5" })); }
+    finally { await first.end(); }
+    const run = await startExport(world, mac, { legacySettings: { replaceBuiltin: false, customCss: "x".repeat(20_001), pageSize: "A3" } });
+    try {
+      const { replaceBuiltin, customCss, pageSize } = run.module!.settings;
+      assert.deepEqual([replaceBuiltin, customCss.length, pageSize], [false, 20_000, "A5"]);
+    } finally { await run.end(); }
   });
 
   it("skip an old value of the wrong kind and shorten CSS that is too long in their replaces readers", () => {
@@ -147,7 +166,7 @@ describe("the two settings of the export", () => {
     const run = await startExport(world, mac, {}, async () => {
       reads++;
       if (reads === 1) throw busy;
-      return { pageSize: "A3" };
+      return { pageSize: "A3", customCss: "p { color: teal }" };
     });
     try {
       assert.equal(reads, 1);
@@ -158,6 +177,7 @@ describe("the two settings of the export", () => {
       await world.finish(run.orbit.me.call(openExport, { path: NOTE }));
       assert.equal(reads, 2);
       assert.equal(run.module!.settings.pageSize, "A3");
+      assert.equal(run.module!.settings.customCss, "p { color: teal }");
     } finally {
       await run.end();
     }

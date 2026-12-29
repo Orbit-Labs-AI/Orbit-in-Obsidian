@@ -1,3 +1,4 @@
+import type { Gesture } from "../../kernel/index.ts";
 import type { Offer, Remote } from "../../contracts/mention.ts";
 import { asWritten, confirm, fill, type Screens, type Words } from "../../ui/index.ts";
 import type { Shown } from "./ask.ts";
@@ -8,25 +9,31 @@ const together = (all: readonly Words[]): Words => [all.map(([zh]) => zh).join("
 
 export const remoteWords = ({ remote }: Remote): Words => fill(remote.mine ? words.remoteMine : words.remote, { agent: remote.name, device: remote.on, payer: remote.payer });
 
-export function questionOf({ content, terms }: Shown, nameOf: (agent: { readonly person: string; readonly agent: string }) => Words): { readonly title: Words; readonly says: Words; readonly items: readonly string[] } {
+export function questionOf({ content, terms, asks }: Shown, nameOf: (agent: { readonly person: string; readonly agent: string }) => Words, accountName: (key: string) => string = key => key): { readonly title: Words; readonly says: Words; readonly items: readonly string[] } {
   const names = terms.map(nameOf);
-  return {
-    title: fill(words.question, { agent: [names.map(([zh]) => zh).join("、"), names.map(([, en]) => en).join(", ")] }),
-    says: together([asWritten(content), ...terms.flatMap(term => "remote" in term ? [remoteWords(term)] : [
+  const passages = asks[0]!.about.flatMap(({ words }) => words && words !== content ? [asWritten(words)] : []);
+  const details = terms.flatMap(term => {
+    const runs = "remote" in term ? [remoteWords(term)] : [
       fill(words.terms, { pays: term.pays, stays: words[term.stays], starts: startOf(term.starts), change: term.change }),
       fill(words.uses, { model: term.model, to: term.destination }),
-      ...term.tools.map(({ tool, to }) => fill(words.tool, { tool, to })),
-    ])]),
+      fill(words.account, { account: accountName(term.account) }),
+    ];
+    return [...runs, ...term.tools.map(({ tool, to }) => fill(words.tool, { tool, to }))];
+  });
+  return {
+    title: fill(words.question, { agent: [names.map(([zh]) => zh).join("、"), names.map(([, en]) => en).join(", ")] }),
+    says: together([asWritten(content), ...passages, ...details]),
     items: terms.length > 1 ? names.map(([, en]) => en) : [],
   };
 }
 
-export function askPerson({ here }: Screens, shown: Shown, signal: AbortSignal, nameOf: Parameters<typeof questionOf>[1]): Promise<boolean> {
+export function askPerson(ui: Screens, shown: Shown, signal: AbortSignal, nameOf: Parameters<typeof questionOf>[1], accountName?: (key: string) => string): Promise<Gesture | undefined> {
+  const { here } = ui;
   return new Promise(resolve => {
-    let yes = false;
-    const at = here.win.peek().document.body, spec = { ...questionOf(shown, nameOf), tone: "main" as const, act: { label: words.request, onPress: () => { yes = true; } } };
+    let yes: Gesture | undefined;
+    const at = here.win.peek().document.body, spec = { ...questionOf(shown, nameOf, accountName), tone: "main" as const, act: { label: words.request, onPress: ({ event }: { event: Event }) => { yes = ui.pressed(event); } } };
     const layer = signal.aborted ? null : confirm(spec)({ at, ground: here, life: here.view, event: new (here.win.peek().Event)("question") });
-    if (!layer) return resolve(false);
+    if (!layer) return resolve(undefined);
     const over = AbortSignal.any([signal]);
     over.onabort = () => layer.close("closed");
     layer.life.own(() => { over.onabort = null; resolve(yes); });
