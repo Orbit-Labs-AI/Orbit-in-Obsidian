@@ -6,8 +6,8 @@ import { dayWords } from "./words.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"],
-  state: ["状态", "Status"], who: ["谁删除的", "Deleted by"], day: ["删除的日期", "Deleted on"],
-  deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older ones"], empty: ["回收站是空的", "The trash is empty"], unknown: ["未知", "Unknown"],
+  state: ["状态", "Status"], who: ["删除人", "Deleted by"], day: ["删除日期", "Deleted on"],
+  deleted: ["{n} 项已删除", "{n} deleted"], older: ["显示更早删除的", "Show older"], empty: ["回收站是空的", "The trash is empty"], unknown: ["未知", "Unknown"],
 } as const satisfies Record<string, Words>
 
 export const TRASH_STEP = 200

@@ -32,10 +32,6 @@
     outline-offset: -2px;
   }
 
-  .orbit-editable-word[data-short] {
-    white-space: nowrap;
-  }
-
   .orbit-editable-word[data-tiny] {
     --orbit-air: 5px;
   }
@@ -48,10 +44,6 @@
     background-color: var(--orbit-touched);
   }
 
-  .orbit-editable-word[data-missing] {
-    color: var(--orbit-soft);
-  }
-
   .orbit-editable-word[data-tone="crit"] { color: var(--orbit-crit); }
   .orbit-editable-word[data-tone="warn"] { color: var(--orbit-warn); }
   .orbit-editable-word[data-tone="ai"] { color: var(--orbit-ai); }
@@ -59,16 +51,6 @@
   .orbit-editable-word[data-state="locked"] {
     color: var(--orbit-soft);
     cursor: default;
-  }
-
-  .orbit-editable-word[data-state="wrong"] {
-    text-decoration: underline wavy 1.5px var(--orbit-crit);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 0.3em;
-  }
-
-  .orbit-editable-word[data-state="changing"] {
-    background-color: var(--orbit-near);
   }
 
   .orbit-editable-word[data-state="changed"] {
