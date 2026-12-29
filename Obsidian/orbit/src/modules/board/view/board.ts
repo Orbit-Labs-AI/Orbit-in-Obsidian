@@ -2,8 +2,8 @@ import { boardLayouts, layouts, refusals, taskKind, type BoardField, type BoardV
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
-import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
+import { Refusal, undo, type Draw, type Item as Contributed, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { asAct, dropOf, type Drop } from "../moves.ts"
 import { localDay } from "../../../shared/day.ts"
@@ -20,6 +20,7 @@ export type EditField = "due" | "start" | "estimate" | "priority" | "project" | 
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type Guest = Contributed<LayoutData, Draw>
+export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay">
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
@@ -80,12 +81,12 @@ export class Board {
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  /** What other modules offer for what is shown, such as an export: their operations get it as `items`. */
-  readonly offered: () => readonly MenuLine[]
+  /** What the program around the board does for other modules that show something on it. */
+  readonly ui: Around
 
-  constructor(surface: Surface<Screen, Stay>, device: string, lines: (about: Json) => readonly MenuLine[] = () => []) {
+  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around) {
     this.surface = surface
-    this.offered = () => lines({ items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+    this.ui = ui
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
@@ -169,6 +170,10 @@ export class Board {
 
   }
 
+  /** What other modules offer for what is shown, such as an export: their operations get it as `items`. */
+  offered(): readonly MenuLine[] {
+    return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+  }
   place(layout: string) { return `board/${this.stay.me}/${this.opened.start.value}/${layout}` }
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }

@@ -17,7 +17,7 @@ import type { Language, Words } from "../words.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { absence, gone, pair, unnamed } from "./absence.ts";
+import { absence, gone, pair, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -107,6 +107,7 @@ export class Shell extends Component {
         return shell.#running.stay(shell.#running.me, until);
       },
       pressed: this.#pressed,
+      again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),

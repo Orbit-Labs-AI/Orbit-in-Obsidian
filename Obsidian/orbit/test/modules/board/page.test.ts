@@ -10,8 +10,9 @@ interface Known { status: string; due: string | null; title: string; project: st
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
+  stays(): { readonly begun: number; readonly open: number }
 }
-type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
+type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly guests?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
 
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
@@ -19,8 +20,8 @@ after(() => { chrome?.close(); files?.close() })
 
 const LINE = ".orbit-list-line, .orbit-table-line, .orbit-columns-entry"
 const lineOf = (id: string) => `[data-id="item:0:${id}"]`
-async function stand({ data = "solo", view, team, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
-  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
+async function stand({ data = "solo", view, team, guests, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
+  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...guests && { guests: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
   try {
     await screen.size(size[0], size[1], size[2] ?? false)
     await until(screen, "the board", () => typeof board !== "undefined" && document.querySelectorAll(".orbit-page-body > *").length > 0 && !document.querySelector(".orbit-loading-state"))
@@ -424,6 +425,70 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-table-view")), null)
     const sideways = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length)
     strictEqual(sideways, 0)
+  }))
+
+  test("a layout of another module stands beside the board's own: it draws what the view shows, its rows take the keys of the board, Display offers what it takes, and what it followed ends when one leaves it", { timeout: 55_000, tags: ["board.layouts"] }, () => stand({ data: "ugly", team: true, guests: true, lang: "en", view: { layout: "list" } }, async page => {
+    const line = ".orbit-contribution .orbit-list-line[data-kind=row]", drawn = () => page.until("rows drawn by the other module", (line: string) => document.querySelectorAll(line).length > 2, line)
+    await page.press("Dependency graph", ".orbit-page-controls")
+    await drawn()
+    await page.screen.click(await page.screen.at("input"))
+    await page.screen.type("TideLog")
+    await page.until("only what is found, as many as the foot says", (line: string) => { const found = document.querySelectorAll(line).length; return found > 0 && document.querySelector(".orbit-foot-line")!.textContent!.startsWith(`${found} shown`) }, line)
+    await page.screen.run(() => { document.querySelector("input")!.select() })
+    await page.screen.key("Backspace")
+    await drawn()
+
+    const id = await page.screen.run((line: string) => [...board.keys].find(([id, key]) => board.get(id).status === "backlog" && [...document.querySelectorAll<HTMLElement>(line)].some(one => one.dataset["id"] === `item:0:${key}`))![0], line)
+    await page.screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, lineOf(page.key(id)))
+    await page.screen.key("s")
+    await page.press("Start", ".orbit-layer")
+    await page.is(id, "status", "in-progress")
+    await page.screen.run((selector: string) => { document.querySelector<HTMLElement>(selector)!.focus() }, lineOf(page.key(id)))
+    await page.screen.key("Control+z")
+    await page.is(id, "status", "backlog")
+
+    await page.press("Display", ".orbit-page-tools")
+    await page.until("what this layout takes", () => /Show finished ones.*Fields/.test(document.querySelector(".orbit-layer")?.textContent ?? ""))
+    strictEqual(await page.screen.run(() => /Group by|Order by|Subtask levels/.exec(document.querySelector(".orbit-layer")!.textContent!)?.[0]), undefined)
+    await page.screen.key("Escape")
+    await page.until("closed", () => !document.querySelector(".orbit-layer"))
+
+    for (let turn = 0; turn < 3; turn++) {
+      await page.press("List", ".orbit-page-controls")
+      await page.until("the list of the board", () => !document.querySelector(".orbit-contribution"))
+      await page.press("Dependency graph", ".orbit-page-controls")
+      await drawn()
+    }
+    await page.until("only the last one goes on", () => { const { begun, open } = board.stays(); return begun === 4 && open === 1 })
+    await page.press("List", ".orbit-page-controls")
+    await page.until("none goes on", () => board.stays().open === 0)
+  }))
+
+  test("a rare layout is found under Display, Advanced; when it can't be shown its place says so and the board goes on, Try again starts its module anew, and the list is one press away", { timeout: 55_000, tags: ["board.layouts"] }, () => stand({ data: "ugly", team: true, guests: true, lang: "en", view: { layout: "list" } }, async page => {
+    const layouts = () => page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-controls [role=radio]")].map(one => one.innerText + (one.getAttribute("aria-checked") === "true" ? " *" : "")))
+    const failed = (why: string) => page.until(`could not be shown: ${why}`, (why: string) => document.querySelector<HTMLElement>(".orbit-failed-state")?.innerText.startsWith("Free arrangement could not be shown") && board.errors.at(-1)?.includes(why), why)
+    const choose = async () => {
+      await page.press("Display", ".orbit-page-tools")
+      await page.until("Display", () => document.querySelector(".orbit-layer")?.textContent?.includes("Advanced"))
+      if (!(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!.includes("Start date")))) await page.press("Advanced", ".orbit-layer")
+      await page.press("Free arrangement", ".orbit-layer")
+      await page.screen.key("Escape")
+      await page.until("closed", () => !document.querySelector(".orbit-layer"))
+    }
+    deepStrictEqual(await layouts(), ["Today", "List *", "Table", "Columns", "Dependency graph"])
+    await choose()
+    await failed("did not start")
+    deepStrictEqual(await layouts(), ["Today", "List", "Table", "Columns", "Dependency graph", "Free arrangement *"])
+    await page.screen.click(await page.screen.at("input"))
+    await page.screen.type("TideLog")
+    await page.until("the search goes on", () => /not shown: .*without/.test(document.querySelector(".orbit-foot-line")!.textContent!))
+    await page.press("Try again", ".orbit-failed-state")
+    await failed("did not draw")
+    await page.press("Show the list", ".orbit-failed-state")
+    await page.until("the list", () => !document.querySelector(".orbit-contribution") && document.querySelector(".orbit-list-line[data-kind=row]"))
+    await choose()
+    await page.until("drawn", () => document.querySelector(".orbit-contribution .orbit-list-line[data-kind=row]"))
+    strictEqual((await page.screen.run(() => board.errors.splice(0))).length, 2)
   }))
 
   test("alone nothing on the page names a colleague, in every layout, Display and both languages", { timeout: 55_000 }, () => stand({}, async page => {

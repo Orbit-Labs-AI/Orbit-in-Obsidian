@@ -4,7 +4,7 @@ import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   AlertBar, Button, columns, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
-import { Board, pair, type Row } from "./board.ts"
+import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, finishing, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { controls, filters, inEffect, wordsOfFilter } from "./find.ts"
@@ -174,7 +174,7 @@ const BoardPage = component({
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, ...given: ConstructorParameters<typeof Board> extends [unknown, ...infer More] ? More : never) => {
-  const board = new Board(surface, ...given)
+export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around) => {
+  const board = new Board(surface, device, ui)
   return () => h(BoardPage, { board })
 }
