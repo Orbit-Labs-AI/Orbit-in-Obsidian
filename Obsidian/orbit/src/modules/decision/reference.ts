@@ -1,3 +1,4 @@
+import { localRights, type Known } from "../../contracts/access.ts";
 import {
   archiveDecision, decisions, deleteDecision, restoreDecision, updateDecision,
   type Decision, type DecisionKey,
@@ -36,6 +37,10 @@ export function decisionReferences(context: Context): References {
   return (keys, look, action) => {
     const found: Reference[] = [];
     if (!keys.length) return found;
+    const actor = { ...look.by, ...localRights(context, look.by), now: context.now(), restores: false };
+    const known = (before: Decision): Known<typeof decisions> => ({
+      before, wrote: (field, member) => look.wrote(decisions, before.key, field, member),
+    });
     const matches = new Set<string>(keys);
 
     if (action === "restore") {
@@ -48,7 +53,7 @@ export function decisionReferences(context: Context): References {
       for (const { row, gone } of candidates) {
         const matched = filesOf(row).filter(file => matches.has(file));
         if (!matched.length) continue;
-        const allowed = mayChangeDecision({ is: "restore" }, look.by);
+        const allowed = mayChangeDecision({ is: "restore", ...known(row) }, actor);
         found.push({
           id: row.key,
           title: { en: row.question, zh: row.question },
@@ -77,8 +82,8 @@ export function decisionReferences(context: Context): References {
       const matched = allFiles.filter(file => matches.has(file));
       if (!matched.length) continue;
       const allowed = action === "delete"
-        ? mayChangeDecision({ is: "delete" }, look.by)
-        : mayChangeDecision({ is: "change", before: row, field: "archived", new: true, other }, look.by);
+        ? mayChangeDecision({ is: "delete", ...known(row) }, actor)
+        : mayChangeDecision({ is: "change", ...known(row), field: "archived", new: true, other }, actor);
       found.push({
         id: row.key,
         title: { en: row.question, zh: row.question },
