@@ -173,6 +173,54 @@ async function verifySettingsLine(
   }
   await hand.run(() => { (window as any).app.setting.close(); });
   console.log(`${mode}/${lang}: verified truthful Sync and backup settings line in light & dark with zero overflow`);
+  await verifyWarning(hand, mode, lang);
+}
+
+async function verifyWarning(hand: Hand, mode: string, lang: string) {
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("board.open"), { view: { layout: "list" } });
+  });
+  await hand.until("board list", () => document.querySelector(".orbit-page"));
+  const bar = ".orbit-page > .orbit-alert-bar";
+  assert.equal(await hand.run(selector => Boolean(document.querySelector(selector)), bar), false);
+  try {
+    await hand.run(() => {
+      const app = (window as any).app;
+      const slots = app.internalPlugins.plugins, original = slots.sync;
+      const sync = app.plugins.plugins.orbit.services.obsidianSync;
+      if (sync.inspect().phase !== "not-set-up") throw new Error("Expected an isolated, unconfigured profile");
+      const types = new Set<string>();
+      const instance = {
+        initialized: true, vaultId: "synthetic", getRemoteVaultId: () => "synthetic",
+        getStatus: () => "synced", syncStatus: "Fully synced",
+        filter: { allowTypes: types, ignoreFolders: [], allowSyncFile: () => types.has("unsupported") },
+        setSyncType(type: string, on: boolean) { if (on) types.add(type); },
+      };
+      slots.sync = { enabled: true, instance };
+      (window as any).restoreSyncFixture = () => { slots.sync = original; };
+      sync.refreshOnline();
+    });
+    await hand.until("local notice and page warning", selector => document.querySelector(selector) && [...document.querySelectorAll(".notice")].some(n => n.textContent?.includes("Obsidian Sync")), bar);
+    for (const dark of [false, true]) {
+      await hand.run(isDark => { (window as any).app.changeTheme(isDark ? "obsidian" : "moonstone"); }, dark);
+      await new Promise(done => setTimeout(done, 350));
+      assert.ok(await hand.run(selector => {
+        const element = document.querySelector<HTMLElement>(selector)!;
+        const box = element.getBoundingClientRect(), button = element.querySelector("button")!.getBoundingClientRect();
+        return box.width > 0 && box.left >= 0 && box.right <= innerWidth && button.left >= box.left - 1 &&
+          button.right <= box.right + 1 && button.bottom <= innerHeight && element.scrollWidth <= element.clientWidth + 1;
+      }, bar), `${mode}/${lang}: the warning and its action fit`);
+      await hand.picture(`warning-${mode}-${lang}-${dark ? "dark" : "light"}`);
+    }
+    await hand.press("enable other types", lang === "zh" ? "开启“同步所有其他文件类型”" : "Turn on “Sync all other types”");
+    await hand.until("confirmed switch removes both messages", selector =>
+      (window as any).app.internalPlugins.plugins.sync.instance.filter.allowTypes.has("unsupported") &&
+      !document.querySelector(selector) && ![...document.querySelectorAll(".notice")].some(n => n.textContent?.includes("Obsidian Sync")), bar);
+  } finally {
+    await hand.run(() => { (window as any).restoreSyncFixture?.(); delete (window as any).restoreSyncFixture; });
+  }
+  console.log(`${mode}/${lang}: synthetic switch, real notice, board list and trusted press`);
 }
 
 const session = await openOrbitApp({
