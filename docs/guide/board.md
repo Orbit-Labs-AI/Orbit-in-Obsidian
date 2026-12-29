@@ -28,7 +28,7 @@ Finished, canceled, and archived tasks stay hidden in **List** and **Table** unt
 
 ## Save a view
 
-**Today**, **All tasks**, and **With my agents** are built in. This device remembers the last view you opened, your unsaved edits, column widths, and which groups and subtasks you collapsed.
+**Today**, **All tasks**, and **With my agents** (tasks assigned to your own agents) are built in. This device remembers the last view you opened, your unsaved edits, column widths, and which groups and subtasks you collapsed.
 
 Save a named view when you want the same layout, grouping, sort, field order, density, display switches, search, and filters on all your synced devices. **Today** cannot be saved as a view.
 
