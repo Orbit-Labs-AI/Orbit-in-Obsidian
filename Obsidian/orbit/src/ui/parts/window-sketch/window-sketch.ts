@@ -31,7 +31,7 @@ export const WindowSketch = component({
     new: ["新", "new"],
     gone: ["不再显示", "goes away"],
     missing: ["这里没有", "not here"],
-    folded: ["现在收起着", "folded now"],
+    folded: ["当前已收起", "collapsed now"],
     empty: ["没有面板", "no panels"],
   },
   role: "group",
@@ -39,7 +39,7 @@ export const WindowSketch = component({
   states: {
     rest: ["两边的面板和中间", "The panels at both sides and the middle"],
     changed: ["有新的，也有不再显示的", "Some are new, some go away"],
-    groups: ["一边上下两组，另一边收起着", "Two groups at one side, the other side folded"],
+    groups: ["一边上下两组，另一边已收起", "Two groups at one side, the other side collapsed"],
     middle: ["只有中间，其中一篇这台设备上没有", "The middle alone, with a note that this device lacks"],
   },
 }, ui => {

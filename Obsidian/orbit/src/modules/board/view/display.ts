@@ -13,7 +13,7 @@ const words = {
   up: ["上移", "Move up"], down: ["下移", "Move down"], hide: ["隐藏", "Hide"], first: ["已在最前", "Already first"], last: ["已在最后", "Already last"],
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
-  advanced: ["高级", "Advanced"], offered: ["对现在显示的任务", "For the tasks that are shown"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
+  advanced: ["高级", "Advanced"], offered: ["对当前显示的任务", "For the currently shown tasks"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
   swimlane: ["泳道", "Swimlane"], noSwimlane: ["无泳道", "None"],
   compact: ["紧凑行距", "Compact rows"],
   reset: ["恢复默认", "Reset display"],
