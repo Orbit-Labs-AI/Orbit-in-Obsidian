@@ -164,7 +164,7 @@ export type RunKey = Key<"run">;
 const runId = text<RunKey>(80, { zh: "哪一次整理，如 run:…", en: "Which run, such as run:…" });
 const tidied = shape({ run: runId, written: count, left: list(shape({ path: text(PATH), why: reason }), MOST), more: count });
 export const tidyAll = operation({
-  id: "property.tidy-all", feature: "property.normalize-all", does: "reach", resumes: true, agent: "asks", properties: [added, updated, agents, types],
+  id: "property.tidy-all", feature: "property.normalize-all", does: "reach", resumes: true, agent: "may", properties: [added, updated, agents, types],
   name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },
   what: { zh: "按 property.list-changes 的结果整理。之后有修改的笔记保持原样并列出；可以用 property.undo-tidy 撤销。团队中由维护者进行。", en: "Tidies what property.list-changes has shown. A note that changed since is left and named; property.undo-tidy takes it back. In a team a maintainer does it." },
   input: shape({ ...choices, look: text(40, { zh: "property.list-changes 给出的编号", en: "As property.list-changes gave it" }) }),
@@ -173,7 +173,7 @@ export const tidyAll = operation({
   says: ({ folder }, language) => language === "zh" ? `整理${folder ? `“${folder}”中` : "所有"}笔记的属性` : `Tidy the properties of ${folder ? `the notes in "${folder}"` : "all notes"}`,
   replaces: ["team/orbit-identity/operation/document.normalizeAll", "personal/orbit-personal/operation/document.normalizeAll"],
 });
-const again = { does: "reach", agent: "asks", output: tidied, progress: tidyAll.progress, properties: tidyAll.properties, resumes: true } as const;
+const again = { does: "reach", agent: "may", output: tidied, progress: tidyAll.progress, properties: tidyAll.properties, resumes: true } as const;
 export const continueTidy = operation({
   id: "property.continue-tidy", feature: "property.normalize-all", ...again,
   name: { zh: "继续整理", en: "Go on tidying" }, what: { zh: "接着做中途停下的整理；已改的不再改。", en: "Goes on with a run that was stopped; what is done isn't done again." },
