@@ -70,6 +70,7 @@ export { PlainField, type PlainKind } from "./parts/plain-field/plain-field.ts";
 export { popover } from "./parts/popover/popover.ts";
 export { personNames, type PersonNames } from "./people.ts";
 export { PropertyList, type Property } from "./parts/property-list/property-list.ts";
+export { Schedule, type ScheduleCanMove, type ScheduleEntry, type ScheduleFilter, type ScheduleGroup, type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineScale, type Weekday } from "./parts/schedule/schedule.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { SettingCause, SettingFind, SettingFound, SettingGroup, SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingSheet, SettingTodoRow, SettingWays } from "./settings-row/index.ts";
