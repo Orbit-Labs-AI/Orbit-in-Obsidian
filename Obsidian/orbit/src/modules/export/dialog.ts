@@ -172,7 +172,7 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
         return [
           bar,
           ...(hasOptions && session.tab.value === "options"
-            ? [narrowOptions(session, module)]
+            ? [told(session, module), narrowOptions(session, module)]
             : [preview(session), told(session, module)]),
         ];
       }

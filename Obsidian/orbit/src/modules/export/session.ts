@@ -12,7 +12,7 @@ import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
+type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: Pick<PdfPreviewInfo, "pages"> };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -40,12 +40,13 @@ export class ExportSession {
   readonly range = state("");
   readonly narrow = state(false);
   readonly tab = state<"preview" | "options">("preview");
-  readonly printed = state<Printed | null>(null);
+  readonly #printed = state<Printed | null>(null);
+  readonly printed: Live<Printed | null>;
   readonly look = state<Look | null>(null);
   readonly drawing = state(false);
   readonly failed = state<Words | null>(null);
   readonly doing = state<Words | null>(null);
-  readonly vaultLinks = state(0);
+  readonly vaultLinks: Live<number>;
   /** Whether the look at Word shows the document to its end. */
   readonly whole = state(true);
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
@@ -66,12 +67,14 @@ export class ExportSession {
     this.title = title;
     this.options = new Options(module.settings, module.ui.here.win.peek().document, selector => { this.focus(selector); });
     this.format = state(format);
+    const key = derived(() => settingsKey(this.options.now.value));
+    this.printed = derived(() => this.#printed.value?.key === key.value ? this.#printed.value : null);
+    this.vaultLinks = derived(() => this.printed.value ? this.#job?.print.vaultLinks(this.separate) ?? 0 : 0);
     this.chosen = derived(() => parsePageRange(this.pages.value === "some" && !this.separate ? this.range.value : "", this.printed.value?.info.pages ?? 0));
     life.own(() => { this.#drop(); });
-    const key = derived(() => settingsKey(this.options.now.value));
-    life.effect(() => { if (key.value !== this.printed.peek()?.key && this.#filled) return life.after(SETTLES_MS, () => { this.draw(); }); });
+    life.effect(() => { if (!this.isWord && key.value !== this.#printed.peek()?.key) return life.after(SETTLES_MS, () => { this.draw(); }); });
     life.effect(() => { this.#choose(); });
-    life.effect(() => { const { isWord } = this; this.failed.value = null; if (isWord && !this.look.peek()) this.draw(); });
+    life.effect(() => { const { isWord } = this; this.failed.value = null; if (isWord ? !this.look.peek() : !this.printed.peek()) this.draw(); });
   }
 
   bindFocus(fn: (selector: string) => void) { this.#onFocus = fn; }
@@ -83,7 +86,7 @@ export class ExportSession {
   /** The place of the pages has come, or has come again after a look at Word. */
   show(place: HTMLElement, life: Life) {
     const preview = this.#preview = new PdfPreview(place, life, () => this.#module.adapter.loadPdfJs(), (page, through) => { this.pick(page, through); });
-    life.own(() => { if (this.#preview === preview) this.#preview = null; });
+    life.own(() => { if (this.#preview === preview) this.#preview = null; if (this.#filled === preview) this.#filled = null; });
     this.#choose();
     this.draw();
   }
@@ -109,7 +112,8 @@ export class ExportSession {
     this.#preview?.choose(ok && some ? holds(ranges) : null);
   }
 
-  refuse(): Words | null { return !this.isWord && !this.chosen.value.ok ? words.outside : null; }
+  refuse(): Words | null { return !this.isWord && this.pages.value === "some" && !this.separate
+      && (!this.chosen.value.ok || !/\d/.test(this.range.value.normalize("NFKC"))) ? words.outside : null; }
 
   /** False if the person has thought better of it in the file dialog. */
   async save(): Promise<boolean> {
@@ -140,7 +144,7 @@ export class ExportSession {
   async #alone(work: () => Promise<void>) {
     try { await work(); } finally {
       this.#work = null;
-      if (!this.#life.ended && !this.failed.peek() && (this.format.peek() === "docx" ? !this.look.peek() : this.#preview && this.#preview !== this.#filled)) this.draw();
+      if (!this.#life.ended && !this.failed.peek() && (this.format.peek() === "docx" ? !this.look.peek() : !this.printed.peek() || this.#preview && this.#preview !== this.#filled)) this.draw();
     }
   }
 
@@ -150,22 +154,35 @@ export class ExportSession {
     this.look.value = { found, formula, theme };
   }
 
+  async #measure(bytes: Uint8Array) {
+    const pdf = await (await this.#module.adapter.loadPdfJs()).getDocument({ data: bytes.slice() }).promise;
+    try { return { pages: pdf.numPages }; }
+    finally { await pdf.destroy(); }
+  }
+
   async #print() {
-    for (;;) {
-      const now = this.options.now.peek(), key = settingsKey(now), preview = this.#preview, isCurrent = () => key === settingsKey(this.options.now.peek());
-      const kept = this.printed.peek();
-      if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
-      if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
+    while (!this.#life.ended && !this.isWord) {
+      const now = this.options.now.peek(), key = settingsKey(now), kept = this.printed.peek();
+      if (kept) {
+        const preview = this.#preview;
+        if (!preview || this.#filled === preview) return;
+        if (await preview.show(kept.bytes)) this.#filled = preview;
+        continue;
+      }
       try {
+        this.#printed.value = null;
         const print = await this.#ensureJob(now);
         await print.apply(now);
-        const bytes = await print.printToBytes(now), info = await preview.show(bytes);
+        const bytes = await print.printToBytes(now), preview = this.#preview;
         if (this.#life.ended) return;
-        this.vaultLinks.value = print.vaultLinks(this.separate);
-        if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
+        const info = preview ? await preview.show(bytes) : await this.#measure(bytes);
+        if (!info || this.#life.ended) continue;
+        if (!Number.isSafeInteger(info.pages) || info.pages < 1) throw new Error("The page range does not fit this document.");
+        this.#filled = preview;
+        this.#printed.value = { key, bytes, info };
       } catch (error) {
         this.#drop();
-        if (this.#life.ended || isCurrent()) throw error;
+        if (this.#life.ended || key === settingsKey(this.options.now.peek())) throw error;
       }
     }
   }
@@ -211,42 +228,25 @@ export class ExportSession {
   }
 
   async #saveOne() {
-    await this.#settle();
-    const range = this.chosen.peek();
+    if (this.#work) await this.#work;
     if (this.#life.ended) return true;
-    if (!range.ok) return false;
-    const now = this.options.now.peek(), { pdf } = this.#module, desktop = await this.#module.desktop();
+    await this.#settle();
+    if (this.#life.ended) return true;
+    const printed = this.printed.peek(), print = this.#job?.print;
+    if (!printed || !print) throw new Error("The page range does not fit this document.");
+    if (this.refuse()) return false;
+    const range = this.chosen.peek(), now = this.options.now.peek(), { pdf } = this.#module, desktop = await this.#module.desktop();
     const path = await desktop.pickSavePath(this.title, pdf.settings.lastDir || undefined);
     if (this.#life.ended) return true;
     if (!path) return false;
-    await pdf.rememberSettings(now, desktop.dirnamePath(path));
-    await this.#settle();
-    const printed = this.printed.peek();
-    if (this.#life.ended) return true;
-    let bytes: Uint8Array;
-    if (printed?.key === settingsKey(now) && this.#job?.print) {
-      bytes = printed.bytes;
-      if (range.text) {
-        const print = this.#job.print;
-        const some: PdfPrintOptions = { ...now, pageRange: range.text, pageCount: printed.info.pages };
-        await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
-      }
-    } else {
-      let out: Uint8Array | null = null;
-      try {
-        await (this.#work = this.#alone(async () => {
-          const print = await this.#ensureJob(now);
-          await print.apply(now);
-          const some: PdfPrintOptions = range.text && printed ? { ...now, pageRange: range.text, pageCount: printed.info.pages } : now;
-          out = await print.printToBytes(some);
-        }));
-      } catch (error) {
-        this.#drop();
-        throw error;
-      }
-      if (this.#life.ended || !out) return true;
-      bytes = out;
+    if (this.printed.peek() !== printed || this.#work || this.isWord || this.separate) throw new Error("The page range does not fit this document.");
+    let bytes = printed.bytes;
+    if (range.text) {
+      const some: PdfPrintOptions = { ...now, pageRange: range.text, pageCount: printed.info.pages };
+      await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     }
+    if (this.#life.ended) return true;
+    await pdf.rememberSettings(now, desktop.dirnamePath(path));
     if (this.#life.ended) return true;
     await desktop.writeFile(path, bytes);
     this.#told(1, path);

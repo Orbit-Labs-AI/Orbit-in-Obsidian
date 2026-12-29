@@ -16,7 +16,7 @@ On a phone or tablet, open **Export…** in the note menu or run **Export this n
 
 The preview shows the pages whole, as they will come out. Press a page to read it closely, and press it again to see the whole sheet. For a PDF, paper, orientation and pages are chosen in the toolbar above. **Options** opens margins, content, page breaks, header and footer, fonts and links beside the pages, or as a separate tab in a narrow window, and the pages follow every change. The arrow beside the name of a changed option puts the default back.
 
-In the menu for pages, choose **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow.
+In the menu for pages, choose **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow. In a narrow window, **Options** also shows the vault-link warning. Orbit checks the range against the final layout before saving. If a selected page is missing, revise the range first.
 
 - Under **Paper**, pick a preset size, **Custom size**, or **One long page** when you want no page breaks for reading on a screen. Under **Margins and scale**, use **Same lines as the note** to match line endings in Obsidian.
 - Under **Content and colors**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
