@@ -4,7 +4,7 @@ import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src
 import { approvals, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { accept, add, drive, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
+import { accept, add, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { DELTA, deskWithRuns, TEXT } from "../docmodel/desk.ts";
 import { inputsFor } from "../../../src/modules/tool/plans.ts";
 
@@ -318,4 +318,38 @@ test("the gate accepts all fifty protected steps in a single decision", { tags: 
   await at.allow();
   const result = await at.world.finish(running);
   assert.equal(result.steps.filter(one => one.state === "done").length, limits.steps);
+});
+
+test("a missing field after a successful change stops the plan there and every later step stays unstarted", { tags: ["tool.changes"] }, async () => {
+  const at = await desk();
+  const made = await at.world.finish(at.propose([
+    create("kept"), { operation: rename.id, input: { id: ref(1, "noField"), title: "not applied" } }, create("not begun"),
+  ]));
+  assert.deepEqual([made.state, ...made.steps.map(one => one.state)], ["stopped", "done", "failed", "next"]);
+  assert.ok(made.steps[1]?.why);
+  assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["kept"]);
+  assert.equal(at.rows()[0]?.state, "stopped");
+});
+
+test("a personal preference that arrives while an earlier change runs holds for the next independent change", { tags: ["tool.without-asking", "agent.approval"] }, async () => {
+  const at = await desk();
+  const id = await at.make();
+  const release = Promise.withResolvers<string>();
+  let calls = 0;
+  hang.look = () => ++calls === 1 ? Promise.resolve("revised") : release.promise;
+  try {
+    const running = at.propose([{ operation: fetchTitle.id, input: { id }, expect: [at.me.get(notes, id)!.$.revision] }, create("not automatic")]);
+    await at.pass();
+    assert.equal(calls, 2);
+    const marked = at.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: add.id } }, { press: at.orbit.press() });
+    await at.pass();
+    await marked;
+    release.resolve("revised");
+    await at.pass();
+    const [waiting] = at.rows();
+    assert.deepEqual([waiting?.state, waiting?.chosen], ["waits", [2]]);
+    assert.equal([...at.me.all(notes)].length, 1);
+    await at.allow();
+    assert.equal((await at.world.finish(running)).state, "done");
+  } finally { hang.look = undefined; }
 });
