@@ -1,8 +1,8 @@
+import { whyNot } from "../../../contracts/agent.ts";
 import type { CommentKey } from "../../../contracts/comment.ts";
 import { sendings, type Ask, type Asker, type Outcome, type Stopped, type Unfinished } from "../../../contracts/mention.ts";
 import type { Gesture, Stay } from "../../../kernel/index.ts";
 import { ActionRow, Button, asWritten, fill, h, sentence, state, type Child, type Life, type Live, type Words } from "../../../ui/index.ts";
-import { whyNot } from "./sending.ts";
 import { reasonOf, words } from "./words.ts";
 
 const nameIn = ({ words: text, names, to }: Ask): string => {

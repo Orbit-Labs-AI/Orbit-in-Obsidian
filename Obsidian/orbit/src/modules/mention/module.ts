@@ -1,5 +1,5 @@
 import { canonical, isWhole, mentionModule, refusals, requestKey, sendings, type Asker, type RequestKey, type Sending } from "../../contracts/mention.ts";
-import type { TriggerCode } from "../../contracts/editor.ts";
+import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture } from "../../kernel/index.ts";
 import { Asking, type Around } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
@@ -7,9 +7,12 @@ import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
 const refuse = (code: keyof typeof refusals): never => { throw new Refusal(code, refusals[code]); };
 
 const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => undefined };
+const noPanels: NotePanelsCode = { watch: () => () => undefined };
 
 export interface Window {
   readonly list: TriggerCode<any>;
+  readonly panels: NotePanelsCode;
+  by(asker: Asker): void;
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
@@ -21,8 +24,9 @@ export const createMentionModule = (around: Around, window?: Window) => implemen
     discard: key => only.discard(key),
     unfinished: () => only.unfinished(),
   } : only;
+  window?.by(asker);
   return {
-    gives: { "mention.asker": asker, "mention.at": window?.list ?? shut },
+    gives: { "mention.asker": asker, "mention.at": window?.list ?? shut, "mention.waiting": window?.panels ?? noPanels },
     operations: {
       storeSending(tx, { key, asks, source, at, until }) {
         const [first] = asks;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, shows, walk } from "../../e2e/hand.ts";
 
 const [shots] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
 const session = await openOrbitApp({ name: "own-agent", deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n" } });
@@ -16,7 +16,15 @@ const call = (name: string, input: object, press = false): Promise<any> => hand.
 }, name, input, press);
 const done = (out: any): any => { assert.ok(!out?.refused, JSON.stringify(out)); return out; };
 
-let account = "", model = "";
+const next = () => Promise.race([providers.next(), new Promise<never>((_, reject) => setTimeout(async () => reject(new Error("nothing reached the provider: " + (await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "")).slice(0, 600))), 8000))]);
+const mention = async (words: string) => {
+  for (const one of "@al") await hand.type(one);
+  await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
+  await hand.key("Enter", "Enter", 13);
+  for (const one of words) await hand.type(one);
+};
+
+let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
 const steps: [string, () => Promise<void>][] = [
   ["without an account the status names what is missing", async () => {
     const { blocked } = done(await call("model.status", {}));
@@ -47,6 +55,55 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal(before.blocked?.why, "consent");
     done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true));
     assert.equal(done(await call("model.status", {})).blocked, null);
+  }],
+  ["one press on Comment sends the question to the provider, over the worker and the door", async () => {
+    await hand.run(async () => {
+      const { app } = window as any;
+      await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    });
+    await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
+    await mention("how many boats pay?");
+    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.press("send", "Comment");
+    asking = await next();
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("nine of them pay"), "the note isn't in what was sent: " + asking.body.slice(0, 600));
+    await hand.until("at work", shows, "AlphainO · Working");
+    await hand.picture("1-at-work");
+  }],
+  ["the words of the model grow below the question", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    await hand.picture("2-growing");
+    asking.say("the twelve boats pay.");
+    await hand.until("more words", shows, "Nine of the twelve boats pay.");
+  }],
+  ["at its end the answer stands in the thread as a comment of the agent", async () => {
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.") && !document.body.innerText.includes("Working"));
+    await hand.picture("3-answer");
+  }],
+  ["Stop ends the call at the provider and writes nothing", async () => {
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mention("and at night?");
+    await hand.press("reply", "Reply");
+    asking = await next();
+    asking.say("Twice as");
+    await hand.until("the first words", shows, "Twice as");
+    await hand.press("stop", "Stop");
+    await hand.until("stopped", shows, "AlphainO · Stopped");
+    for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
+    assert.ok(asking.left, "the call goes on at the provider");
+    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 3);
+    await hand.picture("4-stopped");
+  }],
+  ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo", "Undo the answer");
+    await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
+    assert.ok(await hand.run(shows, "how many boats pay?"));
+    await hand.picture("5-undone");
   }],
 ];
 await walk(session, hand, "one's own agent", async () => {

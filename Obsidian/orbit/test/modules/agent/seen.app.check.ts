@@ -68,7 +68,10 @@ const askOnTask = async (item: string, answer: AnswerPlace) => {
     const { plan } = await orbit.me.call(by, request, { dry: true });
     await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
   }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
-  await said("AlphainO · Working");
+  await said("AlphainO · Working").catch(async error => {
+    const rows = await hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify([...orbit.me.all(orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state, why, on }: any) => ({ state, why, on }))); });
+    throw new Error(`${rows} ${String(error).slice(0, 300)}`);
+  });
 };
 const taskPage = async () => {
   const { tasks: [task] } = await call("task.create", { title: "Check the harbour fees" });
@@ -107,13 +110,17 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("say", "Nine of the **twelve** boats pay:\n\n- the ferry\n- the pilot");
     await said("the pilot");
   }],
-  ["once the answer stands in the thread, what grew is gone, and no Undo is offered that can't be done", async () => {
+  ["once the answer stands in the thread, what grew is gone, and one press on Undo takes the answer back", async () => {
     await standIn("finish");
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
     await gone("AlphainO · Working");
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
-    console.log("    Undo is offered: " + await hand.run(shows, "Undo the answer"));
+    await said("Undo the answer");
     await hand.picture("3-answered");
+    await hand.press("undo", "Undo the answer");
+    await said("The answer was taken back");
+    assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot")), false);
+    await hand.picture("3-undone");
   }],
 ], stop: [
   ["Stop from the keyboard ends it, writes nothing and keeps what was written so far", async () => {
@@ -181,7 +188,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Undo the answer");
     await edit("All of them pay.", "All but three of them pay.");
     await hand.press("undo", "Undo the answer");
-    await said("The block was changed after it was read.");
+    await said("The answer was changed after it was written, so it stays as it is");
     assert.ok((await note()).includes("All but three of them pay."));
     await hand.picture("9-task-undo-refused");
   }],

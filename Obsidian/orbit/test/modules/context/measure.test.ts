@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
-import { contextModule, packContext } from "../../../src/contracts/context.ts";
-import { detailModule } from "../../../src/contracts/detail.ts";
-import { documentModule, ensureFile, files } from "../../../src/contracts/document.ts";
-import { editorModule } from "../../../src/contracts/editor.ts";
-import { asks, type Handle } from "../../../src/contracts/mention.ts";
-import { createProject, projectModule } from "../../../src/contracts/project.ts";
-import { createTask, taskModule } from "../../../src/contracts/task.ts";
-import { digest, offer, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { createComment, replyTo } from "../../../src/contracts/comment.ts";
+import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { VaultFiles } from "../document/harness.ts";
+import { makeAsk, openHarness } from "./harness.ts";
+import type { Handle } from "../../../src/contracts/mention.ts";
+import { createTask } from "../../../src/contracts/task.ts";
+import { digest } from "../../../src/kernel/index.ts";
 
 interface Measurement {
   readonly scenario: string;
@@ -25,54 +19,14 @@ interface Measurement {
 }
 
 test("measures wall time and packet size across all six required real-kernel scenarios", { tags: ["context.pack", "context.budget", "context.freshness"] }, async t => {
-  const world = new World(101);
-  const vault = new VaultFiles(() => Math.floor(world.now), () => undefined);
-  const allModules: Module[] = [
-    { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
-    { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
-    { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
-    { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
-  ];
-
-  class MeasureDevice extends Device {
-    override setup(): Setup {
-      return {
-        ...super.setup(),
-        workspace: { kind: "solo", name: "Measure" },
-        services: [offer(files, vault.service)],
-      };
-    }
-  }
-
-  const device = new MeasureDevice(world, allModules, "me");
-  const orbit = await device.open();
-  for (const mod of allModules) await world.finish(orbit.part(mod.of.id).start());
-
-  const makeAsk = (words: string, about: readonly [Handle, ...Handle[]]) =>
-    asks({
-      key: `m:${digest(words + JSON.stringify(about))}`,
-      asker: "me",
-      words,
-      names: [],
-      to: [{ agent: { person: "me", agent: "alphaino" }, wish: null }],
-      about,
-      answer: "reply",
-    })[0]!;
-
-  const addNote = async (path: string, text: string) => {
-    vault.seed(path, text);
-    return (await world.finish(orbit.me.call(ensureFile, { path }))).out.file;
-  };
-
+  const { world, device, orbit, vault, addNote, pack } = await openHarness();
   const results: Measurement[] = [];
   const runCase = async (scenario: string, words: string, about: readonly [Handle, ...Handle[]], limit: number) => {
     const ask = makeAsk(words, about);
     const t0 = performance.now();
-    const { out } = await world.finish(orbit.me.call(packContext, { ask, limit }));
+    const out = await pack(ask, limit);
     const ms = Number((performance.now() - t0).toFixed(2));
+    assert.equal(out.used, JSON.stringify(out).length);
     assert.ok(out.used <= out.limit);
     results.push({
       scenario,

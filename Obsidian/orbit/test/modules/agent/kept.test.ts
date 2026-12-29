@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requestsOn } from "../../../src/contracts/agent.ts";
-import { Bench, TASK } from "./bench.ts";
+import { agentModule, requestsOn } from "../../../src/contracts/agent.ts";
+import { asking, mentionModule, type Asker, type Requests } from "../../../src/contracts/mention.ts";
+import type { Around } from "../../../src/modules/mention/ask.ts";
+import { createMentionModule } from "../../../src/modules/mention/module.ts";
+import { Bench, instruction, TASK } from "./bench.ts";
 
 test("a stop and a delivery are remembered behind any number of later requests, but no longer shown", { tags: ["agent.stop", "agent.request"] }, async () => {
   const bench = await new Bench().open(), stopped = bench.request(), early = await bench.sealed(stopped), before = bench.port();
@@ -19,25 +22,46 @@ test("a stop and a delivery are remembered behind any number of later requests, 
   assert.deepEqual([await bench.soon(port.offer(stopped)), await bench.soon(port.offer(answered))], [{ cannot: "over" }, { cannot: "reused" }]);
   assert.equal(bench.program.runs.length, 2);
   const kept = bench.row(answered.ask.request)!;
-  assert.deepEqual([kept.on, kept.terms ?? null, kept.answer ?? null], [[], null, null], "only the key, the end and the limit stay");
+  assert.deepEqual([kept.on, kept.terms ?? null, kept.answer ?? null], [[], null, null], "only the compact record stays");
   const seen: number[] = [], end = requestsOn(bench.orbit.me, TASK, found => { seen.push(found.length); });
   await bench.pass();
   end();
   assert.equal(seen.at(-1), 1);
 });
 
-test("what is remembered goes once its latest start has passed, and a stop without a request after 30 days", { tags: ["agent.stop"] }, async () => {
-  const bench = await new Bench().open(), DAY = 86_400_000, unknown = bench.request({ key: "never-came" }, 29), port = bench.port();
-  await bench.soon(port.stop(unknown.ask.request));
-  const answered = await bench.send();
-  for (let i = 0; i < 510; i++) await bench.soon(port.stop(bench.request({ key: `stop-${i}` }).ask.request), 50);
-  const next = async (days: number) => { await bench.pass(days * DAY); await bench.send(bench.request({ key: `after-${days}` }, 40 - 10 + days)); await bench.pass(); };
-  await next(8);
-  assert.deepEqual([port.known(answered.ask.request), port.known(unknown.ask.request)], ["never", "here"]);
-  assert.deepEqual(await bench.soon(bench.port().offer(answered)), { cannot: "over" }, "its own limit refuses it now");
-  await next(21);
-  assert.deepEqual([port.known(unknown.ask.request), await bench.soon(bench.port().offer(unknown))], ["here", { cannot: "over" }], "a request of the same day could still come");
-  await next(3);
-  assert.equal(port.known(unknown.ask.request), "never");
-  assert.equal(bench.rows().length, 500);
+test("a stop and a delivery are never deleted after 31 days or clock jumps, even on a fresh source-less send", { tags: ["agent.stop", "agent.request"] }, async () => {
+  const DAY = 86_400_000, now: { port?: Requests } = {};
+  const around: Around = {
+    offer: request => now.port!.offer(request), create: (request, seal) => now.port!.create(request, seal),
+    known: request => now.port!.known(request), stop: request => now.port!.stop(request),
+    made: () => "never", me: () => "ada", shares: () => true, outside: () => null, stands: () => true, watch: () => undefined, question: async () => true,
+  };
+  const bench = await new Bench({ more: [{ of: mentionModule, load: async () => ({ default: createMentionModule(around) }) }] }).open();
+  let asker: Promise<Asker> | undefined;
+  now.port = bench.port();
+  bench.orbit.me.items(asking, ([one]) => { if (one) asker = one.load(); });
+  await bench.pass();
+  const ask = await asker!, send = (key: string) => bench.soon(ask.send({
+    ...instruction, key, at: new Date(bench.world.now).toISOString(), source: null, dropped: [], leave: async () => undefined,
+  }));
+  const stopped = bench.request({ key: "before-arrival" }), answer = bench.request({ key: "answer" });
+  await bench.soon(now.port.stop(stopped.ask.request));
+  assert.deepEqual(await send("before-arrival"), { stopped: "sent" });
+  assert.deepEqual(await send("answer"), { asked: [answer.ask.request], open: [] });
+  for (let i = 0; i < 501; i++) await bench.soon(now.port.stop(bench.request({ key: `later-${i}` }).ask.request), 70);
+  await bench.pass(31 * DAY);
+  bench.device.skew = 2_000;
+  bench.device.wake();
+  await bench.soon(now.port.stop(bench.request({ key: "overflow" }).ask.request));
+  await bench.pass();
+  bench.device.skew = 0;
+  bench.device.wake();
+  assert.deepEqual([now.port.known(stopped.ask.request), now.port.known(answer.ask.request)], ["here", "here"]);
+  assert.deepEqual(await send("before-arrival"), { stopped: "sent" });
+  assert.deepEqual(await send("answer"), { stopped: "sent" });
+  assert.deepEqual([stopped, answer].map(one => bench.program.runs.filter(run => run.request === one.ask.request).length), [0, 1]);
+  assert.equal(bench.replies().length, 1);
+  const kept = bench.row(answer.ask.request)!;
+  assert.deepEqual([kept.on, kept.terms ?? null, kept.answer ?? null], [[], null, null]);
+  assert.equal("forgetRequests" in agentModule.operations, false);
 });

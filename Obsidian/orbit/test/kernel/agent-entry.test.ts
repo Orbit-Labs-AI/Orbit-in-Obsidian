@@ -230,6 +230,11 @@ test("private reads restrict the whole run, including children, receipts, direct
   assert.equal((await world.finish(later.became(add, "mine"))).is, "done");
   await assert.rejects(write(later), denied);
   await assert.rejects(world.finish(open(me).call(split, { id })), denied);
+  const stale = open(me);
+  await assert.rejects(world.finish(stale.call(add, { title: "not saved" }, { expect: { [notes.id + "/" + id]: { title: "old" } } })), {
+    code: "stale",
+  });
+  await assert.rejects(write(stale), denied);
   assert.equal([...me.all(notes)].length, 1);
   await write(open(me));
 });
@@ -385,4 +390,50 @@ test("two runs of the same agent with the same key get separate reads", { tags: 
   await world.run(world.now + 20);
   wait.resolve();
   assert.deepEqual((await world.finish(Promise.all([first, second]))).map(result => result.out), ["first", "another"]);
+});
+
+test("a private context read ends an overlapping reach before its result can be published", { tags: ["ops.check-access"] }, async () => {
+  const read = operation({ ...base("peek"), id: "reader.peek", does: "read", agent: "may", input: given, output: kernel.text(100) });
+  const readModule = contract({ id: "reader", name: words("reader"), reads: [notes], operations: { read } });
+  const transmit = operation({ ...base("share"), id: "outgoing.share", does: "reach", agent: "may", input: given, says: () => "share" });
+  const sender = contract({ id: "outgoing", name: words("outgoing"), operations: { transmit } });
+  const hold = Promise.withResolvers<void>();
+  let active: AbortSignal | undefined;
+  const { world, me, make, orbit, run } = await setup([
+    drive(readModule, ctx => ({ operations: { read: ({ id }: { id: string }) => ctx.get(notes, id)?.title } })),
+    drive(sender, () => ({ operations: { transmit: { async run(_: unknown, turn: kernel.Caller) { active = turn.signal; await hold.promise; } } } })),
+  ]);
+  const key = await make("secret"), row = me.get(notes, key)!;
+  orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
+  const pending = Promise.resolve(run.call(transmit, { id: "message" })).then(() => "sent", error => error.code);
+  await world.run(world.now + 25);
+  assert.equal(active?.aborted, false);
+  const content = Promise.resolve(run.call(read, { id: key }));
+  await world.run(world.now + 25);
+  assert.equal((await content).out, "secret");
+  hold.resolve();
+  assert.equal(await world.finish(pending), "private");
+  assert.equal(active?.aborted, true);
+});
+
+test("an alarm and its one-of-mine receipt name the agent that set it", { tags: ["ops.operator-attribution"] }, async () => {
+  const schedule = operation({ ...base("signal"), id: "alarms.set", does: "read", agent: "may", input: given });
+  const alarms = contract({ id: "alarms", name: words("alarms"), operations: { schedule } });
+  const heard: kernel.By[] = [];
+  const { run, world, orbit, stop } = await setup([drive(alarms, ctx => ({ operations: {
+    schedule: ({ id }: { id: string }) => ctx.work.at(new Date(ctx.now() + 100).toISOString(), id, async caller => { heard.push(caller.by); }, "one-of-mine"),
+  } }))]);
+  await world.finish(run.call(schedule, { id: "remind" }));
+  const second = run.call(schedule, { id: "cancelled" });
+  await world.run(world.now + 25);
+  await second;
+  stop.abort();
+  await world.run(world.now + 500);
+  assert.deepEqual(heard, [run.by]);
+  const receipts = await world.finish((async () => {
+    const found: kernel.By[] = [];
+    for await (const acts of orbit.store.log.all()) for (const act of acts) if (act.op === "runtime.rang") found.push(act.by);
+    return found;
+  })());
+  assert.deepEqual(receipts, heard);
 });

@@ -185,3 +185,15 @@ test("an answer that somebody has worked on since stays: a press is refused in w
   assert.equal(pane.text, DONE.replace("labels", "red labels"));
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
+
+test("in a note that nobody has open, another program's edit elsewhere doesn't keep Undo away; one in the answer does, and says so", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), sent = await desk.askNote(), { files } = desk.notes;
+  await desk.go();
+  const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  files.set(NOTE, DONE.replace("# Delta", "# Delta, second draft").replace("labels", "red labels"));
+  await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /changed after it was written/.test(error.says!.en));
+  assert.ok(files.get(NOTE)!.includes("red labels"));
+  files.set(NOTE, DONE.replace("# Delta", "# Delta, second draft"));
+  await desk.soon(undo!(desk.orbit.press()));
+  assert.equal(files.get(NOTE), NOW.replace("# Delta", "# Delta, second draft"));
+});

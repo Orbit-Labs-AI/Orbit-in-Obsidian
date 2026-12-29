@@ -9,11 +9,11 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 - A dry run of `agent.create-request` shows the terms: model, level, account, destination, and the versions of what will be read. The seal of that plan covers all of them, the words, the passage and the expiry. If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
 - Only a click of the person in the window sends, and one click sends one request. An agent, a paste, a restored draft or an automatic step can't. Only the person of this device may ask or stop, and that is checked before the program is asked for anything.
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.
-- A request may wait 30 days at most. Its latest start is checked again right before the program runs, after everything has been saved.
-- Views show the newest 500 requests. An older one keeps only its key, its end and its latest start, and goes when that has passed. A stop without a request is remembered for 30 days, as long as any request made before it could still arrive.
+- A request's latest start is checked again right before the program runs, after everything has been saved.
+- Views show the newest 500 requests. An older one strips its details (items, terms and answer) and keeps its compact record for good, so a stopped or delivered key can never start again.
 - One request is worked on at a time. The next one is refused, not queued.
 - After a restart nothing goes on by itself, and a seal of before is worth nothing. An open request ends as `interrupted`, or as `unclear` if the answer was being written.
-- The records stay on this device: state, terms and place. The words of a question are held in memory for the run and never reach a disk.
+- The records stay on this device: state, terms and place. A preview keeps nothing in memory; the words of a question are held only for a committing call and released on refusal, cancellation or end, never reaching a disk. What the program keeps while it works is described [there](../alphaino/README.md#what-holds).
 
 ## For the box with Send
 
@@ -23,9 +23,17 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 `requestsOn(stay, key, show)` gives the requests about an item or a note, each with its state, the reason if it ended without an answer, and the place of the answer. The words for both are in `states` and `reasons`. An open request counts only while the module that works on it runs.
 
+## What a person sees
+
+[`view.ts`](view.ts) draws every request, and nothing else does. The point `agent.requests-view` gives it as `{ draw }` with the input `RequestsShown`: `on` is an item, a note or one request, and `done` also shows those whose answer stands elsewhere. A comment has it below itself (`comment.below`), a task as a part of its page that is there only when there is a request (`detail.parts`).
+
+- While the agent works: the state, Stop, and the words as they grow. They are no part of the thread or the note until the answer is written. Once writing has begun there is no Stop.
+- Without an answer: the reason in words. What was kept stands there with Replace the passage or Put it in its place, and Throw it away. If the passage has changed, a press writes nothing and the page shows what stands there now.
+- After the answer: Undo the answer, only while a dry run of `ops.undo` or `docmodel.patch` accepts it. It takes back this one answer and nothing that was typed since; a passage that somebody changed since stays, with the reason. The way back is held in memory, so after a restart it is no longer offered.
+
 ## The answer
 
-[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `follow(request, show)` gives the growing text to a view.
+[`answers.ts`](answers.ts) is the only code that writes the answer of an agent. A program takes it from the point `agent.answering`: `begin(handoff)` gives a draft, `say(text)` replaces its whole text as it grows, and `return draft.finish()` publishes it. `follow(request, show)` gives the growing text to a view, and `undoing(request, caller)` the way to take a written answer back, or `null`.
 
 - The key is `<request>/reply`, and the author is the agent with its model and run. Before a write and after an error the kernel or the document model is asked what became of that key. So a crash leaves one answer or none, and somebody else's words under the key are never taken for the answer.
 - A question in a comment is answered in its thread, one on an item in the comments of that item. In a note the answer goes below the passage, in one step of undo, and only if the passage still reads as it did when the question was asked. An answer meant to replace a passage always waits for the person.
@@ -37,5 +45,5 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable.
 
 1. `terms(request, as)` reads what is known on this device and calls no provider. `as` is the agent as a caller: it may only read, and it ends with the preview. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words.
-2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes.
-3. `handoff.publish(write)` is the only way to an answer, once for each run. `write` is called when the store has noted that the answer is being written, so a stop before that prevents it and a later one is refused. `write` ends when its outcome is certain, or refuses with `uncertain`. The end of `run` closes the handoff: a write that began before is awaited for up to 60 seconds, a later one is refused.
+2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes, including across sleep; the deadline is checked again before the program starts and before a write is admitted.
+3. `handoff.publish(write)` is the only way to an answer, once for each run. `write` is called when the store has noted that the answer is being written, so a stop before that prevents it and a later one is refused. `write` ends when its outcome is certain, or refuses with `uncertain`. The end of `run` closes the handoff: a write already admitted keeps its 60-second grace, a later one is refused.

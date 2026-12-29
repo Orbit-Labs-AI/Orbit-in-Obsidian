@@ -60,6 +60,8 @@ export const unknownPerson = () => new Refusal("unknown-person", noPerson);
 export const denied = () => new Refusal("not-allowed", { en: "You cannot change this task.", zh: "没有权限修改这个任务。" });
 
 export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && { agent: by.agent.id }) });
+export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly Assignee[] =>
+  assignees.filter(one => one.person === by.person && (!by.agent || one.to === "agent" && one.agent === by.agent.id));
 
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
   const who = identities(context.workspace.kind, context.me, context.device);

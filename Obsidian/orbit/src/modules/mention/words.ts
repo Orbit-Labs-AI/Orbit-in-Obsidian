@@ -17,6 +17,10 @@ export const words = {
   lost: ["{agent} 不会收到请求：名字在代码或引用里，或和别的字连在一起。重新选择它，或删去这个名字。", "{agent} won’t be asked: its name stands in code or a quotation, or runs into other words. Pick it again or take it out."],
   leaveOut: ["不请求它，只留下名字", "Don’t ask it, keep only the name"],
   ask: ["请求它", "Ask it"],
+  askHere: ["提问", "Ask"],
+  askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
+  asked: ["会请求谁", "Who is asked"],
+  hide: ["收起", "Hide"],
   model: ["模型", "Model"],
   level: ["思考档位", "Thinking level"],
   itsOwn: ["按它的设置", "its own setting"],
@@ -30,3 +34,10 @@ export const words = {
   tool: ["会经 {tool} 发往 {to}", "{tool} sends it to {to}"],
   request: ["发送请求", "Send request"],
 } as const satisfies Record<string, Words>;
+
+export const refusals = {
+  private: {
+    zh: "Orbit 还不能确定这篇笔记是否私密，所以没有登记它，也没有请求 Agent",
+    en: "Orbit can’t tell yet whether this note is private, so it wasn’t registered and no agent was asked",
+  },
+} as const;

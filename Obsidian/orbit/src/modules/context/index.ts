@@ -1,45 +1,40 @@
-import { contextModule, privacy, type Ask, type PrivacyClassifier } from "../../contracts/context.ts";
-import { implement } from "../../kernel/index.ts";
-import { buildContextPacket } from "./pack.ts";
+import { contextModule, privacy, type PrivacyClassifier } from "../../contracts/context.ts";
+import { registeredFiles } from "../../contracts/document.ts";
+import { projects } from "../../contracts/project.ts";
+import { tasks } from "../../contracts/task.ts";
+import { implement, type Item, type Key } from "../../kernel/index.ts";
+import { discussions } from "./format.ts";
+import { pack } from "./pack.ts";
 
 export default implement(contextModule, context => {
-  let classifiers: readonly PrivacyClassifier[] = [];
-  let generation = 0;
+  let classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
+  context.items(privacy, items => { classifiers = items; });
 
-  const stopPrivacy = context.items(privacy, items => {
-    const turn = ++generation;
-    const loaded: PrivacyClassifier[] = [];
-    let pending = false;
-    for (const item of items) {
-      if (item.code) {
-        loaded.push(item.code);
-      } else {
-        pending = true;
+  async function classified(key: Key, path?: string): Promise<boolean> {
+    let shared = false;
+    for (const item of classifiers) {
+      try {
+        const visibility = await (item.code ?? await item.load()).classify(key, path);
+        if (visibility === "private") return true;
+        if (visibility === "shared") shared = true;
+      } catch {
+        return true;
       }
     }
-    classifiers = loaded;
-    if (!pending) return;
-    void Promise.all(items.map(item => (item.code ? Promise.resolve(item.code) : item.load().catch(() => null)))).then(
-      resolved => {
-        if (turn !== generation || context.signal.aborted) return;
-        classifiers = resolved.filter((item): item is PrivacyClassifier => item !== null);
-      },
-    );
-  });
-
-  context.defer(() => {
-    generation += 1;
-    stopPrivacy();
-    classifiers = [];
-  });
+    return !!path && !shared && context.workspace.kind === "team";
+  }
 
   return {
     operations: {
-      async packContext({ ask, limit }, eye) {
-        return context.work.run({ lane: "now", signal: eye.signal }, speaker =>
-          buildContextPacket(context, speaker, eye, ask as Ask, limit, () => classifiers),
-        );
-      },
+      readDiscussion: ({ on }, eye) => discussions(context, eye, on),
+      recordPrivacy: ({ keys }, eye) => keys.map(key => {
+        const row = key.startsWith("file:") ? eye.get(registeredFiles, key as Key<"file">)
+          : key.startsWith("task:") ? eye.get(tasks, key as Key<"task">) : eye.get(projects, key as Key<"project">);
+        return row?.$.private ?? null;
+      }),
+    },
+    gives: {
+      "context.pack": { pack: (as, ask, limit) => pack(context, as, ask, limit, classified) },
     },
   };
 });
