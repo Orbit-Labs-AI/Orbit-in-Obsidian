@@ -128,6 +128,7 @@ export default implement(editorModule, context => {
         const parts = input.parts ? [...input.parts] : existing?.parts.length ? [...existing.parts] : [input.module, input.draft];
         const at = input.at ?? new Date(context.now()).toISOString();
         const picks = input.picks ? [...input.picks] : existing?.picks ? [...existing.picks] : [];
+        const lapsed = input.lapsed ? [...input.lapsed] : existing?.lapsed ? [...existing.lapsed] : undefined;
         const base = input.base === undefined ? existing?.base ?? null : input.base;
         const sending = input.sending === undefined ? existing?.sending ?? null : input.sending;
         const question = input.question === undefined ? existing?.question ?? null : input.question;
@@ -138,6 +139,7 @@ export default implement(editorModule, context => {
             preview: input.preview,
             text: input.text,
             picks,
+            lapsed: lapsed?.length ? lapsed : null,
             base,
             sending,
             question,
@@ -153,6 +155,7 @@ export default implement(editorModule, context => {
               preview: input.preview,
               text: input.text,
               picks,
+              ...(lapsed?.length ? { lapsed } : {}),
               base,
               sending,
               question,
