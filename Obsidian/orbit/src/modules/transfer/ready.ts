@@ -69,7 +69,7 @@ export async function loadTransferSupport(context: ReadyContext): Promise<Transf
     },
     async unread() {
       const absent = missing();
-      try { return absent.concat(await guard?.unread?.() ?? (guard === null ? [unknownGuard] : [])); }
+      try { return absent.concat(await guard?.unread?.() ?? (!details || guard === null ? [unknownGuard] : [])); }
       catch { return [...absent, unknownGuard]; }
     },
   };
