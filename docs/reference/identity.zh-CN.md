@@ -306,6 +306,29 @@
 | `because` | `array<string (<= 400)> (<= 10)` | 是 | — |
 | `source` | `string (<= 200) \| null` | 是 | 设备的签名密钥，或旧记录里的名字，如 old:personal:me |
 
+### 从旧版存储接管：旧版作者名 (`identity.import-earlier-names`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；维护者 |
+| 所属功能 | `identity.alias` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
 ### 获取邀请链接 (`identity.invite`)
 
 用本机的公钥和名字生成链接，只打开核对窗口，不会授权。

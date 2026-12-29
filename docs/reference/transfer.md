@@ -139,6 +139,47 @@ No input.
 | --- | --- | --- | --- |
 | `shown` | `boolean` | Yes | — |
 
+### Remember imported drafts (`transfer.remember-drafts`)
+
+Keeps import receipts here so deleted drafts do not reappear.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `transfer.plugin-takeover` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `keys` | `array<string (<= 120)> (<= 200)` | Yes | — |
+| `report` | `object` | Yes | — |
+
+#### Answer
+
+No output.
+
+### Import old drafts on this device (`transfer.retry`)
+
+Adds only missing drafts for this account, on this device. Nothing is sent or overwritten.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; uses `transfer.old-version`, `transfer.old-device` |
+| Feature | `transfer.plugin-takeover` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `things` | `array<object> (<= 50)` | Yes | — |
+
 ### Keep the original text for review (`transfer.save-remarks`)
 
 Keeps unreadable or conflicting text and its location on this device without syncing it.
