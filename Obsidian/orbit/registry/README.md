@@ -7,7 +7,7 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `modules.jsonl`: registered module IDs, bilingual names, duties, zones, waves, and default dependencies.
 - `words.jsonl`: shared glossary, forbidden terms, mixed pairs, plain exceptions, and team-only words.
 - `origins.txt`: frozen list of 1,270 legacy survey and inventory origin keys.
-- `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (499) and Personal (285) editions.
+- `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (504) and Personal (285) editions.
 - `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
 

@@ -1,8 +1,9 @@
-import { createMatchIndex, type MatchEntry } from "../../shared/match/index.ts";
+import { createMatchIndex, foldText, type MatchEntry } from "../../shared/match/index.ts";
 import type { Finding, ModuleState, Name, Page, Setting, SettingsStay } from "../../contracts/config.ts";
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
 import { PAGES, pageById } from "./pages.ts";
+import { switchOn } from "./switches.ts";
 import { matchesWhen, splitSentence, type SettingEnv } from "./sentence.ts";
 
 export type Hit =
@@ -26,7 +27,7 @@ export const levelOf = ({ at }: Setting): { readonly page: Page; readonly advanc
   return { page: of, advanced: of.groups.find(({ id }) => id === group)?.level === "advanced" };
 };
 export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
-const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...zh.split(" "), en]).filter(Boolean);
+const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...zh.split(" "), ...en.split("; ")]).filter(Boolean);
 const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?: readonly Name[]; readonly symptoms?: readonly string[] } = {}): MatchEntry<Hit> =>
   ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
 const homeOf = ({ opens, id }: Former) => (opens?.split(".") ?? id.split("-"))[0]!;
@@ -46,11 +47,20 @@ export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<
 }
 
 export function finder(scope: Scope): (words: string) => Answer {
-  const index = createMatchIndex(entriesOf(scope));
+  const entries = entriesOf(scope), index = createMatchIndex(entries);
+  const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
+    [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const search = (words: string) => {
+    const hits = index.search(words);
+    if (hits.length) return hits;
+    const sentence = " " + foldText(words).replace(/[?!.,:;]/g, " ") + " ";
+    const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
+    return phrase ? index.search(phrase) : hits;
+  };
   return words => {
-    const found = index.search(words), trouble = found.find(({ entry }) => entry.data!.kind === "complaint"), others = found.filter(({ entry }) => entry.data!.kind !== "complaint");
+    const found = search(words), trouble = found.find(({ entry }) => entry.data!.kind === "complaint"), others = found.filter(({ entry }) => entry.data!.kind !== "complaint");
     return {
-      trouble: trouble ? { of: trouble.entry.data!.of as Trouble, leads: !others[0] || others[0].score <= trouble.score } : null,
+      trouble: trouble ? { of: trouble.entry.data!.of as Trouble, leads: !others.some(hit => hit.reason === "name" || hit.reason === "reading" || hit.score > trouble.score) } : null,
       hits: others.slice(0, MOST).map(({ entry }) => entry.data as Other),
     };
   };
@@ -68,9 +78,12 @@ export async function judge({ causes }: Trouble, modules: readonly ModuleState[]
   const fine: Name[] = [], settings = new Map(modules.flatMap(({ settings = [] }) => settings.map(one => [one.id, one] as const)));
   for (const cause of causes) {
     if ("off" in cause) {
-      const state = modules.find(({ id }) => id === cause.off)?.state;
-      if (state === "off") return { cause: { says: offNow, fix: { zh: "启用", en: "Switch it on" }, by: cause }, fine };
-      if (state) fine.push(isOn);
+      const feature = modules.find(({ id }) => id === cause.off);
+      if (feature?.state === "off") {
+        const { module, name } = switchOn(modules, feature);
+        return { cause: { says: offNow, fix: name, by: { off: module } }, fine };
+      }
+      if (feature) fine.push(isOn);
     } else if ("ask" in cause) {
       const findings = await stay.check?.(cause.ask);
       if (!findings) continue;

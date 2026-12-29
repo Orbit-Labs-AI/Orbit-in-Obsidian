@@ -43,11 +43,11 @@ test("a claim never accepts a version the reviewer did not see; confirming the n
   const after = a.store.lookUp.get(article, id)!;
   assert.ok(after.approved);
   assert.equal(after.$.open.length, 0);
-  assert.equal(after.$.made.by.person, "ann");
-  assert.equal(a.store.lookUp.wrote(article, id, "title")?.by.person, "ben");
+  assert.equal(after.$.made.by?.person, "ann");
+  assert.equal(a.store.lookUp.wrote(article, id, "title")?.by?.person, "ben");
 });
 
-test("two people who add a tag while apart have no conflict, and a third can go on adding", async () => {
+test("two people who add a tag while apart have no conflict, and a third can go on adding", { tags: ["store.field-merge"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "new", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -82,7 +82,7 @@ test("a patch names only touched entries; by-person writes cannot change somebod
   await assert.rejects(decide(a, tx => tx.resolve(article, id, "choices/ben", true, row.$.revision)), { reason: "forbidden" });
 });
 
-test("only the revision that includes all current heads may settle a conflict, even by keeping the shown value", async () => {
+test("only the revision that includes all current heads may settle a conflict, even by keeping the shown value", { tags: ["store.field-merge"] }, async () => {
   const a = await open(1), b = await open(2);
   await decide(a, tx => tx.create(article, { title: "new", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -114,7 +114,7 @@ test("trash lists the last whole record even while an edit waits for its parent"
   assert.equal(look.get(article, id), undefined);
   assert.equal(look.fate(article, id), "on-its-way");
   assert.deepEqual(look.deleted(article, id)?.$.open.map(q => q.is), ["incomplete"]);
-  assert.deepEqual([...look.deletedOf(article)].map(row => [row.key, row.title, row.$.last.by.person]), [[id, "work", "ann"]]);
+  assert.deepEqual([...look.deletedOf(article)].map(row => [row.key, row.title, row.$.last.by?.person]), [[id, "work", "ann"]]);
   await a.receive([b.file(parent!.act)]);
   assert.equal(look.get(article, id)?.title, "newer");
   assert.deepEqual([...look.deletedOf(article)], []);
@@ -146,7 +146,7 @@ test("withdrawing a deletion does not withdraw another deletion or replace the o
   await assert.rejects(decide(a, tx => tx.restore(article, id, "$gone", null, left!.act)), { reason: "stale" });
   assert.equal(a.store.lookUp.fate(article, id), "deleted");
   await decide(a, tx => tx.restore(article, id));
-  assert.equal(a.store.lookUp.get(article, id)!.$.made.by.person, "ann");
+  assert.equal(a.store.lookUp.get(article, id)!.$.made.by?.person, "ann");
 });
 
 test("live updates name exactly the changed rows and long text stays out of the checkpoint", async () => {
@@ -212,7 +212,7 @@ test("a judgement cannot cover an unreadable value and an older build cannot wri
   assert.equal(newer.store.lookUp.get(next, id)?.title, "x".repeat(120));
 });
 
-test("going on without a missing reply cannot resolve or approve it, even at the instant it returns", async () => {
+test("going on without a missing reply cannot resolve or approve it, even at the instant it returns", { tags: ["store.stop-waiting"] }, async () => {
   const a = await open(61), b = await open(62), c = await open(63);
   const make = await decide(a, tx => tx.create(article, { title: "start", stage: "draft" }, { key: id }));
   const lost = await decide(a, tx => tx.change(article, id, { title: "first reply" }));
@@ -240,15 +240,26 @@ test("going on without a missing reply cannot resolve or approve it, even at the
   assert.equal(b.store.lookUp.get(article, id)?.approved, true);
 });
 
-test("an old source may know the original date and only the last author, neither fact is invented", async () => {
+test("an old source may know the original date and only the last author, neither fact is invented", { tags: ["store.late-files"] }, async () => {
   const a = await open(86), b = await open(87);
-  const source = { from: "team/articles", place: "a.md", by: { person: "ann" }, made: { at: "2025-01-04T10:00:00Z" } };
+  const source = { from: "team/articles", place: "a.md", by: { person: "bo" }, made: { at: "2025-01-04T10:00:00Z" } };
   const taken = await decide(a, tx => tx.takeOver(article, id, { ...source, values: { title: "first", stage: "draft" } }));
   await b.receive(a.files());
   const origin = (await b.act(taken!.act))!.do[0]!.old!;
   const { sum, ...given } = origin;
   assert.equal(sum, await a.store.hash([source.place, source.by, null, source.made, { title: "first", stage: "draft" }]));
   assert.deepEqual(given, source);
+  for (const device of [a, b]) {
+    await device.store.load(article);
+    const { made, last } = device.store.lookUp.get(article, id)!.$;
+    assert.deepEqual(made.old, { from: source.from, place: source.place, broughtBy: taken!.by });
+    assert.equal(made.by, undefined);
+    assert.equal(made.at, source.made.at);
+    assert.equal(made.device, null);
+    assert.deepEqual(last.by, source.by);
+    assert.equal(last.at, undefined);
+    assert.deepEqual(device.store.lookUp.wrote(article, id, "title"), last);
+  }
 });
 
 test("a proven old predecessor can replace its own fields but not an unrelated branch, and an unproven deletion hides nothing", async () => {
@@ -272,7 +283,7 @@ test("a proven old predecessor can replace its own fields but not an unrelated b
   assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
-test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {
+test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts"] }, async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
   for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);

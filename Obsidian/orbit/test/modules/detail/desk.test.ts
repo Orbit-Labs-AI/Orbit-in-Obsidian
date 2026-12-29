@@ -11,6 +11,7 @@ import { Page, type Rival } from "../../../src/modules/detail/page.ts";
 import { controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -55,7 +56,7 @@ const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, ui: { li
 const given = (drawn: unknown) => { const { props } = drawn as { props: any }; return props.spec ?? props; };
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
 
-test("a title that is refused stays with its own task: the next one is not touched, and the person hears whose it was", async () => {
+test("a title that is refused stays with its own task: the next one is not touched, and the person hears whose it was", { tags: ["task.optimistic"] }, async () => {
   const { world, me, desk, told, make, change, open } = await alone(), [a] = await make({ title: "U-015" }), [b] = await make({ title: "U-006" });
   const page = await open(a!, [a!, b!]), base = page.text("title")!;
   await change(a!, { title: "Somebody else's" });
@@ -101,7 +102,7 @@ test("a save never waits forever: the same words at a newer revision come back a
   await world.finish(quiet.leave());
 });
 
-test("two choices one right after the other are both stored, though the second was made on what stood before the first", async () => {
+test("two choices one right after the other are both stored, though the second was made on what stood before the first", { tags: ["task.change-queue"] }, async () => {
   const { world, me, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   const both = [page.change("due", "2027-01-01"), page.change("due", "2027-01-02"), page.change("tags", { add: ["map"] }), page.change("priority", "high")];
   deepStrictEqual(await world.finish(Promise.all(both)), [true, true, true, true]);
@@ -109,7 +110,7 @@ test("two choices one right after the other are both stored, though the second w
   deepStrictEqual([due, priority, tags, page.troubles.peek().size, page.news.peek()], ["2027-01-02", "high", ["map"], 0, []]);
 });
 
-test("a choice over what somebody has just changed is refused at its place, and the page shows what holds", async () => {
+test("a choice over what somebody has just changed is refused at its place, and the page shows what holds", { tags: ["task.change-queue", "task.optimistic"] }, async () => {
   const { world, orbit, make, open } = await alone(), [key] = await make({ title: "One" }), page = await open(key!);
   const theirs = orbit.me.call(updateTask, { tasks: [key!], set: { due: "2027-05-05" } }), mine = page.change("due", "2027-01-01");
   strictEqual(await world.finish(mine), false);
@@ -500,7 +501,7 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
-  deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
+  deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
   for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
@@ -571,7 +572,7 @@ test("a list from which one takes one thing keeps its version as well, and what 
   deepStrictEqual([...page.troubles.peek().keys()], ["parent"]);
 });
 
-test("a number slip keeps what was typed across a change in between, and refuses to write over what nobody saw", async () => {
+test("a number slip keeps what was typed across a change in between, and refuses to write over what nobody saw", { tags: ["task.optimistic"] }, async () => {
   const { world, a, b, meet } = await pair(), [key] = await a.make({ title: "Est", estimate: 2 });
   await meet();
   const page = await a.open(key!), view = viewOf(a, page), held = view.hold("estimate"), field = given(view.control("estimate", () => {}, held));
@@ -779,4 +780,45 @@ test("the word for the state offers only states; Delete stands in All actions al
   const one = await alone(), [key] = await one.make({ title: "One" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page), of = (lines: readonly { readonly id: string; readonly section?: string }[]) => lines.filter(line => line.id === "detail.delete").map(line => line.section);
   deepStrictEqual([of(view.states() as never), of(view.rare() as never)], [[], ["danger"]]);
   ok(view.states().length > 2);
+});
+
+test("unknown writers and times say unknown in a team and never mention others alone", async () => {
+  const solo = await alone(), [sKey] = await solo.make({ title: "Solo" }) as [TaskKey], sView = viewOf(solo, await solo.open(sKey));
+  const unknownStamp = { act: "a.1", n: 1, device: null, old: { from: "dev23", place: "old.md", broughtBy: { person: "gh-bob" } } };
+  const datedUnknown = { ...unknownStamp, at: "2027-01-05T09:30:00Z" };
+  deepStrictEqual(sView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(!sView.wrote(datedUnknown)[1]!.includes("unknown"));
+  ok(!sView.wrote(datedUnknown)[1]!.includes("gh-bob"));
+  const { a } = await pair(), [tKey] = await a.make({ title: "Team" }) as [TaskKey], tView = viewOf(a, await a.open(tKey));
+  deepStrictEqual(tView.wrote(unknownStamp), ["未知", "unknown"]);
+  ok(tView.wrote(datedUnknown)[1]!.startsWith("unknown, "));
+  ok(!tView.wrote(datedUnknown)[1]!.includes("gh-bob"));
+});
+
+test("#4371: a live imported task without a known author shows Unknown for askedBy and unknown acceptor in a team, stays quiet alone, and omits askedBy on blank pages", async () => {
+  const { arrange } = await import("../../../src/modules/detail/rules.ts");
+  const { taskItem } = await import("../../../src/contracts/task.ts");
+  for (const mode of ["team", "solo"] as const) {
+    const one = mode === "team" ? await team() : await alone(), key = "task:old-live" as TaskKey;
+    const set = { title: "Old draft", status: "in-review", priority: "none", rank: "s", archived: false, editing: "asker" };
+    const sum = await one.orbit.store.hash(["book.md", null, null, null, set]);
+    await one.world.finish(one.orbit.store.commit({ by: { person: "gh-bob" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }));
+    const page = await one.open(key), now = page.now.peek()!;
+    if (now.fate !== "here") throw new Error(now.fate);
+    const ui = arrange(taskItem, taskItem.parts, now.values, new Set(), name => !now.mayNot.includes(name), mode);
+    const view = viewOf(one, page);
+    if (mode === "team") {
+      deepStrictEqual([now.values["askedBy"], now.values["acceptor"]], [null, null]);
+      ok(ui.facts.includes("askedBy"));
+      const list = view.facts(ui.facts) as { props?: { properties?: readonly { id: string; draw?: readonly [string, string] }[] } };
+      deepStrictEqual(list.props?.properties?.find(p => p.id === "askedBy")?.draw, ["未知", "Unknown"]);
+      ok(now.lines.some(line => line.words.en === "It waits for acceptance; the acceptor is unknown."));
+      await one.world.finish(one.desk.openNew("task.create", {}));
+      const blankUi = arrange(taskItem, {}, one.blank().values.peek(), new Set(), name => one.blank().may(name), "team");
+      strictEqual(blankUi.facts.includes("askedBy"), false);
+    } else {
+      strictEqual(ui.facts.includes("askedBy"), false);
+      ok(now.lines.every(line => !/unknown/i.test(line.words.en)));
+    }
+  }
 });

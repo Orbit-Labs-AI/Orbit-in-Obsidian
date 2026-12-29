@@ -3,6 +3,7 @@ import { boardModule } from "../contracts/board.ts";
 import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { detailModule } from "../contracts/detail.ts";
+import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
@@ -17,6 +18,7 @@ export const modules: readonly Module[] = [
   { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
+  { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
