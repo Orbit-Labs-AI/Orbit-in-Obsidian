@@ -1,15 +1,8 @@
 @layer orbit.parts {
   .orbit-action-row {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     min-block-size: var(--orbit-target);
     gap: 4px 12px;
-  }
-
-  /* The row hangs, not its first button: so each line of it begins with a sign at the edge. */
-  .orbit-action-row:has(> .orbit-button:first-child) {
-    margin-inline-start: -10px;
   }
 
   .orbit-action-row > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
@@ -17,8 +10,6 @@
   }
 
   .orbit-action-row-end {
-    display: flex;
-    align-items: center;
     gap: 4px 12px;
     margin-inline-start: auto;
   }
@@ -38,10 +29,6 @@
   .orbit-action-row:not(:has(> .orbit-action-row-end > .orbit-button)) > .orbit-sentence-pattern:first-child + .orbit-action-row-end:has(> .orbit-unfolding-action) {
     flex: none;
     gap: 0;
-  }
-
-  .orbit-action-row-end > .orbit-unfolding-action + .orbit-button {
-    margin-inline-start: 8px;
   }
 
   /* A state with its acts and one sign that puts it away. */
