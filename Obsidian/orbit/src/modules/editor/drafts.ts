@@ -1,5 +1,6 @@
 import { writtenAt } from "../../shared/author.ts";
 import {
+  ageDrafts,
   DRAFTS_KEPT,
   deleteDraft,
   draftChanged,
@@ -10,8 +11,10 @@ import {
   type DraftRecord,
   type EditorDraftPort,
 } from "../../contracts/editor.ts";
-import { digest, Refusal, type Context, type Look, type Rec } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Day, type Look, type Rec, type Speaker } from "../../kernel/index.ts";
 
+const DAYS_KEPT = 90;
+const DAY_MS = 86_400_000;
 const MAX_KEY_LENGTH = 200;
 const MAX_PREVIEW_LENGTH = 240;
 
@@ -71,6 +74,30 @@ export function oldestClosed(look: Look, isOpen: (key: DraftKey) => boolean) {
   return oldest;
 }
 
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10) as Day;
+
+export const uncounted = (look: Look, isOpen: (key: DraftKey) => boolean, now: number) =>
+  [...look.all(drafts)].filter(row => row.idle?.on !== dayOf(now) && !isOpen(draftPartsOf(row)));
+
+export function idleAfter(look: Look, row: Rec<typeof drafts>, now: number) {
+  const days = (row.idle?.days ?? 0) + 1, edited = Date.parse(draftAt(look, row) ?? "");
+  return days >= DAYS_KEPT && edited < now - DAYS_KEPT * DAY_MS ? null : { days, on: dayOf(now) };
+}
+
+const inTurn = (context: Context, run: (caller: Speaker) => Promise<void>) =>
+  context.work.run({ keys: ["drafts"], lane: "now", from: context.own }, run);
+
+export async function sweepDrafts(context: Context, isOpen: (key: DraftKey) => boolean): Promise<void> {
+  const due = () => uncounted(context, isOpen, context.now()).map(row => row.$.revision);
+  if (!due().length) return;
+  let removed: readonly { readonly draft: string; readonly module: string }[] = [];
+  await inTurn(context, async caller => {
+    const expect = due();
+    if (expect.length) ({ removed } = (await caller.call(ageDrafts, {}, { expect })).out);
+  });
+  for (const gone of removed) if (!context.signal.aborted) context.emit(draftChanged, { ...gone, kind: "deleted" });
+}
+
 export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) => boolean): EditorDraftPort {
   const mustRun = () => {
     if (context.signal.aborted) throw new Refusal("off", fields.missing);
@@ -79,16 +106,18 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
     async get(key) {
       if (context.signal.aborted) return undefined;
       const id = draftKeyToId(key);
-      const row = context.get(drafts, id);
-      if (!row) return undefined;
-      const { text } = await context.text(drafts, id, "text");
-      return rowToDraftRecord(context, row, text);
+      let found: DraftRecord | undefined;
+      await inTurn(context, async () => {
+        const row = context.get(drafts, id);
+        if (row) found = rowToDraftRecord(context, row, (await context.text(drafts, id, "text")).text);
+      });
+      return found;
     },
     async put(draft) {
       mustRun();
       const id = draftKeyToId(draft.key);
       const module = draft.key[0];
-      await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
+      await inTurn(context, async caller => {
         const oldest = context.get(drafts, id) ? undefined : oldestClosed(context, isOpen);
         await caller.call(setDraft, {
           draft: id,
@@ -117,7 +146,7 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
       const id = draftKeyToId(key);
       const module = key[0];
       let removed = false;
-      await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
+      await inTurn(context, async caller => {
         const row = context.get(drafts, id);
         if (!row) return;
         await caller.call(deleteDraft, { draft: id }, { expect: row.$.revision });

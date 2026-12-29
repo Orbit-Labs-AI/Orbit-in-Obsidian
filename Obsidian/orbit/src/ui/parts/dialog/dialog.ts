@@ -2,7 +2,7 @@ import { computed, untracked } from "@preact/signals";
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { focusDialog, openLayer, roomOf, type Layer } from "../../layers.ts";
+import { focusDialog, openLayer, roomOf, watchRoom, type Layer } from "../../layers.ts";
 import type { End } from "../../life.ts";
 import { clamp, fit, px, stretch, type Box, type Edge } from "../../place.ts";
 import type { From } from "../../press.ts";
@@ -195,9 +195,9 @@ export const Dialog = component({
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
   life.effect(() => {
-    const { visualViewport: seenPart } = win.value, ends = [life.on(win.value, "resize", look), ...seenPart ? ["resize", "scroll"].map(type => life.on(seenPart as EventTarget, type, look)) : []];
+    const stop = watchRoom(win.value, life, look);
     untracked(look);
-    return () => { for (const end of ends) end(); };
+    return stop;
   });
   const shownPage = () => frame.current!.querySelector<HTMLElement>(".orbit-dialog-body:not([inert])")!;
   ui.drawn(() => {
