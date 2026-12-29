@@ -21,10 +21,11 @@ type Manager = {
   loadPlugin(id: string, ...args: unknown[]): Promise<unknown>;
 };
 
-export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport) {
-  const { plugins, appId, hotkeyManager, internalPlugins } = app as App & {
+export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport, prepare?: () => Promise<void>) {
+  const { plugins, appId, hotkeyManager, internalPlugins, commands } = app as App & {
     appId: string;
     plugins: Manager;
+    commands?: { commands?: Record<string, unknown> };
     hotkeyManager: { load(): Promise<void> };
     internalPlugins?: { plugins: { sync?: { enabled: boolean; instance?: { vaultId?: string } } } };
   };
@@ -43,6 +44,8 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const key = config + "/previous-plugins";
   return {
     config, installed, live, read, support, desktop: !!fs.getBasePath,
+    ...(prepare ? { prepare } : {}),
+    commands: () => Object.keys(commands?.commands ?? {}).filter(id => id.startsWith("orbit:")),
     current: () => !signal.aborted,
     exists: (path: string) => adapter.exists(path),
     unsupported: () => /^0\.0\.1(?:$|[+-])/.test(plugins.manifests["orbit-personal"]?.version ?? ""),
@@ -53,6 +56,11 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
         git: await adapter.exists(".git"), sync: !!(native?.enabled && native.instance?.vaultId),
         policy: await adapter.exists("Tools/obsidian/sync.json"),
       };
+    },
+    oldSyncActive() {
+      if (!live().includes("orbit-sync")) return false;
+      const s = plugins.plugins["orbit-sync"]?.api?.status?.();
+      return !!s && s.state !== "off";
     },
     busy() {
       let dirty = false;
@@ -67,7 +75,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
       if (live().includes("orbit-sync")) {
         const s = plugins.plugins["orbit-sync"]?.api?.status?.();
         if (!s || s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts || s.skipped?.length
-          || s.holds?.some(hold => !hold.dead) || !(s.state === "synced" || (s.state === "off" && live().includes("obsidian-git")))) return "Orbit Sync";
+          || s.holds?.some(hold => !hold.dead) || !["synced", "off"].includes(s.state)) return "Orbit Sync";
       }
       return "";
     },

@@ -15,6 +15,7 @@ const words = {
 } satisfies Record<string, Words>;
 /** The person, or the end of what he looked at, has stopped it: that needs no words. */
 const QUIET = new Set(["cancelled", "stopped", "over"]);
+export const isQuiet = (error: unknown) => error instanceof Refusal && QUIET.has(error.reason);
 
 /** The kernel gives these words to a refusal that was written for developers, and it wraps every other error in one. */
 const UNSAID = new Refusal("failed", "").says.zh;

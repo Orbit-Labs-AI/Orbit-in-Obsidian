@@ -1,8 +1,8 @@
-import { getLanguage, Notice, Plugin } from "obsidian";
+import { getLanguage, Notice, Platform, Plugin, type App } from "obsidian";
 import { filesHeld } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -208,35 +208,70 @@ export default class OrbitPlugin extends Plugin {
 
   async #open() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
+    const life = new AbortController();
+    this.register(() => life.abort());
+    const phone = () => {
+      const mobile = (this.app as App & { isMobile?: boolean }).isMobile;
+      return typeof mobile === "boolean" ? mobile : Boolean(Platform.isMobile);
+    };
     const shown = new Set<string>();
-    const tell = (words: Name) => {
+    let fallbackNotice = (words: Name, duration = 10_000) => {
+      if (life.signal.aborted) return;
+      const notice = new Notice(words[language], duration);
+      life.signal.addEventListener("abort", () => { notice.hide?.(); }, { once: true });
+    };
+    let showNotice: (words: Name, options?: { key?: string; lasting?: boolean; action?: { label: Name; onPress: () => void } }) => void = words => fallbackNotice(words);
+    const tell = (words: Name, action?: { label: Name; onPress: () => void }) => {
       if (shown.has(words.en)) return;
       shown.add(words.en);
-      if (this.shell) this.shell.say([words.zh, words.en]);
-      else new Notice(words[language], 10000);
+      if (this.shell) this.shell.say([words.zh, words.en], action && { label: [action.label.zh, action.label.en], onPress: action.onPress });
+      else showNotice(words, { key: words.en, ...(action && { action }) });
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const life = new AbortController();
-    this.register(() => life.abort());
-    const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
-      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
+    const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state, toast }] = await Promise.all([
+      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/index.ts"),
     ]);
     const { Switch, openSwitch } = await loadTransfer();
     if (life.signal.aborted || this.#closing) return;
-    const device = transferDevice(this.app, life.signal, this.transferSupport);
+    let prepared: Promise<void> | undefined;
+    const prepare = () => prepared ??= loadTransferReady().then(async ({ loadTransferSupport }) => {
+      const loaded = await loadTransferSupport({ details: device.details });
+      const target = this.transferSupport as Record<string, unknown>;
+      for (const [key, value] of Object.entries(loaded)) {
+        if (target[key] === undefined && value !== undefined) target[key] = value;
+      }
+    }).catch(error => {
+      prepared = undefined;
+      throw error;
+    });
+    const device = transferDevice(this.app, life.signal, this.transferSupport, prepare);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
-    const back = async () => {
-      const orbit = this.running?.orbit;
-      if (orbit) await orbit.me.call(handback, {}, { press: orbit.press() });
-      else await gate.back();
-    };
     let dialog: ReturnType<typeof obsidianHost> | undefined;
-    const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
+    const uiHost = () => this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, back, device.details);
+    }));
+    showNotice = (words, options = {}) => {
+      if (life.signal.aborted) return;
+      if (typeof document === "undefined" || typeof document.createElement !== "function") {
+        fallbackNotice(words, options.lasting ? 0 : 12_000);
+        return;
+      }
+      const show = () => {
+        if (life.signal.aborted) return;
+        toast(uiHost().home, {
+          key: options.key ?? words.en,
+          text: [words.zh, words.en],
+          tone: "warn",
+          ...(options.lasting && { lasting: true }),
+          ...(options.action && { action: { label: [options.action.label.zh, options.action.label.en], onPress: options.action.onPress } }),
+        });
+      };
+      this.app.workspace.onLayoutReady(show);
+    };
+    const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -249,33 +284,48 @@ export default class OrbitPlugin extends Plugin {
       }
       line.setText(words[language]);
     };
-    const pause = async () => {
-      if (sleeping) return this.#closing;
+    const pause = async (why: "start" | "live" | "list") => {
+      if (sleeping || life.signal.aborted) return this.#closing;
       sleeping = true;
+      const wasAwake = Boolean(owner);
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
         this.shell = undefined;
         await closing;
       }
-      status({ zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" });
+      if (life.signal.aborted) return;
+      if (why === "list") {
+        status({ zh: "新版 Orbit 已暂停，重新加载后生效", en: "Orbit is asleep. Reload Obsidian" });
+        showNotice(
+          {
+            zh: "收到旧版插件列表，新版 Orbit 已暂停。在重新加载 Obsidian 前，新旧版本都不会运行。",
+            en: "Orbit stopped because an old plugin list arrived. Neither version is running until Obsidian reloads.",
+          },
+          {
+            key: "transfer:arrived",
+            lasting: true,
+            action: { label: { zh: "重新加载 Obsidian", en: "Reload Obsidian" }, onPress: () => device.reload() },
+          },
+        );
+        return;
+      }
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      status(asleep);
+      if (phone() || wasAwake) {
+        showNotice(asleep, {
+          key: "transfer:asleep",
+          lasting: phone(),
+          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+        });
+      }
     };
-    device.watch(id => gate.owns(id), pause, () => {
-      if (!sleeping) void gate.sleep().then(stop => { if (stop) return pause(); }).catch(console.error);
+    device.watch(id => gate.owns(id), () => pause("live"), () => {
+      if (!sleeping) void gate.sleep(true).then(stop => { if (stop) return pause("list"); }).catch(console.error);
     });
-    if (await gate.sleep()) return pause();
+    if (await gate.sleep()) return pause("start");
     if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
-    if (earlier) {
-      status({ zh: "切回旧版 Orbit", en: "Switch back to legacy Orbit" });
-      try { await gate.awake(); }
-      catch (error) {
-        console.error(error);
-        tell({ zh: "未能读取旧版设置或添加快捷键，仍可切回旧版。", en: "Could not read old settings or add shortcuts. You can still switch back." });
-      }
-      if (sleeping || life.signal.aborted) return;
-      if (await gate.sleep()) return pause();
-    }
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
@@ -334,7 +384,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -401,6 +451,17 @@ export default class OrbitPlugin extends Plugin {
           this.services = services;
           this.pages = pages;
           this.fields = editor.fields;
+          await running.orbit.still();
+          if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+          if (earlier) {
+            try { await gate.awake(); }
+            catch (error) {
+              console.error(error);
+              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
+            }
+            if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+            if (await gate.sleep(true)) return pause("list");
+          }
           this.running = running;
           this.#diagramStop?.();
           const syncDiagrams = () => diagrams.host.applySettings({
@@ -411,9 +472,11 @@ export default class OrbitPlugin extends Plugin {
           syncDiagrams();
           this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
           if (earlier && !this.transferSupport.carrierRunning?.()) {
-            const warning = { zh: "新版同步未运行，点此切回旧版", en: "Orbit sync is not running. Switch back" };
-            status(warning);
-            tell(warning);
+            status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
+            tell(
+              { zh: "新版同步未运行。", en: "Orbit sync is not running." },
+              { label: { zh: "查看详情", en: "Review" }, onPress: open },
+            );
           }
         }
       }).catch(async error => {

@@ -12,6 +12,7 @@ import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
 import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
+import type { ToastSpec } from "../parts/toast/shelf.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Life, Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
@@ -21,7 +22,7 @@ import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
-import { isUnsaid, refusals } from "./refusal.ts";
+import { isQuiet, isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
@@ -75,7 +76,7 @@ export class Shell extends Component {
       language: signal(language), leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
-        if (isUnsaid(error)) console.error(error);
+        if (isUnsaid(error) && !isQuiet(error)) console.error(error);
         if (at) this.#refused(error, at);
       },
     });
@@ -153,7 +154,7 @@ export class Shell extends Component {
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.#session.host.report(error, this.here); };
 
-  say(text: Words) { toast(this.#session.host.home, { key: text[1], text, tone: "warn" }); }
+  say(text: Words, action?: ToastSpec["action"]) { toast(this.host.home, { key: text[1], text, tone: "warn", ...(action && { action }) }); }
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
