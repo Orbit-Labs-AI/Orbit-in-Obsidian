@@ -123,7 +123,7 @@ export function textNode(
 
 export interface AskListOptions {
   readonly plan: Plan;
-  /** The reason that stands above all changes. A change says only what is another one. */
+  /** The reason that stands above all changes. Only where every one of them waits for just that reason does a change leave it out. */
   readonly said: Words | null;
   readonly operations: ReadonlyMap<string, AnyOperation>;
   readonly nameOf?: (key: Key) => string;
@@ -136,6 +136,7 @@ export function drawAskSteps({ plan, said, operations, nameOf, checkboxFor, onTo
   const deps = directDependencies(plan.steps);
   const doneBefore = plan.steps.filter(step => step.state === "done").length;
   const rows: Child[] = [];
+  const isShared = plan.steps.every(step => step.state !== "next" || reasonsLine(step.because)?.[1] === said?.[1]);
 
   if (doneBefore > 0) {
     rows.push(sentence(
@@ -166,7 +167,7 @@ export function drawAskSteps({ plan, said, operations, nameOf, checkboxFor, onTo
       const joinedZh = reqs.join("、");
       noteParts.push(fill(words.dependsOn, { steps: [joinedZh, joined] }));
     }
-    if (reason && reason[1] !== said?.[1]) noteParts.push(reason);
+    if (reason && !isShared) noteParts.push(reason);
     const note: Words | undefined = noteParts.length
       ? [noteParts.map(([zh]) => zh).join(" "), noteParts.map(([, en]) => en).join(" ")]
       : undefined;

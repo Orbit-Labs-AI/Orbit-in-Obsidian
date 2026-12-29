@@ -116,7 +116,7 @@ export function renderQuestionCard(surface: Surface<Screen, Stay>, options: Ques
       .filter((step): step is Plan["steps"][number] => !!step && step.state === "next");
     return summarizeSteps(agentLabel(plan.agent.id), active, ops);
   });
-  if (options.titled) life.effect(() => { surface.title(options.plan.value?.state === "waits" ? headline.value : words.dialogTitle); });
+  if (options.titled) surface.title(derived((): Words => options.plan.value?.state === "waits" ? headline.value : words.dialogTitle));
 
   const reasonText = derived((): Words | null => {
     const plan = options.plan.value;
