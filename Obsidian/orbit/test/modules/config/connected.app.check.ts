@@ -192,7 +192,7 @@ if (scenario === "first") {
     await pane.until("the features stand", said, "Thumbnails");
     const features = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
     check("no team-only switches", !/Access|Roster/.test(features), features);
-    const control = ".vertical-tab-content [role=switch]";
+    const control = ".vertical-tab-content .orbit-checkbox input";
     const inPlace = () => pane.until("the switch is under the pointer", selector => {
       const button = document.querySelectorAll<HTMLElement>(selector)[1]!, box = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
@@ -353,16 +353,16 @@ if (scenario === "first") {
   });
 } else {
   const command = () => "orbit:card.refresh" in (window as any).app.commands.commands;
-  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLElement>(".vertical-tab-content [role=switch]")].map(one => ({ on: one.getAttribute("aria-checked"), right: Math.round(one.getBoundingClientRect().right), top: one.getBoundingClientRect().top })));
-  const turn = async (at: number) => { await pane.run(at => { document.querySelectorAll<HTMLElement>(".vertical-tab-content [role=switch]")[at]!.focus(); }, at); await pane.key(" ", "Space", 32); };
-  step("the page has one line per feature, its switches on one edge", async () => {
+  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLInputElement>(".vertical-tab-content .orbit-checkbox input")].map(one => ({ on: one.checked, left: Math.round(one.getBoundingClientRect().left), top: one.getBoundingClientRect().top })));
+  const turn = async (at: number) => { await pane.run(at => { document.querySelectorAll<HTMLElement>(".vertical-tab-content .orbit-checkbox input")[at]!.focus(); }, at); await pane.key(" ", "Space", 32); };
+  step("the page has one line per feature, its boxes on one edge", async () => {
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:card.refresh"); });
     await hand.until("the view stands", shows, "cards stand here");
     await open("features");
     await pane.until("the features stand", said, "Shows links as cards");
-    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content [role=switch]")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
+    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content .orbit-checkbox input")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
     const all = await switches();
-    assert.deepEqual([all.length, new Set(all.map(({ right }) => right)).size, all.every(({ on }) => on === "true")], [2, 1, true]);
+    assert.deepEqual([all.length, new Set(all.map(({ left }) => left)).size, all.every(({ on }) => on)], [2, 1, true]);
     await pane.picture("features");
   });
   step("switched off, its command goes, its view and its page say so", async () => {
@@ -384,8 +384,8 @@ if (scenario === "first") {
     await pane.until("the features stand", said, "Needs Link cards");
     await turn(0);
     await hand.until("the command is back", command);
-    await pane.until("the focus is back on the switch", () => document.activeElement?.getAttribute("role") === "switch");
-    assert.deepEqual((await switches()).map(({ on }) => on), ["true", "true"]);
+    await pane.until("the focus is back on the box", () => document.activeElement?.matches(".orbit-checkbox input"));
+    assert.deepEqual((await switches()).map(({ on }) => on), [true, true]);
     await close();
     await hand.until("the view is back", shows, "cards stand here");
   });

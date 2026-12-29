@@ -1,9 +1,9 @@
 import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
 import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
-import { Button, component, h, mount, s, SettingIntro, state, Switch, type Host, type Language } from "../../ui/index.ts";
+import { Button, Checkbox, component, h, mount, s, SettingIntro, state, type Host, type Language } from "../../ui/index.ts";
 import { aliasesOf, sayName, toWords } from "./sentence.ts";
 
-const off: Name = { zh: "笔记和记录都还在。", en: "Its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
+const off: Name = { zh: "已停用，笔记和记录都还在。", en: "Switched off; its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
 const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
 /** What stops along with it. */
 const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, state }) => takes.includes(id) && !fixed && state !== "off");
@@ -19,12 +19,19 @@ export function switchOn(all: readonly ModuleState[], one: ModuleState) {
   return { module: start.id, name };
 }
 
+/** What a person can name and do without, in the order of the page. Whatever else can be switched belongs to one of these: the search finds it, and it stands here once it was switched off by itself or has failed. */
+export const NAMED = ["task", "calendar", "project", "decision", "review", "comment", "message", "inbox", "metrics", "activity", "alphaino", "diagram", "card", "genui", "split", "history", "forge", "flow"] as const;
+const rankOf = ({ id }: ModuleState) => { const at = (NAMED as readonly string[]).indexOf(id); return at < 0 ? NAMED.length : at; };
+export const listed = (all: readonly ModuleState[]) => switchable(all)
+  .filter(one => rankOf(one) < NAMED.length || one.state === "failed" || one.state === "off" && first(all, one) === one)
+  .sort((a, b) => rankOf(a) - rankOf(b));
+
 export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
 
 const FeatureRow = component({
   id: "config-feature",
   name: ["一项功能", "A feature"],
-  purpose: ["功能的名称和用途，右边是它的开关。", "The name of a feature and what it is for, with its switch at the end of the line."],
+  purpose: ["功能的名称和用途，勾上就是在用。", "The name of a feature and what it is for; a tick says that it is used."],
   props: { id: s.text(), stay: s.own<SettingsStay>(), press: s.own<() => Event | null>() },
   words: {},
   role: "group",
@@ -49,7 +56,7 @@ const FeatureRow = component({
     const one = all.value.find(one => one.id === id);
     if (!one) return null;
     const start = first(all.value, one), note = one.state === "failed" ? one.says ?? failed : one.state !== "off" ? one.what : start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` };
-    return h(Switch, { label: toWords(one.name), on, note: note.zh && note.en ? toWords(note) : undefined, onChange: turn });
+    return h(Checkbox, { label: toWords(one.name), checked: on, tone: "quiet", ...note.zh && note.en ? { note: toWords(note) } : {}, onChange: next => { void turn(next); } });
   };
 });
 
@@ -64,7 +71,7 @@ function drawFeature(host: Host, stay: SettingsStay, id: string): TabRow["draw"]
 }
 
 /** A row for each feature, so that Obsidian's own search finds it too. */
-export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, kept: (id: string, make: () => TabRow["draw"]) => TabRow["draw"]): readonly TabRow[] => switchable(all).map(({ id, name, what }) => ({
+export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, kept: (id: string, make: () => TabRow["draw"]) => TabRow["draw"]): readonly TabRow[] => listed(all).map(({ id, name, what }) => ({
   id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: aliasesOf({ name, what }), searchable: true, shown: () => true,
   draw: kept(`feature:${id}`, () => drawFeature(host, stay, id)),
 }));

@@ -14,6 +14,27 @@
     box-shadow: none !important;
   }
 
+  /* The pages of the settings: nothing stands between two of them, and the row says itself that it can be pressed. */
+  .orbit-settings-plain .setting-item.mod-navigable {
+    padding: 10px 18px !important;
+    border-radius: var(--radius-m);
+  }
+
+  .orbit-settings-plain .setting-item.mod-navigable::before {
+    content: none !important;
+  }
+
+  .orbit-settings-plain .setting-item.mod-navigable .setting-item-name {
+    font-size: var(--font-text-size);
+    font-weight: 500;
+  }
+
+  @media (hover: hover) {
+    .orbit-settings-plain .setting-item.mod-navigable:hover {
+      background: var(--background-modifier-hover);
+    }
+  }
+
   .setting-item.orbit-settings-row.is-flashing {
     background: color-mix(in oklab, var(--orbit-here) 16%, transparent);
     border-radius: var(--radius-s);

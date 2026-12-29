@@ -286,7 +286,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     const what = lineOf(page.what, here);
 
     const groups: TabGroup[] = [
-      ...page.id === "general" ? [] : [{
+      ...page.id !== "features" ? [] : [{
         id: `${page.id}.intro`,
         rows: [
           {

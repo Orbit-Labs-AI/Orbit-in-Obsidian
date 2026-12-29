@@ -28,7 +28,6 @@ try {
       await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
     await hand.until("folder row", shown, undecided);
-    await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "哪些文件保持私有" : "files stay private");
     await hand.press("choose", undecided);
     const choice = (label: string, picked: boolean) => [...document.querySelectorAll("button")].some(button =>
       button.innerText.trim() === label && !!button.querySelector("svg") && !!button.querySelector("svg circle") !== picked);

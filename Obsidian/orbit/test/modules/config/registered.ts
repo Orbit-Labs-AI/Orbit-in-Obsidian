@@ -24,7 +24,7 @@ export function cards(register: readonly unknown[]): readonly Module[] {
     id: "card", name: { zh: "链接卡片", en: "Link cards" }, what: { zh: "把链接显示成卡片", en: "Shows links as cards" },
     settings: registered(register, "card"), operations: { refresh }, gives: [cardView, command(refresh)],
   });
-  const thumbs = contract({ id: "thumbs", name: { zh: "缩略图", en: "Thumbnails" }, what: { zh: "卡片上的图", en: "The pictures of cards" }, needs: [card] });
+  const thumbs = contract({ id: "genui", name: { zh: "缩略图", en: "Thumbnails" }, what: { zh: "卡片上的图", en: "The pictures of cards" }, needs: [card] });
   return [
     { of: card, load: async () => ({ default: implement(card, context => ({ operations: { refresh: () => context.use(screens).open(cardView) }, gives: { "card.list": screen => { screen.el.createDiv({ text: "cards stand here" }); } } })) }) },
     { of: thumbs, load: async () => ({ default: implement(thumbs, () => ({})) }) },

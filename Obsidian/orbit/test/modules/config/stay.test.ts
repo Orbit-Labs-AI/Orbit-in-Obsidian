@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup, type ModuleState } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords } from "../../../src/modules/config/start.ts";
+import { listed } from "../../../src/modules/config/switches.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -67,7 +68,7 @@ test("a feature that is only started draws no page again; one that is switched o
   await world.finish(orbit.me.call(switchModule, { module: "card", on: false, for: "device" }, { press: orbit.press() }));
   await world.finish(orbit.still());
   assert.ok(fills() > before);
-  assert.deepEqual(rows("writing"), ["writing.what", "off:card", "export.replace-builtin-pdf", "writing.advanced"]);
+  assert.deepEqual(rows("writing"), ["off:card", "export.replace-builtin-pdf", "writing.advanced"]);
 });
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
@@ -112,6 +113,14 @@ test("the first page says where Orbit is found from now on, and speaks of underl
   }
   const names = (again: boolean, form: "computer" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|Orbit at the bottom right/, /命令面板|command palette/].map(place => place.test(words)));
   assert.deepEqual([names(false, "computer"), names(false, "phone"), names(true, "computer")], [[[true, false], [true, false]], [[false, true], [false, true]], [[false, false], [false, false]]]);
+});
+
+test("Features names what a person can do without, in its order; what lies beneath stands there only once it was switched off by itself or has failed", () => {
+  const one = (id: string, state: ModuleState["state"], needs: readonly string[] = [], more: Partial<ModuleState> = {}): ModuleState => ({ id, name: { zh: id, en: id }, what: { zh: id, en: id }, state, needs, takes: [], ...more });
+  const ids = (...all: ModuleState[]) => listed(all).map(({ id }) => id);
+  assert.deepEqual(ids(one("anchor", "running"), one("metrics", "idle"), one("ui", "running", [], { fixed: true }), one("task", "running"), one("board", "idle", ["task"])), ["task", "metrics"]);
+  assert.deepEqual(ids(one("task", "running"), one("board", "off", ["task"]), one("model", "failed")), ["task", "board", "model"]);
+  assert.deepEqual(ids(one("task", "off"), one("board", "off", ["task"])), ["task"], "what only follows says nothing of its own");
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
