@@ -1290,7 +1290,7 @@ export class OrbitAdapter implements PeerAdapter {
     this.host = host;
     await host.launch({ earlyAttach: !firstBoot });
     await host.openVault();
-    await host.eval(seedGuideOffProfile, guideOffSettings(), false);
+    if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
     const { missing } = await host.enablePlugins(plugins);
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await this.waitKernelReady(host);

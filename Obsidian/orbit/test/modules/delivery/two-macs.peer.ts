@@ -194,7 +194,7 @@ async function launch(firstBoot: boolean): Promise<void> {
   host = new Host({ name: order.role, home, userdata, vault, port, log: logFile }, { log });
   await host.launch({ earlyAttach: !firstBoot });
   await host.openVault();
-  await host.eval(seedGuideOffProfile, guideOffSettings(), false);
+  if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
   hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
   await hand.run(() => { localStorage.setItem("language", "en"); });
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
