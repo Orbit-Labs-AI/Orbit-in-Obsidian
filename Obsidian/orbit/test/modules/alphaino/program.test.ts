@@ -1,4 +1,4 @@
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { MODEL } from "./door.ts";
 import { Lab } from "./lab.ts";
@@ -23,5 +23,5 @@ test("a question in a comment gets one answer in its thread, written by the agen
   deepStrictEqual(sent!.answer.input.seal, "seal-1");
   await lab.until("the worker goes", () => lab.workers.activeCount === 0);
   strictEqual(sent!.answer.closed, 1);
-  ok(lab.kept(request) === undefined);
+  deepStrictEqual([lab.kept(request)?.state, lab.kept(request)?.answer?.startsWith("comment:")], ["placed", true]);
 });

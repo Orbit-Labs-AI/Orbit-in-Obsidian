@@ -1,16 +1,52 @@
-import type { InclusionReason } from "../../contracts/context.ts";
+import { contextLimits, type InclusionReason } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { Refusal, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { find, placeOf, spanOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
+import { find, placeOf, read, spanOf, type FileKey, type Place, type Spot } from "../../shared/markdown/place.ts";
 import type { Block, Heading, MarkdownTree } from "../../shared/markdown/tree.ts";
-import type { Citation, Packet } from "./budget.ts";
+import type { Citation, GroupBatch, OrderedPart, Packet } from "./budget.ts";
 
 export interface Picked {
   readonly address: string;
   readonly why: InclusionReason;
   readonly seen: string | null;
   readonly words: string | null;
+}
+
+interface CutBlock {
+  readonly at: string;
+  readonly key: string | null;
+  readonly kind: string;
+  readonly chars: number;
+}
+
+interface HeadingEntry {
+  readonly from: number;
+  readonly stack: readonly Heading[];
+}
+
+function headingIndex(tree: MarkdownTree): HeadingEntry[] {
+  const index: HeadingEntry[] = [];
+  const stack: Heading[] = [];
+  for (const block of tree.roots) {
+    if (block.kind !== "heading") continue;
+    while (stack.length && stack.at(-1)!.level >= block.level) stack.pop();
+    stack.push(block);
+    index.push({ from: tree.locate(block).from, stack: [...stack] });
+  }
+  return index;
+}
+
+function headingsAbove(index: readonly HeadingEntry[], from: number, level: number): readonly Heading[] {
+  let low = 0, high = index.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (index[mid]!.from < from) low = mid + 1;
+    else high = mid;
+  }
+  const entry = index[low - 1];
+  if (!entry) return [];
+  return level < 7 ? entry.stack.filter(h => h.level < level) : entry.stack;
 }
 
 function above(tree: MarkdownTree, spot: Spot): Heading[] {
@@ -49,34 +85,55 @@ export class Note {
   readonly #file: FileKey;
   readonly #title: string;
   readonly #private: boolean;
+  readonly #cut: readonly CutBlock[];
+  readonly #reportedCut = new Set<CutBlock>();
   readonly #used = new Set<Block>();
   readonly #neighbours: Generator<Block>[] = [];
   readonly #headings = new Set<Heading>();
+  readonly #emittedHeadings = new Set<Heading>();
+  readonly #picks: { readonly from: number; readonly to: number }[] = [];
   #whole = false;
 
   static async read(as: Speaker, file: FileKey, path: string, privateNote: boolean): Promise<Note> {
-    const blocks: string[] = [];
+    const parts: string[] = [];
+    const cut: CutBlock[] = [];
     const page = (after?: string) => as.call(getBlocks, { file, budget: 200_000, ...(after && { after }) });
     let { out } = await page();
     const version = out.version;
+    let prevKind: string | null = null;
     for (;;) {
       if (out.path !== path || version !== out.version) throw new Refusal("changed", "Note changed");
       for (const block of out.blocks) {
-        if (block.cut) throw new Refusal("too-long", "The block is incomplete");
-        blocks.push(block.text);
+        if (block.cut) {
+          const parsed = read((file + block.at) as Place);
+          cut.push({ at: block.at, key: parsed?.first?.key ?? null, kind: block.kind, chars: block.text.length + block.cut });
+          continue;
+        }
+        if (block.kind === "row") {
+          if (prevKind === "row") {
+            parts.push("\n" + block.text);
+          } else {
+            const cols = parse(block.text + "\n| - |").roots[0]?.children[0]?.children.length || 1;
+            parts.push((parts.length ? "\n\n" : "") + block.text + "\n| " + Array(cols).fill("---").join(" | ") + " |");
+          }
+        } else {
+          parts.push((parts.length ? "\n\n" : "") + block.text);
+        }
+        prevKind = block.kind;
       }
       if (!out.next) break;
       out = (await page(out.next)).out;
     }
-    return new Note(file, path, version, blocks.join("\n\n"), privateNote);
+    return new Note(file, path, version, parts.join(""), privateNote, cut);
   }
 
-  private constructor(file: FileKey, path: string, version: string, text: string, privateNote: boolean) {
+  private constructor(file: FileKey, path: string, version: string, text: string, privateNote: boolean, cut: readonly CutBlock[]) {
     this.#file = file;
     this.#tree = parse(text);
     this.#version = version;
     this.#title = path.split("/").at(-1)!.replace(/\.md$/i, "") || path;
     this.#private = privateNote;
+    this.#cut = cut;
   }
 
   add(packet: Packet, { address, why, seen, words }: Picked) {
@@ -86,10 +143,19 @@ export class Note {
       this.#whole = true;
       const changed = (!!seen && seen !== revision) || (!!words && !tree.text.includes(words));
       packet.add({ ...base, kind: "note", changed }, tree.roots.map(b => tree.source(b)));
+      for (const block of this.#cut) this.#omitCut(packet, block);
       return;
     }
     const found = find(tree, address as Place, seen === revision);
     if (found.state === "gone" || found.state === "unsure") {
+      const written = read(address as Place);
+      const key = written?.first?.key ?? null;
+      const cut = this.#cut.find(entry => this.#file + entry.at === address || (key !== null && entry.key === key));
+      if (cut) {
+        this.#reportedCut.add(cut);
+        packet.omit("passage", address, "too-long", `${cut.kind} block (${cut.chars} chars)`, seen);
+        return;
+      }
       packet.omit("passage", address, found.state === "gone" ? "gone" : "changed", found.state, seen);
       return;
     }
@@ -112,38 +178,96 @@ export class Note {
       packet.add({ ...at, kind: "passage" }, [selected]);
     }
     for (const block of spot.blocks) {
-      for (let at: Block | null = block; at; at = tree.locate(at).parent) this.#used.add(at);
+      for (let current: Block | null = block; current; current = tree.locate(current).parent) this.#used.add(current);
     }
     for (const h of above(tree, spot)) this.#headings.add(h);
+    this.#picks.push({ from: tree.locate(start).from, to: tree.locate(end).to });
     this.#neighbours.push(nearby(tree, start, end));
   }
 
   headings(packet: Packet) {
     if (this.#whole) return;
     const headings = [...this.#headings].filter(h => !this.#used.has(h));
-    for (const h of headings) this.#used.add(h);
-    if (headings.length) packet.add(this.#citation("headings"), headings.map(h => this.#tree.source(h)), "\n");
+    for (const h of headings) this.#emittedHeadings.add(h);
+    if (headings.length) {
+      headings.sort((a, b) => this.#tree.locate(a).from - this.#tree.locate(b).from);
+      packet.add(this.#citation("headings"), headings.map(h => this.#tree.source(h)), "\n");
+    }
   }
 
   around(packet: Packet) {
-    if (!this.#whole) packet.add(this.#citation("around"), this.#nearby());
+    if (this.#whole) return;
+    if (this.#picks.length) {
+      const picks: { from: number; to: number }[] = [];
+      for (const pick of [...this.#picks].sort((a, b) => a.from - b.from || a.to - b.to)) {
+        const last = picks.at(-1);
+        if (last && pick.from <= last.to) last.to = Math.max(last.to, pick.to);
+        else picks.push({ from: pick.from, to: pick.to });
+      }
+      const slotCount = picks.length + 1;
+      const groups = Array.from({ length: slotCount }, (_, slot) => {
+        const suffix = slot === 0 ? " (before)" : slot === slotCount - 1 ? " (after)" : " (between)";
+        const label = this.#title + suffix;
+        const title = label.length <= contextLimits.maxTitle ? label : this.#title;
+        return { citation: this.#citation("around", title) };
+      });
+      const headings = headingIndex(this.#tree);
+      const slotAdded = Array.from({ length: slotCount }, () => new Set<Block>());
+      const slotOf = (from: number) => {
+        let slot = 0;
+        while (slot < picks.length && from >= picks[slot]!.from) slot += 1;
+        return slot;
+      };
+      packet.addGroups(
+        groups,
+        this.#nearbyBatches(headings, slotAdded, slotOf),
+        { kind: "around", address: this.#file, seen: null },
+        "around remainder",
+      );
+    }
+    for (const block of this.#cut) this.#omitCut(packet, block);
   }
 
-  #citation(kind: "headings" | "around"): Citation {
-    return { kind, address: this.#file, title: this.#title, private: this.#private, revision: this.#version,
+  #omitCut(packet: Packet, block: CutBlock) {
+    if (this.#reportedCut.has(block)) return;
+    this.#reportedCut.add(block);
+    packet.omit("passage", this.#file + block.at, "too-long", `${block.kind} block (${block.chars} chars)`);
+  }
+
+  #citation(kind: "headings" | "around", title = this.#title): Citation {
+    return { kind, address: this.#file, title, private: this.#private, revision: this.#version,
       seen: null, changed: false, why: kind === "headings" ? "parent" : "around" };
   }
 
-  *#nearby(): Generator<string> {
+  *#nearbyBatches(
+    headings: readonly HeadingEntry[],
+    slotAdded: readonly Set<Block>[],
+    slotOf: (from: number) => number,
+  ): Generator<GroupBatch> {
     const active = new Set(this.#neighbours);
     while (active.size) {
       for (const iter of active) {
         const next = iter.next();
-        if (next.done) active.delete(iter);
-        else if (!this.#used.has(next.value)) {
-          this.#used.add(next.value);
-          yield this.#tree.source(next.value);
+        if (next.done) {
+          active.delete(iter);
+          continue;
         }
+        const block = next.value;
+        if (this.#used.has(block) || this.#emittedHeadings.has(block as Heading)) continue;
+        const from = this.#tree.locate(block).from;
+        const group = slotOf(from);
+        const added = slotAdded[group]!;
+        if (added.has(block)) continue;
+        const parts: OrderedPart[] = [];
+        for (const h of headingsAbove(headings, from, block.kind === "heading" ? block.level : 7)) {
+          if (added.has(h)) continue;
+          added.add(h);
+          parts.push({ order: this.#tree.locate(h).from, text: this.#tree.source(h) });
+        }
+        added.add(block);
+        if (block.kind !== "heading") this.#used.add(block);
+        parts.push({ order: from, text: this.#tree.source(block) });
+        yield { group, parts };
       }
     }
   }
