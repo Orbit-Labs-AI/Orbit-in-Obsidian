@@ -55,7 +55,6 @@ export const tidy: TidyPart = desk => {
   /** The way back is on the disk before the first note is touched, or no note is. */
   async function begin(run: RunKey, name: string, state: Record["state"], steps: readonly Step[]): Promise<void> {
     try { await keep(run, { name, state, steps, stopped: false }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
-    await claim(run, steps);
   }
   /** A note belongs to the newest run that read it as it was: an older one that never got to it, or whose change was undone, has no say in it any more. */
   async function claim(run: RunKey, steps: readonly Step[]): Promise<void> {
@@ -160,6 +159,7 @@ export const tidy: TidyPart = desk => {
       if (dryRun || plan.before === plan.after) return row;
       const step = stepOf(path, text, plan), run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
       await begin(run, name, "done", [step]);
+      await claim(run, [step]);
       const leave = (left: NonNullable<Step["left"]>) => keep(run, { name, state: "done", steps: [{ ...step, left }], stopped: false });
       const stood = await bring(door, step, "after", { operation: tidyNote, input, turn }).catch(async (error: unknown) => { if (!context.signal.aborted) await leave(whyLeft(error)); throw error; });
       if (stood === null) { await leave("changed"); throw refused("changed"); }
