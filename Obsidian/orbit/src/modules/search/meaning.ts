@@ -89,7 +89,8 @@ export class Meaning {
     }, (error: unknown) => {
       if (turn !== this.#turn || this.#context.signal.aborted) return;
       this.#index.tell({ do: "vectors", ...nothing });
-      this.#fail(on, error instanceof Refusal ? error.code : "broken");
+      if (error instanceof Refusal && error.code === "local-unavailable") this.#stop(error.says);
+      else this.#fail(on, error instanceof Refusal ? error.code : "broken");
     });
   }
 
@@ -147,7 +148,14 @@ export class Meaning {
       if (signal.aborted || this.#chosen.for(eye) !== on) return null;
       if (this.#waits && this.#works) this.#resume();
       return this.#questions.set(words, vector!);
-    } catch { return signal.aborted ? null : "meaning-silent"; }
+    } catch (error) {
+      if (signal.aborted || this.#chosen.for(eye) !== on) return null;
+      if (error instanceof Refusal && error.code === "local-unavailable" && !this.#waits) {
+        this.#waits = error.says;
+        this.#index.changed();
+      }
+      return "meaning-silent";
+    }
   }
 
   /** First what is found by words, then the same once more with what means the same. */

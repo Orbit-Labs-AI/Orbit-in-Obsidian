@@ -97,9 +97,10 @@ async function verifyNative(path: string, embedding = false) {
 
 const embeddings = new WeakMap<object, { file: string; check(): void }>();
 
-export async function embeddingProgram(vault: string) {
+const embeddingFolders = process.platform === "win32" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
+
+export async function embeddingProgram(vault: string, directories: readonly string[] = embeddingFolders) {
   const windows = process.platform === "win32";
-  const directories = windows ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
   for (const dir of directories) {
     try {
       const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);

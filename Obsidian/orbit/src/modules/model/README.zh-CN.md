@@ -44,7 +44,7 @@ await answer.close();
 
 在电脑上，本人可以添加自己的模型服务（`model.servers`、`model.create-server`、`model.update-server`、`model.delete-server`、`model.check-server`），如 Ollama、LM Studio、vLLM 或 llama.cpp。本机或私有网络地址可以使用 `http`，互联网地址必须使用 `https`（[address.ts](address.ts)）。不需要密钥的服务使用自己的无密钥账号（`method: "none"`）；需要密钥的服务在 `auth` 中将密钥绑定到该服务地址。自己的模型服务通过 `auth.other-ways` 进入 `auth.list-ways`。由于 Orbit 不知道它们的价格，每月费用上限不覆盖它们，同意说明也会写明这一点。
 
-对于 `work: "vectors"`，[local.ts](local.ts) 在装有 llama.cpp 原生程序 `llama-embedding` 的电脑上默认提供 EmbeddingGemma 2。`model.local-info` 仅读取本机存储信息。使用 `model.manage-local` 时，需要本人点按才能查看 [ggml-org 的 GGUF 元数据](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF)，再次点按才能按该版本、大小和 SHA-256 安装；移除也需要确认。Orbit 只接受采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可的 Q8 文本模型。它先检查空间、验证暂存文件、用两段合成文字试运行，再把文件保存到库外。安装包不含权重。本地推理通过 `model.vectors` 复用搜索前缀和来源检查，不涉及账号、网络请求或外部排序模型。
+对于 `work: "vectors"`，[local.ts](local.ts) 在装有 llama.cpp 原生程序 `llama-embedding` 的电脑上默认提供 EmbeddingGemma 2。无法安全使用缓存时，`model.local-info` 会返回 `storageBlocked`。它只清理 Orbit 遗留的下载文件，不会删除正在下载的文件。停止后会等未完成的文件清理完毕再重试。模型文件缺失或本机运行程序出错时，索引会暂停，不会把未处理的段落计为就绪。使用 `model.manage-local` 时，需要本人点按才能查看 [ggml-org 的 GGUF 元数据](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF)，再次点按才能按该版本、大小和 SHA-256 安装；移除也需要确认。Orbit 只接受采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可的 Q8 文本模型。它先检查空间、验证暂存文件、用两段合成文字试运行，再把文件保存到库外。安装包不含权重。本地推理通过 `model.vectors` 复用搜索前缀和来源检查，不涉及账号、网络请求或外部排序模型。
 
 对于明确选定的服务器，[search-models.ts](search-models.ts) 要求按账号、模型和用途同意后，才会使用 [once.ts](once.ts) 的请求和用量记账流程。`model.vectors`（[vectors.ts](vectors.ts)）提供量化为 `int8` 的 `search.vectors`，`model.ranker`（[rank.ts](rank.ts)）提供 `search.rankers`（`/rerank` 以及面向 Jev 等模型的 `/systemone`）。两者在发出前都会再次核对许可和调用方的 `leaves()` 检查。
 

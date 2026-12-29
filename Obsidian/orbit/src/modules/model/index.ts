@@ -148,7 +148,8 @@ export default implement(modelModule, async context => {
   return {
     operations: {
       ...serverOperations(context, { keys: () => keys, accounts }),
-      ...localOperations(context, info => { panel.info.value = info; }),
+      ...localOperations(context, info => { panel.info.value = info; },
+        ticket => panel.seen.peek()?.ticket === ticket ? panel.progress.peek()?.signal : undefined),
       async status(wanted, eye) {
         const row = choiceFor(wanted.work ?? "answers"), selected = eye.get(choices, row), choice = choiceOf(selected);
         if (wanted.work === "vectors" && ((wanted.model ?? choice?.model) === localId || !wanted.model && !selected)) {

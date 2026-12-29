@@ -13,6 +13,7 @@ export const deviceAccess = {
 
 export interface LocalInventory {
   readonly supported: boolean;
+  readonly storageBlocked?: boolean;
   readonly free: number;
   readonly bytes: number;
   readonly sha: string;
@@ -28,7 +29,7 @@ export interface LocalOffer {
 export interface LocalEmbeddings {
   inspect(): Promise<LocalInventory>;
   review(): Promise<LocalOffer>;
-  install(ticket: string): AsyncGenerator<number, void>;
+  install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
   remove(sha: string): Promise<void>;
   embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
 }

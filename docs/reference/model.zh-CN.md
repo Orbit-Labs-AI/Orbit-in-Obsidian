@@ -271,6 +271,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `supported` | `boolean` | 是 | — |
+| `storageBlocked` | `boolean` | 否 | 本机无法在库外安全存放模型文件 |
 | `free` | `integer (>= 0)` | 是 | — |
 | `bytes` | `integer (>= 0)` | 是 | — |
 | `sha` | `string (<= 64)` | 是 | — |

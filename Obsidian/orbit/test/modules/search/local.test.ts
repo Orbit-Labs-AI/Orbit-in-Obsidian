@@ -1,8 +1,11 @@
 import { deepEqual, doesNotMatch, equal, match, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "node:test";
-import { choose, listModels, localInfo, manageLocal, status } from "../../../src/contracts/model.ts";
-import { Refusal } from "../../../src/kernel/index.ts";
+import { test, type TestContext } from "node:test";
+import { accountsPart, choose, listModels, localInfo, localSearch, manageLocal, status } from "../../../src/contracts/model.ts";
+import { Refusal, type Given } from "../../../src/kernel/index.ts";
+import { drawPartRow } from "../../../src/modules/config/rows.ts";
+import { settingsStay } from "../../../src/modules/config/stay.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { gemma, type GemmaFiles } from "../../../src/platform/desktop/gemma.ts";
 import { addSecret, openSenses, titles, why } from "./senses.ts";
 
@@ -16,19 +19,24 @@ function fixture() {
   const state = {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
     requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "",
-    held: false, waiting: Promise.resolve(), staged: false,
+    held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
+    pauseDownload: false, discard: Promise.resolve(), discarding: false,
+    appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
   };
   const files: GemmaFiles = {
-    free: async () => state.free,
+    async free() {
+      if (state.blocked) throw new Refusal("unavailable", "unsafe model directory");
+      return state.free;
+    },
     current: async () => state.installed ? { path: "model", bytes: bytes.length, sha: state.installed, stamp: state.installed } : undefined,
     async stage() {
       state.staged = true;
       return {
         path: "partial",
-        async append(part) { state.partial.push(...part); },
+        async append(part) { state.partial.push(...part); state.appended.resolve(); },
         async finish() {},
         async publish(sha) { deepEqual(state.partial, [...bytes]); state.installed = sha; },
-        async discard() { state.staged = false; state.partial = []; },
+        async discard() { state.discarding = true; state.closing.resolve(); await state.discard; state.staged = false; state.partial = []; },
       };
     },
     async *read(path) { yield path === "partial" ? Uint8Array.from(state.partial) : bytes; },
@@ -38,6 +46,7 @@ function fixture() {
     available: async () => state.supported,
     async run(file, inputs, signal, leaves) {
       if (file !== "partial") {
+        if (state.failRun) throw new Refusal("unavailable", "llama-embedding exited");
         state.held = true;
         await state.waiting;
         if (!leaves() || signal.aborted) throw new Refusal("changed", "source changed");
@@ -49,12 +58,16 @@ function fixture() {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
       const card = { sha: "1".repeat(40), cardData: { license: state.license }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: hash, size: bytes.length } }] };
-      return { status: 200, headers: {}, out: (async function* () { yield new TextEncoder().encode(JSON.stringify(card)); })() };
+      return { status: 200, headers: {}, out: (async function* () { yield new TextEncoder().encode(state.raw || JSON.stringify(card)); })() };
     }
     match(url, /\/resolve\/1{40}\/embeddinggemma-2-Q8_0\.gguf$/);
     equal(most, bytes.length - offset);
     state.requests.push("weights:" + offset);
     async function* receive() {
+      if (state.pauseDownload) {
+        yield bytes.subarray(0, 4);
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      }
       if (!offset && state.cut) { yield bytes.subarray(0, 4); return; }
       signal.throwIfAborted();
       yield state.corrupt ? new Uint8Array(most) : bytes.subarray(offset);
@@ -67,6 +80,122 @@ function fixture() {
   };
   return { state, local, pressed };
 }
+
+async function accounts(t: TestContext, s: Awaited<ReturnType<typeof openSenses>>) {
+  const dom = domHost(), box = dom.win.document.createElement("div"), life = new AbortController();
+  const opened: Given[] = [];
+  dom.win.document.body.append(box);
+  const { orbit } = s.here;
+  const stay = settingsStay(orbit.stay(orbit.me, life.signal), {
+    device: { form: "computer", carrier: null }, open: async what => { opened.push(what); },
+    note: () => null, pressed: () => orbit.press(),
+  });
+  let end: (() => void) | undefined;
+  const off = stay.parts(parts => {
+    const part = parts.find(item => item.id === accountsPart.id);
+    if (part && !end) end = drawPartRow(dom.host, stay, part)(box);
+  });
+  t.after(() => { end?.(); off(); life.abort(); dom.dispose(); });
+  await s.pass(500);
+  dom.flushFrames();
+  deepEqual(dom.errors, []);
+  return { box, opened };
+}
+
+test("the desktop Model and accounts row opens the consent sheet by a real button before installation", tags, async t => {
+  const { local, state } = fixture(), s = await openSenses(t, { local });
+  const { box, opened } = await accounts(t, s);
+  const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
+  ok(row, box.textContent ?? "");
+  const button = row.querySelector("button");
+  ok(button, "the uninstalled model needs an actionable control");
+  button.click();
+  await s.pass(50);
+  deepEqual(opened, [localSearch]);
+  deepEqual(state.requests, []);
+});
+
+test("a blocked cache leaves accounts, explicit server choices and literal search usable", tags, async t => {
+  const { local, state } = fixture();
+  state.blocked = true;
+  const s = await openSenses(t, { local, notes });
+  const key = await s.add();
+  const info = (await s.soon(s.me().call(localInfo, {}))).out;
+  equal(info.supported, false);
+  equal((await s.soon(s.me().call(status, options))).out.blocked?.why, "local-unavailable");
+  ok((await s.soon(s.me().call(listModels, options))).out.models.some(item => item.provider === key));
+  const { box } = await accounts(t, s);
+  match(box.textContent!, /Connect an account/i);
+  match(box.textContent!, /storage unavailable/i);
+  equal((await s.look("whale")).found[0]?.file, "Note.md");
+  deepEqual(state.requests, []);
+});
+
+test("malformed model metadata is refused without acquiring weights", tags, async () => {
+  const { pressed, state } = fixture();
+  for (state.raw of ["{", "null", '{"siblings":{}}']) await rejects(pressed().review(), { code: "broken" });
+  deepEqual(state.requests, ["details", "details", "details"]);
+});
+
+test("the download sheet's Stop ends the acquisition only after the partial file has been discarded", tags, async () => {
+  const { state, pressed } = fixture(), stop = new AbortController(), hold = Promise.withResolvers<void>();
+  const { ticket } = await pressed().review();
+  state.pauseDownload = true;
+  state.discard = hold.promise;
+  let done = false;
+  const caught = rejects(pressed().install(ticket, stop.signal).next().finally(() => { done = true; }), { name: "AbortError" });
+  await state.appended.promise;
+  stop.abort();
+  await state.closing.promise;
+  try { equal(done, false); } finally { hold.resolve(); }
+  await caught;
+  deepEqual([state.staged, state.partial], [false, []]);
+  ok((await pressed().review()).ticket);
+});
+
+test("a fresh review immediately after a cancelled operation waits for its pending discard", tags, async t => {
+  const { state, local } = fixture(), s = await openSenses(t, { local });
+  const offer = await s.press(manageLocal, { action: "review" }), hold = Promise.withResolvers<void>();
+  state.pauseDownload = true;
+  state.discard = hold.promise;
+  const call = s.me().call(manageLocal, { action: "install", ticket: offer!.ticket }, { press: s.here.orbit.press() });
+  const rejected = rejects(Promise.resolve(call), { code: "uncertain" });
+  await s.pass(200);
+  equal(state.partial.length, 4);
+  call.cancel();
+  await s.soon(rejected);
+  ok(state.discarding);
+  const retry = s.me().call(manageLocal, { action: "review" }, { press: s.here.orbit.press() });
+  let finished = false;
+  const result = Promise.resolve(retry).finally(() => { finished = true; });
+  const observed = Promise.allSettled([result]);
+  try {
+    await s.pass(100);
+    equal(finished, false, "retry must not encounter a busy staging area");
+  } finally { hold.resolve(); await s.soon(observed); }
+  deepEqual([state.staged, state.partial, state.installed], [false, [], ""]);
+  ok((await result).out?.ticket);
+});
+
+for (const failure of ["missing file", "runtime exit"] as const) test(`a local ${failure} pauses indexing, not a bad passage or an account error`, tags, async t => {
+  const { state, local } = fixture(), s = await openSenses(t, { local, notes });
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  await s.pass(31_000);
+  await s.look("whale");
+  await s.made();
+  if (failure === "missing file") state.installed = "";
+  else state.failRun = true;
+  s.write("New.md", "a second whale");
+  await s.pass(3_000);
+  const progress = await s.ready();
+  ok(progress?.waits, JSON.stringify(progress));
+  ok(progress.ready < progress.all, "unindexed passages must not count as ready");
+  match(progress.waits.en, /local|computer/i);
+  doesNotMatch(progress.waits.en, /address|key|server|account/i);
+  ok(titles(await s.look({ words: "second", meaning: false })).includes("New"));
+  deepEqual(state.requests, []);
+});
 
 test("the first search on a supported computer offers EmbeddingGemma 2 without acquiring anything", tags, async t => {
   const { local, state } = fixture();

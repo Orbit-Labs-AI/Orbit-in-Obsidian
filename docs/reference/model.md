@@ -271,6 +271,7 @@ No input.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `supported` | `boolean` | Yes | — |
+| `storageBlocked` | `boolean` | No | This device cannot store the model safely outside the vault |
 | `free` | `integer (>= 0)` | Yes | — |
 | `bytes` | `integer (>= 0)` | Yes | — |
 | `sha` | `string (<= 64)` | Yes | — |

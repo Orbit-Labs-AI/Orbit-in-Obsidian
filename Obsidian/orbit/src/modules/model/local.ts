@@ -12,7 +12,10 @@ const disclosure = {
   en: "EmbeddingGemma 2 processes queries and permitted, non-private passages on this computer. They are not sent to a model provider.",
 };
 const unready = blockedBy("local-download", "按意思查找需要先下载 EmbeddingGemma 2。请到“模型和账号”查看许可和大小。目前只按文字查找。", "Download EmbeddingGemma 2 for search by meaning. Review the licence and size in Model and accounts. Until then, search uses words.");
-const unavailable = { why: "local-unavailable", says: localEmbeddings.missing };
+export const storageBlocked = {
+  zh: "无法在库外安全存放本地模型。请检查本机缓存文件夹。仍然可以按文字查找。",
+  en: "Orbit cannot store the local model safely outside the vault. Check the cache folder on this computer. Search by words still works.",
+};
 const off = blockedBy("local-off", "本机已有 EmbeddingGemma 2。请在“模型和账号”中启用。", "EmbeddingGemma 2 is installed. Enable it in Model and accounts.");
 export const localOnly = blockedBy("local-only", "本地按意思查找不会把结果交给其他模型排序。", "Local search by meaning does not send results to another model for ranking.");
 const key = choiceFor("vectors");
@@ -21,7 +24,10 @@ export const available = (context: Context) => context.has(localEmbeddings) && c
 export const inventory = (context: Context) => available(context) ? context.use(localEmbeddings).inspect() : undefined;
 
 export function localStatus(info: LocalInventory | undefined, active: boolean, expected?: string | null): Of<typeof status.output> {
-  if (!info?.supported) return { choice: active ? choice : null, terms: null, blocked: unavailable };
+  if (!info?.supported) return {
+    choice: active ? choice : null, terms: null,
+    blocked: { why: "local-unavailable", says: info?.storageBlocked ? storageBlocked : localEmbeddings.missing },
+  };
   if (!info.sha || !active) return { choice, terms: null, blocked: info.sha ? off : unready };
   const seal = "local:" + info.sha;
   const terms: Terms = {
@@ -36,7 +42,7 @@ export function localOption(info: LocalInventory, selected: boolean): Of<typeof 
 }
 
 type LocalOperations = Pick<NonNullable<Implementation<typeof modelModule>["operations"]>, "manageLocal" | "localInfo">;
-export function localOperations(context: Context, changed: (now: LocalInventory) => void): LocalOperations {
+export function localOperations(context: Context, changed: (now: LocalInventory) => void, stopFor: (ticket: string) => AbortSignal | undefined): LocalOperations {
   return {
     localInfo: () => context.use(localEmbeddings).inspect(),
     manageLocal: { async *run({ action, ticket }, turn) {
@@ -45,7 +51,7 @@ export function localOperations(context: Context, changed: (now: LocalInventory)
       if (!ticket) throw new Refusal("changed", unready.says);
       if (action === "install") {
         const was = turn.get(choices, key)?.model;
-        yield* here.install(ticket);
+        yield* here.install(ticket, stopFor(ticket));
         if (context.get(choices, key)?.model === was) await turn.call(choose, { work: "vectors", model: localId });
       } else {
         await here.remove(ticket);

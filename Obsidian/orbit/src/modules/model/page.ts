@@ -120,16 +120,19 @@ function localLine(panel: LocalPanel): Line {
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
   const beside = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
     : info?.sha ? called(modelSize(info.bytes))
+    : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
     : info && !info.supported ? { zh: "需要 llama.cpp", en: "Needs llama.cpp" }
     : total ? { zh: `下载 ${modelSize(total)}`, en: `Download ${modelSize(total)}` }
     : { zh: "下载约 310 MB", en: "Download about 310 MB" };
-  return {
-    kind: "item", id: "model.local-search", icon: "search", name, beside, opens: { opens: localSearch, input: {}, name },
-    acts: info?.sha && !progress ? [{
-      by: manageLocal, input: { action: "remove", ticket: info.sha }, icon: "trash-2",
-      name: { zh: `移除本机模型（释放 ${modelSize(info.bytes)}）`, en: `Remove local model (free ${modelSize(info.bytes)})` },
-    }] : [],
-  };
+  const acts: Press[] = [{
+    opens: localSearch, input: {}, icon: "chevron-right",
+    name: progress ? { zh: "查看下载进度", en: "View download progress" } : { zh: "查看本地搜索模型", en: "Check the local search model" },
+  }];
+  if (info?.sha && !progress) acts.push({
+    by: manageLocal, input: { action: "remove", ticket: info.sha }, icon: "trash-2",
+    name: { zh: `移除本机模型（释放 ${modelSize(info.bytes)}）`, en: `Remove local model (free ${modelSize(info.bytes)})` },
+  });
+  return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
 }
 
 export const drawAccounts = (panel?: LocalPanel): Lines => (stay: Stay, show) => {

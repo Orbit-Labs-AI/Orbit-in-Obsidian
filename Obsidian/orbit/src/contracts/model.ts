@@ -290,7 +290,7 @@ export const localInfo = operation({
   id: "model.local-info", feature: "model.search-models", does: "read", agent: "may", uses: [localEmbeddings],
   name: { zh: "查看本地搜索模型", en: "Check the local search model" },
   what: { zh: "只查看本机的运行程序、模型大小和可用空间，不联网。", en: "Checks the runtime, model size and free space on this computer without going online." },
-  input: shape({}), output: shape({ supported: flag(), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
+  input: shape({}), output: shape({ supported: flag(), storageBlocked: maybe(flag({ zh: "本机无法在库外安全存放模型文件", en: "This device cannot store the model safely outside the vault" })), free: whole(0, most), bytes: whole(0, most), sha: text(64) }), example: { input: {} },
 });
 
 const localActions = {

@@ -9,7 +9,24 @@ import type { NetController } from "../services/net.ts";
 import { gemma, unsupported, type GemmaFiles } from "./gemma.ts";
 import { embeddingCommand, embeddingProgram } from "./program.ts";
 
+const partial = /^(?:([1-9]\d{0,9})-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/;
+
+function abandoned(name: string) {
+  const match = partial.exec(name);
+  if (!match) return false;
+  if (!match[1]) return true;
+  const owner = Number(match[1]);
+  if (owner === process.pid || owner > 0x7fffffff) return false;
+  try { process.kill(owner, 0); return false; }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return false;
+    throw error;
+  }
+}
+
 function cache(vault: string): GemmaFiles {
+  let swept = false;
   const id = createHash("sha256").update(vault).digest("hex");
   const directory = join(homedir(), ".cache", "orbit", "embeddinggemma-2", id);
   async function check(path: string) {
@@ -41,7 +58,15 @@ function cache(vault: string): GemmaFiles {
     },
     async current() {
       if (await root() !== directory) return;
-      const file = (await readdir(directory)).find(item => /^[0-9a-f]{64}\.gguf$/.test(item));
+      const entries = await readdir(directory, { withFileTypes: true });
+      if (!swept) {
+        for (const item of entries) if (item.isFile() && abandoned(item.name)) {
+          try { await unlink(join(directory, item.name)); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        }
+        swept = true;
+      }
+      const file = entries.find(item => /^[0-9a-f]{64}\.gguf$/.test(item.name))?.name;
       if (!file) return;
       const path = join(directory, file), stat = await lstat(path);
       if (!stat.isFile()) throw unsupported();
@@ -49,7 +74,7 @@ function cache(vault: string): GemmaFiles {
     },
     async stage() {
       await root(true);
-      const path = join(directory, randomUUID() + ".part"), handle = await open(path, "wx", 0o600);
+      const path = join(directory, process.pid + "-" + randomUUID() + ".part"), handle = await open(path, "wx", 0o600);
       let published = false;
       return {
         path,

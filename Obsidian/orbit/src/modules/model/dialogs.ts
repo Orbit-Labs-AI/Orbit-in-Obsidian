@@ -5,7 +5,7 @@ import {
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { onlyPayer } from "./next.ts";
-import { localId } from "./local.ts";
+import { localId, storageBlocked } from "./local.ts";
 import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
@@ -182,7 +182,7 @@ const MonthUse = component({
 type Inventory = Of<typeof localInfo.output>;
 export const localPanel = (person: () => Stay) => ({
   person, info: state<Inventory | null>(null), seen: state<Of<typeof manageLocal.output>>(null),
-  progress: state<{ received: number; stop(): void } | null>(null), failed: state<Words | null>(null),
+  progress: state<{ received: number; signal: AbortSignal; stop(): void } | null>(null), failed: state<Words | null>(null),
 });
 export type LocalPanel = ReturnType<typeof localPanel>;
 export const modelSize = (n: number) => n < 1_000_000 ? `${count(n)} B` : `${(n / 1_000_000).toFixed(1)} MB`;
@@ -204,20 +204,23 @@ const LocalSearch = component({
   ui.life.after(0, () => { void refresh().catch(report); });
   const manage = async (input: Of<typeof manageLocal.input>, event: Event) => {
     if (progress.peek()) return;
+    const controller = new AbortController(), { signal } = controller;
     const person = panel.person(), call = person.call(manageLocal, input, { press: screen.pressed(event) });
-    let stopped = false;
-    const stop = () => { stopped = true; call.cancel(); };
+    const stop = () => {
+      controller.abort();
+      if (input.action !== "install") call.cancel();
+    };
     trouble.value = null;
-    progress.value = { received: 0, stop };
+    progress.value = { received: 0, signal, stop };
     try {
-      for await (const received of call) progress.value = { received, stop };
+      for await (const received of call) progress.value = { received, signal, stop };
       seen.value = (await call).out;
       await refresh();
       if (input.action === "install" && active.peek()) toast(ui.ground, { text: ["EmbeddingGemma 2 已就绪，正在建立索引。", "EmbeddingGemma 2 is ready. Indexing is under way."] });
     } catch (error) {
       seen.value = null;
       if (error instanceof Refusal && error.code === "checksum") trouble.value = { zh: "校验失败，已删除下载的文件。", en: "Verification failed. The downloaded file was deleted." };
-      else if (!stopped) report(error);
+      else if (!signal.aborted) report(error);
       await refresh().catch(report);
     } finally { progress.value = null; }
   };
@@ -237,9 +240,9 @@ const LocalSearch = component({
       }) : h(Button, { label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
     return h(SettingSheet, { act: [primary, !current && h(Button, { label: primary ? ["取消", "Cancel"] : ["关闭", "Close"], tone: "quiet", onPress: () => screen.close() })] },
       h(SettingIntro, { lead: true, text: ["EmbeddingGemma 2 能找到措辞不同、意思相近的内容。只在本机处理搜索词和允许查找的非私密段落。", "EmbeddingGemma 2 finds the same idea in different words. Your queries and permitted, non-private passages stay on this computer."] }),
-      !now.supported && h(AlertBar, { tone: "warn", text: ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),
+      !now.supported && h(AlertBar, { tone: "warn", text: now.storageBlocked ? pair(storageBlocked) : ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),
       now.sha ? h(SettingIntro, { text: [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。可在设置行的菜单中移除，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Remove it from the settings row menu without deleting notes.`] })
-        : h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
+        : !now.storageBlocked && h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
       offer && h(SettingIntro, { text: [`另需预留 ${modelSize(offer.reserve)}。点击下载即表示同意许可并启用本地索引。`, `Keep another ${modelSize(offer.reserve)} free. Downloading accepts the licence and enables local indexing.`] }),
       h(SettingIntro, { text: ["Google 的文本模型，由 ggml-org 转为 Q8 GGUF。从 Hugging Face 下载后验证 SHA-256。", "Google’s text model, converted to Q8 GGUF by ggml-org. Orbit verifies the SHA-256 after downloading from Hugging Face."] }),
       h(ItemLink, { title: "Apache 2.0", to: "web", onOpen: () => { ui.ground.win.peek().open("https://www.apache.org/licenses/LICENSE-2.0", "_blank", "noopener,noreferrer"); } }),

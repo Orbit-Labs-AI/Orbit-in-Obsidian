@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { localEmbeddings, type LocalEmbeddings, type LocalOffer, type NetAnswer } from "../../contracts/services.ts";
+import { localEmbeddings, type LocalEmbeddings, type LocalInventory, type LocalOffer, type NetAnswer } from "../../contracts/services.ts";
 import { Refusal, type ServiceCall } from "../../kernel/index.ts";
 import type { NetController } from "../services/net.ts";
 
@@ -8,6 +8,14 @@ const host = "https://huggingface.co/";
 const reserve = 512 * 1024 * 1024;
 const changed = () => new Refusal("changed", { en: "The model or permission changed. Check the details again.", zh: "模型或许可已变，请重新查看详情。" });
 const broken = () => new Refusal("broken", { en: "Could not verify the model file or run it on this computer. Search by words still works.", zh: "无法验证模型文件或在这台电脑上运行。仍然可以按文字查找。" });
+const missingFile = () => new Refusal("local-unavailable", {
+  en: "The local model file is missing or damaged. Check model storage in settings. Search by words still works.",
+  zh: "本地模型文件缺失或已损坏。请在设置中检查模型存储。仍然可以按文字查找。",
+});
+const failedRuntime = () => new Refusal("local-unavailable", {
+  en: "The local model could not run. Check llama-embedding on this computer. Search by words still works.",
+  zh: "本地模型无法运行。请检查这台电脑上的 llama-embedding。仍然可以按文字查找。",
+});
 const space = () => new Refusal("disk", { en: "There isn't enough free space for the model and its safety margin.", zh: "可用空间不足以容纳模型并留出安全余量。" });
 
 export interface GemmaFiles {
@@ -36,11 +44,13 @@ async function manifest(response: NetAnswer) {
   let json = "";
   for await (const part of response.out) json += decoder.decode(part, { stream: true });
   if (response.status !== 200) throw broken();
-  const data = JSON.parse(json + decoder.decode()) as {
+  let data: {
     sha?: string; cardData?: { license?: string };
     siblings?: { rfilename: string; lfs?: { sha256: string; size: number } }[];
   };
-  const file = data.siblings?.find(one => /^[\w.-]*embeddinggemma-2[\w.-]*[.-]q8_0\.gguf$/i.test(one.rfilename) && !/mmproj/i.test(one.rfilename));
+  try { data = JSON.parse(json + decoder.decode()); } catch { throw broken(); }
+  if (!Array.isArray(data?.siblings)) throw broken();
+  const file = data.siblings.find(one => typeof one?.rfilename === "string" && /^[\w.-]*embeddinggemma-2[\w.-]*[.-]q8_0\.gguf$/i.test(one.rfilename) && !/mmproj/i.test(one.rfilename));
   if (data.cardData?.license !== "apache-2.0" || !data.sha || !/^[a-f0-9]{40}$/.test(data.sha) || !file?.lfs) throw broken();
   const { sha256: sha, size: bytes } = file.lfs;
   if (!/^[a-f0-9]{64}$/.test(sha) || !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 400_000_000) throw broken();
@@ -57,21 +67,35 @@ async function verify(files: GemmaFiles, path: string, sha: string, signal: Abor
 }
 
 export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetController["downloadModel"]) {
-  let offer: Offer | undefined, busy = false, verified: string | undefined;
+  let offer: Offer | undefined, verified: string | undefined;
+  let working: { signal: AbortSignal; done: Promise<void> } | undefined;
   let installed = new AbortController();
-  const inspect = async () => {
-    const [file, supported, free] = await Promise.all([files.current(), runtime.available(), files.free()]);
-    return { supported, free, sha: file?.sha ?? "", bytes: file?.bytes ?? 0 };
+  const begin = (signal: AbortSignal) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    working = { signal, done: promise };
+    return () => { working = undefined; resolve(); };
+  };
+  const inspect = async (): Promise<LocalInventory> => {
+    if (working?.signal.aborted) await working.done;
+    try {
+      const [file, free] = await Promise.all([files.current(), files.free()]);
+      const supported = await runtime.available();
+      return { supported, free, sha: file?.sha ?? "", bytes: file?.bytes ?? 0 };
+    } catch (error) {
+      if (!(error instanceof Refusal && error.code === "unavailable") && !(error as NodeJS.ErrnoException)?.syscall) throw error;
+      return { supported: false, storageBlocked: true, free: 0, sha: "", bytes: 0 };
+    }
   };
   return { for(who: ServiceCall): LocalEmbeddings {
     if (who.module !== "model") throw changed();
     const { signal } = who;
     const consent = () => {
-      if (busy || signal.aborted || who.by.agent || !who.pressed || who.operation !== "model.manage-local" || !who.takePress()) throw changed();
+      if (working || signal.aborted || who.by.agent || !who.pressed || who.operation !== "model.manage-local" || !who.takePress()) throw changed();
     };
     return {
       inspect,
       async review() {
+        if (working?.signal.aborted) await working.done;
         consent();
         offer = undefined;
         const { supported, free, sha } = await inspect();
@@ -82,11 +106,14 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         offer = { ...seen, ...meta };
         return seen;
       },
-      async *install(ticket) {
+      async *install(ticket, stop) {
+        if (working?.signal.aborted) await working.done;
         consent();
+        const signal = stop ? AbortSignal.any([who.signal, stop]) : who.signal;
+        signal.throwIfAborted();
         const item = offer;
         if (!item || item.ticket !== ticket) throw changed();
-        busy = true;
+        const end = begin(signal);
         offer = undefined;
         try {
           const { free, supported, sha } = await inspect();
@@ -133,11 +160,12 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             signal.throwIfAborted();
             await stage.publish(item.sha);
           } finally { await stage.discard(); }
-        } finally { busy = false; }
+        } finally { end(); }
       },
       async remove(sha) {
+        if (working?.signal.aborted) await working.done;
         consent();
-        busy = true;
+        const end = begin(signal);
         try {
           if (!sha || (await files.current())?.sha !== sha) throw changed();
           signal.throwIfAborted();
@@ -146,22 +174,33 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
           verified = undefined;
           offer = undefined;
           await files.remove(sha);
-        } finally { busy = false; }
+        } finally { end(); }
       },
       async embed(sha, texts, asking) {
         const stop = AbortSignal.any([signal, installed.signal, asking.signal]);
-        const current = () => !busy && !stop.aborted && asking.leaves();
+        const current = () => !working && !stop.aborted && asking.leaves();
         if (!current()) throw changed();
-        const file = await files.current();
-        if (!file || file.sha !== sha) throw broken();
-        if (verified !== file.stamp) {
-          await verify(files, file.path, sha, stop);
-          verified = file.stamp;
+        let path: string;
+        try {
+          const file = await files.current();
+          if (!file || file.sha !== sha) throw missingFile();
+          if (verified !== file.stamp) {
+            await verify(files, file.path, sha, stop);
+            verified = file.stamp;
+          }
+          path = file.path;
+        } catch {
+          if (!current()) throw changed();
+          throw missingFile();
         }
         const rows: (readonly number[])[] = [];
         for (let at = 0; at < texts.length; at += 4) {
           if (!current()) throw changed();
-          rows.push(...await runtime.run(file.path, texts.slice(at, at + 4), stop, current));
+          try { rows.push(...await runtime.run(path, texts.slice(at, at + 4), stop, current)); }
+          catch (error) {
+            if (!current() || error instanceof Refusal && error.code === "changed") throw changed();
+            throw failedRuntime();
+          }
         }
         if (!current()) throw changed();
         return rows;
