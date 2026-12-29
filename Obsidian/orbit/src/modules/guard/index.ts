@@ -119,14 +119,14 @@ export default implement(guardModule, context => {
     context.signal.throwIfAborted();
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
-    const now = context.now(), window = recent[direction];
-    for (const [key, time] of window) if (now - time >= 600_000) window.delete(key);
-    const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !window.has(key));
+    const now = context.now(), recentFiles = recent[direction];
+    for (const [key, time] of recentFiles) if (now - time >= 600_000) recentFiles.delete(key);
+    const fresh = [...missing.values()].map(({ path, version, device }) => JSON.stringify([path, version, device])).filter(key => !recentFiles.has(key));
     same &&= old?.files.size === missing.size;
     if (same && old?.decided) {
       reviews.set(direction, { ...old, applied: true });
       if (old.decided === "restore") for (const { path, device } of missing.values()) hold(path, "restore", device);
-    } else if (missing.size && (unexpected || window.size + fresh.length > rules.limit || overlapping)) {
+    } else if (missing.size && (unexpected || recentFiles.size + fresh.length > rules.limit || overlapping)) {
       const why = unexpected ? "unexpected" : "many";
       if (!same) {
         const batch = digest([context.device, direction, since, ++next].join(":"));
@@ -135,7 +135,7 @@ export default implement(guardModule, context => {
       for (const { path, device } of missing.values()) hold(path, why, device);
     } else {
       reviews.delete(direction);
-      for (const key of fresh) window.set(key, now);
+      for (const key of fresh) recentFiles.set(key, now);
     }
     lists.set(direction, { index, rows });
     if (added.length) context.emit(filesHeld, added);
