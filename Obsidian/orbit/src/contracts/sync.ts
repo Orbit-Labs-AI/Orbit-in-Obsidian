@@ -56,7 +56,8 @@ export interface Transport {
   readonly state: CarrierState;
   held(): Iterable<readonly [path: string, why: HeldWhy]>;
   place(path: string): FilePlace | null;
-  use(on: boolean, guard: Guard | null): void;
+  use(...choice: [on: true, guard: Guard] | [on: false, guard: null]): void;
+  nudge(): void;
   now(signal: AbortSignal): Promise<void>;
 }
 export const transport: Service<Transport> = service<Transport>("transport", {

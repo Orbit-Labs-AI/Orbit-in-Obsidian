@@ -38,6 +38,7 @@ export class GitCarrier implements Carrier, Transport {
   #opened: Opened | undefined;
   #state: CarrierState;
   #guard: Guard | null = null;
+  readonly #ignored = (path: string) => this.#opened?.exchange.ignored(path) ?? null;
   #wasOff = false;
   #ask = false;
   #all = false;
@@ -79,7 +80,13 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   use(on: boolean, guard: Guard | null): void {
-    if (this.#guard !== guard) { this.#guard = guard; this.#arm(0, { all: true }); }
+    const previous = this.#guard;
+    this.#guard = guard;
+    if (previous !== guard && this.#run) {
+      previous?.ignoresChanged();
+      if (on) guard?.ignoresChanged(this.#ignored);
+      this.#arm(0, { all: true });
+    }
     if (!on && this.#run) this.#wasOff = true;
     if (on === !!this.#run) return;
     if (!on) {
@@ -90,6 +97,7 @@ export class GitCarrier implements Carrier, Transport {
       return;
     }
     this.#run = new AbortController();
+    guard?.ignoresChanged(this.#ignored);
     if (this.#life) this.#begin(this.#run);
   }
 
@@ -106,7 +114,12 @@ export class GitCarrier implements Carrier, Transport {
   nudge(): void { this.#arm(pauses.record); }
 
   touched(path: string, { folder = false, byOrbit = false } = {}): void {
-    if (!this.#run || neverMoves(path)) return;
+    if (!this.#run) return;
+    if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
+      this.#opened?.exchange.invalidateRules();
+      return this.#arm(pauses.record, { all: true });
+    }
+    if (neverMoves(path)) return;
     if (folder) {
       this.#opened?.exchange.invalidate(path);
       this.#port?.state(this.state);
@@ -227,9 +240,10 @@ export class GitCarrier implements Carrier, Transport {
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
       const settings = await copy.bind(this.#wasOff, signal);
       this.#wasOff = false;
+      const owner = this;
       const exchange = new Exchange({
         repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
-        guard: { going: (...all) => this.#guard!.going(...all), coming: (...all) => this.#guard!.coming(...all) },
+        get guard() { return owner.#guard!; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder),
       });
       for (const path of this.#touched) exchange.touch(path);

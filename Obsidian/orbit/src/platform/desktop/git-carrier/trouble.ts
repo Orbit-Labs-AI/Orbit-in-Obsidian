@@ -11,6 +11,7 @@ const troubles = {
   "no-author": ["not-set-up", { zh: "Git 还不知道你的名字和邮箱，请先设置 user.name 和 user.email", en: "Git doesn't know your name and address yet; set user.name and user.email" }],
   "no-branch": ["not-set-up", { zh: "远端还没有这个分支，请先用 Git 推送一次", en: "The server doesn't have this branch yet; push it once with Git" }],
   unguarded: ["stopped", { zh: "这个版本还不能检查哪些文件可以离开这台设备，所以不用 Git 同步", en: "This version can't check yet what may leave this device, so Git doesn't carry the vault" }],
+  policy: ["paused", { zh: "同步保护规则已变化，Orbit 将按新规则重新检查", en: "Sync protection changed. Orbit will check the files again" }],
   plugins: ["stopped", { zh: "无法读取已启用的社区插件列表，请先在 Obsidian 中检查", en: "The enabled plugin list is unreadable. Check it in Obsidian before syncing" }],
   unfinished: ["stopped", { zh: "Git 操作尚未完成，请先完成操作或解决冲突", en: "Finish the Git operation or resolve its conflicts before syncing" }],
   recovery: ["stopped", { zh: "上次写入被中断，两个版本均已保留。请先检查工作副本和 Git 目录中的 .orbit-landing", en: "A write was interrupted. Check both the working copy and .orbit-landing in the Git directory" }],

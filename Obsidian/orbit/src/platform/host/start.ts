@@ -20,7 +20,11 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path: string)
     vault.on("modify", file => notify(file.path)),
     vault.on("delete", file => notify(file.path, "children" in file)),
     vault.on("rename", (file, old) => { notify(old, "children" in file); notify(file.path); }),
-    (vault as Events).on("raw", path => { if (typeof path === "string" && path.startsWith(vault.configDir + "/")) arrived(path); }),
+    (vault as Events).on("raw", path => {
+      if (typeof path !== "string") return;
+      if (path.startsWith(vault.configDir + "/")) arrived(path);
+      else if (path.includes(".git")) touched(path, false);
+    }),
   ];
   life.addEventListener("abort", () => { for (const ref of refs) vault.offref(ref); }, { once: true });
   const observe: Disk["watch"] = (changed, signal) => {

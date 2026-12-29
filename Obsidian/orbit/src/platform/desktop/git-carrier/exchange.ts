@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldWhy, Piece } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
@@ -37,6 +38,10 @@ export class Exchange {
   readonly #checkout = new Map<string, string>();
   readonly #links = new Set<string>();
   readonly #rules = new Map<string, string>();
+  readonly #coverage = new Map<string, boolean | null>();
+  #refresh = true;
+  #generation = -1;
+  #guard?: Guard;
   readonly #attributes = new Set<string>();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
@@ -49,6 +54,19 @@ export class Exchange {
   constructor(parts: Parts) { this.#is = parts; }
   get tip() { return this.#tip; }
   get waiting() { return this.#open.size - this.held.size; }
+
+  readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
+
+  invalidateRules() {
+    this.#coverage.clear();
+    this.#refresh = true;
+    this.#is.guard.ignoresChanged(this.ignored);
+  }
+
+  #authorized() {
+    const { guard } = this.#is;
+    if (this.#guard !== guard || this.#generation !== guard.generation) throw new Trouble("policy");
+  }
 
   touch(path: string, byOrbit = false) {
     if (neverMoves(path)) return;
@@ -140,7 +158,8 @@ export class Exchange {
 
   #set(path: string, mode: string, oid: string | null) {
     if (/(^|\/)\.gitignore$/.test(path)) {
-      if (oid && mode.startsWith("100")) this.#rules.set(path, oid); else this.#rules.delete(path);
+      if (this.#started && !this.#refresh) this.invalidateRules();
+      if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
     }
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
@@ -242,41 +261,81 @@ export class Exchange {
         this.#way(path) === "out" && isOld(path) ? "old" : !await folder.eligible(path) ? "name" : null);
       if (why) this.held.set(path, why);
     }
+    await this.#inspect(signal);
     await this.#judge("coming", this.#list("in"), signal);
     if (await this.#judge("going", this.#list("out").concat(this.#list("clash")), signal)) await this.#judge("coming", this.#list("in"), signal);
     await this.#clashes(signal);
   }
 
+  async #inspect(signal: AbortSignal) {
+    const { repo, folder, guard, excludes } = this.#is;
+    this.#guard = guard;
+    this.#generation = guard.generation;
+    const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
+    const paths = [...candidates].filter(path => !neverMoves(path));
+    if (!paths.length) return;
+    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes }, this.#rules).catch(error => {
+      if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
+      throw error;
+    });
+    this.#authorized();
+    const blocked = new Set(ignored);
+    for (const path of paths) this.#coverage.set(path, ignored && blocked.has(path));
+    this.#refresh = !ignored;
+  }
+
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
-    const { repo, folder, guard, copy, excludes } = this.#is;
-    const [ignored, converted, remote] = await Promise.all([
-      repo.ignored(list, { signal, noIndex: true, excludes }, this.#rules).catch(error => {
-        if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
-        throw error;
-      }),
+    const { repo, folder, guard, copy } = this.#is;
+    const [converted, remote] = await Promise.all([
       repo.converted(list, signal), this.#attributes.size ? repo.converted(list, signal, this.#tip) : [],
     ]);
-    const blocked = new Set(ignored);
     const files = list.map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path), gone = way === "going" ? !here : !there, version = way === "going" ? there : here;
       return {
-        path, gone, ignored: ignored && blocked.has(path), tracked: !!there,
+        path, gone, ignored: this.ignored(path), tracked: !!there,
         ...(gone && version && { version }), ...(gone && version && copy.removed.get(path) === version && { byOrbit: true as const }),
       };
     });
     let turned = false;
-    for (const [path, why] of await guard[way](files, signal)) {
+    const logs = await this.#logs(files, signal);
+    this.#authorized();
+    for (const [path, why] of await guard[way](files, signal, logs)) {
       if (why === "restore") { this.#apart.set(path, null); turned = true; }
       else this.held.set(path, why);
     }
     for (const path of list) if (!this.held.has(path)) {
       if (isPrivate(path)) this.held.set(path, "private");
-      else if (!ignored) this.held.set(path, "unknown");
-      else if (blocked.has(path)) this.held.set(path, "excluded");
+      else if (this.ignored(path) === null) this.held.set(path, "unknown");
+      else if (this.ignored(path)) this.held.set(path, "excluded");
+      else if (way === "going" && guard.privacy(path, false) !== "shared") this.held.set(path, "unknown");
       else if (converted.has(path)) this.held.set(path, "type-off");
     }
     for (const path of remote) this.held.set(path, "type-off");
     return turned;
+  }
+
+  async #logs(files: Moving[], signal: AbortSignal) {
+    const { repo, folder } = this.#is;
+    const missing = new Map(files.flatMap(file => file.gone && file.version && /^Orbit\/log\/[^/]+\/[^/]+\.jsonl$/.test(file.path)
+      ? [[file.path, file.version] as const] : []));
+    if (!missing.size) return;
+    const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
+    const versions = new Map(missing);
+    for (const [path, oid] of this.#there) if (path.startsWith("Orbit/log/") && devices.has(path.split("/")[2])
+      && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
+    const removed = new Map<string, string>(), kept = new Map<string, string>();
+    const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
+    let total = 0, i = 0;
+    for await (const object of repo.objects(specs, { signal, check: true })) {
+      if (!object || (total += object.size) > 64 * 1024 * 1024) return;
+    }
+    for await (const object of repo.objects(specs, { signal })) {
+      const path = names[i++]!;
+      if (!object || !isUtf8(object.bytes)) return;
+      if (missing.has(path)) removed.set(path, object.bytes.toString());
+      else if (await folder.unchanged(path)) kept.set(path, object.bytes.toString());
+    }
+    return { removed, kept };
   }
 
   async #send(signal: AbortSignal) {
@@ -295,13 +354,15 @@ export class Exchange {
       const names = pages.map(page => page.path);
       await copy.verify(signal);
       if (!await this.#approved(names, signal)) continue;
-      const message = "docs(sync): " + (names.length === 1 ? names[0] : names.length + " files");
+      this.#authorized();
+      const message = "docs(sync): " + (names.length === 1 ? "1 file" : names.length + " files");
       const commit = await repo.build(this.#tip, pages, { author, message, at: now() }, signal);
       if (!commit) throw new GitError("damaged");
       await copy.advance({ local: commit }, signal);
       await passed("built");
       if (!await this.#approved(names, signal)) continue;
       await copy.check(signal);
+      this.#authorized();
       for (const path of names) this.#sending.add(path);
       try { await repo.push(remote.push, remote.branch, commit, { signal, expected: this.#tip }).catch(away); }
       catch (error) {
@@ -359,10 +420,12 @@ export class Exchange {
       if (later) { this.held.set(path, later); return; }
       const seen = folder.files.get(path)?.oid ?? null;
       if (this.#touched.has(path)) return;
+      this.#authorized();
       const put = note && isNote(path) ? await note(path, seen, bytes) :
         await folder.put(path, seen, bytes, async () => {
           if (bytes) await passed("written");
           await copy.verify(signal);
+          this.#authorized();
         });
       await folder.look([path], signal);
       if (!put) { this.touch(path); if (note && isNote(path)) this.held.set(path, "open"); return; }
@@ -399,6 +462,7 @@ export class Exchange {
         if (!object) throw new GitError("damaged");
         found.push(object.bytes);
       }
+      this.#authorized();
       this.held.set(path, "clash");
       port.clashed(path, found[1] ?? null, ours, found[0]!);
     }

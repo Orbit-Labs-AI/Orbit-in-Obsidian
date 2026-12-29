@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Guard, GuardReason, Moving } from "../../../../src/contracts/guard.ts";
 import { shared } from "./two.ts";
+import { simpleGuard } from "./simple-guard.ts";
 
 const pages = Object.fromEntries(Array.from({ length: 120 }, (_, n) => [`Old/${n}.md`, "page " + n + "\n"]));
 const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | undefined) => {
@@ -12,7 +13,7 @@ const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | 
     seen[way].push([...files]);
     return new Map(files.flatMap(file => { const why = answer(file, way); return why ? [[file.path, why] as const] : []; }));
   };
-  return { seen, guard: { going: say("going"), coming: say("coming") } satisfies Guard };
+  return { seen, guard: { ...simpleGuard, going: say("going"), coming: say("coming") } satisfies Guard };
 };
 
 test("more than 100 deletions wait on both sides, and everything else goes on", { tags: ["sync.skipped-files"] }, async t => {
@@ -71,6 +72,53 @@ test("the guard is asked in every round, and sees what Orbit itself removed and 
   ]);
   assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
   assert.deepEqual(again.carrier.place("Later.tmp"), { at: "held-back", why: "unknown" });
+});
+
+test("a changed policy revokes a frozen batch before the push and supplies live ignore coverage", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t, { "Plan.md": "old", ".gitignore": "*.secret\n" });
+  let generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const guard: Guard = {
+    ...simpleGuard, get generation() { return generation; },
+    ignoresChanged(read) { lookup = read; generation++; },
+  };
+  let active = false;
+  const a = await s.add("A", { guard, passed(step) {
+    if (active && step === "built") { active = false; generation++; }
+  } });
+  await a.now();
+  await a.write("personal.secret", "mine");
+  await a.now();
+  assert.equal(lookup?.("personal.secret"), true);
+  assert.equal(lookup?.("Plan.md"), false);
+  assert.equal(lookup?.("not-scanned.md"), null);
+  await a.write("Plan.md", "pending");
+  active = true;
+  await a.now();
+  assert.equal(await s.there("Plan.md"), "old");
+  await a.now();
+  assert.equal(await s.there("Plan.md"), "pending");
+});
+
+test("a lost log piece is judged against the exact surviving records of its device", { tags: ["sync.skipped-files"] }, async t => {
+  const lost = "Orbit/log/d/loose.jsonl", kept = "Orbit/log/d/joined.jsonl";
+  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit/log/other/joined.jsonl": "three\n" });
+  const seen: string[] = [];
+  const check = (where: string): Guard["going"] => async (files, signal, logs) => {
+    if (files.some(file => file.gone && file.path === lost)) {
+      assert.deepEqual([...logs!.removed], [[lost, "one\n"]]);
+      assert.deepEqual([...logs!.kept], [[kept, "one\ntwo\n"]]);
+      seen.push(where);
+    }
+    return simpleGuard.going(files, signal);
+  };
+  const guard: Guard = { ...simpleGuard, going: check("send"), coming: check("land") };
+  const [a, b] = await Promise.all(["A", "B"].map(name => s.add(name, { guard })));
+  await Promise.all([a!.now(), b!.now()]);
+  await a!.remove(lost);
+  await a!.now();
+  await b!.now();
+  assert.deepEqual(seen, ["send", "land"]);
+  assert.equal(await b!.read(lost), null);
 });
 
 test("a private folder stays here even if the guard says nothing about it", async t => {
