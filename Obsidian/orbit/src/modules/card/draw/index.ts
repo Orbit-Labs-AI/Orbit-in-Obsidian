@@ -46,6 +46,7 @@ function renderCardInto(holder: HTMLElement, card: CardDrawing, host: Host, life
   box.style.setProperty("--orbit-card-width", `${targetWidth}px`);
   box.style.setProperty("--orbit-card-media-height", `${card.look.mediaHeight}px`);
   holder.append(box);
+  card.does.controls?.(box, life);
 
   const pictureUrls = card.face.is === "card" ? picturesOf(card.face.data) : [];
   const ctx: DrawCtx = {
@@ -87,6 +88,7 @@ const CardView = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const attach = (holder: HTMLElement, life: Life) => {
+    ui.props.peek().card.does.watch?.(holder, life);
     let drawLife: Life | null = null;
     life.own(() => {
       drawLife?.end();

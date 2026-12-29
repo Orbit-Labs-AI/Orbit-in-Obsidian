@@ -36,7 +36,7 @@ export const WORDS = {
   cardMenu: ["卡片菜单", "Card menu"],
   loading: ["正在加载链接卡片…", "Loading link card…"],
   renewing: ["正在更新链接卡片…", "Renewing link card…"],
-  pressLoad: ["点按加载预览", "Tap to load preview"],
+  pressLoad: ["加载", "Load"],
   pressImage: ["点按显示图片", "Tap to show image"],
   imageFailed: ["图片未能加载", "Image could not be loaded"],
   retry: ["重试", "Retry"],

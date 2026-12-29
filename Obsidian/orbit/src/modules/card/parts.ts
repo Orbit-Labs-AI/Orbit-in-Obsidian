@@ -1,6 +1,6 @@
 import type { CardData, CardRef, CardResult, RefusalReason } from "../../contracts/card.ts";
 import type { Speaker, Stay } from "../../kernel/index.ts";
-import type { Child, From, Lines, Live, Stop } from "../../ui/index.ts";
+import type { Child, From, Life, Lines, Live, Stop } from "../../ui/index.ts";
 
 /** How this person wants to see link cards on this device: the settings, read once for all cards. */
 export interface CardLook {
@@ -48,6 +48,8 @@ export interface CardDrawing {
     readonly loadPicture?: (index: number, from: From) => unknown;
     readonly connect?: (from: From) => unknown;
     readonly menu?: Lines;
+    watch?(holder: HTMLElement, life: Life): void;
+    controls?(box: HTMLElement, life: Life): void;
   };
 }
 /** Of piece `card-draw`. */

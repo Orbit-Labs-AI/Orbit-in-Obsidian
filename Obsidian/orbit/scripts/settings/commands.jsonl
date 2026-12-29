@@ -85,7 +85,7 @@
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"personal/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"team/orbit-sync/command/apply-team-layout","fate":"place","says":{"zh":"设置，团队，团队推荐的布局。","en":"Settings, Team, The team's layout."}}
-{"old":"team/orbit-tweet-card/command/line-card-menu","fate":"place","says":{"zh":"在卡片上按右键或菜单键。","en":"Right-click the card or press the menu key."}}
+{"id":"card.open-menu","name":{"zh":"打开这一行链接卡片的菜单","en":"Open the menu of this link card"},"when":"the cursor is on a link card","replaces":["team/orbit-tweet-card/command/line-card-menu"]}
 {"old":"team/orbit-board/command/refresh-board","fate":"gone","says":{"zh":"看板自己保持最新。","en":"The board stays fresh by itself."}}
 {"old":"personal/orbit-board/command/refresh-board","fate":"gone","says":{"zh":"看板自己保持最新。","en":"The board stays fresh by itself."}}
 {"old":"team/orbit-projects/command/refresh","fate":"gone","says":{"zh":"项目视图自己更新，视图里有“重新加载”。","en":"The projects view stays fresh; it has Reload inside."}}

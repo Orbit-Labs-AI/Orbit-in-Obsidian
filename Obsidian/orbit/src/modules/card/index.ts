@@ -19,6 +19,7 @@ import { convertLegacyCache } from "./legacy.ts";
 import { clipboard, surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
 import { digest, implement, Refusal, updateSettings, type Gesture, type Json, type Key, type Revision, type Speaker } from "../../kernel/index.ts";
 import { cardPolicy, contributions, refresh } from "./refresh.ts";
+import { putCards } from "./place.ts";
 import { cardEditing } from "./change.ts";
 import { makeDesk } from "./desk.ts";
 import { Pictures } from "./pictures.ts";
@@ -295,10 +296,12 @@ export default implement(cardModule, context => {
   };
 
   const editing = cardEditing(context);
+  const openMenu = putCards(context, view.desk, policy.skipped);
   return {
     desk: view.desk,
     gives: { "card.notes": editing.give },
     operations: {
+      openMenu,
       updateCard: { run: editing.run },
       async listCards({ text, path, named }) {
         await policy.wait();

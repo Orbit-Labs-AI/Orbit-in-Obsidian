@@ -1,5 +1,31 @@
 @layer orbit.parts {
+  .orbit-card-edge {
+    position: absolute;
+    inset-block: 25%;
+    inline-size: 12px;
+    touch-action: none;
+    cursor: ew-resize;
+    z-index: 1;
+  }
+
+  .orbit-card-edge.is-tablet { inline-size: 44px; min-block-size: 44px; }
+  .orbit-card-edge-start { inset-inline-start: 0; }
+  .orbit-card-edge-end { inset-inline-end: 0; }
+  .orbit-card-box:is(:hover, :focus-within) .orbit-card-edge::after,
+  .orbit-card-edge.is-tablet::after {
+    content: "";
+    position: absolute;
+    inset-block: 25%;
+    inset-inline-end: 3px;
+    inline-size: 3px;
+    background: var(--orbit-soft);
+    border-radius: 2px;
+  }
+
+  .orbit-card-edge-start::after { inset-inline: 3px auto; }
+
   .orbit-card-box {
+    position: relative;
     --orbit-card-width: 550px;
     --orbit-card-media-height: 440px;
     --orbit-card-aspect: 1.7778;
