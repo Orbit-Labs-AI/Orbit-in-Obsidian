@@ -71,8 +71,8 @@ export async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: 
 }
 
 /** The same desk on the page engine of the product: there somebody can end between the last question and the file. */
-export function onEngine(one: Desk) {
-  const host = new EnginePages({ clock: one.clock, restMs: 10 })
+export function onEngine(one: Desk, protection?: ConstructorParameters<typeof EnginePages>[0]["protection"]) {
+  const host = new EnginePages({ clock: one.clock, restMs: 10, protection })
   for (const [path, text] of one.pages.files) host.seed(path, text)
   Object.assign(one.pages, { files: host.files, panes: host.service.panes, turn: host.service.turn })
   const open = (path: string, window: string) => {
