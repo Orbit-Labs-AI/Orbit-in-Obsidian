@@ -117,7 +117,7 @@ export const platformSupport = {
     name: { en: "Local picture text recognition", zh: "本机图片文字识别" },
     platforms: { mobile: { kind: "another way", says: {
       en: "On a phone or tablet pictures are found by their names; words inside pictures are read on a Mac or Windows computer.",
-      zh: "手机和平板上按名称查找图片；图片中的文字在 Mac 或 Windows 电脑上识别。",
+      zh: "手机和平板上按名称查找图片；图片中的文字请在电脑上进行本地识别。",
     } } },
   },
   processes: {

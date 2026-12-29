@@ -21,6 +21,7 @@ See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Added
 
+- **Words inside pictures and scanned PDFs**: On macOS and Windows computers, Orbit reads Chinese and English words locally with the system recognizer (Apple Vision or Windows OCR) in PNG, JPEG, WebP and HEIC pictures and on PDF pages without text, and finds them by word or by meaning at the page. Nothing is sent away for this; where local recognition is absent (including Linux, phones and tablets), files are still found by name and search says what it could not read.
 - **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 
 ## [0.1.0-dev.24] — 2026-12-30
