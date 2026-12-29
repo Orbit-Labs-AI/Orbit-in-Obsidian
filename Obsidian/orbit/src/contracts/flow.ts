@@ -1,7 +1,7 @@
 import {
   collection, contract, dialog, digest, flag, give, key, list, maybe, moment, one, operation, orNull, settingsPart, shape, text, writes, type Event, type Key, type Rec, type Words,
 } from "../kernel/index.ts";
-import { agentModule, BUILT_IN, consents, requests, type Agreed } from "./agent.ts";
+import { agentModule, BUILT_IN, consents, createRequest, requests, type Agreed } from "./agent.ts";
 import { asks, type NewRequest } from "./mention.ts";
 import { created as taskCreated, taskModule, tasks } from "./task.ts";
 
@@ -18,7 +18,9 @@ export const example: Words = {
   en: "Look through my notes for what I already have on this, and tell me in three sentences what I should know before I start.",
 };
 
-const agreement = shape({ model: text(400), thinking: orNull(text(80)), account: text(400), destination: text(400) });
+const { model, thinking, account, destination } = createRequest.output.fields;
+const agreement = shape({ model, thinking, account, destination });
+const automationKey = key("automation"), run = key("automation-run");
 const automation = key("automation", { zh: "哪一条自动化", en: "Which automation" });
 const when = text(120, { zh: "什么事件触发", en: "The event that starts it" });
 const ask = text(4_000, { zh: "请 Agent 做什么", en: "What the agent is asked" });
@@ -26,7 +28,7 @@ const ask = text(4_000, { zh: "请 Agent 做什么", en: "What the agent is aske
 /** It belongs to the device on which it was turned on: the account that pays is known only there, so exactly one device runs it. It is on as long as `agreed` stands, which other words or another event take away. */
 export const automations = collection({
   id: "flow.automations", feature: "flow.automation", name: { zh: "自动化", en: "Automations" }, place: "device", shownAs: "ask",
-  key: { automation: key("automation") },
+  key: { automation: automationKey },
   fields: { when, ask, agreed: maybe(agreement) },
   countsFor: { agreed: ["when", "ask"] },
 });
@@ -50,10 +52,12 @@ export const skips = {
 export type Skip = keyof typeof skips;
 
 /** One act for one automation. Its key is made from both: a task with its subtasks asks once, and the same act never asks twice. */
+const source = { automation: text<Key<"automation">>(400), under: text(80), on: text<Key>(400) };
+const at = moment(), state = one(runStates), reason = one(skips), why = orNull(reason);
 export const runs = collection({
   id: "flow.runs", feature: "flow.run", name: { zh: "自动化的执行记录", en: "What automations did" }, place: "device",
-  key: { run: key("automation-run") },
-  fields: { automation: text<Key<"automation">>(400), under: text(80), on: text<Key>(400), at: text(40), state: one(runStates), why: maybe(one(skips)) },
+  key: { run },
+  fields: { ...source, at: text(40), state, why: maybe(reason) },
 });
 export type Run = Rec<typeof runs>;
 /** The agreement as it stands: every change of the automation, also off and on again with the same words, makes another one. */
@@ -84,7 +88,7 @@ export const turnOn = operation({
   name: { zh: "开启自动化", en: "Turn on" },
   what: { zh: "保存一条自动化并开启：以后每次发生这件事，这台设备都会用所示的模型和账号自动请 Agent 处理。只能由本人开启。", en: "Saves an automation and turns it on: each time this happens, this device asks the agent by itself, with the model and account shown. Only the person can turn it on." },
   input: shape({ automation: orNull(automation), when, ask, agreed: agreement }),
-  output: shape({ automation: key("automation") }),
+  output: shape({ automation: automationKey }),
   writes: [writes(automations, { create: true })], with: [changeAutomation],
   says: ({ ask }, language) => language === "zh" ? `开启自动化：“${ask}”` : `Turn on an automation: “${ask}”`,
   refuses: {
@@ -96,7 +100,7 @@ export const createAutomation = operation({
   id: "flow.create", feature: "flow.automation", does: "write", agent: "may",
   name: { zh: "拟一条自动化", en: "Draft an automation" },
   what: { zh: "写好一条自动化，先不开启；本人看过后再开启。", en: "Writes an automation that is off. The person turns it on after reading it." },
-  input: shape({ when, ask }), output: shape({ automation: key("automation") }),
+  input: shape({ when, ask }), output: shape({ automation: automationKey }),
   writes: [writes(automations, { create: true, fields: ["when", "ask"] })],
   says: ({ ask }, language) => language === "zh" ? `拟一条自动化：“${ask}”` : `Draft an automation: “${ask}”`,
   refuses: turnOn.refuses,
@@ -125,8 +129,8 @@ export const listAutomations = operation({
   input: shape({}),
   output: shape({
     automations: list(shape({
-      automation: key("automation"), when, ask, on: flag(),
-      last: orNull(shape({ at: moment(), on: text<Key>(400), state: one(runStates), why: orNull(one(skips)) })),
+      automation: automationKey, when, ask, on: flag(),
+      last: orNull(shape({ at, on: source.on, state, why })),
     }), 1_000),
   }),
   example: { input: {} },
@@ -137,14 +141,14 @@ export const recordRun = operation({
   id: "flow.record-run", feature: "flow.run", does: "write", silent: true, agent: "never",
   name: { zh: "记录一次执行", en: "Record a run" },
   what: { zh: "只由自动化自己记录：哪件事触发了它，以及进行到哪一步。", en: "Recorded only by automations themselves: what started one and how far it came." },
-  input: shape({ run: key("automation-run"), automation: text<Key<"automation">>(400), under: text(80), on: text<Key>(400), at: moment(), state: one(runStates), why: orNull(one(skips)) }),
+  input: shape({ run, ...source, at, state, why }),
   writes: [writes(runs, { create: true, fields: ["state", "why"] })],
 });
 export const forgetRun = operation({
   id: "flow.forget-run", feature: "flow.run", does: "write", silent: true, agent: "never",
   name: { zh: "清除旧的执行记录", en: "Forget an old run" },
   what: { zh: "只由自动化自己清除：只保留最近的执行记录。", en: "Done only by automations themselves: the newest runs are kept." },
-  input: shape({ run: key("automation-run") }),
+  input: shape({ run }),
   writes: [writes(runs, { delete: true })],
 });
 
