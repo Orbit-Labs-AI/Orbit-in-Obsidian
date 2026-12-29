@@ -1,20 +1,8 @@
 @layer orbit.parts {
-  .orbit-view:focus {
-    outline: none;
-  }
-
-  .orbit-view {
-    position: relative;
-  }
-
   .orbit-picture {
-    position: absolute;
     inset: 0;
     z-index: 1;
-    display: flex;
-    flex-direction: column;
     overflow: hidden;
-    background: var(--orbit-ground);
   }
 
   .orbit-picture-bar {
@@ -26,20 +14,6 @@
     min-block-size: 0;
     overflow: hidden;
     pointer-events: none;
-  }
-
-  .orbit-picture-box {
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
-  }
-
-  .orbit-picture-live {
-    block-size: 100%;
-    inline-size: 100%;
-  }
-
-  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
-    visibility: hidden;
   }
 
   ::highlight(orbit-place) {

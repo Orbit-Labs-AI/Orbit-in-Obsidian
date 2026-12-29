@@ -11,7 +11,7 @@ const packages: Record<string, string> = {
   "@codemirror/language": "dist/index.js", "@codemirror/streamparser": "dist/index.js",
   "@lezer/common": "dist/index.js", "@lezer/highlight": "dist/index.js", "@marijn/find-cluster-break": "src/index.js",
   crelt: "index.js", "style-mod": "src/style-mod.js", "w3c-keyname": "index.js",
-  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js",
+  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js", docx: "dist/index.mjs", "docx/math": "dist/math.mjs",
 };
 /** Inside the real program its own module is already there; it is handed on by the window. */
 const given: Record<string, string> = { obsidian: "/test/ui/gallery/obsidian.js", yaml: "/npm/yaml/browser/index.js" };
