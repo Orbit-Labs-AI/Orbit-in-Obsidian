@@ -1,36 +1,8 @@
 import type { Day, Key } from "../../kernel/index.ts";
-
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-  /\bsk-ant-[A-Za-z0-9_-]{12,}\b/g,
-  /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{16,}\b/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
-  /\bAIza[0-9A-Za-z_-]{20,}\b/g,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g,
-  /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}\b/gi,
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-  /(\bhttps?:\/\/[^\s/:@]+:)[^\s/@]+@/gi,
-  /([?&](?:api[_-]?key|token|access[_-]?token|refresh[_-]?token|client[_-]?secret|secret|password|auth)=)[^&#\s]+/gi,
-];
-
-export function stripSecrets(input: string): string {
-  let out = input.toWellFormed();
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, (_match, prefix?: string) => {
-      if (typeof prefix === "string") {
-        if (prefix.endsWith("=")) return `${prefix}[redacted]`;
-        if (prefix.endsWith(":")) return `${prefix}[redacted]@`;
-      }
-      return "[redacted]";
-    });
-  }
-  return out;
-}
+import { stripSecrets } from "../../shared/secret.ts";
 
 export function clip(input: string, max: number): string {
-  const clean = stripSecrets(input)
+  const clean = stripSecrets(input.toWellFormed())
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g, " ")
     .replace(/[\r\n\t]+/g, " ")
     .trim();
