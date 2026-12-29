@@ -1,6 +1,6 @@
 import { deviceRules, deviceState, panes, places, snapshots, vaultRules, type GlobRule, type PaneConfig, type PlaceEntry } from "../../contracts/split.ts";
 import type { Tx } from "../../kernel/index.ts";
-import { compileRules, ruleMatch, ruleSection } from "./rules.ts";
+import { compileRules, ruleSection } from "./rules.ts";
 import type { SplitEngine } from "./engine.ts";
 
 type Places = Readonly<Record<string, PlaceEntry>>;
@@ -102,15 +102,12 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
 }
 
 export function promotedPlaces(engine: SplitEngine, local: Places, rules: readonly GlobRule[]) {
-  const sections = compileRules(rules), kinds = compileRules(rules, true);
+  const sections = compileRules(rules);
   const next = { ...local };
   for (const row of engine.context.all(places)) {
     const path = row.path, item = { path, name: path.slice(path.lastIndexOf("/") + 1), folder: !!engine.files?.get(path)?.folder };
     const section = row.section && ruleSection(sections, item);
-    const kind = row.kind ? ruleMatch(kinds, item)?.kind : undefined;
-    if (section || kind !== undefined) next[path] = {
-      ...(section && { section }), ...(kind !== undefined && { kind: kind ?? "ordinary" }), ...local[path],
-    };
+    if (section) next[path] = { section, ...local[path] };
   }
   return next;
 }

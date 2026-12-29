@@ -1,6 +1,6 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
-  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, togglePane,
+  snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, toggleKindVisibility, togglePane,
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
@@ -127,7 +127,9 @@ export default implement(splitModule, (context, owner) => {
   };
 
   const changePlace = (tx: Tx, input: Of<typeof switchSection.input> | Of<typeof markKind.input>) => {
-    const updated = outermostPaths(input.paths);
+    engine.syncClassifier(tx);
+    const updated = outermostPaths(input.paths).filter(path =>
+      !("section" in input) || engine.classifier.sectionOf(path, vaultFiles?.get(path)?.folder) !== input.section);
     const devicePlaces = engine.readDeviceRules(tx).places;
     const ownMark = "kind" in input && updated.some(path => devicePlaces[path]?.kind);
     const scope = input.scope ?? (ownMark ? "device" : engine.defaultMoveScope());
@@ -135,7 +137,6 @@ export default implement(splitModule, (context, owner) => {
     if (scope === "vault" && updated.some(path => engine.isPrivate(path))) {
       throw new Refusal("private-in-vault", switchSection.refuses!["private-in-vault"]!);
     }
-    engine.syncClassifier(tx);
     const local = scope === "device" ? engine.ensureDeviceRules(tx) : null;
     const patch: Record<string, PlaceEntry | null> = {};
     const choice = tx.fresh(choiceKey);
@@ -148,16 +149,14 @@ export default implement(splitModule, (context, owner) => {
         zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
       });
       if ("section" in input) {
-        const { section, reason } = engine.classifier.explainSection(path, folder);
-        if (input.section !== section) {
-          if (reason.by === "store-root") throw blocked(reason.root);
-          if (reason.by === "property" && context.workspace.kind !== "team") throw blocked(reason.key);
-          if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
-        }
+        const { reason } = engine.classifier.explainSection(path, folder);
+        if (reason.by === "store-root") throw blocked(reason.root);
+        if (reason.by === "property" && context.workspace.kind !== "team") throw blocked(reason.key);
+        if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
         next.section = input.section;
       } else {
         const { kind, reason } = engine.classifier.explainKind(path, folder);
-        if (!local && (reason.by === "place" || reason.by === "glob") && reason.scope === "device") throw blocked("device rules");
+        if (!local && reason.by === "place" && reason.scope === "device") throw blocked("device rules");
         if (input.kind === "inherit") delete next.kind;
         else next.kind = input.marked === false || (input.marked === undefined && kind === input.kind) ? "ordinary" : input.kind;
       }
@@ -208,9 +207,25 @@ export default implement(splitModule, (context, owner) => {
           }
         }
         if (asked.operation === switchSection) {
-          const input = asked.input as { readonly section?: string } | undefined;
+          const input = asked.input as Of<typeof switchSection.input> | undefined;
           if (input?.section === "agent" && !engine.resolve(context).hasAgentPane) {
             return { yes: false, code: "no-agent-pane", says: splitModule.operations.switchSection.refuses!["no-agent-pane"]! };
+          }
+          if (!asked.past && input?.paths?.length) {
+            engine.syncClassifier(context);
+            if (input.paths.every(p => engine.classifier.sectionOf(p, vaultFiles?.get(p)?.folder) === input.section)) {
+              return { yes: false, code: "unchanged", says: { zh: "所选项目已在该分区。", en: "The selection is already in that file section." } };
+            }
+          }
+        }
+        if (asked.operation === toggleKindVisibility && !asked.past) {
+          const input = asked.input as Of<typeof toggleKindVisibility.input> | undefined;
+          if (input?.folder && input.visible !== undefined) {
+            const key = revealKey(input.kind, input.pane ?? null, input.folder);
+            const shown = engine.readDeviceState(context).reveals.includes(key);
+            if (shown === input.visible || !engine.resolve(context).hasAgentPane) {
+              return { yes: false, code: "unchanged", says: { zh: "无需更改显示状态。", en: "Visibility would not change." } };
+            }
           }
         }
         return { yes: true };

@@ -227,13 +227,14 @@ test("file, folder and multi-selection menus reflect the available destinations"
   const folderIds = linesOf(offers, allWays, "folder", { path: "Notes" }, press).map(l => l.id).sort();
   const multiIds = linesOf(offers, allWays, "files-multi", { paths: ["Notes/plan.md", "Drafts/idea.md"] }, press).map(l => l.id).sort();
 
-  for (const expected of ["split.menu-switch-agent", "split.menu-switch-human", "split.menu-mark-log", "split.menu-mark-agent-note"]) {
+  for (const expected of ["split.menu-switch-agent", "split.menu-mark-log", "split.menu-mark-agent-note"]) {
     assert.ok(fileIds.includes(expected), `file menu missing ${expected}`);
     assert.ok(folderIds.includes(expected), `folder menu missing ${expected}`);
     assert.ok(multiIds.includes(expected), `files-multi menu missing ${expected}`);
   }
   assert.ok(folderIds.includes("split.menu-new-note"));
   assert.ok(folderIds.includes("split.menu-new-folder"));
+  for (const ids of [fileIds, folderIds, multiIds]) assert.ok(!ids.includes("split.menu-switch-human"));
   assert.ok(folderIds.includes("split.menu-show-logs"));
   assert.ok(folderIds.includes("split.menu-show-agent-notes"));
   assert.ok(!multiIds.includes("split.menu-new-note"), "single-folder actions must not appear in files-multi");
@@ -250,7 +251,8 @@ test("file, folder and multi-selection menus reflect the available destinations"
     assert.ok(!hiddenMultiIds.includes(agentOnly), `files-multi menu must omit ${agentOnly} when Agent pane hidden`);
   }
   assert.ok(!hiddenCmdIds.includes("split.move-to-agent"), "commands must omit split.move-to-agent when Agent pane hidden");
-  assert.ok(hiddenFileIds.includes("split.menu-switch-human"), "Human switch stays offered");
+  assert.ok(!hiddenFileIds.includes("split.menu-switch-human"));
+  assert.ok(!hiddenFolderIds.includes("split.menu-show-logs"));
   assert.ok(hiddenFolderIds.includes("split.menu-new-note"), "New note stays offered");
 
   await world.finish(orbit.me.call(updatePane, { action: "show", pane: "agent", scope: "device" }));
@@ -588,8 +590,7 @@ test("device pattern promotion keeps its effect over an older vault assignment",
   const { world, orbit } = await openSplit();
   const path = "Notes/plan.md";
   const inspect = async () => (await world.finish(orbit.me.call(inspectPath, { path }))).out;
-  await world.finish(orbit.me.call(switchSection, { paths: [path], section: "human", scope: "vault" }));
-  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", scope: "vault" }));
+  await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [], places: { [path]: { section: "human", kind: "record" } } }));
   await world.finish(orbit.me.call(updateRules, { scope: "device", patterns: [
     { pattern: "plan*", target: "agent", negated: false, foldersOnly: false },
     { pattern: "plan*", target: "audit", negated: false, foldersOnly: false },
@@ -863,4 +864,37 @@ test("granting team settings rights publishes the local legacy file once", { tag
   await world.run(world.now + 300);
   assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, first.$.last.act);
   assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+});
+
+test("switches skip unchanged paths in a mixed selection rather than pinning them to the current section", { tags: ["split.move-section"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const path = "Notes/plan.md", draft = "Drafts/idea.md";
+  await assert.rejects(world.finish(orbit.me.call(switchSection, { paths: [path], section: "human" })), { code: "unchanged" });
+  await world.finish(orbit.me.call(switchSection, { paths: [draft], section: "agent" }));
+  await world.finish(orbit.me.call(switchSection, { paths: [path, draft], section: "human" }));
+  await world.finish(orbit.me.call(switchSection, { paths: ["Notes"], section: "agent" }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path: draft }))).out.section, "human");
+});
+
+test("folder actions alternate between showing and hiding each kind and change what the folder shows", { tags: ["split.logs-and-agent-notes", "split.pane-options"] }, async () => {
+  const { orbit, world } = await openSplit();
+  const path = "Notes/log.md";
+  let ways: readonly AnyWay[] = [];
+  orbit.me.items(waysPoint, items => { ways = items; });
+  await world.finish(orbit.still());
+  const offers: Offers = { orbit, dialogs: [], open: async () => {} }, about = { path: "Notes" };
+  for (const [kind, label] of [["record", "logs"], ["audit", "agent-notes"]] as const) {
+    await world.finish(orbit.me.call(markKind, { paths: [path], kind }));
+    for (const visible of [true, false]) {
+      const matches = linesOf(offers, ways, "folder", about, async () => {})
+        .map(line => line.id).filter(id => id.endsWith("-" + label));
+      const expected = "split.menu-" + (visible ? "show-" : "hide-") + label;
+      assert.deepEqual(matches, [expected]);
+      const go = ask(offers, ways.find(w => w.id === expected)!, about);
+      assert.equal(typeof go, "function");
+      if (typeof go === "function") await world.finish(go(undefined));
+      assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.visible, visible);
+    }
+  }
 });

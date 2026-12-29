@@ -748,19 +748,18 @@ export const menuNewNote = way("menu", createInPane, {
   input: { kind: "note" },
 });
 
-export const menuShowAgentNotes = way("menu", toggleKindVisibility, {
-  id: "split.menu-show-agent-notes",
-  at: "folder", group: "open", order: 23,
-  name: { zh: "在此显示 Agent 笔记", en: "Show Agent notes here" },
-  input: { kind: "audit" },
-});
-
-export const menuShowLogs = way("menu", toggleKindVisibility, {
-  id: "split.menu-show-logs",
-  at: "folder", group: "open", order: 22,
-  name: { zh: "在此显示 Agent 日志", en: "Show Agent logs here" },
-  input: { kind: "record" },
-});
+const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
+  const logs = kind === "record";
+  return way("menu", toggleKindVisibility, {
+    id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
+    at: "folder", group: "open", order: logs ? 22 : 23,
+    name: {
+      zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
+      en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
+    },
+    input: { kind, visible },
+  });
+};
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
@@ -814,14 +813,14 @@ export const splitModule = contract({
   gives: [
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
+    visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
     menuNewFolder,
     menuNewNote,
     kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
-    menuShowAgentNotes,
-    menuShowLogs,
+    visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
     command(switchSection, {
