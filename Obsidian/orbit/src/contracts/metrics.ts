@@ -118,8 +118,8 @@ const dayFields = {
  */
 export const days = collection({
   id: "metrics.days", feature: "metrics.incremental", name: { zh: "每日统计", en: "Counts of a day" },
-  key: { count: key("count") }, fields: dayFields,
-  quiet: ["day", "from", "since", "estimated", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
+  key: { count: key("count") }, fields: { ...dayFields, batch: maybe(text(80)) },
+  quiet: ["batch", "day", "from", "since", "estimated", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
 });
 export type DayCount = Rec<typeof days>;
 export type CountKey = Key<"count">;
@@ -133,10 +133,10 @@ export const updateDays = operation({
   name: { zh: "记下每日统计", en: "Keep the counts of days" },
   what: { zh: "写入本人在这台设备上或 Git 历史中的每日数字，供本人的其他设备读取；在团队中也计入合计。只含数字，不含路径、标题和文字。", en: "Keeps the person’s own numbers of a day, from this device or from Git’s history, for his other devices and, in a team, for its sums. Numbers only: no path, title or text." },
   input: shape({
-    days: list(shape({ ...told, day: theDay, from: one(["counted", "git"]) }), limits.atOnce),
+    days: list(shape({ ...told, notes: named(noteDay, 10_000, noteKeyText), day: theDay, from: one(["counted", "git"]) }), limits.atOnce),
     private: maybe(flag({ zh: "只留在本人的设备上", en: "Stays on the person’s own devices" })),
   }),
-  writes: [writes(days, { create: true, fields: ["day", "from", "since", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions"] })],
+  writes: [writes(days, { create: true, fields: ["batch", "day", "from", "since", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions"] })],
   says: ({ days }, language) => language === "zh" ? `记下 ${days.length} 天的统计` : `Keep the counts of ${days.length} ${days.length === 1 ? "day" : "days"}`,
   example: { input: { days: [{ day: "2026-12-29", from: "counted", notes: { "3k9x1m2p7qwe": { own: 120, ownCut: 4, is: "new" } }, changes: 3 }] } },
 });
@@ -340,14 +340,14 @@ export const toBuild = {
       en: "Use metrics.list when the person asks how much was written or finished in a time. Quote a number with its period, pass on what coverage.says tells, and never call null zero. The score tells how much somebody took part; don’t judge people by it. For a weekly report ask for 7 days, and take what the tasks were from task.list.",
     },
   },
-  writing: { collections: [days], operations: { updateDays }, signals: [recounted], settings: [shareWriting] },
+  writing: { signals: [recounted], settings: [shareWriting] },
   past: { operations: { runCount } },
   team: { settings: [byMember] },
 } as const;
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  operations: { listDefinitions, openStatistics }, points: [counted],
+  collections: [days], operations: { listDefinitions, openStatistics, updateDays }, points: [counted],
   gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
   skill: {
     zh: "引用统计数字之前，用 metrics.list-definitions 看清它算了什么、没有算什么。",

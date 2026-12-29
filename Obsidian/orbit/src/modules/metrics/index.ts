@@ -4,12 +4,14 @@ import { implement, type Json } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { page } from "./page.ts";
+import { writeDays } from "./update.ts";
 import { Sources } from "./sources.ts";
 
 export default implement(metricsModule, context => {
   const sources = new Sources(context), version = context.has(release) ? context.use(release).version : null;
   return {
     operations: {
+      updateDays: (tx, input) => writeDays(tx, input, context.device),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {
         const ui = context.use(screens), open = () => ui.open(statisticsMain, input as unknown as Json);
