@@ -15,6 +15,7 @@ import {
   net,
   web,
   printing,
+  privateFiles,
   processes,
   saveAs,
   secrets,
@@ -25,6 +26,7 @@ import {
   type Net,
   type Web,
   type Printing,
+  type PrivateFiles,
   type Processes,
   type SaveAs,
   type Secrets,
@@ -37,13 +39,16 @@ import { bindObsidianLeaving, createLeavingController, type LeavingController } 
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
+import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
+import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
@@ -64,6 +69,7 @@ export interface HostServicesRuntime {
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
   readonly obsidianSync: ObsidianSyncRuntime;
+  readonly links: ObsidianLinksController;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -185,6 +191,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     ...(options.person !== undefined ? { person: options.person } : {}),
     signal,
   });
+  const linksCtrl = createObsidianLinks({ app, clock: time, signal });
 
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
@@ -251,12 +258,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
@@ -273,6 +282,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
+    linksCtrl.dispose();
     filesCtrl.dispose();
     surroundingsCtrl.dispose();
     netCtrl.dispose();
@@ -311,6 +321,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     printing: printingCtrl,
     leaving: leavingCtrl,
     obsidianSync: obsidianSyncCtrl,
+    links: linksCtrl,
     attach,
     dispose,
   };

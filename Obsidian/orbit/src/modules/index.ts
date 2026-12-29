@@ -21,11 +21,13 @@ import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
+import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
+import { storeModule } from "../contracts/store.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { toolModule } from "../contracts/tool.ts";
 import { transferModule } from "../contracts/transfer.ts";
@@ -62,11 +64,13 @@ export const modules: readonly Module[] = [
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
+  { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: storeModule, load: () => import("./store/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: toolModule, load: () => import("./tool/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
@@ -75,3 +79,4 @@ export const modules: readonly Module[] = [
 
 export type { ExportModule } from "./export/module.ts";
 export const loadTransfer = () => import("./transfer/dialog.ts");
+export { inspectOrbitStore } from "./store/status.ts";
