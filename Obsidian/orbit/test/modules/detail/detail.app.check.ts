@@ -306,8 +306,8 @@ const checkTwoVersions = async (lang: "zh" | "en", pic: string) => {
 const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonly title: number; readonly desc: number; readonly estimate: number; readonly step: number; readonly blank: number; readonly subtask: number }): typeof steps => {
   const zh = lang === "zh", finger = touch!;
   const w = zh
-    ? { notSaved: "尚未保存", save: "保存", discardRich: "丢弃", discard: "丢弃", keepMine: "保留我的", takeTheirs: "采用对方的", add: "添加", subtasks: "子任务", sendBack: "退回", stepDraft: "上次未提交的内容，尚未保存", goOn: "接着写", create: "新建", estimateUnit: "12 个工作日", elsewhere: "别处", estimateChanged: "25 个工作日", subDraft: "添加子任务尚未保存：“核对样品袋”" }
-    : { notSaved: "Not saved yet", save: "Save", discardRich: "Throw away", discard: "Throw it away", keepMine: "Keep mine", takeTheirs: "Take theirs", add: "Add", subtasks: "Subtasks", sendBack: "Send back", stepDraft: "Not sent yet from earlier", goOn: "Go on with it", create: "Create", estimateUnit: "12 working days", elsewhere: "Elsewhere", estimateChanged: "25 working days", subDraft: "Add a subtask not saved yet: “Check sample bags”" };
+    ? { notSaved: "尚未保存", save: "保存", discardRich: "丢弃", discard: "丢弃", keepMine: "保留我的", takeTheirs: "采用对方的", add: "添加", subtasks: "子任务", all: "全部操作", sendBack: "退回", stepDraft: "上次未提交的内容，尚未保存", goOn: "接着写", create: "新建", estimateUnit: "12 个工作日", elsewhere: "别处", estimateChanged: "25 个工作日", subDraft: "添加子任务尚未保存：“核对样品袋”" }
+    : { notSaved: "Not saved yet", save: "Save", discardRich: "Throw away", discard: "Throw it away", keepMine: "Keep mine", takeTheirs: "Take theirs", add: "Add", subtasks: "Subtasks", all: "All actions", sendBack: "Send back", stepDraft: "Not sent yet from earlier", goOn: "Go on with it", create: "Create", estimateUnit: "12 working days", elsewhere: "Elsewhere", estimateChanged: "25 working days", subDraft: "Add a subtask not saved yet: “Check sample bags”" };
   return [
     [`W1 (${form}): title survives Page.crash at ${ages.title} ms with keyboard open and never overwrites a foreign edit`, async () => {
       const base = zh ? "环志核对" : "Ring check", part1 = zh ? " 零毫秒" : " crash", part2 = zh ? "草稿" : " draft", suffix = part1 + part2, foreign = zh ? "别处改过的标题" : "Title changed elsewhere";
@@ -414,7 +414,12 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       await call("task.submit", { tasks: [task], report: "Ready." });
       await call("detail.open", { item: task });
       await hand.until("the page stands", dialog);
-      await hand.press("send back", w.sendBack);
+      const sendBack = async (label: string) => {
+        const direct = await hand.run((s: string, words: string) => [...document.querySelectorAll<HTMLElement>(s + " button, " + s + " [role=button]")].some(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)), TASK_DIALOG, w.sendBack);
+        if (!direct) await hand.press(label + ": all actions", w.all);
+        await hand.press(label, w.sendBack);
+      };
+      await sendBack("send back");
       await hand.until("reason composer focused", () => document.activeElement?.closest(".orbit-composer"));
       await finger.keyboard(336);
       await hand.type(reason);
@@ -423,7 +428,7 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       assert.equal(await field(task, "status"), "in-review");
       await call("detail.open", { item: task });
       await hand.until("the page stands", dialog);
-      await hand.press("send back again", w.sendBack);
+      await sendBack("send back again");
       await hand.until("reason draft restored and marked not saved", (s: string, r: string, mark: string) => {
         const text = document.querySelector<HTMLElement>(s)?.innerText ?? "";
         return text.includes(r) && text.includes(mark);
