@@ -36,7 +36,8 @@ export class Hand {
   }
   async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> { return this.#evaluate(`(${work})(...${JSON.stringify(all)})`); }
   async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
+    const probe = `Promise.resolve((${test})(...${JSON.stringify(all)})).then(Boolean)`;
+    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.#evaluate(probe)) return;
     throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
@@ -61,6 +62,11 @@ export class Hand {
   }
   /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what lay over it until then. */
   async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
+    const { x, y, waited } = await this.point(label, find, ...all);
+    await this.click(x, y);
+    return waited;
+  }
+  protected async point<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
     const spot = (found: Element | null | undefined) => {
       if (!found?.getClientRects().length) return null;
       found.scrollIntoView({ block: "nearest" });
@@ -78,8 +84,7 @@ export class Hand {
       if (rests >= 2 && at?.off.endsWith("lies over it")) waited = at.off;
     }
     if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
-    await this.click(at.x, at.y);
-    return waited;
+    return { x: at.x, y: at.y, waited };
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });
