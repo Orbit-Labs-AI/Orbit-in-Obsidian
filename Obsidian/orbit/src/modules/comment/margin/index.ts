@@ -12,7 +12,7 @@ import {
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
 import { findThreads, talkOf, type Question, type TalkOf } from "../side/list.ts";
-import { both, type Around } from "../thread/ground.ts";
+import { both, type Around, type CommentEnv } from "../thread/ground.ts";
 import { cardOf, draftCard, NEW, reactionsByThread } from "./cards.ts";
 import { marginHead } from "./head.ts";
 
@@ -105,11 +105,17 @@ export class Margins {
     };
 
     const shut = () => { together(() => { card.value = null; begun.value = null; }); };
+    /** The new comment that the command asked for: its box takes the keyboard as it opens. */
+    let asked: WindowInput | null = null;
+    /** The environment of the new comment that stands open; the command puts the keyboard into its box. */
+    let standing: CommentEnv | null = null;
     /** The whole thread, or the box of a new comment, drawn as in the dialog. */
     const whole = (input: WindowInput) => h(Native, { key: input.thread ?? NEW, mount: (el, own) => {
       const run = ui.stay(own.signal);
       mount(ground.host, { el, input, signal: own.signal, title() {}, close: shut, pressed: ui.pressed, host: ground.host }, run, surface => {
         const desk = discussionOf(around, surface, input, { place: "margin", backLabel: () => null, onBack: shut });
+        if (!input.thread) { standing = desk.env; surface.life.own(() => { if (standing === desk.env) standing = null; }); }
+        if (input === asked) { asked = null; surface.life.frame(desk.env.write); }
         surface.life.effect(() => { const now = desk.shown.value; if (now && card.peek() === NEW) together(() => { card.value = now; begun.value = null; }); });
         return () => [
           desk.env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(desk.env.barrier.value) }),
@@ -170,6 +176,9 @@ export class Margins {
         beginsAt.value = (wanted.selection && around.picks.get(wanted.selection)?.reads[0]?.span?.from) ?? ui.notes.picked()?.spans[0]?.from ?? null;
         card.value = thread ?? NEW;
       });
+      if (thread !== null) asked = null;
+      else if (standing) life.frame(() => standing?.write());
+      else asked = wanted;
       if (thread) margin.scrollTo(thread);
       return true;
     } }));
