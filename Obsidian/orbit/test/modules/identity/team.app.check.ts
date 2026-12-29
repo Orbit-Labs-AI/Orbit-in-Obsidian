@@ -43,12 +43,15 @@ await walk(session, hand, "identity-team", ready, [
       const checkbox = ".orbit-page input[type=checkbox], .orbit-page [role=checkbox]";
       assert.equal(await hand.run(selector => document.querySelectorAll(selector).length, checkbox), 1);
       assert.equal(await hand.run(() => document.querySelectorAll(".orbit-page input:checked, .orbit-page [role=checkbox][aria-checked=true]").length), 0);
-      const actions = await hand.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
-        .filter(button => button.innerText.startsWith("Confirm as"))
-        .map(button => [button.innerText, button.getAttribute("aria-disabled")]));
-      assert.deepEqual(actions, [["Confirm as devices of Lin", "true"]]);
+      const acts = () => hand.run(() => [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button")]
+        .filter(button => button.getClientRects().length > 0 && button.innerText.startsWith("Confirm as"))
+        .map(button => [button.innerText, button.dataset["tone"], button.getAttribute("aria-disabled")]));
+      assert.deepEqual(await acts(), [["Confirm as devices of Lin", "main", "true"]]);
       await hand.picture("check");
       await hand.reach("check the tablet", selector => document.querySelector(selector), checkbox);
+      await says("Confirm as my devices");
+      assert.deepEqual(await acts(), [["Confirm as devices of Lin", "main", null], ["Confirm as my devices", "quiet", null]], "whose device it is are two acts beside each other, and his is the filled one");
+      await hand.picture("check-ticked");
       await hand.press("confirm Lin’s device", "Confirm as devices of Lin");
       await says("Change my name");
       const whose = await hand.run(async key => {
