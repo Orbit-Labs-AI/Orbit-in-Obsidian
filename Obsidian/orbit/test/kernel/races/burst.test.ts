@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { comments } from "../../../src/contracts/comment.ts";
+import { comments, type CommentKey } from "../../../src/contracts/comment.ts";
 import { keepDecisionDraft, listDecisionDrafts, type DecisionDraftKey } from "../../../src/contracts/decision-drafts.ts";
-import { createTask, tasks } from "../../../src/contracts/task.ts";
+import { createTask, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Change } from "../../../src/kernel/index.ts";
 import { team, type Desk } from "./team.ts";
 
@@ -33,7 +33,7 @@ test("a day arrives over 5,000 tasks and 20,000 comments without blocking typing
     await fill(ann, root.act!, comments.id, 20_000);
     assert.equal(store.table(tasks).rows.size, 5_000);
     assert.equal(store.table(comments).rows.size, 20_000);
-    const remote = [], newTasks = [];
+    const remote: CommentKey[] = [], newTasks: TaskKey[] = [];
     for (let n = 0; n < incoming; n++) {
       if (n % 4 === 0) {
         const created = await world.finish(bob.orbit.me.call(createTask, { title: `Incoming task ${n}` }));
@@ -78,7 +78,7 @@ test("a day arrives over 5,000 tasks and 20,000 comments without blocking typing
     const draft = (async () => {
       let key: DecisionDraftKey | undefined;
       for (const question of ["My", "My unfinished", text]) {
-        key = (await me.call(keepDecisionDraft, { question, draft: key }, { press: ann.orbit.press() })).out.draft;
+        key = (await me.call(keepDecisionDraft, { question, ...key && { draft: key } }, { press: ann.orbit.press() })).out.draft;
         saved++;
       }
     })();
