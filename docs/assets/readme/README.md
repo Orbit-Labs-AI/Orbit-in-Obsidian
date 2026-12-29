@@ -8,6 +8,8 @@ This folder stores the marks, diagrams, and product screenshots shown in the rep
 
 | File | Owner and source | Notes |
 | --- | --- | --- |
+| `orbit-o-icon.svg` | Orbit Labs, `Orbit Brand` (`main` `0170385`), `identity/kits/2026-10-31/01-app-icon/orbit-o-icon.svg` | Official top-down O app icon (light theme) shown at equal square size in the README header. SHA-256: `dee9c9d34a7fbc1405d2a35873a3a3a348e736904c8f13ee6f57b12967daf8c5`. |
+| `orbit-o-icon-night.svg` | Orbit Labs, `Orbit Brand` (`main` `0170385`), `identity/kits/2026-10-31/01-app-icon/orbit-o-icon-night.svg` | Official top-down O app icon (dark theme) shown at equal square size in the README header. SHA-256: `c6b45da51a026fafaff5f7d81eb5b41642d5f71467ac302fbb9cc49b0865c24a`. |
 | `orbit-mark-ink.svg` | Orbit Labs, `Orbit Brand` (`main` `0170385`), `identity/kits/2026-10-31/03-mark/orbit-mark-ink.svg` | Unchanged slate mark (`#5f6b6f`) for light backgrounds. SHA-256: `cf447793c5a58da316b8cbd724bebfe8a42746e91364c6ad8de95cd71a0c7c40`. |
 | `orbit-mark-paper.svg` | Orbit Labs, `Orbit Brand` (`main` `0170385`), `identity/kits/2026-10-31/03-mark/orbit-mark-paper.svg` | Unchanged paper mark (`#f5f4f0`) for dark backgrounds. SHA-256: `e5207f047c50ae9e241e2e786af4194e6f701dcf7f961b746ac8b145163b8f72`. |
 | `orbit-mark-product.svg` | Orbit Labs, `Orbit Brand` (`feat/orbit-in-obsidian` `37a17d9`), `products/orbit-in-obsidian/icons/mark.svg` | Unchanged product icon registered inside Obsidian as `orbit-mark`. At 16 px its stroke is thin (0.2 to 0.7 units); a bolder small-size cut awaits review in `Orbit Brand`. SHA-256: `1281c2c09a7b26ef6c7028b47966ec358fe054d40665c00c86d57c378c1c6a1d`. |

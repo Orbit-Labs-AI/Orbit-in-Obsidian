@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
 import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, deviceSettings, expired, questions, resolveConflict, revivalPair, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
+import { agree, deviceSettings, expired, questions, resolveConflict, revivalPair, settings, stopWaiting, switchModule, undo, UNDO_CHUNK, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { personal, separate } from "./store/private.ts";
 import { reviewed, Tx } from "./store/tx.ts";
@@ -19,6 +19,8 @@ interface AgentRun {
   readonly bounds: readonly Opening["bounds"][];
   readonly reads: AbortController;
   readonly shared: boolean;
+  readonly lent: Set<string>;
+  readonly created: Map<string, number>;
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
@@ -196,8 +198,11 @@ export class Gate {
   readonly #sharedGuards = new Map<string, Home>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
+  readonly #team: () => boolean;
+  readonly #lentRuns = new Set<AgentRun>();
+  readonly #sharedCreations = new Map<string, number[]>();
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
     this.#speak = speak;
     this.#enter = enter;
     this.#find = find;
@@ -206,6 +211,33 @@ export class Gate {
     this.#session = host.random(16);
     this.#work = work;
     this.#report = report;
+    this.#team = team;
+  }
+
+  #isLent(of: Collection<any> | undefined, row: Rec<any> | undefined): boolean {
+    if (!of?.lends || !row?.$.private) return false;
+    return !this.#team() || row[of.lends] === true;
+  }
+
+  checkLent(run: AgentRun | undefined): void {
+    if (!run || !run.shared || run.reads.signal.aborted || !run.lent.size) return;
+    for (const entry of run.lent) {
+      const cut = entry.indexOf("\0");
+      const of = this.#find(entry.slice(0, cut));
+      const id = entry.slice(cut + 1);
+      const live = of && this.#store.has(of) ? this.#store.table(of).get(id) : undefined;
+      if (!this.#isLent(of, live)) {
+        run.reads.abort();
+        return;
+      }
+    }
+  }
+
+  onChange(): void {
+    for (const run of [...this.#lentRuns]) {
+      this.checkLent(run);
+      if (run.signal.aborted || run.reads.signal.aborted) this.#lentRuns.delete(run);
+    }
   }
 
   async open(): Promise<void> {
@@ -323,6 +355,7 @@ export class Gate {
       } catch (error) { this.#report("agentEntry", error); }
       return no("not-allowed", "this run cannot do that", "本次运行不允许此操作");
     }
+    this.checkLent(run);
     if (!past && run?.reads.signal.aborted && leaves(operation)) return { yes: false, code: "private", says: privateRunSays };
     return notice ? { yes: true, notice } : { yes: true };
   }
@@ -351,12 +384,14 @@ export class Gate {
     finally { this.#judging = previous; this.#sightDepth--; }
   }
 
-  answer(place: Opening["answer"]): Pick<AgentRun, "shared" | "reads" | "omitted"> {
+  answer(place: Opening["answer"]): Pick<AgentRun, "shared" | "reads" | "lent" | "created" | "omitted"> {
     const at = place?.at, asked = new Set(place?.asked);
     let tell = place?.omitted;
     return {
       shared: at !== "own-chat" && !(at && this.#store.privatePlace(at)),
       reads: new AbortController(),
+      lent: new Set(),
+      created: new Map(),
       omitted: (id, title) => {
         if (!tell || !asked.has(id) && !(typeof title === "string" && asked.has(title))) return;
         const show = tell;
@@ -473,6 +508,19 @@ export class Gate {
     if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) {
       if (!owner || !run || !row || !of || this.#sight(owner, run.by, of, id, row)) return false;
     }
+    if (run?.shared && of?.lends && id && this.#store.visible(run.by, id)) {
+      const live = table?.get(id);
+      if (this.#isLent(of, live)) {
+        run.lent.add(of.id + "\0" + id);
+        if (!run.signal.aborted && !run.reads.signal.aborted && !this.#lentRuns.has(run)) {
+          this.#lentRuns.add(run);
+          const drop = () => this.#lentRuns.delete(run);
+          run.signal.addEventListener("abort", drop, { once: true });
+          run.reads.signal.addEventListener("abort", drop, { once: true });
+        }
+        return false;
+      }
+    }
     if (run?.shared) {
       if (row) run.omitted(id, of?.shownAs && row[of.shownAs]);
     } else run?.reads.abort();
@@ -487,9 +535,43 @@ export class Gate {
     if (readers === "private") this.#inPrivate.add(caller);
   }
 
-  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): void {
+  #sharedCreateCollection(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): Collection<any> | undefined {
     const { run } = caller;
-    if (!run || !run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
+    if (!run?.shared || run.reads.signal.aborted || operation.does !== "write" || changes.length !== 1) return undefined;
+    const change = changes[0]!;
+    const of = this.#find(change.in);
+    if (!of?.fromShared || of.place === "device" || !change.made || !personal.has(change)) return undefined;
+    if (of.lends && change.set[of.lends] === true) return undefined;
+    if (caller.by.person !== this.#store.person) return undefined;
+    if (key && !changes.length) return undefined;
+    return of;
+  }
+
+  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string, committing = false): void {
+    const { run } = caller;
+    if (!run) return;
+    this.checkLent(run);
+    const allowedShared = this.#sharedCreateCollection(caller, operation, changes, key);
+    if (allowedShared) {
+      const limits = allowedShared.fromShared!;
+      const runCount = run.created.get(allowedShared.id) ?? 0;
+      const now = this.#host.clock.now();
+      const cutoff = now - 86_400_000;
+      const dayList = (this.#sharedCreations.get(allowedShared.id) ?? []).filter(ts => ts > cutoff);
+      this.#sharedCreations.set(allowedShared.id, dayList);
+      if (runCount >= limits.perRun || dayList.length >= limits.perDay) {
+        throw new Refusal("too-many", {
+          en: "This run has reached the limit for private proposals.",
+          zh: "本次运行已达到私密提议的数量上限。",
+        });
+      }
+      if (committing) {
+        run.created.set(allowedShared.id, runCount + 1);
+        dayList.push(now);
+      }
+      return;
+    }
+    if (!run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
     if (run.shared || leaves(operation) || operation.does === "write" && key && !changes.length ||
       changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
   }
@@ -528,6 +610,14 @@ export class Gate {
     for (const change of changes) {
       const of = this.#find(change.in);
       if (!of || (!change.made && !this.sees(caller.by, of, change.id, disabling))) throw privateRead();
+      if (of.lends && change.set[of.lends] === true) {
+        if (reversing || !personal || !pressed || caller.by.person !== this.#store.person || caller.importing || change.old !== undefined) {
+          throw new Refusal("person-only", {
+            en: "Only the owner pressing in the window can lend a private record.",
+            zh: "只有本人在窗口中亲自确认，才能出借私密记录。",
+          });
+        }
+      }
     }
     for (const [op, inputs] of invoked) for (const input of inputs) need(op, input, invoked.has(undo) && op !== undo);
     if (!special) for (const op of invoked.keys()) if (op.does === "write" && "imports" in op && op.imports) {
@@ -935,10 +1025,26 @@ export class Gate {
     }
     checked(operation);
     tx.require(operation);
+    const decide = <T>(run: () => T): T => {
+      this.#deciding = { ...caller, observe };
+      try { return step(run); }
+      finally { this.#deciding = undefined; }
+    };
+    const retry = () => this.#run<O>(home, operation, input, caller, options, call, key, sum, pressed, shared);
+    const slice = reversing && reversing.steps.length > UNDO_CHUNK ? {
+      size: UNDO_CHUNK, known: this.#store.known,
+      pause: async () => { await this.#work.breathe(); stopped(); },
+    } : undefined;
+    const decision = reaching ? undefined : decide(() => doing.do(tx, input, seen));
     let out: O;
-    this.#deciding = { ...caller, observe };
-    try { out = (reaching ? undefined : step(() => doing.do(tx, input, seen))) as O; }
-    finally { this.#deciding = undefined; }
+    if (undoing) {
+      const parts: Generator<void, O> = decision;
+      for (;;) {
+        const part = decide(() => parts.next());
+        if (part.done) { out = part.value; break; }
+        if (slice) await slice.pause();
+      }
+    } else out = decision;
     if (typeof (out as any)?.then === "function") {
       void Promise.resolve(out).catch(error => this.#report(operation.id, error));
       throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
@@ -948,7 +1054,7 @@ export class Gate {
       if (caller.run) throw privateRun();
       return this.#run(home, operation, input, caller, options, call, key, sum, pressed, true);
     }
-    const changes = freeze(await tx.end(readPrivate).catch((error: unknown) => {
+    const changes = freeze(await tx.end(readPrivate, slice).catch((error: unknown) => {
       if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "in" in error.detail) {
         const { in: name, id, fields } = error.detail, of = this.#find(String(name));
         if (!of || !this.sees(by, of, String(id))) throw privateRead();
@@ -960,8 +1066,12 @@ export class Gate {
       }
       throw error;
     }));
+    if (slice) {
+      await slice.pause();
+      if (slice.known !== this.#store.known) return retry();
+    }
     const busy = this.#store.busy(changes) ?? step(() => this.#openRules(changes));
-    if (busy) { await busy; return this.#run(home, operation, input, caller, options, call, key, sum, pressed, shared); }
+    if (busy) { await busy; return retry(); }
     stopped();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
     this.#protect(caller, operation, changes, key);
@@ -1060,7 +1170,7 @@ export class Gate {
       return { out };
     }
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
-    this.#protect(caller, operation, changes, key);
+    this.#protect(caller, operation, changes, key, true);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
     const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
@@ -1071,6 +1181,7 @@ export class Gate {
         try { fn(); } catch (error) { this.#report(operation.id, error); }
       }
     });
+    this.onChange();
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
