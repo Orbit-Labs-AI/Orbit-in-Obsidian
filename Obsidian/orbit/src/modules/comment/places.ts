@@ -12,16 +12,16 @@ export async function showIn(places: readonly CommentPlace[], wanted: WindowInpu
 }
 
 export interface Places {
-  /** A place is drawn and can be asked from now on, before those that were there already. */
-  enter(place: CommentPlace): () => void;
+  /** A place is drawn and can be asked from now on, before those that were there already; one that is only the second choice, after them. */
+  enter(place: CommentPlace, second?: boolean): () => void;
   show(wanted: WindowInput): Promise<void>;
 }
 
 export function placesBefore(last: CommentPlace): Places {
   const drawn: CommentPlace[] = [];
   return {
-    enter(place) {
-      drawn.unshift(place);
+    enter(place, second = false) {
+      if (second) drawn.push(place); else drawn.unshift(place);
       return () => { const at = drawn.indexOf(place); if (at >= 0) drawn.splice(at, 1); };
     },
     show: wanted => showIn([...drawn, last], wanted),

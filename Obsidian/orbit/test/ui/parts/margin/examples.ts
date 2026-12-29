@@ -19,6 +19,7 @@ class Sheet extends Component<Look> {
   readonly #lines = state<MarginLines | null>(null);
   readonly #room = state<Room>("none");
   readonly #inUse = state(false);
+  readonly #rests = state(false);
   readonly #content = state<MarginContent | null>({ cards: this.props.cards, open: this.props.open ?? null, width: 240, collapsed: false });
   override componentDidMount() {
     const { life } = this.props, scroller = this.#box.current!, text = this.#text.current!;
@@ -31,7 +32,7 @@ class Sheet extends Component<Look> {
   override render({ rows, width, height = "320px" }: Look) {
     return createElement("div", { ref: this.#box, class: "orbit-margin-ground", tabIndex: 0, style: { position: "relative", overflow: "auto", height, width } },
       createElement("div", { ref: this.#text, style: { maxWidth: `${TEXT}px`, margin: "0 auto" } }, Array.from({ length: rows }, (_, index) => createElement("div", { key: index, style: { height: `${ROW}px`, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } }, `${index + 1}. 崇明东滩的潮沟在清晨退水。`))),
-      createElement(Margin, { content: this.#content, lines: this.#lines, room: this.#room, inUse: this.#inUse, onOpen: open => { this.#change({ open }); }, onWidth: to => { this.#change({ width: to }); } }));
+      createElement(Margin, { content: this.#content, lines: this.#lines, room: this.#room, inUse: this.#inUse, rests: this.#rests, onOpen: open => { this.#change({ open }); }, onWidth: to => { this.#change({ width: to }); } }));
   }
 }
 const sheet = (life: Life, rows: number, cards: readonly MarginCard[], look: Omit<Look, "life" | "rows" | "cards">): Child => createElement(Sheet, { life, rows, cards, ...look });

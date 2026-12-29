@@ -966,6 +966,7 @@ test("window integration hook validates inputs, refuses when unbound, and delega
   boundWindow = {
     openList: () => ({ shown: "here" }),
     openOnBlock: () => ({ shown: "here" }),
+    toggleMargin: async () => ({ shown: "here" as const }),
     openNew: input => {
       seenCalls.push(`new:${input.on ?? "active"}`);
       return { shown: "here" };

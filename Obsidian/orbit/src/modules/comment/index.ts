@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, toggleMargin, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -32,6 +32,7 @@ export type OpenThreadOutput = Of<typeof openThread.output>;
 export interface CommentWindow {
   openNew(input: OpenNewInput, eye: Eye): OpenNewOutput | Promise<OpenNewOutput>;
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
+  toggleMargin(): Promise<Of<typeof toggleMargin.output>>;
   openList(input: Of<typeof openList.input>, eye: Eye): Of<typeof openList.output> | Promise<Of<typeof openList.output>>;
   openOnBlock(input: Of<typeof openOnBlock.input>, eye: Eye): Of<typeof openOnBlock.output> | Promise<Of<typeof openOnBlock.output>>;
 }
@@ -246,6 +247,11 @@ export function createCommentModule(options: CommentOptions = {}) {
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openThread(input, eye);
+      },
+      toggleMargin() {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.toggleMargin();
       },
       openList(input, eye) {
         const ui = resolveWindow(options.window);

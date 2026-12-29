@@ -907,12 +907,13 @@ export const commentModule = contract({
     restoreComment,
     restoreThread,
     setSelection,
+    toggleMargin,
     updateComment,
   },
   points: [below, commentPassages, itemRules],
   events: [created, deleted, reopened, resolved, restored, updated],
   follows: { sameAuthor: { event: updated, runs: "everywhere", feature: "comment.edit" } },
-  settings: [showResolved],
+  settings: [collapseMargin, marginWidth, showInMargin, showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     commentLink,
@@ -939,6 +940,7 @@ export const commentModule = contract({
       icon: "text-select", needs: "note", hotkey: "Mod+Shift+K",
       replaces: ["team/orbit-comments/command/comment-structure", "personal/orbit-personal/command/comment-structure"],
     }),
+    command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     commentSideView,
@@ -1029,4 +1031,5 @@ export const retired = [
   ...["team/orbit-identity", "personal/orbit-personal"].map(plugin => (
     { key: `${plugin}/operation/comment.select`, why: "A passage is named by a place that was read with docmodel.get, so there is nothing to look up before a comment is written." }
   )),
+  { key: "team/orbit-comments/view/settings:orbit-comments", why: "Comment settings live in Orbit’s own settings page under Comments." },
 ] as const;

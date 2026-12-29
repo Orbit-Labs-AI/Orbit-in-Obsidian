@@ -7,16 +7,17 @@ import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
-import { screens, type Picked, type Screens } from "../../ui/host.ts";
+import { screens, type Host, type Picked, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
-import { state, toast, type Life, type Words } from "../../ui/index.ts";
+import { derived, state, toast, type Life, type Words } from "../../ui/index.ts";
 import { chooseBlock } from "./block/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
 import type { CommentIdentity } from "./rules.ts";
 import { draftSelections, watchPassages } from "./passages.ts";
 import { placesBefore } from "./places.ts";
+import { Margins } from "./margin/index.ts";
 import { drawSide, type SidePlace } from "./side/index.ts";
 import { commentWindow, drawWindow, type Around, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -171,13 +172,14 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
 
   /** The list may be asked for before it is drawn: whoever is drawn next begins with it. */
-  const sides = new Set<SidePlace>();
+  const sides = new Set<SidePlace>(), sideTick = state(0);
   let listing: boolean | null = null;
   const enter = (place: SidePlace) => {
     const leave = places.enter(place);
     sides.add(place);
+    sideTick.value += 1;
     if (listing !== null) { place.list(listing); listing = null; }
-    return () => { sides.delete(place); leave(); };
+    return () => { sides.delete(place); sideTick.value += 1; leave(); };
   };
   const places = placesBefore({ async show(input) { await getScreens().open(commentWindowDialog, dialogInput(input)); return true; } });
 
@@ -228,6 +230,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       if (sides.size) for (const side of sides) side.list(all === true); else listing = all === true;
       await ui.open(commentSideView);
     },
+    toggleMargin() {
+      const path = getScreens().note.value?.path;
+      return path === undefined ? null : margins?.toggle(path) ?? false;
+    },
     offer(what, open) {
       const said = what === "list" ? { text: words.offered, label: words.showList } : { text: words.asksBlock, label: words.pickBlock };
       toast(getScreens().here, { key: "comment.offered-" + what, text: said.text, action: { label: said.label, onPress: () => open() }, lasting: true });
@@ -257,7 +263,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     });
   };
 
-  const around = (screen: Parameters<Draw>[0], stay: Stay): Around => {
+  const around = (screen: { readonly host?: Host | undefined }, stay: Stay): Around => {
     const ui = getScreens();
     const boundFields = context.use(fields);
     return {
@@ -296,6 +302,22 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       isHere: element => element.ownerDocument.defaultView === ui.here.win.peek(),
     })(screen, stay);
   };
+
+  const margins = (() => {
+    if (!context.has(screens)) return null;
+    const ui = getScreens();
+    if (!ui.noteMargin) return null;
+    const made = new Margins({
+      ui, stay: getStay(ui), around: host => around({ host }, getStay(ui)),
+      keyOf: path => { void registerTick.value; return register.now?.keyOf(path, context); },
+      watch: passages.watch,
+      listed: derived(() => { void sideTick.value; return [...sides].some(side => side.seen.value); }),
+      enter: place => places.enter(place, true),
+      open: input => places.show(input),
+    });
+    context.defer(ui.noteMargin(made.setup));
+    return made;
+  })();
 
   return createCommentModule({ window: pane, draw, side, privacy, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };

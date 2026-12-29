@@ -1,0 +1,327 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { type AnchorKey, type Shown } from "../../../src/contracts/anchor.ts";
+import {
+  collapseMargin, commentModule, createComment, deleteThread, draftOf, marginWidth, openNew, openThread,
+  replyTo, resolveThread, retired, showInMargin, showResolved, threads, toggleMargin,
+  type Comment, type CommentKey, type ThreadKey,
+} from "../../../src/contracts/comment.ts";
+import { setDraft } from "../../../src/contracts/editor.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
+import { reactionFacts, reactionsByThread } from "../../../src/modules/comment/margin/cards.ts";
+import { LEGACY_COMMAND_ENTRIES } from "../../../src/modules/transfer/commands.ts";
+import { mount, state, type Line, type MarginOwner, type NoteMargin } from "../../../src/ui/index.ts";
+import type { Room } from "../../../src/ui/parts/margin/layout.ts";
+import { SINCE, watched } from "./anchor-stand.ts";
+import { A, side, TEAM, TEXTS } from "./side-stand.ts";
+
+const located = (from: number, to: number): Shown => ({
+  standing: { is: "here", proven: true, words: "same", at: { words: "same" } },
+  now: { is: "here", words: "same", around: "same" },
+  span: { from, to },
+}) as unknown as Shown;
+
+const gonePassage = (): Shown => ({
+  standing: { is: "gone" },
+  now: { is: "gone" },
+  span: null,
+}) as unknown as Shown;
+
+async function withMargin(t: TestContext, options: Parameters<typeof side>[1] = {}) {
+  let setupFn = undefined as ((margin: NoteMargin) => MarginOwner) | undefined;
+  const menuLines: Line[] = [{ id: "history.open", label: ["笔记历史", "Note history"], onPress: () => {} }];
+  const h = await side(t, {
+    ...options,
+    noteMargin: setup => { setupFn = setup; return () => { setupFn = undefined; }; },
+    menuLines: place => place === "comment.margin" ? menuLines : [],
+  });
+  assert.ok(setupFn, "wireCommentModule must register noteMargin");
+
+  const path = state(A);
+  const room = state<Room>("free");
+  const inUse = state(false);
+  const rests = state(false);
+  const scrolled: string[] = [];
+  const life = h.dom.host.life.child();
+  const owner = setupFn({
+    path,
+    room,
+    inUse,
+    rests,
+    ground: h.dom.host.home,
+    life,
+    roomNow: () => room.peek(),
+    scrollTo: card => { scrolled.push(card); },
+  });
+  t.after(() => { life.end(); });
+
+  const hostEl = h.dom.win.document.createElement("div");
+  h.dom.win.document.body.append(hostEl);
+  t.after(() => { hostEl.remove(); });
+
+  const renderPart = (draw: () => unknown) => {
+    const box = h.dom.win.document.createElement("div");
+    hostEl.append(box);
+    const mounted = mount(h.dom.host, box, draw as never);
+    t.after(() => { mounted.end(); box.remove(); });
+    return box;
+  };
+
+  const shownByFile = new Map<string, Map<AnchorKey, Shown>>();
+  const pushShown = async (file: string, anchor: AnchorKey, shown: Shown) => {
+    const map = shownByFile.get(file) ?? new Map<AnchorKey, Shown>();
+    map.set(anchor, shown);
+    shownByFile.set(file, map);
+    await h.settle();
+    for (const tell of watched.get(file) ?? []) tell(new Map(map));
+    await h.settle();
+  };
+
+  const sayOn = async (notePath: string, words: string | null, ...said: readonly string[]): Promise<ThreadKey> => {
+    const file = await h.keyOf(notePath);
+    if (words === null) return h.say(file, ...said);
+    const text = TEXTS[notePath as keyof typeof TEXTS] ?? "";
+    const from = text.indexOf(words);
+    assert.ok(from >= 0, `passage "${words}" must exist in ${notePath}`);
+    const { thread } = (await h.world.finish(h.me.call(createComment, {
+      on: { passages: [{ at: file, since: SINCE, span: { from, to: from + words.length } }] },
+      text: said[0]!,
+    }))).out;
+    for (const reply of said.slice(1)) await h.world.finish(h.me.call(replyTo, { thread, text: reply }));
+    const anchor = h.me.get(threads, thread)!.anchors[0]!;
+    await pushShown(file, anchor, located(from, from + words.length));
+    return thread;
+  };
+
+  await h.go(A);
+  const content = () => owner.content.value;
+  return { ...h, path, room, inUse, rests, scrolled, owner, content, renderPart, sayOn, pushShown };
+}
+
+test("cards stand at their passage offsets, hide self-author and peer reaction counts when alone, and show colleagues in a team", { tags: ["comment.margin"] }, async t => {
+  const solo = await withMargin(t);
+  const whole = await solo.sayOn(A, null, "Whole-note comment");
+  const atWords = await solo.sayOn(A, "40 crowns", "Check the **40 crowns** fee", "Verified in ledger");
+
+  const content = solo.content();
+  assert.ok(content, "margin content must exist once threads exist");
+  assert.equal(content.collapsed, false, "wide free pane expands cards by default");
+  const byId = new Map(content.cards.map(c => [c.id, c]));
+  assert.equal(byId.get(whole)?.at, null, "whole-note thread stands at top (at: null)");
+  assert.equal(byId.get(atWords)?.at, TEXTS[A].indexOf("40 crowns"), "passage thread stands at its words");
+  assert.equal(byId.get(atWords)?.brief.by, null, "alone: never names self or colleagues");
+  assert.deepEqual(byId.get(atWords)?.brief.facts, [["1 条回复", "1 reply"]]);
+
+  const fakeComments = [{
+    comment: "comment:1" as CommentKey,
+    thread: atWords,
+    reactions: { me: "like", lin: "like", bob: "dislike" },
+  }] as unknown as readonly Comment[];
+  const totals = reactionsByThread(fakeComments, "me").get(atWords);
+  assert.deepEqual(reactionFacts(totals, true), [["已赞同", "Liked"]], "solo shows only own reaction without peer counts");
+  assert.deepEqual(reactionFacts(totals, false), [["赞同 2", "2 likes"], ["不赞同 1", "1 dislike"]], "team shows reaction counts");
+
+  const team = await withMargin(t, TEAM);
+  await team.share("");
+  const ta = await team.keyOf(A);
+  const linThread = await team.fromLin(ta, "Lin asks about the harbour");
+  await team.settle();
+  const teamCard = team.content()?.cards.find(c => c.id === linThread);
+  assert.equal(teamCard?.brief.by, "Lin Qiao", "team: names the colleague who wrote it");
+});
+
+test("deleted and hidden threads never appear in the margin", { tags: ["comment.margin"] }, async t => {
+  const h = await withMargin(t);
+  const kept = await h.sayOn(A, "40 crowns", "Still open");
+  const gone = await h.sayOn(A, null, "Delete me");
+  await h.world.finish(h.me.call(deleteThread, { thread: gone }, { expect: h.me.get(threads, gone)!.$.revision }));
+  await h.settle();
+  const ids = h.content()?.cards.map(c => c.id) ?? [];
+  assert.deepEqual(ids, [kept]);
+});
+
+test("pressing a card opens the full thread in place; new comments open as a card at their words even on a note without prior threads", { tags: ["comment.margin", "comment.write"] }, async t => {
+  const h = await withMargin(t);
+  assert.equal(h.content(), null, "note without threads has no margin content");
+
+  h.activeNote.value = { path: A, selected: true };
+  h.picked.now = [{ from: TEXTS[A].indexOf("40 crowns"), to: TEXTS[A].indexOf("40 crowns") + "40 crowns".length }];
+  await h.world.finish(h.me.call(openNew, {}));
+  await h.settle();
+  assert.equal(h.openedDialogs.length, 0, "new comment opens inside the margin, not a dialog");
+  const draftContent = h.content();
+  assert.ok(draftContent);
+  assert.equal(draftContent.open, "new");
+  assert.equal(draftContent.cards[0]?.at, TEXTS[A].indexOf("40 crowns"));
+
+  const cardBox = h.renderPart(draftContent.cards[0]!.draw);
+  await h.settle();
+  assert.equal(h.write.here.length, 1, "new comment composer mounts inside the card");
+  void cardBox;
+
+  const thread = await h.sayOn(A, "40 crowns", "Open in place");
+  h.owner.onOpen(thread, { at: h.dom.win.document.body, event: new h.dom.win.Event("click"), ground: h.dom.host.home, life: h.dom.host.life });
+  await h.settle();
+  assert.equal(h.content()?.open, thread);
+  const openBox = h.renderPart(h.content()!.cards.find(c => c.id === thread)!.draw);
+  await h.settle();
+  assert.match(openBox.textContent ?? "", /Open in place/);
+});
+
+test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin menu lines, and jump to unlocated threads", { tags: ["comment.margin"] }, async t => {
+  const h = await withMargin(t);
+  const file = await h.keyOf(A);
+  const openThreadId = await h.sayOn(A, "40 crowns", "Open question");
+  const resolvedId = await h.sayOn(A, null, "Already settled");
+  await h.world.finish(h.me.call(resolveThread, { thread: resolvedId }, { expect: h.me.get(threads, resolvedId)!.$.revision }));
+  const { thread: lostThread } = (await h.world.finish(h.me.call(createComment, {
+    on: { passages: [{ at: file, since: SINCE, span: { from: 11, to: 20 } }] },
+    text: "Where did the eels go?",
+  }))).out;
+  const lostAnchor = h.me.get(threads, lostThread)!.anchors[0]!;
+  await h.pushShown(file, lostAnchor, gonePassage());
+
+  const content = h.content()!;
+  assert.equal(content.cards.map(c => c.id).includes(openThreadId), true);
+  assert.equal(content.cards.map(c => c.id).includes(resolvedId), false, "resolved hidden by default");
+  assert.equal(content.cards.map(c => c.id).includes(lostThread), false, "lost thread stands in foot, not cards");
+  assert.ok(content.foot, "foot renders unlocated threads");
+
+  const headBox = h.renderPart(content.head!);
+  const footBox = h.renderPart(content.foot!);
+  await h.settle();
+  assert.match(headBox.textContent ?? "", /2 open/);
+  assert.match(headBox.textContent ?? "", /Unresolved/);
+  assert.match(headBox.textContent ?? "", /1 passage not found/);
+  assert.match(footBox.textContent ?? "", /Where did the eels go?/);
+
+  const jumpBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.includes("1 passage not found"))!;
+  jumpBtn.click();
+  await h.settle();
+  assert.deepEqual(h.scrolled, ["foot:"], "jump button scrolls to the unlocated foot");
+
+  const filterBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.trim() === "Unresolved")!;
+  filterBtn.click();
+  await h.settle();
+  assert.equal(h.me.setting(showResolved), true);
+  assert.equal(h.content()!.cards.some(c => c.id === resolvedId), true);
+
+  const moreBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.includes("More"))!;
+  moreBtn.click();
+  await h.settle();
+  assert.match(h.dom.win.document.body.textContent ?? "", /Note history/);
+
+  const lostRow = footBox.querySelector<HTMLElement>(`[data-id="${lostThread}"]`)!;
+  lostRow.click();
+  await h.settle();
+  assert.equal(h.openedDialogs.at(-1)?.id, "comment.window");
+  assert.equal(h.activeNote.value?.path, A);
+});
+
+test("toggleMargin, four settings, retired old settings page, and dev.23 hotkey migration hold", { tags: ["comment.margin"] }, async t => {
+  const h = await withMargin(t);
+  await h.sayOn(A, "40 crowns", "Keep toggling");
+
+  assert.ok(LEGACY_COMMAND_ENTRIES.some(e => e.oldFullId === "orbit-comments:toggle-margin" && e.newFullId === "orbit:comment.toggle-margin"));
+  assert.ok(LEGACY_COMMAND_ENTRIES.some(e => e.oldFullId === "orbit-personal:toggle-margin" && e.newFullId === "orbit:comment.toggle-margin"));
+  assert.ok(retired.some(r => r.key === "team/orbit-comments/view/settings:orbit-comments"));
+  assert.ok(commentModule.settings.includes(showInMargin));
+  assert.ok(commentModule.settings.includes(collapseMargin));
+  assert.ok(commentModule.settings.includes(marginWidth));
+  assert.ok(commentModule.settings.includes(showResolved));
+
+  assert.equal(h.content()?.collapsed, false);
+  await h.world.finish(h.me.call(toggleMargin, {}));
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true);
+  await h.world.finish(h.me.call(toggleMargin, {}));
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false);
+
+  await h.world.finish(h.me.call(openNew, {}));
+  await h.settle();
+  assert.equal(h.content()?.open, "new");
+  await h.world.finish(h.me.call(toggleMargin, {}));
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "toggleMargin must not collapse a comment being written");
+
+  h.owner.onWidth(340);
+  await h.settle();
+  assert.equal(h.content()?.width, 340);
+  assert.equal(h.me.setting(marginWidth), 340);
+
+  await h.world.finish(h.me.call(updateSettings, { for: "device", set: { [showInMargin.id]: false } }));
+  await h.settle();
+  assert.equal(h.content(), null);
+  await h.world.finish(h.me.call(updateSettings, { for: "device", set: { [showInMargin.id]: true } }));
+  await h.settle();
+
+  h.room.value = "none";
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true);
+  await h.world.finish(h.me.call(toggleMargin, {}));
+  await h.settle();
+  assert.equal(h.openedDialogs.at(-1)?.id, "comment.side");
+
+  await h.go(null);
+  await assert.rejects(h.world.finish(h.me.call(toggleMargin, {})), { code: "no-note" });
+});
+
+test("pointer rest expands collapsed margin when auto-collapse is on, never collapses over a draft or active control, and yields to the sidebar", { tags: ["comment.margin", "comment.margin-fold"] }, async t => {
+  const h = await withMargin(t);
+  const thread = await h.sayOn(A, "40 crowns", "Auto-fold thread");
+  h.room.value = "moves";
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true, "auto-collapsed on moves pane by default");
+
+  h.rests.value = true;
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "mouse rest opens collapsed margin");
+  h.rests.value = false;
+
+  h.inUse.value = true;
+  await h.settle();
+  h.dom.clock.pass(2000);
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "stays open while inUse");
+
+  h.inUse.value = false;
+  h.owner.onOpen(thread, { at: h.dom.win.document.body, event: new h.dom.win.Event("click"), ground: h.dom.host.home, life: h.dom.host.life });
+  await h.world.finish(h.me.call(setDraft, { draft: JSON.stringify(draftOf(h.me.me, { reply: thread })), module: "comment", parts: [...draftOf(h.me.me, { reply: thread })], preview: "Unsent", text: "Unsent", sending: "k-margin" }));
+  await h.settle();
+  h.dom.clock.pass(2000);
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "stays open while card/draft is open");
+
+  h.owner.onOpen(null, { at: h.dom.win.document.body, event: new h.dom.win.Event("click"), ground: h.dom.host.home, life: h.dom.host.life });
+  await h.settle();
+  h.dom.clock.pass(1500);
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true, "auto-collapses once closed and unused");
+
+  await h.world.finish(h.me.call(updateSettings, { for: "device", set: { [collapseMargin.id]: false } }));
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "stays expanded when collapseMargin is off");
+  await h.world.finish(h.me.call(toggleMargin, {}));
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true);
+  h.rests.value = true;
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true, "pointer rest does not unfold when collapseMargin is off");
+  h.rests.value = false;
+
+  await h.world.finish(h.me.call(updateSettings, { for: "device", set: { [collapseMargin.id]: true } }));
+  h.room.value = "free";
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false);
+  const view = await h.open();
+  await h.settle();
+  assert.equal(h.content()?.collapsed, true, "sidebar visible -> only signs stand in margin");
+  await h.world.finish(h.me.call(openThread, { thread }));
+  await h.settle();
+  assert.equal(view.entries().length, 1);
+  assert.equal(h.content()?.open, null);
+  await view.close();
+  await h.settle();
+  assert.equal(h.content()?.collapsed, false, "cards return when sidebar closes");
+});
