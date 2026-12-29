@@ -19,6 +19,7 @@ export type { Day } from "../shared/day.ts";
 export { CN_HOLIDAYS, formatDay, formatRepeat, formatRepeatValue, parseNaturalDate, parseRepeat, quickDateChoices, type DateCue, type DayMark, type RepeatSpec } from "./parts/date-field/calendar.ts";
 export { DateField, DateSlip, dateSlip, type DateSlipOptions, type DateSlipSpec } from "./parts/date-field/date-field.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
+export { dependencyGraph } from "./parts/dependency-graph/dependency-graph.ts";
 export { Diff } from "./parts/diff/diff.ts";
 export { applyDecisions, type Decision, type Passage } from "./parts/diff/engine.ts";
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
