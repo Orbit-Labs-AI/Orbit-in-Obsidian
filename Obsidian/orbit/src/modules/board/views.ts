@@ -260,7 +260,7 @@ export function builtinViews(workspace: "solo" | "team"): readonly BuiltinView[]
 export function isMaker(row: SavedView, by: By, context: Pick<ViewContext, "workspace" | "me" | "device">): boolean {
   if (context.workspace === "solo") return by.person === context.me
   const who = identities(context.workspace, context.me, context.device)
-  return by.person === who(row.$.made.by.person, row.$.made)
+  return row.$.made.by !== undefined && by.person === who(row.$.made.by.person, row.$.made)
 }
 
 export function canEditRecord(row: SavedView | OwnSavedView, by: By, context: Pick<ViewContext, "workspace" | "me" | "device">): boolean {
@@ -285,7 +285,7 @@ function compareStamp(a: Stamp | null, b: Stamp | null): number {
   if (!a) return -1
   if (!b) return 1
   if (a.n !== b.n) return a.n - b.n
-  if (a.at !== b.at) return a.at < b.at ? -1 : 1
+  if (a.at !== b.at) return (a.at ?? "") < (b.at ?? "") ? -1 : 1
   return a.act < b.act ? -1 : a.act > b.act ? 1 : 0
 }
 

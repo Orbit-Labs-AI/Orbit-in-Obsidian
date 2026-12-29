@@ -2,9 +2,9 @@ import {
   copyViewLink, createView, deleteView, layouts, looks, ownViews, refusals, taskKind, updateLook, updateView, views,
   type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type OwnSavedView, type RowSource, type SavedView, type Tally, type TodayPart, type ViewKey,
 } from "../../../contracts/board.ts"
-import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type Send } from "../../../contracts/detail.ts"
+import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
-import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, updateTask, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type ActId, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, countedIn, definedView, fieldsOf, layoutOf, lookOf } from "../looks.ts"
@@ -20,6 +20,7 @@ import {
 
 export type Row = ItemRow<Item>
 export type Verdict = Words | { readonly refused: Words }
+export type EditField = "due" | "start" | "estimate" | "priority" | "project" | "assignees" | "acceptor" | "parent" | "tags"
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type ActiveSaved = { readonly kind: "own"; readonly row: OwnSavedView } | { readonly kind: "space"; readonly row: SavedView }
@@ -94,7 +95,7 @@ export class Board {
   readonly #rights = state(0)
   readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
-  #editable = new WeakMap<Item, boolean>()
+  #now = new WeakMap<Item, ItemNow | null>()
   #cameFromToday = false
   #visit = false
   #last: ActId | null = null
@@ -208,8 +209,8 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
-    life.own(stay.live(taskRecords, {}, rows => show(this.rows, rows)))
-    life.own(stay.live(projectRecords, {}, rows => show(this.#projects, rows)))
+    life.own(stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); show(this.rows, rows) }))
+    life.own(stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); show(this.#projects, rows) }))
     life.own(stay.live(views, {}, rows => show(this.#spaceViews, rows)))
     life.own(stay.live(ownViews, {}, rows => show(this.#ownViews, rows)))
     life.own(stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) })))
@@ -218,8 +219,8 @@ export class Board {
       if (limit) return stay.answer(listDeleted, { limit }, found => { this.inTrash.value = found })
       this.inTrash.value = null
     })
-    life.own(stay.rights(() => { this.#editable = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
-    life.own(stay.items(itemPages, all => { this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
+    life.own(stay.rights(() => { this.#now = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
+    life.own(stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
 
     const day = () => { this.today.value = localDay(clock.now()) }
     const alarm = () => { day(); life.after(untilMidnight(clock.now()), alarm) }
@@ -528,11 +529,30 @@ export class Board {
   resetDisplay() { this.set({ group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
-  mayEdit(item: Item) {
+  now(item: Item): ItemNow | null {
     this.#rights.value
-    let may = this.#editable.get(item)
-    if (may === undefined) this.#editable.set(item, may = item.status !== "archived" && item.status !== "done" && item.status !== "canceled" && this.stay.may(updateTask, { tasks: [item.key], set: { priority: item.row.priority === "low" ? "medium" : "low" } }).yes)
-    return may
+    this.rows.value
+    const code = this.code.value
+    if (!code?.now) return null
+    let found = this.#now.get(item)
+    if (found === undefined) this.#now.set(item, found = code.now(item.key, this.stay))
+    return found
+  }
+  stepsOf(item: Item): readonly Step[] {
+    const now = this.now(item)
+    if (now?.fate !== "here") return []
+    return now.steps.filter(step => {
+      const call = step.act({ words: "", along: step.along?.whole ? step.along.items : [] })
+      return this.stay.may(call.by, call.input).yes
+    })
+  }
+  mayField(item: Item, field: EditField): boolean {
+    const now = this.now(item)
+    if (now?.fate !== "here" || now.mayNot.includes(field)) return false
+    const write = taskItem.fields[field]!.write as (seen: { readonly key: TaskKey; readonly title: string; readonly revision: Revision }, change: unknown) => Act
+    const value = field === "assignees" || field === "tags" ? {} : field === "project" ? item.project : field === "acceptor" ? item.acceptor : field === "parent" ? item.parent : item.row[field]
+    const call = write({ key: item.key, title: item.title, revision: item.row.$.revision }, value)
+    return this.stay.may(call.by, call.input).yes
   }
 
   from(key: string, event: Event): From {
@@ -548,6 +568,11 @@ export class Board {
     const [only] = this.view.peek().filters?.["project"] instanceof Array ? this.view.peek().filters!["project"] as readonly unknown[] : []
     const project = known.project ?? (typeof only === "string" ? only : undefined), status = known.status && known.status in taskItem.creates!.states!.options ? known.status : undefined
     return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...project && { project }, ...status && { status } } })
+  }
+
+  mayRestore(row: InTrash): boolean {
+    this.#rights.value
+    return row.may && this.stay.may(restoreTask, { tasks: [row.key] }).yes
   }
 
   restore({ key, title, revision, along }: InTrash, event: Event): Promise<Came> {
@@ -612,6 +637,7 @@ export class Board {
 
   #drop(item: Item, lane: string) {
     const by = this.asked.peek().group ?? "status"
+    if (item.row.$.open.some(one => one.is === "unreadable") || this.now(item)?.fate === "damaged") return { refused: "read-only" as const, says: undefined }
     if (item.status === "archived") return { refused: "archived" as const, says: undefined }
     if (by === "status" && lane === "archived") return { refused: "to-archive" as const, says: undefined }
     const value = lane === "" ? null : lane

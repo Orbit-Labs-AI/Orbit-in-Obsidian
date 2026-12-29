@@ -68,7 +68,7 @@ export interface Handlers {
 }
 export type Read<I, O, P> = (input: I, eye: Eye) => O | Promise<O> | AsyncGenerator<P, O, void>;
 export type Write<I, O, P> = ((tx: Tx, input: I) => O) | Required<Doing<I, O, P>>;
-export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker): Promise<O> | AsyncGenerator<P, O, void> }
+export interface Reach<I, O, P> { run(input: I, turn: Eye & Speaker & { readonly key: string }): Promise<O> | AsyncGenerator<P, O, void> }
 type Does<Op> = Op extends Operation<infer I, infer O, infer P> ? Op extends { legacy: true } ? Doing<I, O, P>
   : Op["does"] extends "read" ? Read<I, O, P> : Op["does"] extends "write" ? Write<I, O, P> : Reach<I, O, P> : never;
 type Doings<C extends Contract> = { readonly [K in keyof NonNullable<C["operations"]>]: Does<NonNullable<C["operations"]>[K]> };
@@ -173,7 +173,7 @@ export class Orbit {
     });
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
-      const setting = options(this.part(module).of).find(([id]) => id === name || module + "." + id === name)?.[1];
+      const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
       if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
       return value === null ? null : setting.type.check(value, name);
     };
@@ -187,7 +187,7 @@ export class Orbit {
       missing: (id, op) => this.#when(op.when) ? op.uses?.find(service => !this.#has(id, service))?.missing : { en: "Unavailable here", zh: "此处不可用" },
       changed: () => { this.#notify(); this.#tellRunning(); },
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
-      open: (of, end) => { this.#hold(of, end); return this.store.load(of); },
+      open: (of, end) => { this.#hold(of, end); return this.#gate.openForSight(of); },
       give: (part, alive, signal) => [this.#context(part, alive), this.#speaker({ by: { person }, via: "automatic", signal })], work: this.work, now: () => host.clock.now(),
     };
     for (const module of [kernel, ...modules]) {
@@ -199,7 +199,7 @@ export class Orbit {
       freeze(module.of);
       const part = new Part(around, module);
       this.#parts.set(module.of.id, part);
-      this.#gate.add(part, Object.values(module.of.operations ?? {}), module.of.guards ?? false);
+      this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
     const seen = new Map<Part, number>(), checking = new Set<Part>();
@@ -482,7 +482,7 @@ export class Orbit {
   #draw(owner: Caller, scope: AbortSignal, name: string, show: (caller: Speaker) => unknown, act?: Act, local = false): void {
     if (scope.aborted) return;
     const end = new AbortController(), signal = AbortSignal.any([scope, end.signal]);
-    const from = act ? { by: local || this.store.origin(act) ? act.by : owner.by, cause: act, hops: act.hops ?? 0 } : this.#source(owner);
+    const from = act ? { by: local || this.store.origin(act) ? act.by : owner.by, ...(!local && { cause: act }), hops: act.hops ?? 0 } : this.#source(owner);
     const speaker = this.#speaker(this.#bind(owner.signal, { ...from, via: "automatic", signal }));
     this.#drawing.add(owner.signal);
     try {
@@ -561,7 +561,7 @@ export class Orbit {
         const key = Object.keys(of.key ?? {})[0] ?? "id";
         this.store.live(of, { ...query, where: row => this.#gate.sees(by, of, (row as Record<string, any>)[key]) && (query.where?.(row) ?? true) },
           (rows, act, difference) => draw(scope, of.id, caller => show(rows, freeze(difference) as Difference<KeyOf<typeof of>>, caller), act, of.place === "device"), scope);
-        void this.store.load(of).catch(error => this.report(of.id, error));
+        void this.#gate.openForSight(of).catch(error => this.report(of.id, error));
       }),
       items: (point: Point, show: (items: readonly any[], caller: Speaker) => void) => watch(scope => {
         const ordered = (): readonly any[] => {

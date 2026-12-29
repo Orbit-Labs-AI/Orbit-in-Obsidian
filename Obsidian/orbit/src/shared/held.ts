@@ -1,6 +1,7 @@
 import type { Assignee, Status, StoredAssignee, Task, TaskField } from "../contracts/task.ts";
+import { authorOf } from "./author.ts";
 
-type Wrote = { readonly device: string };
+export type Wrote = { readonly device: string | null };
 export type Who = (id: string, wrote: Wrote) => string | null;
 export type WroteOf = (field: TaskField, member?: string) => Wrote | null;
 export type NameOf = (one: StoredAssignee) => string;
@@ -28,9 +29,9 @@ export function assigned(current: readonly StoredAssignee[], who: Who, wrote: Wr
 }
 
 export function heldOf(row: Task, who: Who, wrote: WroteOf, nameOf: NameOf): Held {
-  const made = row.$.made, resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null;
+  const made = row.$.made, maker = authorOf(made), resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null;
   return {
-    askedBy: resolve(row.askedBy, wrote("askedBy") ?? made), madeBy: who(made.by.person, made),
+    askedBy: resolve(row.askedBy, wrote("askedBy") ?? made), madeBy: maker ? who(maker.person, made) : null,
     acceptor: resolve(row.acceptor, wrote("acceptor")), assignees: [...assigned(row.assignees, who, wrote, nameOf).values()].map(entry => entry.one),
     editors: row.editors.flatMap(id => resolve(id, wrote("editors", id)) ?? []), editing: row.editing, status: row.status, archived: row.archived,
   };
@@ -65,14 +66,21 @@ export function people(current: readonly string[], who: Who, device: string, wro
   };
   const add = read(set.add), remove = read(set.remove), order = read(set.order);
   if (!add || !remove || !order) return null;
+  const legacy = (id: string) => (raw.get(id) ?? []).filter(one => one !== id);
+  const replaced = new Set(add.filter(id => !(raw.get(id)?.includes(id) ?? false)));
   return {
-    add: add.filter(id => !raw.has(id)), remove: remove.flatMap(id => add.includes(id) ? [] : raw.get(id) ?? []),
-    ...(set.order && { order: order.flatMap(id => raw.get(id) ?? [id]) }),
+    add: [...replaced],
+    remove: [
+      ...remove.flatMap(id => add.includes(id) ? [] : raw.get(id) ?? []),
+      ...[...replaced].flatMap(legacy),
+    ],
+    ...(set.order && { order: order.flatMap(id => replaced.has(id) ? [id] : raw.get(id) ?? [id]) }),
   };
 }
 
 export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) => {
-  if (!id.trim()) return null;
+  const trimmed = id.trim();
+  if (!trimmed || trimmed !== id) return null;
   if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
   return workspace === "team" || id === me ? id : null;
 };

@@ -1,14 +1,15 @@
 import { projects } from "../../contracts/project.ts";
 import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
-  type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
+  type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
 import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
-import { rights } from "./rights.ts";
+import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, need, type Work } from "./work.ts";
 
@@ -59,14 +60,14 @@ function bounded(profile: TaskProfile) {
   return result;
 }
 
-function guidance(row: Task, waits: boolean, may: (action: TaskAction) => boolean, work: Work) {
+function guidance(row: Task, waits: boolean, may: (action: TaskAction, remove?: readonly Assignee[]) => boolean, own: readonly Assignee[], work: Work) {
   const denied = work.context.say(work.context.workspace.kind === "solo" ? solo.unavailable : { zh: "目前不能执行此操作", en: "Not available in this state or role" });
   const allowed = new Set<string>(), mayNot: Record<string, string> = {};
   for (const action of Object.keys(taskRights) as (keyof typeof taskRights)[]) {
     if (action === "policy" || action === "create" || action === "attach") continue;
     const { id } = taskRights[action];
     if (work.context.workspace.kind === "solo" && (action === "permission" || action === "acceptor")) continue;
-    if (may(action)) allowed.add(id);
+    if (action === "giveBack" ? may(action, own) : may(action)) allowed.add(id);
     else mayNot[id] = denied;
   }
   for (const id of allowed) delete mayNot[id];
@@ -124,14 +125,14 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
-      title, status, priority, start, due, estimate, archived, created: row.$.made.at, private: row.$.private,
+      title, status, priority, start, due, estimate, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
     },
     project: part ? null : belongs(row, index, eye),
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
     facts: part ? null : facts(row, index, work.today),
     people: part || context.workspace.kind === "solo" || !acceptor ? null : { askedBy: held.askedBy, acceptor, editing: row.editing ?? "team" },
-    ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, work)),
+    ...(part ? { step: null, mayNot: {} } : guidance(row, !!waiting.length, may, ownAssignees(held.assignees, eye.by), work)),
     tags: page(input, "tags", () => row.tags.map(row => ({ row, place: JSON.stringify(row) }))),
     assignees: page(input, "assignees", () => held.assignees.map(row => ({ row, place: nameOfAssignee(row) }))),
     subtasks: page(input, "subtasks", () => lines(index.children.get(key)), true),
@@ -185,9 +186,9 @@ export function reads(work: Work): Reads {
       for (; at < families.length && (!at || found.length + families[at]!.rows.length <= limit); at++) found.push(...families[at]!.rows);
       return {
         tasks: found.map(row => {
-          const { key, title, status, $: { revision, last: { at, by: { person, agent } } } } = row;
+          const { key, title, status, $: { revision, last } } = row, by = authorOf(last), at = writtenAt(last);
           return {
-            key, title, status, revision, at, by: solo && !agent ? null : { person, agent: agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
+            key, title, status, revision, at, by: !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null }, may: trash.may(row), parent: trash.parent(row),
             along: trash.along(row).slice(0, limits.atOnce - 1).map(({ key, $: { revision } }) => ({ key, revision })),
           };
         }),
@@ -227,8 +228,9 @@ export function reads(work: Work): Reads {
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
             file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
-            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived, created: localDay(row.$.made.at),
-            finished: finished ? localDay(finished.at) : null,
+            askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
+            created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),
+            finished: ((at: string | null) => at ? localDay(at) : null)(writtenAt(finished)),
             ...details, waits: waits?.has(key), concerns: concerns({ ...held, acceptance: details.acceptance }), run,
           };
           if (!tests.every(({ field, test }) => test(fields[field]))) continue;

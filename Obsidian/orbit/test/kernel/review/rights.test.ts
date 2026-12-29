@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agree, stopWaiting, collection, contract, questions, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
+import { agree, stopWaiting, byPerson, collection, contract, questions, setting, settings, flag, implement, list, maybe, operation, resolveConflict, shape, text, undo, updateSettings, writes, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { accept, add, base, count, desk, deskModule, drive, erase, finish, notes, rename, settle, stamp, start, title, trash, vote, words } from "./desk.ts";
 
@@ -18,6 +18,48 @@ test("R10 an agent changes settings and settles conflicts only after a person's 
 test("R10b an agent cannot change a setting of the team by itself", async () => {
   const { world, orbit } = await start();
   assert.equal(await settle(world, orbit.as(helper, "mcp").call(updateSettings, { set: { "desk.size": 7 }, for: "team" }, { key: "k" })), "ask-first");
+});
+
+test("device settings cannot enter a shared layer and an agent needs consent even on this device", { tags: ["config.per-person-device"] }, async () => {
+  const local = setting({ id: "screen.large", name: words("large"), what: words("large"), feature: "screen.large", for: "device", level: "main", type: flag(), normal: false });
+  const screen = contract({ id: "screen", name: words("screen"), settings: [local] });
+  const { world, orbit, me, device } = await start([drive(screen, () => ({}))]);
+  const set = { [local.id]: true }, agent = orbit.as(helper, "agent");
+  for (const layer of ["team", "person"] as const) {
+    await assert.rejects(world.finish(me.call(updateSettings, { set, for: layer })), { code: "invalid" });
+    await assert.rejects(world.finish(agent.call(updateSettings, { set, for: layer }, { key: layer })), { code: "invalid" });
+  }
+  const input = { set, for: "device" as const };
+  const clear = { set: { [local.id]: null }, for: "device" as const }, before = device.disk.names("log/");
+  assert.equal((await world.finish(me.call(updateSettings, clear, { key: "empty" }))).act, undefined);
+  assert.deepEqual(device.disk.names("log/"), before);
+  await assert.rejects(world.finish(agent.call(updateSettings, input, { key: "screen" })), { code: "ask-first" });
+  assert.equal(me.setting(local), false);
+  const question = [...me.all(questions)][0]!;
+  await world.finish(me.call(agree, { question: question.key }, { press: orbit.press() }));
+  const log = device.disk.names("log/"), key = "screen";
+  const approved = await world.finish(agent.call(updateSettings, input, { key, plan: question.plan.seal }));
+  assert.equal(approved.act, undefined);
+  assert.equal(me.setting(local), true);
+  const reset = { set: { [local.id]: false }, for: "device" as const };
+  await world.finish(me.call(updateSettings, input, { key: "already set" }));
+  await world.finish(me.call(updateSettings, reset, { key }));
+  assert.equal(me.setting(local), false);
+  assert.deepEqual(device.disk.names("log/"), log);
+  await device.close();
+  const again = await device.open(), helperAgain = again.as(helper, "agent");
+  assert.deepEqual(await world.finish(helperAgain.became(updateSettings, key)), { is: "done", act: null, out: undefined });
+  assert.equal((await world.finish(helperAgain.call(updateSettings, input, { key }))).again, true);
+  assert.equal((await world.finish(again.me.call(updateSettings, input, { key: "already set" }))).again, true);
+  assert.equal((await world.finish(again.me.call(updateSettings, clear, { key: "empty" }))).again, true);
+  await assert.rejects(world.finish(helperAgain.call(updateSettings, reset, { key })), { code: "reused" });
+  assert.equal(again.me.setting(local), false);
+  assert.deepEqual(device.disk.names("log/"), log);
+  assert.equal([...again.me.all(settings)].some(row => local.id in row.values), false);
+  await world.finish(again.store.commit({ by: { person: "other" }, via: "window", op: updateSettings.id,
+    do: [again.store.table(settings).change(screen.id, { ["values/" + local.id]: true }, true)] }));
+  await world.finish(again.me.call(updateSettings, { set: { [local.id]: null }, for: "team" }));
+  assert.equal(again.me.get(settings, screen.id)?.values[local.id], undefined);
 });
 
 test("R11 a note cannot start an operation that does not allow it, nor without a click", async () => {
@@ -52,6 +94,47 @@ test("an agent allowed to edit but not see a task gets missing, including a nest
   await assert.rejects(world.finish(agent.call(rename, { id: hidden, title: "changed" }, { expect })), { code: "missing" });
   await assert.rejects(world.finish(agent.call(move, { hidden, visible }, { expect })), { code: "missing" });
   assert.deepEqual([title(orbit, visible), title(orbit, hidden)], ["first", "secret"]);
+});
+
+test("a hidden record, a correct guess and an absent record give the same refusal, also for undo and choice", { tags: ["ops.check-access"] }, async () => {
+  let hidden = "";
+  const { world, orbit, me, make } = await start([guard({ sees: (by, _, id) => !by.agent || id !== hidden })]);
+  hidden = await make("secret");
+  const agent = orbit.as(helper, "agent"), row = me.get(notes, hidden)!;
+  for (const id of [hidden, "absent"]) {
+    const missing = { code: "missing", message: "The record is not here.", detail: null };
+    for (const title of ["secret", "wrong"])
+      await assert.rejects(world.finish(agent.call(rename, { id, title })), missing);
+    const act = id === hidden ? row.$.made.act : "absentrecord.1";
+    await assert.rejects(world.finish(agent.call(undo, { act })), missing);
+    await assert.rejects(world.finish(agent.call(resolveConflict, { of: notes.id, key: id, field: "title", take: "shown" }, { expect: row.$.revision })), missing);
+  }
+});
+
+test("a decision sees only the caller's parents but can still check all records for cycles", { tags: ["ops.check-access"] }, async () => {
+  const choose = operation({ ...base("choose"), id: "board.choose", does: "write", agent: "may", says: () => "choose", input: shape({}), output: list(text(100), 10), writes: [] });
+  const board = contract({ id: "board", needs: [desk], reads: [notes], operations: { choose } });
+  let hidden = "";
+  const { world, orbit, make } = await start([
+    guard({ sees: (by, _, key) => !by.agent || key !== hidden }),
+    { of: board, load: async () => ({ default: implement(board, () => ({ operations: {
+      choose(tx) {
+        const look = tx.visible;
+        assert.equal(look.by.agent?.id, helper.agent.id);
+        assert.equal(look.get(notes, hidden), undefined);
+        assert.equal(look.wrote(notes, hidden, "title"), null);
+        assert.equal(look.fate(notes, hidden), "unknown");
+        assert.equal([...tx.all(notes)].length, 2);
+        return [...look.all(notes)].map(row => row.title);
+      },
+    } })) }) },
+  ]);
+  hidden = await make("secret");
+  await make("parent");
+  const life = new AbortController(), dialog = orbit.stay(orbit.as(helper, "agent"), life.signal);
+  const call = dialog.call(choose, {}, { key: "parent" });
+  life.abort();
+  assert.deepEqual((await world.finish(call)).out, ["parent"]);
 });
 
 test("only the owner can enumerate trash and only for records the caller may see", async () => {
@@ -113,7 +196,8 @@ test("an unanswered plan is private to this person and disappears after one day"
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });
 
-test("undo keeps a later title when its missing predecessor has been skipped", async () => {
+test("undo keeps a later title when its missing predecessor has been skipped", { tags: ["store.stop-waiting"] }, async () => {
+  assert.equal(stopWaiting.feature, "store.stop-waiting");
   const { world, orbit, me, make } = await start(), id = await make(), missing = "missingtitle.1";
   const later = await world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
     do: [{ in: notes.id, id, seen: [missing], over: { title: [missing] }, set: { title: "Monday" } }] }));
@@ -138,6 +222,39 @@ test("undo cannot collapse a settlement into the first of two rival titles; both
   assert.equal(me.get(notes, id)!.title, "Friday");
   await choose(monday.act);
   assert.equal(me.get(notes, id)!.title, "Monday");
+});
+
+test("choosing a rival needs both the right to leave the finished state and the right to enter the chosen one", { tags: ["ops.check-access"] }, async () => {
+  const of = collection({ id: "case.rows", feature: "case.change", key: { id: text(30) }, fields: { status: text(30) } });
+  const action = (id: string, agent: "never" | "asks" | "may", status: string, takes?: string) => operation({
+    ...base(id), id: "case." + id, does: "write", agent, input: shape({}), says: () => id,
+    writes: [writes(of, { only: { status: [status] }, ...(takes && { takes: { status: [takes] } }) })],
+  });
+  const submit = action("submit", "may", "review"), close = action("close", "never", "done"), reopen = action("reopen", "asks", "open", "done");
+  const cases = contract({ id: "case", collections: [of], operations: { submit, close, reopen } });
+  let canReopen = false;
+  const { world, orbit, me } = await start([
+    { of: cases, load: async () => ({ default: implement(cases, () => ({ operations: {
+      submit: tx => tx.change(of, "item", { status: "review" }), close: tx => tx.change(of, "item", { status: "done" }),
+      reopen: tx => tx.change(of, "item", { status: "open" }),
+    } })) }) },
+    guard({ may: ({ operation }) => operation === reopen && !canReopen ? { yes: false, code: "not-allowed", says: words("closed") } : { yes: true } }),
+  ]);
+  await world.finish(orbit.part("case").start());
+  const write = (op: string, status: string) => world.finish(orbit.store.commit({ by: me.by, via: "window", op,
+    do: [{ in: of.id, id: "item", made: true, seen: [], set: { status } }] }));
+  const review = await write(submit.id, "review"), done = await write(close.id, "done");
+  const row = () => me.get(of, "item")!, agent = orbit.as(helper, "agent");
+  const pick = (take: string) => ({ of: of.id, key: "item", field: "status", take });
+  const input = pick(review.act), options = { key: "choice", expect: row().$.revision };
+  assert.equal(row().status, "done");
+  await assert.rejects(world.finish(me.call(resolveConflict, input, options)), { code: "not-allowed" });
+  canReopen = true;
+  await assert.rejects(world.finish(agent.call(resolveConflict, input, options)), { code: "ask-first" });
+  const plan = [...me.all(questions)][0]!.plan.seal;
+  await world.finish(agent.call(resolveConflict, input, { ...options, plan, press: orbit.press(plan) }));
+  assert.equal(row().status, "review");
+  await assert.rejects(world.finish(agent.call(resolveConflict, pick(done.act), { expect: row().$.revision })), { code: "person-only" });
 });
 
 test("R14 a rule that answers later is no yes", async () => {
@@ -261,6 +378,27 @@ test("one drag judges the card and both subtasks with one press, or names the st
   assert.ok(ids.every(id => !me.get(card, id)!.done));
   await world.finish(me.call(move, { ids }, { expect: drawn(), press: orbit.press() }));
   assert.ok(ids.every(id => me.get(card, id)!.done));
+});
+
+test("only takeOver can carry another person's vote and the import gives no authorship", { tags: ["store.late-files"] }, async () => {
+  const ballots = collection({ id: "poll.ballots", feature: "poll.vote", key: { id: text(40) }, fields: { votes: byPerson(flag()) } });
+  const bring = operation({ ...base("bring"), id: "poll.bring", does: "write", agent: "never", input: shape({ old: flag() }),
+    writes: [writes(ballots, { create: true, fields: ["votes"] })], says: () => "bring" });
+  const of = contract({ id: "poll", collections: [ballots], operations: { bring } });
+  const { world, orbit, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    bring(tx, { old }) {
+      const values = { votes: { ada: true } };
+      if (old) tx.takeOver(ballots, "old", { from: "team", place: "poll", values });
+      else tx.create(ballots, values, { key: "new" });
+    },
+  } })) }) }], "bob");
+  const call = (old: boolean) => world.finish(me.call(bring, { old }, { press: orbit.press() }));
+  await call(true);
+  assert.equal(me.get(ballots, "old")!.votes.ada, true);
+  const vote = me.wrote(ballots, "old", "votes", "ada")!;
+  assert.equal(vote.old?.broughtBy?.person, "bob");
+  assert.equal(vote.by, undefined);
+  await assert.rejects(call(false), { code: "forbidden" });
 });
 
 test("R19 what one device takes from a colleague's vote, the other takes too", async () => {
