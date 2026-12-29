@@ -233,7 +233,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
       const margin = document.querySelector(".orbit-margin");
       return margin ? [...margin.querySelectorAll<HTMLElement>("button")].find(one => (one.textContent ?? "").includes("and in winter?")) ?? null : null;
     });
-    await hand.until("the thread is open", () => Boolean(document.querySelector(".orbit-margin-card[data-open]")?.innerText.includes("and in winter?")));
+    await hand.until("the thread is open", () => Boolean(document.querySelector<HTMLElement>(".orbit-margin-card[data-open]")?.innerText.includes("and in winter?")));
     await said("AlphainO · Not finished");
     await said("Orbit or the agent closed while it was working");
     await looks("6-interrupted");
