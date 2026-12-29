@@ -48,7 +48,7 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key), other: key => ties?.read(key, look) }), who = identities(workspace, me, device)
+    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key), ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)

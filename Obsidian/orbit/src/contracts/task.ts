@@ -514,6 +514,11 @@ export class TieSources {
 
   read(key: string, look: Look) { return this.#sources.get(key.split(":", 1)[0]!)?.read(key, look); }
 
+  reader(look: Look) {
+    const byKind = new Map([...this.#sources].map(([kind, source]) => [kind, source.forIndex?.(look) ?? ((key: string) => source.read(key, look))]));
+    return (key: string) => byKind.get(key.split(":", 1)[0]!)?.(key);
+  }
+
   watch(stay: Stay, refresh: () => void): Stop {
     let stops: Stop[] = [];
     const bind = () => {
@@ -529,6 +534,7 @@ export class TieSources {
 
 export interface TieSource {
   read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
+  forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
   /** Without this the source is read again only when a task changes. */
   watch?(stay: Stay, refresh: () => void): Stop;
 }

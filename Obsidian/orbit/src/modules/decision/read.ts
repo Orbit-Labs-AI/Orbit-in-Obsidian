@@ -21,14 +21,15 @@ export function links(rows: Iterable<Decision>) {
   return next;
 }
 
-export const source: TieSource = {
-  watch: (stay, refresh) => stay.live(decisions, {}, refresh),
-  read(key, look) {
+function forIndex(look: Look): (key: string) => ReturnType<TieSource["read"]> {
+  let next: ReturnType<typeof links> | undefined;
+  return key => {
     const first = key as DecisionKey, row = look.get(decisions, first);
     if (!row) return look.fate(decisions, first) === "deleted" ? { title: "", state: "canceled" } : undefined;
     if (row.archived) return { title: row.question, state: "canceled" };
     if (standing(row)) return { title: row.question, state: "finished" };
-    const next = links(look.all(decisions)), seen = new Set([row]);
+    next ??= links(look.all(decisions));
+    const seen = new Set([row]);
     for (const one of seen) {
       if (one.archived || standing(one)) continue;
       const after = next.get(one.key);
@@ -36,7 +37,13 @@ export const source: TieSource = {
       for (const other of after) seen.add(other);
     }
     return { title: row.question, state: [...seen].some(one => one.archived || standing(one)) ? "finished" : "open" };
-  },
+  };
+}
+
+export const source: TieSource = {
+  watch: (stay, refresh) => stay.live(decisions, {}, refresh),
+  read: (key, look) => forIndex(look)(key),
+  forIndex,
 };
 
 export const waiting = (look: Look, key: DecisionKey) => [...look.all(tasks)].filter(one => one.prerequisites.includes(key));

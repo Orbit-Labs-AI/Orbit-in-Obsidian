@@ -36,11 +36,20 @@ test("a task and its board card wait, become ready, wait again and follow a repl
   const { a: { me, orbit, get, call, decide }, task, decision, world } = await desk();
   const ties = new TieSources(me);
   await world.run();
+  let scans = 0;
+  const look = Object.create(me, { all: { value: (of: typeof decisions) => {
+    if (of === decisions) scans++;
+    return me.all(of);
+  } } });
   const ready = async (wanted: boolean) => {
-    const board = new Tasks([...me.all(tasks)], { look: me, ties, me: me.me, device: orbit.store.device, workspace: "solo", today: "2026-12-29" });
+    scans = 0;
+    const board = new Tasks([...me.all(tasks)], { look, ties, me: me.me, device: orbit.store.device, workspace: "solo", today: "2026-12-29" });
+    assert.ok(scans <= 1, `Read all decisions ${scans} times for one board`);
     assert.equal((await call(getTask, { task })).out.facts!.ready, wanted);
     assert.equal(board.byKey.get(task)!.ready, wanted);
   };
+  const another = (await call(createDecision, { question: "How many copies?" })).out.decisions[0]!;
+  await call(createTask, { title: "Quote", prerequisites: [another] });
   assert.equal((await get(decision)).waiting[0]!.key, task);
   await ready(false);
   await decide(decision, 0, "Sooner");
