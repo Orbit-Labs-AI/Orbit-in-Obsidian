@@ -5,7 +5,7 @@ import { approveReview, checkReview, listReviews, reviews, reviewTexts, submitRe
 import { createTask } from "../../../src/contracts/task.ts";
 import {
   agentEntry, contract, files, filesChanged, implement, offer,
-  type AgentEntry, type FileChange, type Module, type Stay,
+  type AgentEntry, type Context, type FileChange, type Module, type Stay,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { follow } from "../../../src/modules/review/follow.ts";
@@ -14,6 +14,24 @@ import { Names } from "../../../src/modules/review/names.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
 import { state } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+test("an obsolete provider cannot replace the current reviewer's name after it loads", { tags: ["review.flow"] }, async () => {
+  const identity = (name: string) => ({ byline: () => ({ name, person: "other", sure: "known" }) });
+  type Provider = ReturnType<typeof identity>;
+  const old = Promise.withResolvers<Provider>();
+  const life = new AbortController();
+  let publish!: (items: { code?: Provider; load?: () => Promise<Provider> }[]) => void;
+  const names = new Names({
+    signal: life.signal, me: "me", workspace: { kind: "team" },
+    defer() {}, items(_: unknown, tell: typeof publish) { publish = tell; return () => {}; },
+  } as unknown as Context);
+  publish([{ load: () => old.promise }]);
+  publish([{ code: identity("Current") }]);
+  old.resolve(identity("Earlier"));
+  await old.promise;
+  assert.equal(names.of("other").en, "Current");
+  life.abort();
+});
 import { VaultFiles } from "../document/harness.ts";
 
 const bridgeContract = contract({
@@ -234,6 +252,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
     async call() { return { out: { exists: false } }; },
   };
   const fakeContext: any = {
+    signal: fakeStay.signal,
     me: "me",
     device: "d1",
     workspace: { kind: "solo", name: "Solo" },

@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -226,12 +227,7 @@ export class PageView extends View {
     this.page = page;
     life.effect(() => { const name = screen.desk.at.value?.split("/")[0]; if (name && page.parts.some(part => part.name === name)) this.#unfolded.value = name; });
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, items => {
-        const item = items[0];
-        if (!item) { this.#identity.value = undefined; return; }
-        if (item.code) { this.#identity.value = item.code; return; }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
-      }));
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1; });
