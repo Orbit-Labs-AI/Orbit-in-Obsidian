@@ -178,8 +178,8 @@ export function readOps({ context, register, identity }: ReadDeps) {
         if (waitingKeys !== null && !waitingKeys.has(row.message)) continue;
         if (needle && !row.title.toLowerCase().includes(needle) && !row.said.text.toLowerCase().includes(needle)) continue;
         const read = hasMarks
-          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, Boolean(row.$.private)).read
-          : false;
+          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, row.$.private, row.asWritten?.read).read
+          : row.asWritten?.read ?? false;
         if (input.unread && read) continue;
         if (!read) unreadCount += 1;
         matched.push({ row, at, read });
@@ -217,7 +217,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
         throw new Refusal("missing", messageRefusals.missing);
       }
       const { entry, round } = markedAs(row.message);
-      const { read } = readMarkState(eye, entry, round, eye.by, alone, Boolean(row.$.private));
+      const { read } = readMarkState(eye, entry, round, eye.by, alone, row.$.private, row.asWritten?.read);
       const reg = register();
       const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine));
       const coSenders = alone

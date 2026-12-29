@@ -131,7 +131,7 @@ export function createEditorServices(
       const writings = new Writings(runtime.store, runtime.clock, {
         person: runtime.actor().id,
         keep: vaultKeep(app, error => options.report?.("editor.drafts", error)),
-      });
+      }, runtime.holdDraft);
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;

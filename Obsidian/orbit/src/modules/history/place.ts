@@ -264,6 +264,6 @@ export async function highlightChange(
     };
   }
   const normalizedNow = new FileText(nowRaw).text;
-  await notes.show(path, location.span, text => new FileText(text).text === normalizedNow);
+  await notes.show(path, { span: location.span }, { current: text => new FileText(text).text === normalizedNow });
   return { highlighted: true, span: location.span, exact: location.exact };
 }

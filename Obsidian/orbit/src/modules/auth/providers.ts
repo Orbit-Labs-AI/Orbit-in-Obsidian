@@ -20,8 +20,8 @@ export interface Provider {
 
 const plan = (zh: string, en: string, why: string, says: Words) => ({ name: { zh, en }, why, says });
 const notRegistered = (name: string): Words => ({
-  zh: `Orbit 还没有在 ${name} 登记，暂时不能用订阅登录。可以改用 API 密钥。`,
-  en: `Orbit isn't registered at ${name} yet, so signing in with a subscription isn't possible. An API key works.`,
+  zh: `Orbit 尚未在 ${name} 登记，不能直接用订阅登录。请在电脑的“其他 Agent 程序”中通过 Pi 登录，或改用 API 密钥。`,
+  en: `Orbit isn't registered for direct sign-in at ${name}. On a computer, sign in through Pi under Other agent programs, or use an API key.`,
 });
 
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
@@ -54,7 +54,7 @@ export const providers: readonly Provider[] = [
     plan: plan("ChatGPT 订阅", "ChatGPT subscription", "not-registered", notRegistered("OpenAI")),
   },
   {
-    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza"], keys: "https://aistudio.google.com/apikey",
+    id: "google", name: "Google", address: "https://generativelanguage.googleapis.com", begins: ["AIza", "AQ."], keys: "https://aistudio.google.com/apikey",
     list: { path: "/v1beta/models?pageSize=1", holds: "models" },
     signIn: key => ({ "x-goog-api-key": key }), refuses: (status, body) => status === 401 || status === 400 && body.includes("API_KEY_INVALID"),
     plan: plan("Google AI Ultra 订阅", "Google AI Ultra subscription", "not-registered", notRegistered("Google")),
@@ -76,7 +76,18 @@ export const ownServer = ({ provider: id, providerName: name, keyAt: address }: 
   id, name, address, begins: [], list: { path: "/models", holds: "data", missing: true },
   signIn: key => ({ authorization: `Bearer ${key}` }), refuses: status => status === 401,
 });
-export const looksLikeKey = (text: string): boolean => /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
+function isJsonObject(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && Object.keys(parsed).length > 0;
+  } catch { return false; }
+}
+export const loginMaterial = (text: string): boolean =>
+  /(?:sk-ant-o(?:at|rt)\d*-|gh[our]_|github_pat_|ya29\.|1\/\/|eyJ[\w-]+\.eyJ[\w-]+\.|\bBearer\s|(?:^|[\s"'=:,;])(?:rt_[A-Za-z0-9._-]{8,}|sess-[A-Za-z0-9._-]{8,})|(?:__Secure-|__Host-)[A-Za-z0-9._-]+=|\b(?:Set-)?Cookie\s*:|(?:^|[\s"'`])[A-Za-z0-9._-]+=[^;\s]+;\s*[A-Za-z0-9._-]+=[^;\s]+|"(?:access|refresh|access_token|refresh_token|session_token|id_token|oauth|cookies?|credentials|token)"\s*:)/i.test(text)
+  || isJsonObject(text);
+export const looksLikeKey = (text: string): boolean => loginMaterial(text) || /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
 export const ownerOf = (key: string): Pick<Provider, "id" | "name"> | undefined => key.startsWith("sk-kimi-") ? kimiCode : providers.find(({ begins }) => begins.some(start => key.startsWith(start)));
 
 export function takes({ address: base }: Provider, address: string): boolean {

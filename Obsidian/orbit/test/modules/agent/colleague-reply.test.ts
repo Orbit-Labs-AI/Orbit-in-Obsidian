@@ -1,6 +1,5 @@
 import { doesNotMatch, equal, match } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { packer, type Packer } from "../../../src/contracts/context.ts";
 import { permission, receiveRequest } from "../../../src/contracts/agent.ts";
 import { comments, createComment } from "../../../src/contracts/comment.ts";
@@ -45,7 +44,7 @@ test("a shared team note receives an answer without sending the explicitly chose
   notes.files.set(NOTE, NOW);
   notes.files.set(secret, "The private mooring code.");
   const pane = notes.open(NOTE);
-  const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
+  const lab = await team(t, notes);
   const { me } = lab.orbit;
   await lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
   const { file } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
@@ -128,7 +127,7 @@ async function withSelection(t: TestContext, folder: string) {
   notes.files.set(NOTE, NOW);
   notes.files.set(secret, "The private mooring code.");
   const pane = notes.open(NOTE);
-  const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
+  const lab = await team(t, notes);
   const { me } = lab.orbit;
   const scope = (name: string) => lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: name } }));
   await scope(folder);

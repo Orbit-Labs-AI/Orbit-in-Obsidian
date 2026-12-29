@@ -2,7 +2,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
-  anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, versionHistory,
+  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, seen, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
   type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
@@ -264,6 +264,12 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return { anchor: tx.create(passages, { file, read }, { private: scope.private }) };
         },
         getPassage: async ({ anchors: list }, eye) => ({ passages: await resolveBatch(list, eye) }),
+        removeAnchor(tx, { anchor }) {
+          const row = tx.need(passages, anchor);
+          scopeOf(notes, row.file, tx.visible, removeAnchor.refuses.private, row);
+          tx.delete(passages, anchor);
+          return { anchor };
+        },
         moveAnchor: {
           async look({ anchor, to }, eye): Promise<MovePlan> {
             const row = eye.get(passages, anchor);

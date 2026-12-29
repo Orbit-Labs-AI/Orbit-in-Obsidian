@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { contract, deviceSettings, flag, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../src/kernel/index.ts";
 import { canReset, isChanged, targetScopeOf } from "../../src/modules/config/sentence.ts";
 import { explained } from "../../src/modules/config/stay.ts";
+import { modules } from "../../src/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 
@@ -10,6 +11,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const sendUsage = setting({
   id: "usage.send",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Send usage data"),
   what: words("Send usage data"),
@@ -22,6 +24,7 @@ const sendUsage = setting({
 
 const neverLock = setting({
   id: "usage.personal-only",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Personal choice"),
   what: words("Personal choice"),
@@ -34,6 +37,7 @@ const neverLock = setting({
 
 const anyLock = setting({
   id: "usage.style",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Style"),
   what: words("Style"),
@@ -45,6 +49,7 @@ const anyLock = setting({
 
 const teamRule = setting({
   id: "usage.team-rule",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Team rule"),
   what: words("Team rule"),
@@ -56,6 +61,7 @@ const teamRule = setting({
 
 const deviceOnly = setting({
   id: "usage.local-only",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Local only"),
   what: words("Local only"),
@@ -67,6 +73,7 @@ const deviceOnly = setting({
 
 const maintainerAdditive = setting({
   id: "usage.extra-private",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Extra private"),
   what: words("Extra private"),
@@ -251,7 +258,7 @@ test("core-56: disallowed layers are refused on write and ignored on read for te
 
 test("after a solo workspace becomes a team, explain reports the owner's solo value as personal and reset clears it without resurrection", { tags: ["config.explain", "config.team-policy"] }, async () => {
   const world = new World(10);
-  const mac = new Device(world, [usageModule], "me");
+  const mac = new Device(world, [usageModule, ...modules.filter(m => m.of.id === "access")], "me");
   await mac.open();
   await world.finish(mac.orbit.me.call(updateSettings, { set: { [anyLock.id]: "red" }, for: "person" }));
   assert.equal(mac.orbit.me.get(settings, "usage@me")?.values[anyLock.id], "red");

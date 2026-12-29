@@ -3,7 +3,7 @@ import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createEnv, destroyEnv } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../orbit-collab-core/e2e/host.mjs";
-import { buildPlugin, writePlugin } from "../../scripts/build.ts";
+import { buildPlugin, compileBundle, writePlugin } from "../../scripts/build.ts";
 import { hostPackages } from "../../scripts/policy.ts";
 
 async function desktopImport(host, device, config) {
@@ -20,7 +20,7 @@ async function desktopImport(host, device, config) {
     export default class extends Plugin { desktop = desktop; }`);
   await writeFile(join(dir, "src/platform/host.ts"), 'export const desktop = () => import("./desktop/os.ts")');
   await writeFile(join(dir, "src/platform/desktop/os.ts"), 'export const os = async () => (await import("node:os")).platform()');
-  writePlugin(join(config, "plugins", id), await buildPlugin(dir));
+  writePlugin(join(config, "plugins", id), (await compileBundle(dir)).files);
   const platform = await host.eval(async id => {
     const { plugins } = window.app;
     await plugins.loadManifests();

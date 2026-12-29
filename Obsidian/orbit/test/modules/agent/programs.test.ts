@@ -10,7 +10,8 @@ import { acp } from "../../../src/modules/agent/acp.ts";
 import { once } from "../../../src/modules/agent/once.ts";
 import { rpc } from "../../../src/modules/agent/rpc.ts";
 import { programLines } from "../../../src/modules/agent/programs-view.ts";
-import { placesOf } from "../../../src/modules/agent/programs.ts";
+import { piOwner } from "../../../src/modules/agent/pi-profile.ts";
+import { placesOf, Programs } from "../../../src/modules/agent/programs.ts";
 import { here, LINE, NOTE } from "../alphaino/harbour.ts";
 import { desk, ready, refusedAs, Rules, SECRET, secrets } from "./program-lab.ts";
 
@@ -194,7 +195,8 @@ test("changing the path of a connected program clears its consent after a new ch
   await at.check();
   const after = await at.about("claude");
   assert.deepEqual([after.status, after.connected, after.act], ["ready", false, "choose"]);
-  assert.equal(at.orbit.me.get(programs, "program:claude")?.agreed, null);
+  const owner = piOwner({ device: at.orbit.store.device, me: at.orbit.person });
+  assert.equal(at.orbit.me.get(programs, `program:claude-${owner}`)?.agreed, null);
   assert.ok("cannot" in (await at.real(at.port().offer(await at.ask("claude", "moved")))));
   assert.equal(at.starts(), 0);
 });
@@ -203,6 +205,12 @@ test("the places in the settings are read by the name of the program or by the o
   assert.deepEqual(placesOf(["/opt/bin/codex", " pi = /opt/pi/dist/cli.js ", "C:\\tools\\claude.exe", "/somewhere/else", "", "gemini=/opt/gemini"]), {
     codex: "/opt/bin/codex", pi: "/opt/pi/dist/cli.js", claude: "C:\\tools\\claude.exe",
   });
+});
+
+test("Pi RPC cannot inherit a default login or accept an arbitrary agent directory", { tags: ["agent.programs"] }, () => {
+  const input = { kind: "pi", executable: "pi", model: null, thinking: null } as const;
+  assert.throws(() => rpc.command(input), refusedAs("not-connected"));
+  assert.throws(() => rpc.command({ ...input, folder: "./vault" }), refusedAs("not-connected"));
 });
 
 test("somebody else's request and a phone start no program and say why", { tags: ["agent.programs"] }, async t => {
@@ -219,7 +227,60 @@ test("somebody else's request and a phone start no program and say why", { tags:
 
 test("no harness puts a flag that skips a program's own questions into its command", { tags: ["agent.programs"] }, () => {
   for (const [kind, harness] of [["claude", once], ["codex", once], ["agy", acp], ["pi", rpc]] as const) {
-    const { args } = harness.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null });
+    const { args } = harness.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null, ...kind === "pi" && { folder: "~/.orbit-pi-12345678901234567890" } });
     assert.deepEqual(args.filter(arg => /dangerous|yolo|bypass|full-access|approve-for-me|^-y$|^--trust$/i.test(arg)), []);
   }
+});
+
+test("legacy non-Pi rows migrate on check, disconnect cleanly and stay hidden from other members", { tags: ["agent.programs"] }, () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  const metadata = (person: string, revision: string) => {
+    const made = { device: "desk", by: { person }, n: 1 };
+    return { made, last: made, revision };
+  };
+  const makeContext = (me: string) => ({
+    me, device: "desk", workspace: { kind: "team" as const, name: "Harbour" },
+    has: () => true, setting: () => [], items: () => () => {},
+    get: (_of: unknown, key: string) => rows.get(key),
+    all: () => [],
+  }) as unknown as ConstructorParameters<typeof Programs>[0];
+  const txFor = (me: string) => ({
+    now: "2026-12-29T12:00:00.000Z",
+    get: (_of: unknown, key: string) => rows.get(key),
+    all: () => [],
+    create: (_of: unknown, values: Record<string, unknown>, more: { key: string }) => {
+      rows.set(more.key, { ...values, program: more.key, $: metadata(me, "r1") });
+      return more.key;
+    },
+    change: (_of: unknown, key: string, patch: Record<string, unknown>) => {
+      const had = rows.get(key);
+      if (!had) throw new Error("missing " + key);
+      rows.set(key, { ...had, ...patch });
+    },
+  }) as unknown as Parameters<Programs["keep"]>[0];
+
+  const ada = new Programs(makeContext("ada")), bob = new Programs(makeContext("bob"));
+  const notice = ada.about("claude").notice.id;
+  rows.set("program:claude", {
+    program: "program:claude", status: "ready", executable: "/opt/bin/claude", version: "1.0.0",
+    models: [], why: null, place: null, checkedAt: "2026-12-29T11:00:00.000Z", agreed: notice,
+    $: metadata("ada", "r0"),
+  });
+  assert.equal(ada.about("claude").connected, true);
+  assert.equal(bob.about("claude").status, "unchecked");
+  assert.equal(bob.about("claude").connected, false);
+
+  bob.disconnect(txFor("bob"), "claude");
+  assert.equal(rows.get("program:claude")?.agreed, notice);
+  assert.equal(ada.about("claude").connected, true);
+
+  ada.keep(txFor("ada"), [{ kind: "claude", status: "ready", executable: "/opt/bin/claude", version: "1.0.0", models: [], why: null, place: null }]);
+  const adaKey = `program:claude-${piOwner({ device: "desk", me: "ada" })}`;
+  assert.equal(rows.get("program:claude")?.agreed, null);
+  assert.equal(rows.get(adaKey)?.agreed, notice);
+  assert.equal(ada.about("claude").connected, true);
+
+  ada.disconnect(txFor("ada"), "claude");
+  assert.equal(rows.get(adaKey)?.agreed, null);
+  assert.equal(ada.about("claude").connected, false);
 });

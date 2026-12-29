@@ -8,7 +8,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 test("both editions' aliases register together; ordinary creation never needs an anchor", async () => {
   const world = new World();
-  const device = new Device(world, modules.filter(m => ["project", "task", "detail", "editor", "access"].includes(m.of.id)), "ada");
+  const device = new Device(world, modules.filter(m => ["project", "task", "detail", "editor", "access", "anchor"].includes(m.of.id)), "ada");
   const orbit = await device.open();
   const rows: string[][] = [];
   const stop = orbit.me.live(tasks, {}, live => { rows.push(live.map(task => task.status)); });
@@ -30,7 +30,7 @@ test("both editions' aliases register together; ordinary creation never needs an
 });
 
 test("unavailable note, history and trash reads are not advertised or accepted", () => {
-  assert.equal(createTask.input.check({ title: "Book", passages: [] }).ok, false);
+  assert.equal(createTask.input.check({ title: "Book", passages: [] }).ok, true);
   assert.equal(createTask.input.check({ title: "Book", repeat: { rule: "FREQ=DAILY", from: "done" } }).ok, false);
   assert.equal(getTask.input.check({ task: "task:book", part: "history" }).ok, false);
   assert.equal(listTasks.input.check({ checkboxes: "all" }).ok, false);

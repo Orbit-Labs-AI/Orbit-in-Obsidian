@@ -1,4 +1,4 @@
-import type { DeletedPlace, Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
+import type { DeletedPlace, Prerequisite, Related, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
 import type { ProjectKey as Project } from "../contracts/project.ts";
 import type { Day as CalendarDay } from "./day.ts";
 import { workingDayStepper } from "./days/index.ts";
@@ -64,7 +64,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   readonly rows = new Map<Key, T>();
   readonly children = new Map<Key, Key[]>();
   readonly dependents = new Map<Tie, Key[]>();
-  readonly related = new Map<Tie, Set<Tie>>();
+  readonly related = new Map<Related, Set<Related>>();
   readonly circles = new Map<Key, Key[]>();
   readonly missing = new Map<Key, Key>();
   readonly today: string;
@@ -127,7 +127,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     for (const key of this.rows.keys()) checkWait(key);
   }
 
-  #tie(a: Tie, b: Tie) {
+  #tie(a: Related, b: Related) {
     const set = this.related.get(a);
     if (set) set.add(b);
     else this.related.set(a, new Set([b]));

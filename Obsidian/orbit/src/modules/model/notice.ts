@@ -4,7 +4,7 @@ import { runsElsewhere } from "../../shared/model/server.ts";
 import { reachAt } from "./address.ts";
 
 /** What agents search for may repeat private things that they have read, so it goes only to a program on this computer (`Chosen.for`). */
-const things: Readonly<Record<Work, (isHere: boolean) => { readonly what: Words; readonly then: Words }>> = {
+export const disclosureFor: Readonly<Record<Work, (isHere: boolean) => { readonly what: Words; readonly then: Words }>> = {
   answers: () => ({
     what: { zh: "你的问题，以及 AlphainO 为回答而读到的笔记", en: "Your questions, and the notes that AlphainO reads to answer them," },
     then: { zh: "", en: "" },
@@ -30,7 +30,7 @@ const things: Readonly<Record<Work, (isHere: boolean) => { readonly what: Words;
 
 /** Who receives what, for a server of the person's own. What such a program does with it is beyond Orbit, so the words promise no more than where Orbit sends it. */
 export function ownNotice(work: Work, { server, model, destination }: { readonly server: string; readonly model: string; readonly destination: string }): Words {
-  const place = destination.replace(/^https?:\/\//, ""), reach = reachAt(destination), away = runsElsewhere(model), { what, then } = things[work](reach === "here" && !away);
+  const place = destination.replace(/^https?:\/\//, ""), reach = reachAt(destination), away = runsElsewhere(model), { what, then } = disclosureFor[work](reach === "here" && !away);
   const to: Words = reach === "here"
     ? { zh: `会交给这台电脑上的“${server}”（${place}），由 ${model} 处理。Orbit 不会把它们发到别处${away ? `；但从名字看，“${server}”会把 ${model} 的请求转到自己的云端` : ""}。`,
         en: ` go to “${server}” on this computer (${place}), for ${model}. Orbit sends them nowhere else${away ? `; but the name says that “${server}” passes ${model} on to its own cloud` : ""}.` }

@@ -20,10 +20,11 @@ import {
 } from "../../../src/kernel/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "../../../src/modules/layout/chrome.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 describe("context menus", { tags: ["layout.context-menus"] }, () => {
-  it("groups entries in fixed order open -> change -> copy -> danger, gates synchronously with may(), and never deduplicates by operation ID", () => {
+  it("groups entries in fixed order open -> change -> copy -> danger, gates synchronously with may(), and never deduplicates by operation ID", t => {
     const createHere = operation({
       id: "files.create-here",
       feature: "files.create",
@@ -111,7 +112,7 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
     const forty: DeclaredWay[] = Array.from({ length: 40 }, (_, i) =>
       mk("perf", way("menu", openSide, { id: `perf.item-${i}`, at: "file", group: "open", order: i })),
     );
-    const start = performance.now();
+    const steps = countSteps();
     const multi = collectMenuEntries({
       ways: [mk("m", way("menu", openSide, { id: "m.multi", at: "files-multi", group: "open", order: 5 }))],
       target: "files-multi",
@@ -122,9 +123,8 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
     assert.deepEqual(multi.map(e => e.id), ["m.multi"]);
 
     const all = collectMenuEntries({ ways: forty, target: "file", about: { path: "Notes/a.md" }, may: () => ({ yes: true }), invoke: () => {} });
-    const elapsed = performance.now() - start;
+    assertSteps(t, steps(), 1_500, "collecting a menu of 40 entries");
     assert.equal(all.length, 40);
-    assert.ok(elapsed < 10, `expected fast menu collection, got ${elapsed.toFixed(2)} ms`);
   });
 });
 

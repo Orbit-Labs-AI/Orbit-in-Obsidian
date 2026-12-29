@@ -1,7 +1,8 @@
 import type { Mark } from "../../contracts/detail.ts";
 import type { DraftBase } from "../../contracts/editor.ts";
 import type { Name } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, fill, h, menu, Native, parseNaturalDate, sentence, StateMark, type Child, type From, type Life, type Property, type ToolbarAction } from "../../ui/index.ts";
+import { privateWords } from "../../shared/private.ts";
+import { ActionRow, AlertBar, asWritten, Button, fill, h, menu, Native, parseNaturalDate, sentence, state, StateMark, Switch, type Child, type From, type Life, type Property, type State, type ToolbarAction } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { DraftSeen, DraftTarget } from "./drafts.ts";
 import { arrange, controlOf, hasValue, takesNull } from "./rules.ts";
@@ -11,15 +12,18 @@ import { pair, View, words, type DetailForm } from "./base-view.ts";
 export class BlankView extends View {
   readonly blank: Blank;
   #text: { focus(): void } | null = null;
+  readonly #privateOn: State<boolean>;
 
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
       data: blank.data, key: blank.key, stay, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
+      choices: name => blank.code.choices(name, null, stay, blank.privateLocked ? { ...blank.values.peek(), private: true } : blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
+    this.#privateOn = state(Boolean(blank.values.peek()["private"] || blank.privateLocked));
+    life.effect(() => { this.#privateOn.value = Boolean(blank.values.value["private"] || blank.privateLocked); });
     blank.fields = this.drafts;
     let warning: Name | null = null;
     life.effect(() => {
@@ -168,7 +172,12 @@ export class BlankView extends View {
       this.factRow(said, stateProp, null).child,
       this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
-      trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
+      workspace === "team" && creates?.private && h(Switch, {
+        key: "private", label: pair(privateWords.onlyForMe), on: this.#privateOn,
+        ...(blank.privateLocked ? { locked: pair(privateWords.parentLocked) } : { onChange: (next: boolean) => { blank.change("private", next); } }),
+        ...(!blank.code.hasPrivate?.(blank.stay) && { note: pair(privateWords.firstNote) }),
+      }),
+      trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble), ...(blank.overrules.value && { exits: [{ label: pair(blank.overrules.value), onPress: ({ event }: From) => screen.desk.create(blank, event, true) }] as const }) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable, ...(addBtn && { end: addBtn }) },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) })),
     ];

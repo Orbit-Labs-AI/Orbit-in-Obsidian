@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Sheet } from "../../../src/shared/search/types.ts";
 import { nameFit } from "../../../src/workers/index/names.ts";
 import { sheetOf } from "../../../src/workers/index/note.ts";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { inTime } from "../../kit/timing.ts";
 
 const make = (title: string, aliases: readonly string[] = []): Sheet => ({
   title, path: title + ".md", aliases, text: "", tags: [], properties: {}, links: [],
@@ -106,6 +106,6 @@ test("nameFit answers across 10,000 bilingual names within 20 ms", { tags: ["sea
     const ms = performance.now() - start;
     t.diagnostic(`10,000 names (${label}): ${ms.toFixed(2)} ms, hits=${hits.length}`);
     assert.ok(hits.includes(expectedTitle), `expected ${expectedTitle} for ${label}`);
-    assertLocalBudget(t, ms, 20, `10,000 names (${label})`);
+    inTime(ms, 20, `10,000 names (${label})`);
   }
 });

@@ -12,6 +12,7 @@ import { emptyGraph } from "../../../src/modules/graph/map/sentence.ts";
 import { wayOf } from "../../../src/shared/graph/way.ts";
 import { taskReading } from "../../../src/shared/tasks.ts";
 import type { Keep } from "../../../src/ui/index.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { boardOn } from "../board/stand.ts";
 import { taskModules } from "../task/fixture.ts";
@@ -238,7 +239,7 @@ test("graphModule registers graph.map on boardLayouts, graph.open targets layout
   assert.ok(me.get(taskRecords, goal));
 });
 
-test("opening and arranging 2,000 tasks stays well under 500 ms", { tags: ["graph.map", "graph.deciding-chain"] }, () => {
+test("opening and arranging 2,000 tasks walks through them a few times only", { tags: ["graph.map", "graph.deciding-chain"] }, t => {
   const rows: Task[] = [];
   let seq = 0;
   for (let g = 0; g < 160; g += 1) {
@@ -269,7 +270,7 @@ test("opening and arranging 2,000 tasks stays well under 500 ms", { tags: ["grap
     rows.push(makeTask(id, "me", { title: `Loose ${seq}` }));
   }
 
-  const t0 = performance.now();
+  const steps = countSteps();
   const read = taskReading(rows, { today: "2026-12-29" });
   const shown = rows.filter(r => r.status !== "done").map(r => r.key);
   const goals = goalsOf(read.graph, {
@@ -285,10 +286,9 @@ test("opening and arranging 2,000 tasks stays well under 500 ms", { tags: ["grap
     due: id => read.rows.get(id as TaskKey)?.due ?? null,
   });
   const narrowSteps = wayOf(read.graph, map.goal.task);
-  const elapsed = performance.now() - t0;
+  assertSteps(t, steps(), 1_500_000, "opening the graph of 2,000 tasks");
 
   assert.equal(goals.length, 160);
   assert.equal(loose, 80);
   assert.ok(map.items.length > 0 && narrowSteps.length > 0);
-  assert.ok(elapsed < 500, `2,000-task graph view open took ${elapsed.toFixed(2)} ms (>= 500 ms)`);
 });

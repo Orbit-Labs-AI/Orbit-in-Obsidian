@@ -1,15 +1,16 @@
 import {
-  comments, openNew, openThread, selections, visibleThread,
-  type CommentKey, type ItemRule, type SelectionKey, type ThreadKey,
+  comments, openNew, openThread, visibleThread,
+  type CommentKey, type SelectionKey, type ThreadKey,
 } from "../../contracts/comment.ts";
 import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { DraftKey, DraftPlaceCode } from "../../contracts/editor.ts";
-import { tasks, type TaskKey } from "../../contracts/task.ts";
+import type { ItemTalk } from "../../contracts/comment-items.ts";
 import { Refusal, type Context, type Key, type Name, type Stay } from "../../kernel/index.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { screens } from "../../ui/host.ts";
 import { matchesScope, type CurrentPrivacy, type PrivacyCheck } from "./privacy.ts";
-import { taskBarrier } from "./rules.ts";
+import type { discussions } from "./items.ts";
+import type { Selections } from "./selections.ts";
 
 export interface CommentDraftPlaceEnv {
   readonly context: Context;
@@ -17,8 +18,8 @@ export interface CommentDraftPlaceEnv {
   readonly privacy?: PrivacyCheck | undefined;
   readonly register: () => FileRegister | undefined | Promise<FileRegister | undefined>;
   readonly registerNow: () => FileRegister | undefined;
-  readonly itemRule: (kind: string) => Promise<ItemRule | undefined>;
-  readonly itemRuleNow: (kind: string) => ItemRule | undefined;
+  readonly items: ReturnType<typeof discussions>;
+  readonly chosen?: Selections["get"] | undefined;
 }
 
 interface TargetInfo {
@@ -35,7 +36,7 @@ const FALLBACKS: Readonly<Record<string, Name>> = {
 };
 
 export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
-  const { context, currentPrivacy, privacy, register, registerNow, itemRule, itemRuleNow } = env;
+  const { context, currentPrivacy, privacy, register, registerNow, items, chosen } = env;
   let liveStay: Stay | undefined;
   const speaker = () => (liveStay ??= context.has(screens) ? context.use(screens).stay(context.signal) : undefined) ?? context.own;
   context.defer(() => { liveStay = undefined; });
@@ -48,10 +49,10 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
     return { kind, id };
   };
 
-  const resolveSync = (on: Key, reg: FileRegister | undefined, scopeHint?: "shared" | "private" | "unknown", rule?: ItemRule): TargetInfo | null => {
+  const resolveSync = (on: Key, reg: FileRegister | undefined, scopeHint?: "shared" | "private" | "unknown", item?: ItemTalk): TargetInfo | null => {
     const scope = scopeHint ?? currentPrivacy?.(on, "content", context);
-    if (scope === "unknown") return null;
     if (on.startsWith("file:")) {
+      if (scope === "unknown") return null;
       const file = on as FileKey;
       if (reg) {
         const info = reg.about(file, context);
@@ -69,30 +70,17 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
       }
       return null;
     }
-    if (on.startsWith("task:")) {
-      const row = context.get(tasks, on as TaskKey);
-      if (!row || taskBarrier(context.workspace, on as TaskKey, row)) return null;
-      return { title: row.title, scope: scope ?? (row.$.private ? "private" : "shared"), writable: true };
-    }
-    const colon = on.indexOf(":");
-    if (colon <= 0) return null;
-    const activeRule = rule ?? itemRuleNow(on.slice(0, colon));
-    if (activeRule) {
-      const talk = activeRule.of(on, context);
-      if (talk.is === "missing" || talk.is === "deleted" || !("private" in talk)) return null;
-      const raw = context.nameOf(on);
-      return { title: raw && raw !== on ? raw : "", scope: talk.private ? "private" : "shared", writable: talk.is === "open" };
-    }
+    const talk = item ?? items.current(on, context);
+    if (!("private" in talk)) return null;
     const raw = context.nameOf(on);
-    return raw && raw !== on ? { title: raw, scope: scope ?? "shared", writable: true } : null;
+    return { title: raw && raw !== on ? raw : "", scope: talk.private ? "private" : "shared", writable: talk.is === "open" };
   };
 
   const resolveAsync = async (on: Key): Promise<TargetInfo | null> => {
+    if (!on.startsWith("file:")) return resolveSync(on, undefined, undefined, await items.ask(on, context));
     const reg = await register();
     const scope = privacy ? await privacy(on, context as never, "content") : currentPrivacy?.(on, "content", context);
-    const colon = on.indexOf(":");
-    const rule = !on.startsWith("file:") && !on.startsWith("task:") && colon > 0 ? await itemRule(on.slice(0, colon)) : undefined;
-    return resolveSync(on, reg, scope, rule);
+    return resolveSync(on, reg, scope);
   };
 
   const format = (kind: "on" | "new" | "reply" | "edit", title: string): Name => {
@@ -119,8 +107,8 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
         return target ? format("on", target.title) : FALLBACKS.on;
       }
       if (parsed.kind === "new") {
-        const row = context.get(selections, parsed.id as SelectionKey);
-        if (!row || row.$.made.by?.person !== context.me || !row.file) return FALLBACKS.new;
+        const row = chosen?.(parsed.id as SelectionKey);
+        if (!row?.file) return FALLBACKS.new;
         const target = resolveSync(row.file, reg);
         return target ? format("new", target.title) : FALLBACKS.new;
       }
@@ -150,8 +138,8 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
           return true;
         }
         if (parsed.kind === "new") {
-          const row = context.get(selections, parsed.id as SelectionKey);
-          if (!row || row.$.made.by?.person !== context.me || !row.file) return false;
+          const row = chosen?.(parsed.id as SelectionKey);
+          if (!row?.file) return false;
           const target = await resolveAsync(row.file);
           if (!target || !target.writable) return false;
           await speaker().call(openNew, { on: row.file, selection: row.selection });

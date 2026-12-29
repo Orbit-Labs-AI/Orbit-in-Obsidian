@@ -6,7 +6,7 @@ import {
   type CommentEvent, type Discussion, type Post,
 } from "../../shared/old-discussion.ts";
 import { oldVersions, type OldEvent } from "../../shared/old-journal.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
+import { readFrontmatter } from "../../shared/markdown/yaml.ts";
 import { canonical, plain, timeOf } from "../../shared/old.ts";
 
 function attached(root: Post) {
@@ -190,16 +190,16 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         }
         if (!existing) return;
         const saidStamp = look.wrote(comments, destKey, "said");
+        const retained = (mark: string) => {
+          const latest = reactInfo?.events.reduce((a, b) => earlier(a, b) > 0 ? a : b);
+          const record = buildRec(latest ?? win, existing.said.text, { bound: existing.$.made.old?.bound ?? fullBound, mark });
+          return { key, record, private: hidden, later: extraLater, ...deletion };
+        };
         if (saidStamp && !saidStamp.old) {
           const prevBound = parseBounds([existing.$.made.old?.bound]);
           const prevMark = digest(canonical([...prevBound.headIds].sort()));
           const unseen = writers.filter(w => !knownIn(w.id, prevBound));
-          const latestReact = reactInfo?.events.reduce((a, b) => earlier(a, b) > 0 ? a : b);
-          const rec = buildRec(latestReact ?? win, existing.said.text, {
-            bound: existing.$.made.old?.bound ?? fullBound,
-            mark: prevBound.headIds.size ? prevMark : saidMark,
-          });
-          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
+          yield retained(prevBound.headIds.size ? prevMark : saidMark);
           if (unseen.length) {
             yield {
               remark: {
@@ -235,12 +235,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
             yield { key, record: recs[0]!, ...(recs.length > 1 && { also: recs.slice(1) }), private: hidden, later: extraLater };
             return;
           }
-          const latestReact = reactInfo?.events.reduce((a, b) => earlier(a, b) > 0 ? a : b);
-          const rec = buildRec(latestReact ?? win, existing.said.text, {
-            bound: existing.$.made.old?.bound ?? fullBound,
-            mark: orbitParsed.headIds.size ? orbitMark : saidMark,
-          });
-          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
+          yield retained(orbitParsed.headIds.size ? orbitMark : saidMark);
           return;
         }
         if (allOrbitKnown && writers.length === 1) {
@@ -319,24 +314,17 @@ function addTopicPeople(map: Map<string, TopicMeta>, key: string, owner: unknown
   if (Array.isArray(assignees)) for (const a of assignees) if (login(a)) meta.assignees.add(a);
 }
 
-function parseFrontmatter(text: string): Record<string, unknown> {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return {};
-  const parsed = readYaml(match[1]!);
-  return parsed.ok && parsed.values ? parsed.values : {};
-}
-
 function readTaskPagePeople(path: string, text: string, meta: Map<string, TopicMeta>) {
   const tm = taskMdFile.exec(path);
   if (tm) {
-    const fm = parseFrontmatter(text);
+    const fm = readFrontmatter(text);
     const id = typeof fm.orbit_id === "string" && validId(fm.orbit_id) ? fm.orbit_id : validId(tm[1]!) ? tm[1]! : "";
     if (id) addTopicPeople(meta, "task:" + id, fm.Owner ?? fm.owner ?? fm.orbit_owner, fm.orbit_assignee ?? fm.assignee, fm.orbit_assignees ?? fm.assignees);
     return;
   }
   const dm = decisionMdFile.exec(path);
   if (dm) {
-    const fm = parseFrontmatter(text);
+    const fm = readFrontmatter(text);
     const id = typeof fm.orbit_decision === "string" && validId(fm.orbit_decision) ? fm.orbit_decision : validId(dm[1]!) ? dm[1]! : "";
     if (id) addTopicPeople(meta, "decision:" + id, fm.Owner ?? fm.owner, undefined, undefined);
     return;

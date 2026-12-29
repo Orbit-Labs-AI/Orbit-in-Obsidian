@@ -28,14 +28,15 @@ export type Line<T> = {
   readonly apart: boolean;
 };
 
-export type Shape<T> = Pick<Entries<T>, "rows" | "id" | "parent" | "group" | "groups" | "done">;
+export type Shape<T> = Pick<Entries<T>, "rows" | "id" | "parent" | "shut" | "group" | "groups" | "done">;
 /** What a person has opened or collapsed himself; everything else follows its own rule. */
 export type Folds = ReadonlyMap<string, boolean>;
 
 /** Fewer finished rows of a level than this stay where they are. */
 const GATHER = 3;
 const OTHERS: Group = { id: "", name: ["其他", "Other"] };
-const groupKey = (id: string) => `group\n${id}`, restKey = (parent: string | null, said: Words | null) => `rest\n${parent ?? ""}${said ? `\n${said[1]}` : ""}`;
+export const groupKey = (id: string): string => `group\n${id}`;
+const restKey = (parent: string | null, said: Words | null) => `rest\n${parent ?? ""}${said ? `\n${said[1]}` : ""}`;
 
 /** A key of its own for every row, also when two have the same ID, so that none is lost. */
 export function keysOf<T>(rows: readonly T[], id: (row: T) => string): readonly string[] {
@@ -55,7 +56,7 @@ const KEYS = ["kind", "id", "row", "group", "count", "done", "quiet", "said", "l
 const same = <T>(a: Line<T>, b: Line<T>) => KEYS.every(key => a[key] === b[key]);
 
 /** Every row once, under its heading and its whole. A line that has not changed is the same object as `before`, so that only what changed is drawn again. */
-export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape<T>, folds: Folds, before: ReadonlyMap<string, Line<T>> = new Map()): Line<T>[] {
+export function outline<T>({ rows, id, parent, shut: closes, group, groups = [], done }: Shape<T>, folds: Folds, before: ReadonlyMap<string, Line<T>> = new Map()): Line<T>[] {
   const keys = keysOf(rows, id), nodes = new Map<string, Node<T>>(keys.map((key, at) => [key, { kind: "row", key, row: rows[at]!, group: null, parent: null, count: 0, done: 0, quiet: false, said: null, whole: parent?.(rows[at]!) ?? null }]));
   for (const key of keys) { const node = nodes.get(key)!; node.parent = node.whole !== null && node.whole !== key && nodes.has(node.whole) ? node.whole : null; }
 
@@ -113,7 +114,7 @@ export function outline<T>({ rows, id, parent, group, groups = [], done }: Shape
   }
 
   const all = [...heads, ...[...nodes.values()].filter(node => node.kind !== "group")], shut = new Set<string>();
-  for (const { key, kind, group } of all) if (!(folds.get(key) ?? (kind === "row" || kind === "group" && !group!.folded))) shut.add(key);
+  for (const { key, kind, group, row } of all) if (!(folds.get(key) ?? (kind === "row" ? !closes?.(row!) : kind === "group" && !group!.folded))) shut.add(key);
   const depths = new Map<string, number>();
   return flatten(all, node => node.key, node => node.parent, shut).map(({ row: node, id: key, level, parent, open, position, of }) => {
     const above = parent === null ? null : nodes.get(parent)!, depth = above === null ? 0 : depths.get(parent!)! + (above.kind === "row" ? 1 : 0);

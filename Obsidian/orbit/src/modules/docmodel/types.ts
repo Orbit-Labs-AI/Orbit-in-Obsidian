@@ -42,7 +42,7 @@ export type Yes = {
 }
 export type Patched = Yes | No
 
-export interface Guard { readonly owner: string; readonly use: string; regions(tree: MarkdownTree): Iterable<Span> }
+export interface Guard { readonly owner: string; readonly use: string; readonly isSealed?: boolean; regions(tree: MarkdownTree): Iterable<Span> }
 
 /**
  * Kept on this device before the first byte moves, so that the same key can be asked again after a crash.
@@ -89,7 +89,7 @@ export interface PatchRequest {
   readonly key?: string | undefined
   readonly dryRun?: boolean | undefined
   readonly life?: AbortSignal | undefined
-  ask?(): void
+  ask?(before?: string, after?: string): void
 }
 export interface WriteRequest {
   readonly dryRun?: boolean | undefined

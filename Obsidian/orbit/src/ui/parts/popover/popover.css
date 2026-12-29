@@ -18,6 +18,15 @@
   .orbit-popover-title {
     padding: calc(var(--orbit-target) / 2 - 0.71em) 8px;
     font-weight: 600;
+    line-height: 1.5;
+  }
+
+  .orbit-popover-aside {
+    margin-inline-start: 0.6em;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 400;
+    white-space: nowrap;
   }
 
   .orbit-popover-body {

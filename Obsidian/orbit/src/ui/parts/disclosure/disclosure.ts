@@ -71,7 +71,8 @@ export const Disclosure = component({
   const hiddenIds = state<readonly string[]>([]);
   const widths = new Map<string, number>();
   /** What stood open because it waited stays where it is while one looks, also when the last of it is done. */
-  let stood: string | null = null, wired = false, watchedEl: HTMLElement | null = null, stopWatch: End | null = null, pending: End | null = null;
+  const root = createRef<HTMLElement>();
+  let stood: string | null = null, opened = false, wired = false, watchedEl: HTMLElement | null = null, stopWatch: End | null = null, pending: End | null = null;
   let currentAt: string | null = null;
 
   const measure = () => {
@@ -121,6 +122,10 @@ export const Disclosure = component({
   };
 
   ui.drawn(() => {
+    if (opened) {
+      opened = false;
+      ui.life.frame(() => { root.current?.scrollIntoView({ block: "nearest" }); });
+    }
     const bar = lineRef.current;
     if (bar && bar !== watchedEl) {
       stopWatch?.();
@@ -148,6 +153,7 @@ export const Disclosure = component({
     const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : stood, shown = folds.find(({ id }) => id === at);
     currentAt = shown?.id ?? null;
     const press = (id: string) => () => {
+      opened = id !== at;
       own.value = id === at ? null : id;
       ui.host.keep.write(keyOf(place), { at: own.value });
       if (open) open.value = undefined;
@@ -155,7 +161,7 @@ export const Disclosure = component({
     };
     const asTabs = as === "tabs" && folds.length > 1;
     if (!asTabs) {
-      return folds.length > 0 && createElement("div", { ...ui.at(undefined, { open: shown !== undefined }), role: "group", "aria-labelledby": ui.id("label") },
+      return folds.length > 0 && createElement("div", { ...ui.at(undefined, { open: shown !== undefined }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
         createElement("div", { ...ui.at("line"), ref: lineRef }, folds.map(({ id, says }) => createElement("button", {
           ...ui.at("word", { open: id === at }), key: id, type: "button", id: ui.id(`word-${id}`), "data-fold": id, "aria-expanded": id === at, "aria-controls": id === at ? ui.id("body") : undefined, onClick: press(id),
@@ -166,7 +172,7 @@ export const Disclosure = component({
     const visible = folds.filter(fold => !hiddenSet.has(fold.id));
     const overflow = folds.filter(fold => hiddenSet.has(fold.id));
     const endNode = shown?.end !== undefined ? (typeof shown.end === "function" ? shown.end() : shown.end) : null;
-    return createElement("div", { ...ui.at(undefined, { open: shown !== undefined, as: "tabs" }), role: "group", "aria-labelledby": ui.id("label") },
+    return createElement("div", { ...ui.at(undefined, { open: shown !== undefined, as: "tabs" }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       createElement("div", { ...ui.at("line"), ref: lineRef },
         visible.map(({ id, says, name, count }) => createElement("button", {
