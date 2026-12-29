@@ -126,12 +126,12 @@ export const examples: readonly Example[] = [
   {
     name: ["四十条以上的长讨论，撰写框固定在底部", "Long 42-entry thread with pinned composer"],
     shows: ["long"],
-    height: "440px",
-    draw: ground => createElement(Thread, {
-      label: ["长讨论", "Long thread"],
-      entries: fortyEntries,
-      composer: sampleComposer(["回复长讨论…", "Reply to long thread…"], ground.host.language.value),
-    }),
+    draw: ground => createElement("div", { class: "orbit", style: { blockSize: "440px", overflow: "auto" } },
+      createElement(Thread, {
+        label: ["长讨论", "Long thread"],
+        entries: fortyEntries,
+        composer: sampleComposer(["回复长讨论…", "Reply to long thread…"], ground.host.language.value),
+      })),
   },
   {
     name: ["已解决讨论收起为一行，展开可直接阅读", "Resolved thread collapsed to one line, expandable to read"],

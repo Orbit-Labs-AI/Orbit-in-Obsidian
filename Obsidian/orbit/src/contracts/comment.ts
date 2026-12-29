@@ -4,7 +4,7 @@ import {
 import { beside, tasks } from "./task.ts";
 import type { Key, Look, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
-import type { FileKey } from "./document.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 
 export type ThreadKey = Key<"thread">;
@@ -169,7 +169,8 @@ export const commentRefusals = {
   "other-passage": { zh: "这段讨论没有指向这处原文", en: "This thread doesn’t point at that passage" },
   "person-only": { zh: "窗口中的选择只由人来定", en: "Only a person chooses in the window" },
   "too-many": { zh: "一段讨论最多指向 20 处原文", en: "A thread points at 20 passages at most" },
-  private: { zh: "私密笔记暂时不能写评论，以免内容离开这台设备", en: "Private notes can’t have comments yet, so that nothing leaves this device" },
+  private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
+  privatePassage: { zh: "私密笔记暂不支持标注原文。可以改为评论整篇笔记。", en: "Passages are not available on private notes yet. You can comment on the whole note." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
   "not-yours": { zh: "只有写评论的人或其 Agent 的主人可以删除或恢复", en: "Only the author or the owner of the agent that wrote it can delete or restore this" },
   "old-record": { zh: "旧版本的评论记录目前还不能删除或恢复", en: "Comments from older Orbit versions cannot be deleted or restored yet" },
@@ -468,7 +469,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, tasks],
+  reads: [passages, registeredFiles, tasks],
   operations: { addPassage, createComment, deleteComment, deleteThread, forgetSelection, openThread, openNew, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, setSelection },
   points: [commentPassages],
   events: [deleted, restored],
