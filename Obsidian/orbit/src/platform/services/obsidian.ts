@@ -239,7 +239,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
   const saveAsSvc = await createObsidianSaveAs({ desktop, borrowed });
-  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal });
+  const printingCtrl = await createObsidianPrinting({ desktop, borrowed, signal, platform: Platform as unknown as { readonly canExportPdf?: boolean } });
 
   signal.throwIfAborted();
   let attachedOrbit: Orbit | undefined;

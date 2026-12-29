@@ -92,11 +92,15 @@ export interface ElectronPrintOptions {
   pageRanges?: string | undefined;
 }
 
-export interface PrintWindowHandle {
+export interface PrintSurfaceHandle {
   readonly win: Window;
   readonly doc: Document;
-  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
+  resize?(width: number, height: number): void;
   close(): void;
+}
+
+export interface PrintWindowHandle extends PrintSurfaceHandle {
+  printToBytes(options: ElectronPrintOptions): Promise<Uint8Array>;
 }
 
 export interface DesktopExportFiles {
