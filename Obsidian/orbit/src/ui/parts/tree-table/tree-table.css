@@ -1,31 +1,36 @@
 @layer orbit.parts {
   .orbit-tree-table {
     position: relative;
-    block-size: 100%;
+    height: 100%;
     overflow: auto;
     overflow-anchor: none;
+    color: var(--orbit-soft);
     container: orbit / inline-size;
+  }
+
+  .orbit-tree-table :focus-visible {
+    outline-offset: -2px;
   }
 
   .orbit-tree-table-head,
   .orbit-tree-table-row {
     display: grid;
     grid-template-columns: var(--orbit-columns) minmax(0, 1fr);
-    inline-size: max-content;
-    min-inline-size: 100%;
-    border-block-end: 1px solid var(--orbit-line);
+    width: max-content;
+    min-width: 100%;
+    border-bottom: 1px solid var(--orbit-line);
   }
 
   .orbit-tree-table-head {
     position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
+    top: 0;
+    z-index: 2;
     background: var(--orbit-ground);
-    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
   }
 
   .orbit-tree-table-row {
-    min-block-size: calc(var(--orbit-target) + 4px);
+    min-height: calc(var(--orbit-target) + 4px);
     align-items: center;
   }
 
@@ -38,6 +43,15 @@
     padding: 6px 12px 6px 8px;
   }
 
+  .orbit-tree-table-name:first-child {
+    padding-inline-start: 28px;
+  }
+
+  .orbit-tree-table-name:is(:hover, :focus-visible),
+  .orbit-tree-table-fold[data-can]:hover {
+    color: var(--orbit-ink);
+  }
+
   .orbit-tree-table-words,
   .orbit-tree-table-cell {
     display: block;
@@ -46,38 +60,46 @@
     white-space: nowrap;
   }
 
+  .orbit-tree-table-words {
+    flex: 1;
+  }
+
   .orbit-tree-table-cell {
-    padding-inline: 8px;
+    padding: 0 8px;
+    font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
   }
 
   .orbit-tree-table-cell[data-first] {
     display: flex;
     align-items: center;
     padding-inline-start: calc(4px + var(--orbit-level) * 16px);
-  }
-
-  .orbit-tree-table-cell[data-first] > .orbit-tree-table-words {
-    flex: 1;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    background: repeating-linear-gradient(90deg, var(--orbit-line) 0 1px, transparent 0 16px) 16px 0 / calc(var(--orbit-level) * 16px) 100% no-repeat;
   }
 
   .orbit-tree-table-fold {
     flex: none;
     display: grid;
     place-items: center;
-    inline-size: 24px;
-    block-size: var(--orbit-target);
+    width: 24px;
+    height: var(--orbit-target);
+    color: var(--orbit-soft);
   }
 
   .orbit-tree-table-fold > .orbit-icon {
+    width: 14px;
+    height: 14px;
     transition: rotate var(--orbit-quick);
   }
 
   .orbit-tree-table-edge {
     position: absolute;
     inset-block: 0;
-    inset-inline-end: -5px;
+    inset-inline-end: 0;
     z-index: 1;
-    inline-size: 10px;
+    width: 12px;
     cursor: col-resize;
     touch-action: none;
   }
@@ -86,24 +108,30 @@
     content: "";
     position: absolute;
     inset-block: 25%;
-    inset-inline-start: 4px;
-    inline-size: 1px;
+    inset-inline-end: 0;
+    width: 1px;
     background: var(--orbit-line);
+  }
+
+  .orbit-tree-table-edge:hover::after,
+  .orbit-tree-table-name:focus-visible > .orbit-tree-table-edge::after {
+    inset-block: 0;
+    width: 2px;
+    background: var(--orbit-here);
   }
 
   .orbit-tree-table-line {
     position: absolute;
     inset-inline-end: 0;
     z-index: 1;
-    block-size: 2px;
-    margin-block-start: -1px;
-    background: var(--orbit-ink);
+    height: 2px;
+    margin-top: -1px;
+    background: var(--orbit-here);
     pointer-events: none;
   }
 
   .orbit-tree-table-empty {
     padding: 24px 16px;
-    color: var(--orbit-soft);
   }
 
   @container orbit (inline-size < 30rem) {
@@ -114,27 +142,32 @@
     .orbit-tree-table-row {
       display: flex;
       flex-wrap: wrap;
-      inline-size: auto;
-      padding-block: 4px;
+      row-gap: 2px;
+      width: auto;
+      padding: 4px 0;
     }
 
     .orbit-tree-table-cell[data-first] {
       flex: 1 0 100%;
+      align-items: flex-start;
+      background: none;
     }
 
-    .orbit-tree-table-cell:not([data-first]) {
-      padding-inline-start: calc(28px + var(--orbit-level) * 16px);
-    }
-
-    .orbit-tree-table-cell:not([data-first]) ~ .orbit-tree-table-cell {
-      padding-inline-start: 0;
+    .orbit-tree-table-fold {
+      align-items: start;
+      padding-block-start: calc((var(--orbit-lead) - 14px) / 2);
     }
 
     .orbit-tree-table-words,
     .orbit-tree-table-cell {
+      padding-inline-start: 0;
       overflow: visible;
       overflow-wrap: anywhere;
       white-space: normal;
+    }
+
+    .orbit-tree-table-cell[data-first] + .orbit-tree-table-cell {
+      padding-inline-start: calc(28px + var(--orbit-level) * 16px);
     }
   }
 }
