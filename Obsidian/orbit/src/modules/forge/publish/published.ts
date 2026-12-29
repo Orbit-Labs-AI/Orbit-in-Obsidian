@@ -13,13 +13,13 @@ const words = {
   empty: ["还没有发布过笔记。", "No published notes yet."],
   inStep: ["一致", "In step"],
   changed: ["发布后有修改", "Changed since publishing"],
-  unknown: ["无法比对", "Cannot compare"],
+  unknown: ["无法比较", "Can’t tell"],
   republish: ["再次发布", "Publish again"],
   openNote: ["打开笔记", "Open note"],
   openGitHub: ["在 GitHub 中打开", "Open on GitHub"],
-  target: ["发布目标", "Target"],
-  status: ["状态", "Status"],
-  when: ["发布时间", "Published"],
+  target: ["去向", "Target"],
+  status: ["状态", "State"],
+  when: ["时间", "At"],
 } as const satisfies Record<string, Words>;
 
 export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal) {
