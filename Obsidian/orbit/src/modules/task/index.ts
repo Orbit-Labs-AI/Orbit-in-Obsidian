@@ -14,7 +14,7 @@ import { writes } from "./write.ts";
 export default implement(taskModule, context => {
   const work = new Work(context), item = page(work);
   return {
-    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.found": foundTasks(context), "task.item": item, "task.reference": taskReferences(context), "task.old": oldTasks(context), "task.waiting": waitingTasks(work, item) },
+    gives: { "task.counted": countedTasks, "task.dated": datedTasks(work), "task.found": foundTasks(context), "task.item": item, "task.old": oldTasks(context), "task.reference": taskReferences(context), "task.waiting": waitingTasks(work, item) },
     operations: { ...reads(work), ...writes(work), importTeamTasks: oldTaskWriter.take, importSoloTasks: oldTaskWriter.take },
   };
 });
