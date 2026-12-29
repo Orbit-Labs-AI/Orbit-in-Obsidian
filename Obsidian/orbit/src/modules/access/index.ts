@@ -91,7 +91,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 }
 
 export default implement(accessModule, context => {
-  const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context), { may, refuses, operations } = changesOf(context, here, vault);
+  const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context, vault), { may, refuses, operations } = changesOf(context, here, vault);
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
