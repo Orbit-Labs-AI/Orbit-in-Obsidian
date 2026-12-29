@@ -1,4 +1,4 @@
-import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, signal, text, whole, writes } from "../kernel/index.ts";
 import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
@@ -111,6 +111,12 @@ const receipt = one({
   pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
+
+export const notePatched = signal<{
+  readonly file: string;
+  readonly version: string;
+  readonly ranges: readonly { readonly from: number; readonly to: number }[];
+}>("docmodel.patched");
 
 export const patchNote = operation({
   id: "docmodel.patch",

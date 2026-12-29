@@ -4,11 +4,55 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { pageChanged } from "../../../src/contracts/services.ts";
 import { finishSeen, finishTask, tasks, updateTask, promoteCheckbox } from "../../../src/contracts/task.ts";
 import { checkboxes, takeLine, readSource, updateCheckbox, writeLine } from "../../../src/contracts/task-notes.ts";
-import { desk } from "../docmodel/desk.ts";
+import { desk, deskWithRuns } from "../docmodel/desk.ts";
+import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
+import { authorOf } from "../../../src/shared/author.ts";
 import { taskParts } from "./fixture.ts";
 
 const path = "Write.md";
 const raw = "# Draft\r\n\r\n- [ ] Proofread\r\n\t- [ ] Shorten\r\n\r\nMine.\r\n";
+for (const allowed of [false, true]) test("a patch by an agent " + (allowed ? "submits under its name" : "cannot borrow the note owner's right to submit"), { tags: ["task.hand-edit"] }, async t => {
+  const { one, bounded } = await deskWithRuns({ [path]: "- [ ] Real box\n" }, taskParts);
+  t.after(() => one.close());
+  await one.world.finish(one.orbit.part("host").start());
+  const me = one.orbit.me;
+  const { file } = await one.finish(me.call(ensureFile, { path }));
+  const at = (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at;
+  const { task } = await one.finish(me.call(promoteCheckbox, { file, at, due: "2027-09-01" }));
+  const bot = bounded("checker", ({ operation }) => allowed || operation.id === getBlocks.id || operation.id === patchNote.id).speaker;
+  const { blocks, version } = await one.finish(bot.call(getBlocks, { file }));
+  const before = one.pages.files.get(path)!;
+  await one.finish(bot.call(patchNote, { file, since: version, edits: [{ do: "words", at: blocks.find(b => b.text.includes("Real box"))!.at, find: "[ ]", text: "[x]" }] }));
+  const after = one.pages.files.get(path)!;
+  assert.match(after, /\[x\]/);
+  one.bridge.emit(pageChanged, { path, before, after, saved: true, origin: { is: "orbit", module: "docmodel", by: bot.by } });
+  await one.world.run();
+  if (!allowed) {
+    one.pages.outside(path, after + "\nNotes\n");
+    one.bridge.emit(pageChanged, { path, before: after, after: after + "\nNotes\n", saved: true, origin: { is: "typed" } });
+    await one.world.run();
+  }
+  assert.equal(me.get(tasks, task)!.status === "in-review", allowed);
+  assert.equal(authorOf(me.wrote(tasks, task, "status"))?.agent?.id, allowed ? "checker" : undefined);
+});
+
+test("an agent limited to tasks cannot promote a checkbox or move its words by updating a task", { tags: ["task.checkbox", "task.minimal-rewrite"] }, async t => {
+  const { one, bounded } = await deskWithRuns({ [path]: raw }, taskParts);
+  t.after(() => one.close());
+  const me = one.orbit.me;
+  const { file } = await one.finish(me.call(ensureFile, { path }));
+  const { rows } = await one.finish(me.call(checkboxes, { file }));
+  const bot = bounded("limited", ({ operation }) => operation.id !== patchNote.id && operation.id !== writeLine.id).speaker;
+  await assert.rejects(one.finish(bot.call(promoteCheckbox, { file, at: rows[0]!.at, due: "2027-09-01" })), { code: "not-allowed" });
+  assert.equal([...me.all(tasks)].length, 0);
+  assert.equal(one.pages.files.get(path), raw);
+  const { task } = await one.finish(me.call(promoteCheckbox, { file, at: rows[0]!.at, due: "2027-09-01" }));
+  const before = one.pages.files.get(path), revision = me.get(tasks, task)!.$.revision;
+  await assert.rejects(one.finish(bot.call(updateTask, { tasks: [task], set: { title: "Moved" } }, { expect: revision })), { code: "not-allowed" });
+  assert.equal(me.get(tasks, task)!.$.revision, revision);
+  assert.equal(one.pages.files.get(path), before);
+});
+
 async function setup() {
   const one = await desk({ [path]: raw }, true, taskParts);
   const { orbit, pages, world } = one;

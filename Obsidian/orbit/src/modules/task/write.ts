@@ -1,6 +1,8 @@
 import {
   cancelTask, createTask, defaultDue, finishTask, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
+import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
+import { writeLine } from "../../contracts/task-notes.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
@@ -164,13 +166,21 @@ export function writes(work: Work): Writes {
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
 
+  function changeLine(tx: Tx, row: Task, patch: TaskPatch) {
+    if (tx.by.agent && row.home?.as === "line" && ("title" in patch || "status" in patch || "assignees" in patch || "due" in patch || "priority" in patch)) {
+      tx.authorize(getBlocks, { file: row.home.file });
+      tx.authorize(writeLine, { task: row.key });
+      tx.authorize(patchNote);
+    }
+    tx.change(tasks, row.key, patch);
+  }
   function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
     unique(keys);
     for (const key of keys) {
       const row = needVisible(tx, key);
       if ((action === "submit" || action === "cancel" || action === "repeat") && closed(row)) refuse("closed");
       check(tx, row, action);
-      tx.change(tasks, key, typeof set === "function" ? set(row) : set);
+      changeLine(tx, row, typeof set === "function" ? set(row) : set);
     }
     if (words) tx.say(words);
     return { tasks: keys };
@@ -236,7 +246,7 @@ export function writes(work: Work): Writes {
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
         named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
-        tx.change(tasks, key, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        changeLine(tx, row, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
         if (!tx.by.agent) for (const end of holding(tx, key, set)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
@@ -282,9 +292,10 @@ export function writes(work: Work): Writes {
     assignTask(tx, { tasks: keys, add, remove, reason }) {
       unique(keys);
       for (const key of keys) {
-        const { may, change, refusal } = rights(context, tx, tx.by, needVisible(tx, key));
+        const row = needVisible(tx, key);
+        const { may, change, refusal } = rights(context, tx, tx.by, row);
         if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
-        tx.change(tasks, key, { assignees: change(add, remove) });
+        changeLine(tx, row, { assignees: change(add, remove) });
       }
       if (reason) tx.say(reason);
       return { tasks: keys };
@@ -318,7 +329,7 @@ export function writes(work: Work): Writes {
           check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
           const next = row.status !== "done" && row.repeat && follow(work, tx, row, repeats);
           if (next) made.push(next);
-          tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
+          changeLine(tx, row, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
         }
         if (reason) tx.say(reason);
         return { tasks: [...made, ...keys] };
