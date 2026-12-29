@@ -78,22 +78,26 @@ export class ModuleCoach {
     if (this.#pending?.place.kind === change.kind && this.#pending.place.id === change.id) return;
     if (this.#active) this.stop();
     const defs = this.#tours.filter(def => this.#here(def, change));
-    if (!defs.length || !this.#deps.autoOn() || this.#blocked(change.kind)) return;
+    if (!defs.length || !this.#deps.autoOn()) return;
     const def = defs.find(one => !this.#deps.seen().has(moduleSeenKey(one.module)));
     if (!def) return;
     const place: Place = { kind: change.kind, id: change.id };
     const turn = ++this.#turn;
     this.#pending = { def, place };
-    const attempt = (left: number) => {
-      if (turn !== this.#turn || this.#active || !this.#deps.autoOn() || this.#blocked(change.kind)) {
+    const attempt = (left: number, wait = 0) => {
+      if (turn !== this.#turn || this.#active || !this.#deps.autoOn()) {
         if (turn === this.#turn) this.#pending = null;
         return;
       }
-      if (this.start(def.module, place)) return;
-      if (left > 1) this.#life.frame(() => { attempt(left - 1); });
+      if (wait > 0) {
+        this.#life.frame(() => { attempt(left, wait - 1); });
+        return;
+      }
+      if (!this.#blocked(change.kind) && this.start(def.module, place)) return;
+      if (left > 1) this.#life.frame(() => { attempt(left - 1, 0); });
       else if (turn === this.#turn) this.#pending = null;
     };
-    this.#life.frame(() => { attempt(12); });
+    this.#life.frame(() => { attempt(12, change.kind === "settings" ? 2 : 0); });
   }
 
   startSoon(module: string, frames = 24): void {
@@ -370,8 +374,8 @@ export class ModuleCoach {
     if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]):is([data-lasting], [data-tone='crit'], [data-tone='warn']:has(.orbit-toast-actions .orbit-button))")].some(one => this.#shown(one))) return true;
     const focused = doc.activeElement as HTMLElement | null;
     if (focused && focused.matches?.(WRITING_SELECTOR)) {
-      const emptySettingsFind = kind === "settings" && focused.matches(".orbit-setting-find input") && (focused as HTMLInputElement).value === "";
-      if (!emptySettingsFind) return true;
+      const emptySettingsInput = kind === "settings" && focused.matches(".orbit-setting-find input, .modal.mod-settings input") && (focused as HTMLInputElement).value === "";
+      if (!emptySettingsInput) return true;
     }
     if (kind === "dialog") return false;
     if (kind === "settings") return Boolean(doc.querySelector(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])"));

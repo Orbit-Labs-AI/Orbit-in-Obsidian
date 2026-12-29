@@ -603,6 +603,58 @@ test("Settings General omits the missing search step and rings only the real Adv
   assert.ok(settings.contains(card(doc)!), "the popover mounts inside .modal.mod-settings");
 });
 
+test("settings surface waits for page transitions and transient modal focus before snapshotting steps, and still blocks when typing", async t => {
+  const env = domHost(), doc = env.win.document;
+  const modal = doc.createElement("div");
+  modal.className = "modal-container";
+  const settings = doc.createElement("div");
+  settings.className = "modal mod-settings";
+  const obsidianSearch = doc.createElement("input");
+  obsidianSearch.type = "search";
+  const findWrap = doc.createElement("div");
+  findWrap.className = "orbit-setting-find";
+  const findInput = doc.createElement("input");
+  findWrap.appendChild(findInput);
+  const fold = doc.createElement("button");
+  fold.className = "orbit-setting-fold";
+  fold.textContent = "Advanced settings";
+  settings.append(obsidianSearch, findWrap);
+  modal.appendChild(settings);
+  doc.body.appendChild(modal);
+
+  const settingsDef = moduleTours.find(def => def.module === "settings")!;
+  const { coach } = coachOn(env, { tours: [settingsDef] });
+  t.after(() => { coach.destroy(); env.dispose(); });
+
+  obsidianSearch.focus();
+  coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  findWrap.remove();
+  settings.appendChild(fold);
+  await settle(env);
+  assert.ok(card(doc), "empty Obsidian settings modal input does not drop the settings guide");
+  assert.equal(aside(doc), "1 / 1", "steps reflect only the settled General page after openPagePath swaps out Home");
+  assert.equal(heading(doc), "Advanced settings");
+  assert.ok(fold.classList.contains("orbit-guide-pointed"));
+  coach.stop();
+  await settle(env);
+
+  const transientMenu = doc.createElement("div");
+  transientMenu.className = "menu";
+  doc.body.appendChild(transientMenu);
+  coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  transientMenu.remove();
+  await settle(env);
+  assert.ok(card(doc), "a transient blocker cleared before the settled frame does not abort first-entry settings guide");
+  coach.stop();
+  await settle(env);
+
+  obsidianSearch.value = "font";
+  obsidianSearch.focus();
+  coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  await settle(env);
+  assert.equal(card(doc), null, "a non-empty settings input still suppresses the guide while the user is typing");
+});
+
 test("dialog, settings, layout and split surfaces scope to their own container, allow empty settings search focus, and stay quiet for the first-start sheet", async t => {
   const env = domHost(), doc = env.win.document;
   const dialog = doc.createElement("div");
