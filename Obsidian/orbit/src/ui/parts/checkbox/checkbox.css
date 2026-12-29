@@ -94,7 +94,9 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-checkbox[data-blocked] .orbit-checkbox-label {
+  .orbit-checkbox[data-blocked] .orbit-checkbox-label,
+  .orbit-checkbox-note,
+  .orbit-checkbox-blocked {
     color: var(--orbit-soft);
   }
 
@@ -110,11 +112,6 @@
     font-size: var(--orbit-side);
     line-height: 1.5;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-checkbox-note,
-  .orbit-checkbox-blocked {
-    color: var(--orbit-soft);
   }
 
   .orbit-checkbox-blocked {

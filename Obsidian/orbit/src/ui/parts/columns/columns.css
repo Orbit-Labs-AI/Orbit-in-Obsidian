@@ -77,19 +77,9 @@
     border-block-end: 1px solid var(--orbit-line);
   }
 
-  .orbit-columns-head,
-  .orbit-columns-tab,
-  .orbit-columns-strip {
-    display: flex;
-    align-items: center;
-    gap: 0.375em;
-    min-block-size: calc(var(--orbit-target) + 4px);
-    cursor: pointer;
-  }
-
   .orbit-columns-fold {
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
   }
 
   .orbit-columns-title {
@@ -113,12 +103,17 @@
   .orbit-columns-count,
   .orbit-columns-late {
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     font-variant-numeric: tabular-nums;
   }
 
   .orbit-columns-head {
+    display: flex;
+    align-items: center;
+    gap: 0.375em;
     min-inline-size: 0;
+    min-block-size: calc(var(--orbit-target) + 4px);
+    cursor: pointer;
   }
 
   @container orbit-columns-top (inline-size < 15em) {
@@ -128,12 +123,17 @@
   }
 
   .orbit-columns-strip {
+    display: flex;
     flex: none;
     flex-direction: column;
+    align-items: center;
+    gap: 0.375em;
     inline-size: 3em;
+    min-block-size: calc(var(--orbit-target) + 4px);
     padding-block: 0.625em;
     border-radius: var(--orbit-round);
     background: var(--orbit-near);
+    cursor: pointer;
   }
 
   .orbit-columns-strip:hover {
@@ -164,30 +164,34 @@
     background: var(--orbit-ground);
   }
 
-  .orbit-columns-beyond-before,
+  .orbit-columns-beyond-before {
+    position: sticky;
+    z-index: 1;
+    flex: none;
+    display: none;
+    align-items: center;
+    justify-content: start;
+    inline-size: 2.75em;
+    inset-inline-start: 0;
+    margin-inline-end: -3.875em;
+    background: linear-gradient(to right, var(--orbit-ground) 45%, transparent);
+    color: var(--orbit-soft);
+    cursor: pointer;
+  }
+
   .orbit-columns-beyond-after {
     position: sticky;
     z-index: 1;
     flex: none;
     display: none;
     align-items: center;
-    inline-size: 2.75em;
-    color: var(--orbit-soft);
-    cursor: pointer;
-  }
-
-  .orbit-columns-beyond-before {
-    inset-inline-start: 0;
-    justify-content: start;
-    margin-inline-end: -3.875em;
-    background: linear-gradient(to right, var(--orbit-ground) 45%, transparent);
-  }
-
-  .orbit-columns-beyond-after {
-    inset-inline-end: 0;
     justify-content: end;
+    inline-size: 2.75em;
+    inset-inline-end: 0;
     margin-inline-start: -3.875em;
     background: linear-gradient(to left, var(--orbit-ground) 45%, transparent);
+    color: var(--orbit-soft);
+    cursor: pointer;
   }
 
   .orbit-columns-tabs[data-before] > .orbit-columns-beyond-before,
@@ -197,10 +201,15 @@
 
   .orbit-columns-tab {
     position: relative;
+    display: flex;
     flex: none;
+    align-items: center;
+    gap: 0.375em;
+    min-block-size: calc(var(--orbit-target) + 4px);
     white-space: nowrap;
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
+    cursor: pointer;
   }
 
   .orbit-columns-tab > .orbit-columns-title {
@@ -237,7 +246,7 @@
   .orbit-columns-heading {
     padding-block: 0.875em 0;
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     font-weight: 600;
   }
 
@@ -296,7 +305,14 @@
 
   .orbit-columns-line > .orbit-unfolding-action {
     flex: none;
-    margin-block: max(0px, calc((var(--orbit-lead) - var(--orbit-target)) / 2));
+  }
+
+  /* Its room is higher than a line, and a card with a short name is no higher for it. */
+  @media (hover: hover) {
+    .orbit-columns-line > .orbit-unfolding-action {
+      --orbit-target: var(--orbit-bar);
+      margin-block: calc((var(--orbit-lead) - var(--orbit-target)) / 2);
+    }
   }
 
   .orbit-columns-name {
@@ -317,25 +333,18 @@
     -webkit-line-clamp: none;
   }
 
-  .orbit-columns-entry:not([data-depth]) .orbit-columns-name {
-    font-weight: 500;
-  }
-
   .orbit-columns-entry[data-unread] .orbit-columns-name {
     font-weight: 700;
   }
 
   .orbit-columns-entry[data-done],
   .orbit-columns-quiet,
-  .orbit-columns-rest {
+  .orbit-columns-rest,
+  .orbit-columns-main,
+  .orbit-columns-quiet,
+  .orbit-columns-rest,
+  .orbit-columns-entry .orbit-state-mark[data-state="waiting"] {
     color: var(--orbit-soft);
-  }
-
-  .orbit-columns-after {
-    margin-inline-start: 0.5em;
-    color: var(--orbit-soft);
-    font-size: 0.875em;
-    font-weight: 400;
   }
 
   .orbit-columns-main,
@@ -346,7 +355,7 @@
     align-items: baseline;
     column-gap: 1em;
     padding-inline-start: calc(var(--orbit-text) * 1.5);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     overflow-wrap: anywhere;
   }
 
@@ -354,9 +363,16 @@
     justify-content: space-between;
   }
 
+  /* What one can do with a card shows itself on the one that is pointed at. */
+  @media (hover: hover) {
+    .orbit-columns-entry:not(:hover, :focus-within) .orbit-columns-line > .orbit-unfolding-action {
+      opacity: 0;
+    }
+  }
+
   .orbit-columns-rest {
     padding-inline-start: calc(var(--orbit-text) * 1.5);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     line-height: 24px;
   }
 
@@ -367,9 +383,15 @@
   }
 
   .orbit-columns-path {
-    padding-block-end: 0.125em;
+    min-inline-size: 0;
+    padding-inline-start: calc(var(--orbit-text) * 1.5);
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
+  }
+
+  /* The air of a word that can be changed hangs over the edge, so that all lines of a card begin below its name. */
+  .orbit-columns-fact > .orbit-editable-word {
+    margin-inline: calc(-1 * var(--orbit-air));
   }
 
   .orbit-columns-foot {
@@ -381,7 +403,7 @@
     min-block-size: var(--orbit-target);
     background: var(--orbit-ground);
     color: var(--orbit-soft);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
   }
 
   .orbit-columns-foot[data-more] {
@@ -451,7 +473,7 @@
     align-items: center;
     gap: 0.375em;
     color: var(--orbit-here);
-    font-size: 0.875em;
+    font-size: var(--orbit-side);
     font-weight: 600;
   }
 

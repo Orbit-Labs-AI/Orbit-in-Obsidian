@@ -17,86 +17,90 @@ interface Group {
   finishing?: Promise<boolean>;
 }
 
-const groups = new Map<number, Group>();
-const windowsCleanup = new WeakMap<ChildProcessWithoutNullStreams, Promise<boolean>>();
-
-export async function spawnProgram(program: string, args: readonly string[], options: {
-  cwd?: string;
-  env: NodeJS.ProcessEnv;
-  signal?: AbortSignal;
-}): Promise<ChildProcessWithoutNullStreams> {
-  const job = process.platform === "win32" ? await windowsJob() : undefined;
-  try {
-    if (options.signal?.aborted) throw stoppedProcess();
-    const child = spawn(job?.file ?? program, job ? [program, ...args] : args, {
-      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-      env: options.env, shell: false, detached: !job, windowsHide: true, stdio: "pipe",
-    });
-    if (job) {
-      const clean = new Promise<boolean>(resolve => {
-        child.once("close", code => {
-          void job.close().then(() => resolve(code !== jobFailed), () => resolve(false));
-        });
-      });
-      windowsCleanup.set(child, clean);
-    }
-    return child;
-  } catch (error) {
-    await job?.close();
-    throw error;
-  }
-}
-
 function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
   try { process.kill(-pid, signal); return "live"; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown"; }
 }
 
-export function stopPid(pid: number, force: boolean): void {
-  const group = groups.get(pid);
-  if (!group || group.finishing || group.force) return;
-  if (process.platform === "win32") {
-    if (group.child.exitCode !== null || group.child.signalCode !== null) return;
-    if (!group.child.kill("SIGKILL")) group.failed = true;
-    else group.force = true;
-  } else {
-    const result = signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
-    group.force = force || result === "gone";
+class ProcessGroups {
+  readonly #groups = new Map<number, Group>();
+  readonly #windowsCleanup = new WeakMap<ChildProcessWithoutNullStreams, Promise<boolean>>();
+
+  readonly spawnProgram = async (program: string, args: readonly string[], options: {
+    cwd?: string;
+    env: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+  }): Promise<ChildProcessWithoutNullStreams> => {
+    const job = process.platform === "win32" ? await windowsJob() : undefined;
+    try {
+      if (options.signal?.aborted) throw stoppedProcess();
+      const child = spawn(job?.file ?? program, job ? [program, ...args] : args, {
+        ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+        env: options.env, shell: false, detached: !job, windowsHide: true, stdio: "pipe",
+      });
+      if (job) {
+        const clean = new Promise<boolean>(resolve => {
+          child.once("close", code => {
+            void job.close().then(() => resolve(code !== jobFailed), () => resolve(false));
+          });
+        });
+        this.#windowsCleanup.set(child, clean);
+      }
+      return child;
+    } catch (error) {
+      await job?.close();
+      throw error;
+    }
+  };
+
+  readonly stopPid = (pid: number, force: boolean): void => {
+    const group = this.#groups.get(pid);
+    if (!group || group.finishing || group.force) return;
+    if (process.platform === "win32") {
+      if (group.child.exitCode !== null || group.child.signalCode !== null) return;
+      if (!group.child.kill("SIGKILL")) group.failed = true;
+      else group.force = true;
+    } else {
+      const result = signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
+      group.force = force || result === "gone";
+    }
+  };
+
+  async #reap(pid: number, group: Group) {
+    if (process.platform === "win32") return await this.#windowsCleanup.get(group.child) === true && !group.failed;
+    this.stopPid(pid, true);
+    for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
+      if (this.#groups.get(pid) !== group) return false;
+      const state = signalGroup(pid, 0);
+      if (state === "gone") return true;
+      await delay(ms);
+    }
+    return signalGroup(pid, 0) === "gone";
   }
+
+  readonly finishGroup = (pid: number, _interrupted: boolean): Promise<boolean> => {
+    const group = this.#groups.get(pid);
+    if (!group) return Promise.resolve(false);
+    return group.finishing ??= this.#reap(pid, group);
+  };
+
+  readonly #endAllGroups = (): void => {
+    for (const pid of this.#groups.keys()) this.stopPid(pid, true);
+  };
+
+  readonly trackGroup = (pid: number, child: ChildProcessWithoutNullStreams): void => {
+    if (pid !== child.pid || pid <= 0 || this.#groups.has(pid)) throw new Error("Invalid process group owner");
+    if (!this.#groups.size) process.once("exit", this.#endAllGroups);
+    this.#groups.set(pid, { child, force: false, failed: false });
+  };
+
+  readonly untrackGroup = (pid: number): void => {
+    this.#groups.delete(pid);
+    if (!this.#groups.size) process.off("exit", this.#endAllGroups);
+  };
 }
 
-async function reap(pid: number, group: Group) {
-  if (process.platform === "win32") return await windowsCleanup.get(group.child) === true && !group.failed;
-  stopPid(pid, true);
-  for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
-    if (groups.get(pid) !== group) return false;
-    const state = signalGroup(pid, 0);
-    if (state === "gone") return true;
-    await delay(ms);
-  }
-  return signalGroup(pid, 0) === "gone";
-}
-
-export function finishGroup(pid: number, _interrupted: boolean): Promise<boolean> {
-  const group = groups.get(pid);
-  if (!group) return Promise.resolve(false);
-  return group.finishing ??= reap(pid, group);
-}
-
-function endAllGroups(): void {
-  for (const pid of groups.keys()) stopPid(pid, true);
-}
-
-export function trackGroup(pid: number, child: ChildProcessWithoutNullStreams): void {
-  if (pid !== child.pid || pid <= 0 || groups.has(pid)) throw new Error("Invalid process group owner");
-  if (!groups.size) process.once("exit", endAllGroups);
-  groups.set(pid, { child, force: false, failed: false });
-}
-
-export function untrackGroup(pid: number): void {
-  groups.delete(pid);
-  if (!groups.size) process.off("exit", endAllGroups);
-}
+export const { spawnProgram, stopPid, finishGroup, trackGroup, untrackGroup } = new ProcessGroups();
 
 function startFailure(command: ProcessOpenCommand, error: unknown): Refusal {
   if (error instanceof Refusal) return error;

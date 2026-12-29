@@ -9,13 +9,13 @@ import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
-/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface AroundPictures {
   under(): LastPicture["under"];
   readonly storage: LastPictures;
   ending(): boolean;
   track(of: string): () => void;
 }
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
   readonly host: VisibilityAround;
   readonly looks: Looks;
@@ -86,10 +86,11 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
       const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
       if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
-      this.#wait = whenTabVisible(host, this.contentEl, this.app.workspace, () => {
+      const place = this.contentEl;
+      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
         this.#wait = null;
         if (shown.signal.aborted) return;
-        stage(this.contentEl, declared, {
+        stage(place, declared, {
           inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
           signal: shown.signal, input, lost,
           ...pictureOf && pictures && {

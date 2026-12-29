@@ -31,7 +31,8 @@
     line-height: 1.5;
   }
 
-  .orbit-plain-field-input:focus-visible {
+  .orbit-plain-field-input:focus-visible,
+  .orbit-plain-field-area:focus-visible {
     outline: none;
   }
 
@@ -195,10 +196,6 @@
     font-size: max(16px, calc(var(--orbit-text) * 0.9));
     line-height: 1.5;
     resize: vertical;
-  }
-
-  .orbit-plain-field-area:focus-visible {
-    outline: none;
   }
 
   .orbit-plain-field-code-wrap:not([data-wrap]) > .orbit-plain-field-area {

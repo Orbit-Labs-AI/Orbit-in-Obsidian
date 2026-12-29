@@ -69,8 +69,6 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-margin-card[data-tone="warn"] .orbit-margin-facts { color: var(--orbit-warn); }
-
   .orbit-margin-mark {
     display: flex;
     align-items: center;
@@ -98,6 +96,7 @@
   }
 
   .orbit-margin-mark:hover .orbit-margin-pill { background: var(--orbit-line); color: var(--orbit-ink); }
+  .orbit-margin-card[data-tone="warn"] .orbit-margin-facts,
   .orbit-margin-mark[data-tone="warn"] .orbit-margin-pill { color: var(--orbit-warn); }
 
   .orbit-margin-grip {

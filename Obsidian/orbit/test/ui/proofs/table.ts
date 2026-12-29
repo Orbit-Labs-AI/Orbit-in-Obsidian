@@ -37,13 +37,13 @@ export const table: readonly Proof[] = [
         scroller.scrollTop = 0;
         await rest();
         for (let turn = 0; turn < 60; turn += 1) {
-          for (const row of box.querySelectorAll<HTMLElement>(line)) { seen.set(row.dataset.id!, row.textContent!); heights.add(Math.round(row.getBoundingClientRect().height)); }
+          for (const row of box.querySelectorAll<HTMLElement>(line)) { seen.set(row.dataset.id!, row.textContent!); if (row.dataset.kind === "row") heights.add(Math.round(row.getBoundingClientRect().height)); }
           const before = scroller.scrollTop;
           scroller.scrollTop += scroller.clientHeight * 0.8;
           await new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))));
           if (Math.abs(scroller.scrollTop - before) < 1) break;
         }
-        const missing = tasks.filter(task => !seen.get(task.id)?.includes(task.title) || !seen.get(task.id)?.includes(task.id));
+        const missing = tasks.filter(task => !seen.get(task.id)?.includes(task.title) || view && !seen.get(task.id)?.includes(task.id));
         if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing[0]!.id}`);
         if (!view) continue;
         if (heights.size !== 1) wrong.push(`${width}: rows of ${[...heights]}`);

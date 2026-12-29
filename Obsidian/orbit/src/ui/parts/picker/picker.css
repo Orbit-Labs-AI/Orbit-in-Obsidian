@@ -11,28 +11,21 @@
   }
 
   .orbit-picker-trigger {
-    flex: 1 1 0;
+    flex: 0 1 auto;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 6px;
     min-inline-size: 0;
     min-block-size: var(--orbit-target);
-    padding-block: 4px;
+    margin-inline-start: -10px;
+    padding: 4px 10px;
+    border-radius: var(--orbit-round);
     color: var(--orbit-ink);
     cursor: pointer;
   }
 
   /* The word with its arrow beside it, and the ground a little wider than both. */
-  .orbit-picker-trigger {
-    flex: 0 1 auto;
-    justify-content: flex-start;
-    gap: 6px;
-    margin-inline-start: -10px;
-    padding-inline: 10px;
-    border-radius: var(--orbit-round);
-  }
-
   .orbit-picker-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]),
   .orbit-picker-add:hover:not([aria-disabled="true"]) {
     background: var(--orbit-touched);

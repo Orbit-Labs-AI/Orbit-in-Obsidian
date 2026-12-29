@@ -47,7 +47,7 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
   }
   function mayWork<Input>(file: string, { operation, input, turn }: ManagedWork<Input>): Notes {
     if (!operation.id.startsWith(`${module}.`)) throw new Refusal("not-allowed", { en: `"${operation.id}" is no operation of "${module}".`, zh: `“${operation.id}”不是“${module}”的操作。` })
-    mustBeAllowed(turn.may(operation, input), turn)
+    mustBeAllowed(turn.may(operation, input, "permission"), turn)
     return mayRead(file, turn)
   }
   const mayPatch = <Input>(file: string, { turn }: ManagedWork<Input>, edits: readonly Edit[], since?: Version) => mustBeAllowed(turn.may(patchNote, { file, edits: [...edits], ...(since && { since }) }), turn)

@@ -62,10 +62,6 @@
     gap: 4px 10px;
   }
 
-  .orbit-action-row[data-orbit-off] > .orbit-button[data-tone="quiet"] {
-    color: var(--orbit-ink);
-  }
-
   .orbit-block-long {
     display: grid;
     gap: 3px;
@@ -145,6 +141,7 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-action-row[data-orbit-off] > .orbit-button[data-tone="quiet"],
   .orbit-block-line.is-wrong > code {
     color: var(--orbit-ink);
   }

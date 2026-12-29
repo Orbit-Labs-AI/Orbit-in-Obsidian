@@ -17,7 +17,7 @@ export const isNothing = (cell: Cell) => cell === null || cell === undefined || 
 export type Fact<T> = {
   readonly id: string;
   readonly name: Words;
-  /** In pixels at a text size of 16; it grows with the text. */
+  /** In pixels at the size of text that Obsidian begins with; it grows with the text. */
   readonly width: number;
   /** Down to this it can still be read, cut off at the end. Without it, numbers and dates never get narrower and the rest down to 104. */
   readonly least?: number;
@@ -25,6 +25,8 @@ export type Fact<T> = {
   readonly draw: (row: T) => Cell;
   /** Numbers and dates stand at the end of their column. */
   readonly end?: boolean;
+  /** Only in a column of its own: below a name it is left out, because the sign of the row says it already. */
+  readonly beside?: boolean;
   /** Below a title the name stands before the value, for what does not explain itself. */
   readonly named?: boolean;
 };

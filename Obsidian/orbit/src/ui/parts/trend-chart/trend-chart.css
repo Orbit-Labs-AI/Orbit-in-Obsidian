@@ -67,7 +67,8 @@
     max-inline-size: 100%;
   }
 
-  .orbit-trend-chart-legend-item[data-dim] {
+  .orbit-trend-chart-legend-item[data-dim],
+  .orbit-trend-chart-readout-item[data-dim] {
     opacity: 0.45;
   }
 
@@ -99,10 +100,6 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-  }
-
-  .orbit-trend-chart-readout-item[data-dim] {
-    opacity: 0.45;
   }
 
   .orbit-trend-chart-swatch {

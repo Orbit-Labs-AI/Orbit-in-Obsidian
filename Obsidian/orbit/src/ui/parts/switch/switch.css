@@ -24,11 +24,6 @@
     cursor: pointer;
   }
 
-  .orbit-switch[data-locked] .orbit-switch-label,
-  .orbit-switch[data-busy] .orbit-switch-label {
-    cursor: default;
-  }
-
   .orbit-switch-reset {
     display: inline-flex;
     align-items: center;
@@ -46,6 +41,8 @@
     cursor: pointer;
   }
 
+  .orbit-switch[data-locked] .orbit-switch-label,
+  .orbit-switch[data-busy] .orbit-switch-label,
   .orbit-switch:is([data-locked], [data-busy]) > .orbit-switch-control {
     cursor: default;
   }

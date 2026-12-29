@@ -35,7 +35,8 @@
   }
 
   .orbit-field-frame-note,
-  .orbit-field-frame-locked {
+  .orbit-field-frame-locked,
+  .orbit-field-frame-changed-quote {
     color: var(--orbit-soft);
   }
 
@@ -88,10 +89,6 @@
 
   .orbit-field-frame-changed-said {
     color: var(--orbit-ink);
-  }
-
-  .orbit-field-frame-changed-quote {
-    color: var(--orbit-soft);
   }
 
   .orbit-field-frame-changed-acts {

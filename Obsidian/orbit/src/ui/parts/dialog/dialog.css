@@ -168,7 +168,9 @@
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
-  .orbit-dialog .orbit-text {
+  .orbit-dialog .orbit-text,
+  .orbit-dialog-title .orbit-field:not(.orbit-text *),
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
     margin-inline: -11px;
   }
 
@@ -183,8 +185,9 @@
     box-shadow: none !important;
   }
 
-  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
-    margin-inline: -11px;
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {
+    border-color: transparent;
+    background: none;
   }
 
   .orbit-dialog-text {

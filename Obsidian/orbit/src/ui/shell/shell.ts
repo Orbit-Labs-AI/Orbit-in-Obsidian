@@ -302,7 +302,7 @@ export class Shell extends Component {
       const lines = all.map((one, order): Line => {
         const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
         return {
-          id: `places.${what.id}`, label: pair(what.name), icon: current ? "check" : what.icon, current, note: this.#waitingFor(what.id),
+          id: `places.${what.id}`, label: pair(what.name), icon: current && what.id !== inboxView.id ? "check" : what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && { count: this.#waiting.value ?? 0 },
           section: side ? "change" : "open", order,
           onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
         };
