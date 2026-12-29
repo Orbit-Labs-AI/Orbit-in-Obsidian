@@ -653,6 +653,41 @@ test("settings surface waits for page transitions and transient modal focus befo
   coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
   await settle(env);
   assert.equal(card(doc), null, "a non-empty settings input still suppresses the guide while the user is typing");
+  obsidianSearch.value = "";
+  obsidianSearch.blur();
+  settings.replaceChildren();
+
+  const home = doc.createElement("div");
+  home.className = "vertical-tab-content";
+  const homeFind = doc.createElement("div");
+  homeFind.className = "orbit-setting-find";
+  homeFind.appendChild(doc.createElement("input"));
+  const homeRow = doc.createElement("div");
+  homeRow.className = "setting-item";
+  const homeName = doc.createElement("div");
+  homeName.className = "setting-item-name";
+  homeName.textContent = "Features";
+  homeRow.appendChild(homeName);
+  home.append(homeFind, homeRow);
+
+  const subPage = doc.createElement("div");
+  subPage.className = "setting-page is-sliding";
+  const subFold = doc.createElement("button");
+  subFold.className = "orbit-setting-fold";
+  subFold.textContent = "Advanced settings";
+  subPage.appendChild(subFold);
+  settings.append(home, subPage);
+
+  coach.surface({ kind: "settings", id: "config.tab", module: "settings", open: true });
+  env.flushFrames();
+  assert.equal(card(doc), null, "settings guide waits while a sub-page is still sliding in");
+  subPage.classList.remove("is-sliding");
+  await settle(env);
+  assert.ok(card(doc), "settings guide opens once the sub-page slide finishes");
+  assert.equal(aside(doc), "1 / 1", "sub-page scopes strictly to the topmost .setting-page and ignores Home controls behind it");
+  assert.equal(heading(doc), "Advanced settings");
+  assert.ok(subFold.classList.contains("orbit-guide-pointed"));
+  assert.ok(!homeRow.classList.contains("orbit-guide-pointed"));
 });
 
 test("dialog, settings, layout and split surfaces scope to their own container, allow empty settings search focus, and stay quiet for the first-start sheet", async t => {

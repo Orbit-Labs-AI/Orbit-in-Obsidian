@@ -84,17 +84,21 @@ export class ModuleCoach {
     const place: Place = { kind: change.kind, id: change.id };
     const turn = ++this.#turn;
     this.#pending = { def, place };
-    const attempt = (left: number, wait = 0) => {
+    const attempt = (left: number, wait = 0, slides = 40) => {
       if (turn !== this.#turn || this.#active || !this.#deps.autoOn()) {
         if (turn === this.#turn) this.#pending = null;
         return;
       }
       if (wait > 0) {
-        this.#life.frame(() => { attempt(left, wait - 1); });
+        this.#life.frame(() => { attempt(left, wait - 1, slides); });
+        return;
+      }
+      if (change.kind === "settings" && slides > 0 && this.#deps.ground.win.peek().document.querySelector(".modal.mod-settings .setting-page.is-sliding")) {
+        this.#life.frame(() => { attempt(left, 0, slides - 1); });
         return;
       }
       if (!this.#blocked(change.kind) && this.start(def.module, place)) return;
-      if (left > 1) this.#life.frame(() => { attempt(left - 1, 0); });
+      if (left > 1) this.#life.frame(() => { attempt(left - 1, 0, slides); });
       else if (turn === this.#turn) this.#pending = null;
     };
     this.#life.frame(() => { attempt(12, change.kind === "settings" ? 2 : 0); });
@@ -201,7 +205,11 @@ export class ModuleCoach {
   #scopeOf(doc: Document, surface: Place | null): { readonly root: ParentNode; readonly strict: boolean } {
     if (surface?.kind === "settings") {
       const host = doc.querySelector<HTMLElement>(".modal.mod-settings");
-      if (host && this.#shown(host)) return { root: host, strict: true };
+      if (host && this.#shown(host)) {
+        const active = [...host.querySelectorAll<HTMLElement>(".setting-page")].filter(one => this.#shown(one)).at(-1)
+          ?? [...host.querySelectorAll<HTMLElement>(".vertical-tab-content")].filter(one => this.#shown(one)).at(-1);
+        return { root: active ?? host, strict: true };
+      }
     } else if (surface?.kind === "dialog") {
       const dialogs = [...doc.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])")].filter(one => this.#shown(one));
       const host = dialogs.at(-1);
