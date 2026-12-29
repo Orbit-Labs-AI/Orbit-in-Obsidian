@@ -103,7 +103,9 @@
   }
 
   .orbit-step-rows-open {
-    display: inline;
+    display: inline-block;
+    min-inline-size: var(--orbit-target);
+    min-block-size: var(--orbit-target);
     cursor: pointer;
     overflow-wrap: anywhere;
   }
@@ -206,8 +208,6 @@
     }
 
     .orbit-step-rows-open {
-      display: inline-block;
-      min-block-size: var(--orbit-target);
       padding-block: 0.35em;
     }
   }
