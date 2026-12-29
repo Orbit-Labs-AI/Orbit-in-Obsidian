@@ -59,7 +59,7 @@ export function notes(work: Work) {
     if (hasTasks) changed();
   };
   work.onBeside();
-  async function publish(turn: Turn, request: ManagedWork, retry = true): Promise<void> {
+  async function publish<Input>(turn: Turn, request: ManagedWork<Input>, retry = true): Promise<void> {
     const [notes, expected, sources] = await Promise.all([open(), declared.promise, work.discussions()]);
     if (sources.length < expected || sources.some(one => !one.readable)) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });
     const compose = () => readable({
