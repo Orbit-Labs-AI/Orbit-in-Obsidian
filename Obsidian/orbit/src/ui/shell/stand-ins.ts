@@ -4,6 +4,7 @@ import { state } from "../component.ts";
 import type { Host, StandPlace, TextLink } from "../host.ts";
 import type { End } from "../life.ts";
 import { mount } from "../mount.ts";
+import { calloutSection } from "../note-layer/stand-ins.ts";
 import { afterCleaning, type StandInRegistry } from "../stand-ins.ts";
 
 type Section = Pick<MarkdownPostProcessorContext, "sourcePath" | "getSectionInfo" | "addChild">;
@@ -21,7 +22,7 @@ function alone(anchor: Element, step: "previousSibling" | "nextSibling"): boolea
 }
 
 function currentLine(context: Section, section: HTMLElement, link: TextLink): number | null {
-  const info = context.getSectionInfo(section);
+  const info = context.getSectionInfo(section) ?? calloutSection(section, context.sourcePath);
   if (!info) return null;
   const lines = info.text.split(/\r\n?|\n/);
   const end = Math.min(info.lineEnd ?? lines.length - 1, lines.length - 1);
@@ -61,7 +62,8 @@ export function readingStandIns(host: Host, registry: StandInRegistry, child: Re
         for (const anchor of anchors) {
           const to = anchor.getAttribute("href");
           if (!to || !anchor.parentElement) continue;
-          const title = anchor.getAttribute("title") || anchor.getAttribute("aria-label") || "";
+          const hint = anchor.ariaLabel;
+          const title = anchor.title || (hint === "card" || hint === "nocard" ? hint : "");
           const label = anchor.textContent;
           const link = { to, title, label: label === to ? null : label, isNote: false };
           const stand = registry.resolve(link, at);

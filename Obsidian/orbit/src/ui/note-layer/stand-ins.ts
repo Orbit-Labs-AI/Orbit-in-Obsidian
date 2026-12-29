@@ -1,5 +1,6 @@
 import { EditorSelection, Facet, RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension, type Range, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { parse } from "../../shared/markdown/parser.ts";
 import { mayBeLinkLine, parseLinkLine, protectedLines, type ParsedLineLink } from "../../shared/markdown/link-line.ts";
 import { state as signalState, type Ground, type State } from "../component.ts";
 import type { Host, StandIn, StandPlace, TextLink } from "../host.ts";
@@ -178,6 +179,17 @@ function scanLine(
   };
 }
 
+function renderedLines(doc: Text) {
+  const tree = parse(doc.toString());
+  const blocked = protectedLines(tree);
+  for (const block of tree.blocks()) {
+    if (block.kind !== "callout") continue;
+    const { line, endLine } = tree.locate(block);
+    blocked.fill(1, line, endLine + 1);
+  }
+  return blocked;
+}
+
 function scanWholeDoc(env: StandInEditorHost, state: EditorState, path: string): {
   readonly candidates: readonly Candidate[];
   readonly hasCandidateLines: boolean;
@@ -198,7 +210,7 @@ function scanWholeDoc(env: StandInEditorHost, state: EditorState, path: string):
   }
   if (!raw.length) return { candidates: [], hasCandidateLines };
   env.onParse?.("protected");
-  const blocked = protectedLines(doc.toString());
+  const blocked = renderedLines(doc);
   const candidates = raw.map(c => {
     const lineIdx = doc.lineAt(c.lineFrom).number - 1;
     return blocked[lineIdx] ? { ...c, blocked: true } : c;
@@ -475,12 +487,20 @@ function sameViewEntries(a: readonly StandInEntry[], b: readonly StandInEntry[])
   return true;
 }
 
-const standInEntries = Facet.define<readonly StandInEntry[], readonly StandInEntry[]>({
-  combine: values => values.flat(),
-});
+const standInSources = Facet.define<StandInState>();
+
+export function calloutSection(element: HTMLElement, path: string) {
+  const block = element.closest<HTMLElement>(".cm-embed-block");
+  if (!block || !element.querySelector(".callout") && !element.closest(".callout")) return null;
+  const view = EditorView.findFromDOM(block);
+  if (!view || !view.state.facet(standInSources).some(source => source.live && source.path === path)) return null;
+  const { doc } = view.state;
+  const range = view.lineBlockAt(view.posAtDOM(block));
+  return { text: doc.toString(), lineStart: doc.lineAt(range.from).number - 1, lineEnd: doc.lineAt(range.to).number - 1 };
+}
 
 export function standInsIn(state: EditorState): readonly StandInEntry[] {
-  return state.facet(standInEntries);
+  return state.facet(standInSources).flatMap(source => source.entries);
 }
 
 export function createStandInsExtension(env: StandInEditorHost): Extension {
@@ -626,7 +646,7 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
     },
     provide: field => [
       EditorView.decorations.from(field, value => value.decorations),
-      standInEntries.from(field, value => value.entries),
+      standInSources.from(field),
     ],
   });
 
@@ -678,7 +698,7 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
             const now = this.#view.state.field(standInField, false);
             if (!now || !now.candidates.length) return;
             env.onParse?.("protected");
-            const blocked = protectedLines(this.#view.state.doc.toString());
+            const blocked = renderedLines(this.#view.state.doc);
             this.#view.dispatch({ effects: setProtected.of(blocked) });
           });
         }

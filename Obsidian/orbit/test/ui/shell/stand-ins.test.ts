@@ -31,7 +31,7 @@ function page(path = "Note.md") {
     const p = doc.createElement("p"), a = doc.createElement("a");
     a.className = "external-link";
     a.setAttribute("href", url);
-    a.setAttribute("aria-label", "card");
+    a.title = "card";
     a.textContent = "Page|420";
     p.append(a);
     section.append(p);
@@ -43,7 +43,7 @@ function page(path = "Note.md") {
   return { ...env, section, info, link, render, places, registration, release: () => release(), counts: () => [reads, ended] };
 }
 
-test("card.show: only standalone outer links incur section work", t => {
+test("card.show: only standalone outer links incur section work", { tags: ["card.show"] }, t => {
   const p = page();
   t.after(p.dispose);
   p.link().append(" prose");
@@ -52,7 +52,7 @@ test("card.show: only standalone outer links incur section work", t => {
   assert.equal(p.places.length, 0);
 });
 
-test("card.show: callouts resolve the line at press time and decline ambiguous targets", t => {
+test("card.show: callouts resolve the line at press time and decline ambiguous targets", { tags: ["card.show"] }, t => {
   const p = page();
   t.after(p.dispose);
   p.link();
@@ -69,7 +69,7 @@ test("card.show: callouts resolve the line at press time and decline ambiguous t
   assert.equal(place.line(), null);
 });
 
-test("card.show: detached canvas cards stay read-only, refresh, and end with their section", t => {
+test("card.show: detached canvas cards stay read-only, refresh, and end with their section", { tags: ["card.show"] }, t => {
   const p = page("Plan.canvas");
   t.after(p.dispose);
   p.link();
@@ -85,7 +85,7 @@ test("card.show: detached canvas cards stay read-only, refresh, and end with the
   assert.ok(p.section.querySelector("a"));
 });
 
-test("card.show: field cards come after cleaning, strangers keep only links", t => {
+test("card.show: field cards come after cleaning, strangers keep only links", { tags: ["card.show"] }, t => {
   for (const strict of [false, true]) {
     const p = page();
     t.after(p.dispose);
@@ -102,7 +102,7 @@ test("card.show: field cards come after cleaning, strangers keep only links", t 
   }
 });
 
-test("card.show: paper has no writable line and a closed window drops the registry watcher", t => {
+test("card.show: paper has no writable line and a closed window drops the registry watcher", { tags: ["card.show"] }, t => {
   const p = page();
   t.after(p.dispose);
   p.section.dataset.orbitPaper = "";
