@@ -302,6 +302,7 @@ export function openWaitingOperation(
           title: WORDS.title,
           width: "medium",
           start: {},
+          surface: "review.open-list",
           draw: form => drawReviewPaneList(context, reads, names, stay, ui, form.layer.life, ui.here, { firstPane: true })(),
         });
       };

@@ -70,7 +70,7 @@ async function locked<T>(folder: string, options: GitCarrierOptions, signal: Abo
   finally { await unlock(); }
 }
 
-export function setup(options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null) {
+export function setup(options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null, onIgnoreChanged?: () => void) {
   const shown = new Map<Action, { version: string; stamp: string; guard: Guard | null }>();
   let handingBack = false;
   const stamp = (...parts: unknown[]) => fingerprint(choice(), guard()?.generation, ...parts);
@@ -189,7 +189,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
               const plan = await ignorePlan(options);
               if (!plan || stamp(repo.folder, plan.stamp) !== token.stamp) return false;
               await ready();
-              await plan.write(protect, check);
+              await plan.write(protect, check, onIgnoreChanged);
               return true;
             }
             const where = await inspect(repo, signal);

@@ -43,12 +43,16 @@ export const Toast = component({
   const { shelf, ground } = ui.props.peek(), { life } = ui, stack = createRef<HTMLElement>();
   let back: HTMLElement | null = null;
   const corner = ui.props.peek().place === "corner";
+  const stood = new WeakSet<Note>();
   let waits: End | null = null;
   const soon = () => { waits ??= life.frame(() => { waits = null; ask(); }); }, changes = life.changes(soon);
   const ask = () => {
     if (!stack.current) return;
     if (corner) {
-      const note = shelf.current.peek(), banner = !!note && saying(note).tone !== "ink";
+      const note = shelf.current.peek();
+      if (note && !isCovered(ground)) stood.add(note);
+      /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
+      const banner = !!note && saying(note).tone !== "ink" && !stood.has(note);
       const { fits, fronts, feet } = settleIn(stack.current, ground, banner);
       changes.watch([...fronts, ...feet]);
       shelf.stand.fits.value = fits;

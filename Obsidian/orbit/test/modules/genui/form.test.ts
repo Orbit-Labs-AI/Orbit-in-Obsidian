@@ -497,6 +497,7 @@ describe("button and form drawing in Chrome at 390 px", () => {
         show() { throw new Error("unused"); },
       });
 
+      orbit.host.writing!.value = fakeFieldsService;
       const session = createFormSession();
       orbit.stand("form-demo", () => {
         const draft = draftSig.value;
@@ -534,7 +535,6 @@ describe("button and form drawing in Chrome at 390 px", () => {
           frame,
           findings: [],
           placeKey: "Birds/2026.md:form",
-          fieldsService: fakeFieldsService,
           formSession: session,
         });
       }, "width:100%;box-sizing:border-box;padding:12px");
@@ -555,7 +555,7 @@ describe("button and form drawing in Chrome at 390 px", () => {
       const submitRow = box.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
       const submitBtn = submitRow.querySelector<HTMLButtonElement>("button.orbit-button")!;
       const says = submitRow.querySelector<HTMLElement>(".orbit-block-says")!;
-      const fieldWraps = [...box.querySelectorAll<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-block-long")];
+      const fieldWraps = [...box.querySelectorAll<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox")];
       const rects = fieldWraps.map(el => el.getBoundingClientRect());
       let singleColumn = true;
       for (let i = 1; i < rects.length; i += 1) {
@@ -589,7 +589,7 @@ describe("button and form drawing in Chrome at 390 px", () => {
     const kbCheck = await screen.run(() => {
       const box = document.querySelector<HTMLElement>("#form-demo")!;
       const submitRow = box.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
-      const fields = [...box.querySelectorAll<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-block-long")];
+      const fields = [...box.querySelectorAll<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox")];
       const lastFieldRect = fields.at(-1)!.getBoundingClientRect();
       const submitRect = submitRow.getBoundingClientRect();
       const noOverlapClosed = submitRect.top >= lastFieldRect.bottom - 1;

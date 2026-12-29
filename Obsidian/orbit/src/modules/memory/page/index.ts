@@ -36,9 +36,12 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     const { life, ground } = surface, ui = context.use(screens), team = stay.workspace.kind === "team";
     const asked = (screen.input ?? {}) as Of<typeof openMemory.input>, name = pair(memoryPage.name);
     surface.title(name);
-    const about = state(asked.about ?? ""), search = state(""), view = state<string>(about.peek().startsWith("time") ? "time" : "current");
-    const ended = state(asked.only === "ended"), look = state(asked.only === "look"), agents = state(asked.only === "agents");
-    const scope = state<Query["scope"]>(undefined), chosen = state<ReadonlySet<string>>(new Set());
+    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly view?: unknown; readonly about?: unknown; readonly scope?: unknown; readonly ended?: unknown; readonly look?: unknown; readonly agents?: unknown };
+    const about = state(asked.about ?? (typeof kept.about === "string" ? kept.about : "")), search = state(typeof kept.search === "string" ? kept.search : "");
+    const view = state<string>(asked.about !== undefined ? (about.peek().startsWith("time") ? "time" : "current") : kept.view === "time" || kept.view === "future" ? kept.view : "current");
+    const ended = state(asked.only === undefined ? kept.ended === true : asked.only === "ended"), look = state(asked.only === undefined ? kept.look === true : asked.only === "look"), agents = state(asked.only === undefined ? kept.agents === true : asked.only === "agents");
+    const scope = state<Query["scope"]>(kept.scope === "mine" || kept.scope === "shared" ? kept.scope : undefined), chosen = state<ReadonlySet<string>>(new Set());
+    life.effect(() => { screen.keep?.({ search: search.value, view: view.value, about: about.value, scope: scope.value ?? null, ended: ended.value, look: look.value, agents: agents.value }); });
     const pages = state<readonly string[]>([]), tick = state(0), error = state<Words | null>(null);
     const seenKey = `memory.seen:${digest(stay.me)}`, last = ui.host.keep.read(seenKey);
     const watermark = state(typeof last === "string" ? last : "");
@@ -145,9 +148,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     const lines = (): Line[] => {
       const selectedRows = selected(), subject = about.value;
       const items: Line[] = [
-        { id: "memory.subject", label: aboutLabel, icon: "filter", onPress: subjectsMenu },
-        { id: "memory.agents", label: agentLabel, count: unseen.value.length, checked: agents.value, onPress: () => { agents.value = !agents.value; } },
-        { id: "memory.ahead", label: ["尚未开始", "Coming up"], checked: view.value === "future", onPress: () => { clear(); view.value = "future"; } },
+        ...agents.value || unseen.value.length ? [] : [{ id: "memory.agents", label: agentLabel, onPress: () => { agents.value = true; } }],
       ];
       if (team) for (const id of ["mine", "shared"] as const) items.push({
         id: `memory.${id}`, label: id === "mine" ? ["仅自己", "Only mine"] : ["已共享", "Shared"], checked: scope.value === id,
@@ -156,9 +157,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
       if (subject && !subjectOf(subject).key && !["people", "projects", "time"].includes(subject)) items.push({
         id: "memory.rename", label: ["重命名归类", "Rename subject"], icon: "pencil", onPress: () => actions.rename(subject, choose),
       });
-      if (selectedRows.length > 1) items.push({ id: "memory.merge", label: ["合并所选", "Merge selected"], icon: "combine", keys: "M", onPress: () => actions.merge(selectedRows) });
       if (selectedRows.length) items.push({ id: "memory.forget", section: "danger", label: ["忘掉所选", "Forget selected"], keys: "Delete", onPress: from => actions.forget(selectedRows, from) });
-      items.push({ id: "memory.clear", label: clearLabel, onPress: clear });
       return items;
     };
     const privacy = (row: EntryShown) => team && !row.shared && h(StateMark, {
@@ -167,7 +166,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     const body = (result: Results) => {
       const narrowed = !!(about.value || scope.value || search.value.trim() || agents.value || look.value || ended.value || pages.value.length);
       const empty = narrowed ? h(EmptyState, { kind: "filtered", reason: ["没有符合条件的记忆。", "No matching memories."], primary: { label: clearLabel, onPress: clear } })
-        : h(EmptyState, { icon: "brain", reason: ["写下一句以后还会用到的话。", "Write down something worth remembering."], primary: { label: writeLabel, onPress: write } });
+        : h(EmptyState, { icon: "brain", reason: ["写下一句以后还会用到的话。", "Write down something worth remembering."] });
       const who = (one: EntryShown) => one.about.map(subject => subject.name).join(", ");
       if (view.value === "time") {
         const dates = timeline(result.entries), months = [...new Set(dates.map(one => one.month))];
@@ -208,13 +207,13 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
             label: agents.value ? agentLabel : ["Agent 新记", "New from agents"], on: agents,
             ...!agents.value && { count: newer.length },
           }),
-          h(FilterChip, { label: ["待核对", "Needs a look"], count: count?.look ?? 0, on: look }),
-          h(FilterChip, { label: ["已结束", "Ended"], count: count?.ended ?? 0, on: ended }),
+          (look.value || !!count?.look) && h(FilterChip, { label: ["待核对", "Needs a look"], count: count?.look ?? 0, on: look }),
+          (ended.value || !!count?.ended) && h(FilterChip, { label: ["已结束", "Ended"], count: count?.ended ?? 0, on: ended }),
         ],
         tools: [
           { id: "memory.choose", label: aboutLabel, icon: "filter", onPress: subjectsMenu },
           ...rows().length && stay.may(chat).yes ? [{ id: "memory.sum", label: ["总结", "Sum up"] as Words, icon: "sparkles", onPress: summarize }] : [],
-          ...selectedRows.length > 1 ? [{ id: "memory.merge-selected", label: ["合并", "Merge"] as Words, icon: "combine", count: selectedRows.length, onPress: () => actions.merge(selectedRows) }] : [],
+          ...selectedRows.length > 1 ? [{ id: "memory.merge-selected", label: ["合并所选", "Merge selected"] as Words, icon: "combine", keys: "M", count: selectedRows.length, onPress: () => actions.merge(selectedRows) }] : [],
         ],
         act: { label: writeLabel, icon: "plus", onPress: write }, more: lines,
         news: cause && h(AlertBar, { tone: "crit", text: cause, exits: [{ label: ["重试", "Try again"], onPress: () => { error.value = null; tick.value++; } }] }),

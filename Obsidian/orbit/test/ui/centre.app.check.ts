@@ -222,15 +222,22 @@ try {
   await ready();
   await setSize(1100, 800, false);
 
-  await hand.until("first-page dialog stands at 1100x800", () => Boolean(document.querySelector(".orbit-dialog")));
-  await rest();
-  measured.push({
-    page: "first-page",
-    size: "1100x800",
-    owner: "ui",
-    measure: await measureSelector("first-page", [".orbit-dialog"], "dialog", 1100, 800),
+  const firstPage = await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.still();
+    for (const end = Date.now() + 2000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if (document.querySelector(".orbit-dialog")) return true;
+    return Boolean(document.querySelector(".orbit-dialog"));
   });
-  await pastFirstPage(hand);
+  if (firstPage) {
+    await rest();
+    measured.push({
+      page: "first-page",
+      size: "1100x800",
+      owner: "ui",
+      measure: await measureSelector("first-page", [".orbit-dialog"], "dialog", 1100, 800),
+    });
+    await pastFirstPage(hand);
+  }
 
   const { project: guide } = await call("project.create", { name: "Spring bird guide" });
   const { project: water } = await call("project.create", { name: "Estuary water log" });

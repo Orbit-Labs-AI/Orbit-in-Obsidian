@@ -41,6 +41,7 @@ export function pageHost(language: Language = "zh", window: Win = globalThis.win
     life: new Life(first),
     language: tongue,
     css,
+    writing: signal(null),
     notes: () => [
       { path: "东滩/候鸟手册.md", changed: 30, also: ["Flyway"] },
       { path: "Field/Autumn census.md", changed: 20 },
