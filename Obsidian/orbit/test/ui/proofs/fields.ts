@@ -642,12 +642,16 @@ export const fields: readonly Proof[] = [
     });
     await screen.rest(40);
 
-    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
-    await screen.key("End");
-    await screen.key("Backspace");
-    await screen.key("Backspace");
-    await screen.type("45");
-    await screen.rest(220);
+    const debounce = await ownTime(screen, 120);
+    try {
+      await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
+      await screen.key("End");
+      await screen.key("Backspace");
+      await screen.key("Backspace");
+      await screen.type("45");
+      assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { debSaved: string[] } }).pf1.debSaved), []);
+      await debounce.pass();
+    } finally { await debounce.end(); }
     await screen.key("Escape");
     await screen.rest(60);
     await screen.run(() => { (document.activeElement as HTMLElement | null)?.blur(); });
@@ -832,7 +836,7 @@ export const fields: readonly Proof[] = [
       Object.assign(window, { names: { events, saves, answers, name } });
     });
     const slip = ".orbit-popover input";
-    const open = async (text: string) => { await screen.click(await screen.at("#names button")); await screen.rest(40); await screen.run((slip: string) => { document.querySelector<HTMLInputElement>(slip)!.select(); }, slip); await screen.type(text); };
+    const open = async (text: string) => { await screen.click(await screen.at("#names button")); await screen.rest(40); await screen.type(text); };
     const answer = async (how: "ok" | "no") => { await screen.run((how: "ok" | "no") => { (window as unknown as { names: Held }).names.answers.shift()![how](); }, how); await screen.rest(320); };
     const seen = () => screen.run((slip: string) => {
       const { events, saves, answers, name } = (window as unknown as { names: Held }).names;
@@ -1528,6 +1532,32 @@ export const fields: readonly Proof[] = [
     await screen.rest(60);
     assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
     await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
+  } },
+  { name: "Tab and Shift+Tab keep a pending day in the calendar until Apply or Escape", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("2026-10-08"), time = orbit.state("09:30");
+      orbit.stand("calendar", () => [
+        orbit.h(orbit.DateField, { label: ["提醒", "Reminder"], value, time, clearable: false, today: "2026-10-05" }),
+        orbit.h(orbit.Button, { label: ["下一个", "Next"], onPress() {} }),
+      ], "padding:16px;width:400px");
+    });
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest();
+    await screen.run(() => document.querySelector<HTMLElement>('[data-day="2026-10-14"]')!.focus());
+    await screen.key("Enter");
+    await screen.rest();
+    const apply = ".orbit-date-field-slip-foot button:last-child";
+    await screen.run((apply: string) => document.querySelector<HTMLElement>(apply)!.focus(), apply);
+    await screen.key("Tab");
+    assert.ok(await screen.run(() => document.activeElement?.matches(".orbit-date-field-slip-phrase")));
+    await screen.key("Shift+Tab");
+    assert.ok(await screen.run((apply: string) => document.activeElement?.matches(apply), apply));
+    await screen.key("Escape");
+    await screen.rest();
+    assert.ok(await screen.run(() => document.activeElement?.matches("#calendar .orbit-date-field-trigger")));
+    await screen.key("Tab");
+    assert.equal(await screen.run(() => document.activeElement?.textContent), "下一个");
   } },
   { name: "date field with time or repeat commits a picked day on outside press while Escape still discards it", async run({ screen }) {
     await screen.run(() => {
