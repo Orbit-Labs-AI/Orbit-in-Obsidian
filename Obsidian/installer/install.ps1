@@ -503,7 +503,8 @@ function Select-Vault {
     if (-not (Has $Vault Container)) { Stop-Install "The vault folder $Vault does not exist." }
     $r = Real-Dir $Vault
     if ($byPath.ContainsKey($r)) { return $byPath[$r] }
-    return [pscustomobject]@{ Path = $r; Open = $false }
+    $open = if ($known.Count) { $false } else { $null }
+    return [pscustomobject]@{ Path = $r; Open = $open }
   }
   if (-not (Has $cfg)) { Stop-Install 'Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass -Vault <folder>.' }
   if ($known.Count -eq 0) { Stop-Install 'None of the vaults that Obsidian lists exists on this computer. Pass -Vault <folder>.' }
@@ -521,17 +522,16 @@ function Select-Vault {
 }
 
 function Test-ObsidianRunning {
-  if ($null -ne $env:ORBIT_INSTALL_PROCESS_LIST) {
-    return $env:ORBIT_INSTALL_PROCESS_LIST -match '(?im)^[ \t]*(?:Obsidian[ \t]*\r?$|"?(?:[^\r\n"]*[\\/])?Obsidian\.exe(?=["\s]|$))'
-  }
+  if ($env:ORBIT_INSTALL_PROCESS_LIST -match '(?im)^[ \t]*(?:Obsidian[ \t]*\r?$|"?(?:[^\r\n"]*[\\/])?Obsidian\.exe(?=["\s]|$))') { return $true }
   return [bool](Get-Process -Name 'Obsidian','Obsidian.exe' -ErrorAction SilentlyContinue)
 }
 
 function Wait-Obsidian($t) {
-  if (-not $t.Open) { return }
+  if ($t.Open -eq $false) { return }
+  $status = if ($t.Open) { 'Obsidian is running with this vault open' } else { 'Obsidian is running' }
   while (Test-ObsidianRunning) {
-    if (-not (Is-Interactive)) { Stop-Install 'Obsidian is running with this vault open. Quit Obsidian and run the installer again; nothing was changed.' 3 }
-    if ((Read-Host -Prompt 'Obsidian is running with this vault open. Quit Obsidian, then press Enter (q stops)') -eq 'q') { Stop-Install 'Nothing was changed.' 3 }
+    if (-not (Is-Interactive)) { Stop-Install "$status. Quit Obsidian and run the installer again; nothing was changed." 3 }
+    if ((Read-Host -Prompt "$status. Quit Obsidian, then press Enter (q stops)") -eq 'q') { Stop-Install 'Nothing was changed.' 3 }
   }
 }
 
