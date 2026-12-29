@@ -25,10 +25,6 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-alert-bar[data-tone="warn"] > .orbit-icon {
-    color: var(--orbit-warn);
-  }
-
   .orbit-alert-bar[data-tone="crit"] > .orbit-icon {
     color: var(--orbit-crit);
   }

@@ -55,10 +55,6 @@
     font-size: 0.8em;
   }
 
-  .orbit-dependency-graph-change:hover > .orbit-icon {
-    color: var(--orbit-ink);
-  }
-
   .orbit-dependency-graph-gap {
     word-spacing: 0.25em;
   }
@@ -71,10 +67,6 @@
 
   .orbit-dependency-graph :is(.orbit-dependency-graph-fact, .orbit-dependency-graph-word-name) > .orbit-icon {
     margin-inline-end: 0.25em;
-  }
-
-  .orbit-dependency-graph-together {
-    white-space: nowrap;
   }
 
   .orbit-dependency-graph-says {
@@ -107,7 +99,8 @@
     cursor: pointer;
   }
 
-  .orbit-dependency-graph-leads > .orbit-icon {
+  .orbit-dependency-graph-leads > .orbit-icon,
+  .orbit-dependency-graph-word-name {
     font-size: 0.875em;
   }
 
@@ -207,10 +200,6 @@
     stroke-dasharray: 5 4;
   }
 
-  .orbit-dependency-graph-line[data-first] {
-    stroke: var(--orbit-crit);
-  }
-
   .orbit-dependency-graph-line[data-first] :is(.orbit-dependency-graph-tip, circle) {
     fill: var(--orbit-crit);
   }
@@ -259,10 +248,6 @@
     cursor: pointer;
   }
 
-  .orbit-dependency-graph-word-name {
-    font-size: 0.875em;
-  }
-
   .orbit-dependency-graph-word-name > .orbit-dependency-graph-together > .orbit-icon {
     margin-inline: -0.1875em -0.25em;
   }
@@ -289,10 +274,6 @@
     box-shadow: inset 0 0 0 1px var(--orbit-edge);
   }
 
-  .orbit-dependency-graph-item[data-now]:not([data-near], [data-off]) > .orbit-dependency-graph-cell {
-    box-shadow: inset 0 0 0 1.5px var(--orbit-ink);
-  }
-
   .orbit-dependency-graph-item[data-chosen] > .orbit-dependency-graph-cell {
     box-shadow: inset 0 0 0 2px var(--orbit-here);
   }
@@ -304,10 +285,6 @@
 
   .orbit-dependency-graph-item[data-off] > .orbit-dependency-graph-cell {
     box-shadow: inset 0 0 0 1px var(--orbit-line);
-  }
-
-  .orbit-dependency-graph-item:hover > .orbit-dependency-graph-cell {
-    background: var(--orbit-near);
   }
 
   .orbit-dependency-graph-title {
@@ -339,25 +316,8 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-cell .orbit-dependency-graph-name[data-whole] {
-    -webkit-line-clamp: none;
-  }
-
   .orbit-dependency-graph-item:is([data-now], [data-look="goal"]) .orbit-dependency-graph-name {
     font-weight: 600;
-  }
-
-  .orbit-dependency-graph-item[data-unread] .orbit-dependency-graph-name {
-    font-weight: 700;
-  }
-
-  .orbit-dependency-graph-name[data-open] {
-    cursor: pointer;
-  }
-
-  .orbit-dependency-graph-name[data-open]:hover {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
   }
 
   .orbit-dependency-graph-after {
@@ -387,11 +347,6 @@
     background-image: none;
   }
 
-  .orbit-dependency-graph-fact[data-first],
-  .orbit-dependency-graph-word[data-first] .orbit-dependency-graph-word-name > .orbit-icon {
-    color: var(--orbit-crit);
-  }
-
   .orbit-dependency-graph-whole {
     line-height: 24px;
     color: var(--orbit-here);
@@ -406,12 +361,6 @@
     gap: 0.125em;
     min-block-size: 24px;
     cursor: pointer;
-  }
-
-  .orbit-dependency-graph-into:hover {
-    color: var(--orbit-ink);
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
   }
 
   .orbit-dependency-graph-port {
@@ -500,10 +449,6 @@
     margin-block-start: 1.25em;
   }
 
-  .orbit-dependency-graph-fault > .orbit-dependency-graph-quiet {
-    color: var(--orbit-soft);
-  }
-
   .orbit-dependency-graph-goals {
     display: grid;
     justify-items: start;
@@ -520,11 +465,6 @@
     padding-inline-start: 32px;
     color: var(--orbit-soft);
     font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-empty {
-    padding-block: 1em;
-    color: var(--orbit-soft);
   }
 
   @media (hover: none) {

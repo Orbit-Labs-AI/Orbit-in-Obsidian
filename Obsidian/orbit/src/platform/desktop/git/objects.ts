@@ -10,12 +10,12 @@ export function blobId(format: string, bytes: Uint8Array) {
 }
 
 export async function* objects(git: GitProcess, format: string, specs: readonly ObjectSpec[],
-  { signal, maxBytes = Infinity, check = false }: { signal?: AbortSignal | undefined; maxBytes?: number; check?: boolean } = {}) {
+  { signal, maxBytes = Infinity, check = false, allowMissing = false }: { signal?: AbortSignal | undefined; maxBytes?: number; check?: boolean; allowMissing?: boolean } = {}) {
   git.check(signal);
   for (let offset = 0, size = 1024; offset < specs.length;) {
     const page = specs.slice(offset, offset + size);
     try {
-      yield* objectPage(git, format, page, signal, maxBytes, check);
+      yield* objectPage(git, format, page, signal, maxBytes, check, allowMissing);
       offset += page.length;
     } catch (error) {
       if (!(error instanceof GitError && error.kind === "output-limit" && page.length > 1)) throw error;
@@ -24,7 +24,7 @@ export async function* objects(git: GitProcess, format: string, specs: readonly 
   }
 }
 
-async function* objectPage(git: GitProcess, format: string, specs: ObjectSpec[], signal: AbortSignal | undefined, maxBytes: number, check: boolean) {
+async function* objectPage(git: GitProcess, format: string, specs: ObjectSpec[], signal: AbortSignal | undefined, maxBytes: number, check: boolean, allowMissing: boolean) {
   if (maxBytes !== Infinity && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) throw new GitError("invalid-input");
   const directories = new Map<string, Set<string>>();
   const requests = specs.map(spec => {
@@ -47,6 +47,7 @@ async function* objectPage(git: GitProcess, format: string, specs: ObjectSpec[],
     if (!field) throw new GitError("damaged");
     const header = decode(field);
     if (header === request + " missing") {
+      if (allowMissing && !directory && !request.includes(":")) return null;
       const end = request.length - Number(directory);
       const cut = Math.max(request.indexOf(":"), request.lastIndexOf("/", end - 1)) + 1;
       const parent = directories.get(request.slice(0, cut));
