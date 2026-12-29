@@ -53,10 +53,10 @@ describe("the standalone PDF print engine", () => {
   });
 
   it("prints light pages on white paper unless the ground of the theme is asked for, and dark pages always on theirs", { tags: ["export.pdf-paper", "export.pdf-dialog"] }, async () => {
-    const { world, job } = await mountedNote("<p>正文</p>");
+    const { world, job } = await mountedNote("<p>正文</p>"), page = job.pageS = world.dom.document.createElement("style");
     const hasGround = async (more: Partial<typeof DEFAULT_SETTINGS>) => {
       await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, ...more }));
-      return [...job.preparedPage().document.querySelectorAll("style")].some(({ textContent }) => /@page\{[^}]*background:/.test(textContent ?? ""));
+      return /^@page\{size:[^}]*;background:/.test(page.textContent);
     };
     try {
       job.prepare();
