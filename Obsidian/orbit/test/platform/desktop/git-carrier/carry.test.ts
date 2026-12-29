@@ -95,9 +95,12 @@ test("an open page waits and says so, and comes in when it is closed", { tags: [
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "one\n");
   assert.deepEqual(ben.carrier.place("Plan.md"), { at: "held-back", why: "open" });
+  assert.equal(await ben.git("show", "HEAD:Plan.md"), "one");
+  assert.equal(await ben.git("show", ":Plan.md"), "one");
   open = false;
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "two\n");
+  assert.equal(await ben.git("show", "HEAD:Plan.md"), "two");
 });
 
 test("a note goes only through the door of the host, and waits when the door says no", async t => {

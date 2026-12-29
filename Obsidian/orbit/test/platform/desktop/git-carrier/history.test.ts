@@ -190,23 +190,19 @@ test("a warning from Git leaves ignore coverage unknown even for a tracked name"
   assert.equal(await s.there("Plan.md"), "one");
 });
 
-test("a torn initial binding cannot silently overwrite a same-byte save", { tags: ["sync.exact-commit"] }, async t => {
-  const s = await shared(t), a = await s.add("A");
-  await a.now();
+test("first start offline does not treat a partial checkout as a deliberate deletion", { tags: ["sync.offline-retry"] }, async t => {
+  const s = await shared(t);
+  const side = await s.folder("A");
+  await fs.rm(join(side.root, "Plan.md"));
+  await s.road.close("A");
+  const a = await s.open("A");
+  assert.equal((await a.now()).phase, "offline");
   await a.stop();
-  const file = (await readdir(a.device)).find(name => name.startsWith("position-"))!;
-  const binding = join(a.device, file);
-  await fs.rename(binding, binding + ".part");
-  await fs.truncate(binding + ".part", 9);
-  for (const ref of (await a.git("for-each-ref", "--format=%(refname)", "refs/orbit/")).split("\n")) await a.git("update-ref", "-d", ref);
-  await writeFile(join(s.seed, "Plan.md"), "new");
-  await s.at(s.seed, "commit", "-qam", "later");
-  await s.at(s.seed, "push", "-q", "origin", "main");
-  await a.write("Plan.md", "one\n");
-  const again = await s.open("A");
-  assert.equal((await again.now()).phase, "stopped");
-  assert.equal(await again.read("Plan.md"), "one\n");
-  assert.equal(await s.there("Plan.md"), "new");
+  await s.road.reopen("A");
+  const b = await s.open("A");
+  await b.now();
+  assert.equal(await b.read("Plan.md"), "one\n");
+  assert.equal(await s.there("Plan.md"), "one");
 });
 
 test("a partial failed scan cannot prove another edit or a deleted folder delivered", { tags: ["sync.delivery-status"] }, async t => {
@@ -226,11 +222,30 @@ test("a partial failed scan cannot prove another edit or a deleted folder delive
       return open(path, ...args);
     };
     syncBuiltinESMExports();
-    assert.ok((await a.now()).waiting >= 2);
-    assert.equal(a.carrier.place("a.txt")?.at, "here");
+    assert.notEqual((await a.now()).phase, "failed");
+    assert.equal(await s.there("a.txt"), "new");
+    assert.equal(a.carrier.place("b.txt")?.why, "busy");
   } finally { fs.open = open; syncBuiltinESMExports(); }
   await a.now();
   assert.deepEqual(await Promise.all(["a.txt", "b.txt", "Sub/c.txt"].map(s.there)), ["new", "new", null]);
+});
+
+test("a busy file or a refused backup holds that file but does not stop a neighbour", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "open.txt": "old", "full.txt": "old" });
+  const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path) {
+    if (path === "full.txt") throw Object.assign(new Error("full"), { code: "full" });
+  } } }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  for (const path of ["open.txt", "full.txt", "new.txt"]) await b.write(path, "peer");
+  await b.now();
+  const handle = await fs.open(join(a.root, "open.txt"), "r+");
+  try {
+    await a.now();
+    await handle.writeFile("editor");
+  } finally { await handle.close(); }
+  assert.deepEqual(await Promise.all(["open.txt", "full.txt", "new.txt"].map(a.read)), ["editor", "old", "peer"]);
+  assert.equal(a.carrier.place("full.txt")?.why, "full");
+  assert.equal(a.carrier.place("open.txt")?.why, "busy");
 });
 
 test("unsupported names are held on every platform", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
@@ -269,6 +284,7 @@ for (const boundary of ["displace", "install"]) test("a save at " + boundary + "
   assert.equal(await readFile(join(pending, id!, ".orbit-git-next.part"), "utf8"), "peer");
   await a.stop();
   const again = await s.open("A");
-  assert.equal((await again.now()).phase, "stopped");
+  assert.equal((await again.now()).phase, "settled");
+  assert.equal(again.carrier.place("work.txt")?.why, "uncertain");
   assert.equal(await again.read("work.txt"), "unsent");
 });

@@ -53,6 +53,7 @@ export class GitCarrier implements Carrier, Transport {
   #pause: number = pauses.shortest;
   #asked = -Infinity;
   #failures = 0;
+  #busy = 0;
   #holds = 0;
   #round: Promise<void> = Promise.resolve();
 
@@ -124,7 +125,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(pauses.record, { all: true });
     }
-    if (neverMoves(path)) return;
+    if (neverMoves(path) === "hidden") return;
     if (folder) {
       this.#opened?.exchange.invalidate(path);
       this.#tell();
@@ -236,12 +237,19 @@ export class GitCarrier implements Carrier, Transport {
       if (news || ask) this.#asked = clock.now();
       this.#pause = news ? pauses.shortest : ask ? Math.min(this.#pause * 2, pauses.longest) : this.#pause;
       if (exchange.waiting && this.#soon === Infinity && this.#calm === Infinity) this.#arm(pauses.record);
+      if (![...exchange.held.values()].includes("busy")) this.#busy = 0;
+      else if (this.#busy < 3) this.#arm(500 * 2 ** this.#busy++);
       this.#show(this.#says(null));
     } catch (error) {
       if (signal.aborted) return;
       if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
       const [phase] = explained(error);
       this.#asked = clock.now();
+      if (error instanceof Trouble && error.kind === "policy") {
+        await this.#close();
+        this.#guard?.ignoresChanged(this.#ignored);
+        this.#all = true;
+      }
       if (all) this.#all = true;
       if (!this.#opened || this.#opened.exchange.waiting || phase === "working" || phase === "paused") {
         const wait = phase === "working" || phase === "paused" ? 5_000 : pauses.retry;
@@ -265,7 +273,7 @@ export class GitCarrier implements Carrier, Transport {
       const exchange = new Exchange({
         repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
-        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common),
+        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();
