@@ -1,6 +1,7 @@
 import type { CausesMap, StepRow, Tie } from "../shared/graph/map.ts";
 import type { Child, Live, State } from "./component.ts";
 import type { Entries } from "./entries.ts";
+import type { Opens } from "./press.ts";
 import type { Words } from "./words.ts";
 
 /** Changing relations on a picture. The picture asks and shows; what a line means, who may draw it and what is written is decided by whoever owns the rows. */
@@ -10,6 +11,8 @@ export interface Ties {
   /** Asked while the line is held over something, so that a refusal is read before anybody lets go. */
   may(tie: Tie): true | Words;
   mayRemove(tie: Tie): true | Words;
+  /** *Wait for…* as a list, for key W and wherever nobody draws a line, such as a phone: every task that this one could wait for, and the reason at those that it can't. */
+  choose(to: string): Opens;
   /** True once it is written; until then nothing on the picture says that the line stands. */
   draw(tie: Tie, event: Event): Promise<boolean>;
   remove(tie: Tie, event: Event): Promise<boolean>;
