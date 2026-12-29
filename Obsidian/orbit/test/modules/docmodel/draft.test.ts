@@ -3,7 +3,7 @@ import test from "node:test"
 import { isolateHistory } from "@codemirror/commands"
 import { Transaction } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { Draft, ended } from "../../../src/modules/docmodel/draft.ts"
+import { Draft } from "../../../src/modules/docmodel/draft.ts"
 import type { DraftRequest } from "../../../src/modules/docmodel/draft.ts"
 import type { Refused } from "../../../src/modules/docmodel/types.ts"
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts"
@@ -316,11 +316,13 @@ test("the note is closed in the middle and changed elsewhere: by its ^id the ans
   }
 })
 
-test("a stopped answer that ends inside a fence, a formula or a comment is closed and swallows nothing", { tags: ["docmodel.drafts"] }, async () => {
+test("an answer that ends inside a fence, a formula or a comment is refused as it is, and written once its writer has closed it", { tags: ["docmodel.drafts"] }, async () => {
   for (const [cut, mark] of [["Run this:\n\n~~~js\nconst a = 1", "~~~"], ["So:\n\n$$\na + b", "$$"], ["Hm.\n\n%%\nnot sure", "%%"]] as const) {
-    assert.equal(ended(cut), cut + "\n" + mark)
     const { panes: [pane], draft } = await desk(1), one = await draft("@ao", "one")
     one.push(cut)
+    assert.equal(refused(await one.finish()).why, "broken")
+    assert.deepEqual([one.text, pane!.text], [cut, TEXT])
+    one.push("\n" + mark)
     written(await one.finish())
     assert.ok(pane!.text.includes(cut + "\n" + mark + "\n\n- [ ] call Anna"))
   }
