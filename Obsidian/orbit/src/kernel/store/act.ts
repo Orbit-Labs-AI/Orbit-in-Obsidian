@@ -53,6 +53,7 @@ export interface Act {
   readonly out?: unknown;
   readonly cause?: ActId;
   readonly hops?: number;
+  readonly proposal?: true;
   readonly after?: ActId;
   readonly undoes?: ActId;
   readonly solo?: string;
@@ -109,6 +110,7 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
     && (x.solo === undefined || (typeof x.solo === "string" && /^[a-z0-9]{24}$/.test(x.solo)))
     && (x.link === undefined || plain(x.link) && typeof x.link.author === "string" && Array.isArray(x.link.groups) && x.link.groups.every(g => typeof g === "string" && /^[a-z0-9]{24}$/.test(g)))
     && [x.after, x.cause, x.undoes].every(id => id === undefined || valid(id))
+    && (x.proposal === undefined || x.proposal === true)
     && (x.hops === undefined || (Number.isSafeInteger(x.hops) && Number(x.hops) >= 0))
     && (x.req === undefined || (sum(x.req) && sum(x.sum))) && (x.skips === undefined || ids(x.skips))
     && Array.isArray(x.do) && x.do.every(isChange)
