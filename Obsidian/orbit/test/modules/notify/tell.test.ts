@@ -6,16 +6,19 @@ import { showing } from "../../../src/contracts/detail.ts";
 import { inboxModule, inboxView, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { comments, groupMinutes, here, notifyModule, rememberTold, thisDevice, told } from "../../../src/contracts/notify.ts";
 import { banners, type Banner, type BannerState } from "../../../src/contracts/services.ts";
+import { createTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, implement, offer, updateSettings, type Context, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { matchesWhen } from "../../../src/modules/config/sentence.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { activity } from "../activity/fixture.ts";
 import { taskModules } from "../task/fixture.ts";
 
 const journal = contract({ id: "journal", name: { en: "Journal", zh: "日记" }, what: { en: "Events", zh: "事件" }, alarms: true, signals: [reminded, showing] });
 const notify: Module = { of: notifyModule, load: () => import("../../../src/modules/notify/index.ts") };
 const today: Reminded = { day: "2026-05-12", counts: { today: 1, soon: 0, overdue: 0, again: 0 }, only: "task:daily" };
-async function open(privateNote = false, before = 0) {
+async function open(privateNote = false, before = 0, extra: readonly Module[] = []) {
   let events!: Context, accept = true, attempts = 0;
   const world = new World(37), sent: Banner[] = [];
   const service = {
@@ -28,7 +31,7 @@ async function open(privateNote = false, before = 0) {
     async ask() { throw new Error("no automatic requests"); },
   };
   const parts: Module[] = [
-    ...taskModules,
+    ...taskModules, ...extra,
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => privateNote ? "private" : "shared", nameOf: () => "Harbour guide" }) }) },
     { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
     { of: journal, load: async () => ({ default: implement(journal, context => { events = context; return { alarms() {} }; }) }) },
@@ -114,6 +117,28 @@ test("a refused submission releases receipts and retries outstanding matters onl
   await world.finish(device.orbit.me.call(rememberTold, { told: [], refused: false }, { press: device.orbit.press() }));
   assert.equal(sent.length, 2);
   await device.close();
+});
+
+test("solo grouping in Advanced uses the chosen interval for repeated agent updates", { tags: ["notify.folding"] }, async t => {
+  const { device, world, sent } = await open(false, 0, [activity]);
+  t.after(() => device.close());
+  const { me } = device.orbit;
+  assert.ok(matchesWhen(groupMinutes.when, { workspace: me.workspace, form: "computer" }));
+  assert.deepEqual([groupMinutes.level, groupMinutes.at, me.setting(groupMinutes)], ["advanced", "notify/tuning", 30]);
+  await world.finish(me.call(updateSettings, { set: { [groupMinutes.id]: 15 }, for: "person" }));
+  assert.equal(me.setting(groupMinutes), 15);
+
+  const task = (await world.finish(me.call(createTask, { title: "Draft", due: null }))).out.tasks[0]!;
+  const agent = device.orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+  const edit = (title: string) => world.finish(agent.call(updateTask, { tasks: [task], set: { title } }, { expect: me.get(tasks, task)!.$.revision }));
+  await edit("First");
+  assert.equal(sent.length, 1);
+  await world.run(world.now + 10 * 60_000);
+  await edit("Within the interval");
+  assert.equal(sent.length, 1);
+  await world.run(world.now + 10 * 60_000);
+  await edit("Past 15 minutes but before 30");
+  assert.equal(sent.length, 2);
 });
 
 test("a team can choose either value for each kind, never the lock screen preview", { tags: ["notify.kind-settings", "notify.managed-settings"] }, async () => {

@@ -53,7 +53,7 @@ Notifies you when a new comment or reply is posted on your notes, tasks, or thre
 
 ### Decisions and votes (`notify.decisions`)
 
-Notifies you when a team vote awaits your ballot or a decision requires your response. Applies to team workspaces only.
+Notifies you in team workspaces when a team vote awaits your ballot or a decision needs your response.
 
 | Property | Value |
 | --- | --- |
@@ -70,7 +70,7 @@ Notifies you when a team vote awaits your ballot or a decision requires your res
 
 ### Note edits by others (`notify.edits`)
 
-Notifies you when another member edits a note you authored or follow. Rapid consecutive edits are grouped according to the grouping interval.
+Notifies you in team workspaces when another member edits a note you authored or follow, grouping rapid consecutive edits by the grouping interval.
 
 | Property | Value |
 | --- | --- |
@@ -87,23 +87,22 @@ Notifies you when another member edits a note you authored or follow. Rapid cons
 
 ### Group repeated notifications (`notify.group-minutes`)
 
-Combines repeated edits by the same member on one note within this time window (5 to 240 minutes) into a single notification.
+After the first banner, repeated updates to the same task or note from the same source stay quiet for 5 to 240 minutes. Comments in a thread always use a 5-minute interval.
 
 | Property | Value |
 | --- | --- |
-| Normal | `30` minutes |
-| Type and limits | `integer (5..240), step 5` minutes |
+| Normal | `30` |
+| Type and limits | `integer (5..240)` |
 | Who may set it | Person (all devices) |
 | Level | Advanced |
-| When | Team space |
 
 | Value | Sentence |
 | --- | --- |
-| `30` | Several edits of one note within 30 minutes make one notification. |
+| `30` | Show at most one banner in 30 minutes for updates to the same task or note from the same source. |
 
 ### Mentions (`notify.mentions`)
 
-Notifies you when another member mentions you in a note, comment, or task. Applies to team workspaces only.
+Notifies you in team workspaces when another member mentions you in a note, comment, or task.
 
 | Property | Value |
 | --- | --- |
@@ -120,7 +119,7 @@ Notifies you when another member mentions you in a note, comment, or task. Appli
 
 ### Quiet hours (`notify.quiet-hours`)
 
-Pauses system notification banners during these hours and delivers a single summary banner afterward. All items still arrive in the Inbox as usual.
+Pauses system notification banners during these hours and sends a single summary afterward while all items still arrive in the Inbox as usual.
 
 | Property | Value |
 | --- | --- |
@@ -153,7 +152,7 @@ Notifies you when someone requests your review on a note or when a note reaches 
 
 ### System banners (`notify.system-banners`)
 
-Controls whether this device displays OS notification banners and whether banner text is shown. Because banners may appear on a locked screen, choose “Banners without text” or “No banners” for greater privacy.
+Controls whether this device shows OS notification banners and banner text; for lock-screen privacy, choose “Banners without the text” or “No banners”.
 
 | Property | Value |
 | --- | --- |
