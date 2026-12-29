@@ -37,8 +37,9 @@ class Dev {
     this.services = services;
     this.form = name === "iPad" ? "tablet" : name === "iPhone" ? "phone" : "computer";
   }
-  async open(renewOnCopy = false) {
+  async open(renewOnCopy = false): Promise<this> {
     this.key = await device(this.secrets) as ThisDevice;
+    const opened = this.key.key;
     const { id } = await person(this.secrets, undefined, this.language);
     this.orbit = await Orbit.open({
       disk: this.vault.disk, local: this.local.disk, device: renewOnCopy ? this.key : { id: this.key.id },
@@ -52,7 +53,9 @@ class Dev {
     await this.orbit.caughtUp();
     await new Promise<void>(done => { this.orbit.me.items(identityReads, ([item]) => { if (item?.code) done(); }); });
     await this.rest();
-    return this;
+    if (this.key.key === opened) return this;
+    await this.orbit.close();
+    return this.open();
   }
   async rest() { for (let turn = 0; turn < 4; turn += 1) { await this.orbit.still(); await pause(); } }
   async press<I>(operation: Operation<I, any, never>, input: I) { await this.orbit.me.call(operation, input, { press: this.orbit.press() }); await this.rest(); }
@@ -107,7 +110,6 @@ export async function start() {
       await mac.orbit.close();
       if (local) { mac.local.files.clear(); for (const [path, text] of local) mac.local.files.set(path, text); }
       await mac.open(renewOnCopy);
-      if (renewOnCopy) { await mac.orbit.close(); await mac.open(); }
       await show();
     },
     problems: () => all().flatMap(one => one.orbit.problems.map(problem => String(problem.error))),
