@@ -59,8 +59,13 @@ export default implement(activityModule, context => {
   const syncSettled = async (): Promise<boolean> => {
     if (startupForced || syncState === "off" || syncState === "failed") return true;
     if (syncState === "starting") return false;
-    const out = await readOnce(syncStatus, {});
-    return !out || out.phase !== "working";
+    try {
+      const out = await readOnce(syncStatus, {});
+      return !out || out.phase !== "working";
+    } catch (error) {
+      if (context.signal.aborted) return false;
+      return error instanceof Refusal && (error.reason === "off" || error.reason === "failed" || error.reason === "unknown");
+    }
   };
   const tryStartup = async (): Promise<void> => {
     if (startupDone || context.signal.aborted) return;
@@ -80,6 +85,8 @@ export default implement(activityModule, context => {
         opened = true;
         await ui.open(activityMain, { period: "fresh" });
       }
+    } catch {
+      if (context.signal.aborted) finishStartup();
     } finally {
       startupChecking = false;
       if (startupRetry && !startupDone && !context.signal.aborted) {

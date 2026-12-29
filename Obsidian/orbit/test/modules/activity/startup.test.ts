@@ -58,15 +58,15 @@ class StartupDevice extends VaultDevice {
   }
 
   override setup(): Setup {
-    const base = super.setup();
+    const base = super.setup(), { git, opened } = this;
     const fakeScreens: Partial<Screens> = {
-      open: async (what, input) => { this.opened.push({ what, input }); },
+      open: async (what, input) => { opened.push({ what, input }); },
       visible: view => view === activityMain && this.visibleActivity,
     };
     const fakeGit: VaultHistory = {
-      head: async () => { this.git.head += 1; return null; },
+      head: async () => { git.head += 1; return null; },
       self: async () => ({ name: "Ada", email: "ada@example.org" }),
-      async *commits() { this.git.commits += 1; },
+      async *commits() { git.commits += 1; },
       async *contents() {},
     };
     return {
@@ -128,12 +128,12 @@ test("when enabled, startup waits for initial sync, opens unseen Activity once w
   const catchUp = second.caughtUp();
   await world.run(world.now + 1_000);
   await catchUp;
-  assert.deepEqual(device.opened, [], "waits while initial sync is still working");
+  assert.equal(device.opened.length, 0, "waits while initial sync is still working");
 
   const taskCall = second.as({ person: "gh-ada", agent: { id: "alphaino" } }, "agent").call(createTask, { title: "Review mooring plan" });
   await world.run(world.now + 1_000);
   await taskCall;
-  assert.deepEqual(device.opened, [], "still waits while sync phase is working");
+  assert.equal(device.opened.length, 0, "still waits while sync phase is working");
 
   device.carrier!.setPhase("settled");
   await world.run(world.now + 1_000);

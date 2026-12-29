@@ -114,4 +114,6 @@ export class Things {
 /** A comment opens where it stands in its thread, everything else as the item that it is. */
 export const opens = ({ item, part }: Pick<Happened, "item" | "part">): Act | null => !item ? null
   : kindOf(item) === "thread" ? act(openThread, { thread: item as ThreadKey, ...part && { comment: part as CommentKey } }, []) : act(openItem, { item }, []);
-export const seeing = (look: Eye | Stay): Seen => look as unknown as Seen;
+const isRow = (one: unknown): one is Row => typeof one === "object" && one !== null && "$" in one;
+export const rowOf = (one: unknown): Row | undefined => isRow(one) ? one : undefined;
+export const seeing = (look: Eye | Stay): Seen => ({ nameOf: key => look.nameOf(key), get: (of, key) => rowOf(look.get(of, key)) });

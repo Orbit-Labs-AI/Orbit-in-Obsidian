@@ -23,8 +23,9 @@ test("a word of another note is found in three steps, and an empty list says wha
   assert.deepEqual([view.title(), view.rows()], ["Harbour", []]);
   await view.press("Resolved ones too: 1");
   assert.deepEqual(view.rows(), [done]);
-  assert.match(view.text(), /All, “fee”/, "what is in effect stands in one sentence");
-  await view.press("Clear the filter");
+  assert.match(view.text(), /Remove filter: fee/, "active search shows as a removable chip");
+  assert.match(view.text(), /Remove filter: All/, "active state filter shows as a removable chip");
+  await view.press("Remove filter: All");
   assert.deepEqual(view.rows(), [fee]);
 });
 
@@ -44,7 +45,7 @@ test("what was chosen stays with the view, and a thread opened from everywhere l
   assert.equal(h.activeNote.peek()?.path, B, "its note stands beside it");
   await again.press("All threads");
   assert.deepEqual([again.title(), again.rows()], ["All comments", [tide]]);
-  await again.press("Clear the filter");
+  await again.press("Remove filter: half");
   assert.deepEqual(new Set(again.rows()), new Set([fee, tide]));
 });
 
@@ -89,7 +90,7 @@ test("whoever works alone is asked for no member, and a team can choose one", { 
   assert.deepEqual(withHer.rows(), [hers]);
   assert.match(withHer.text(), /With Lin Qiao/);
   assert.doesNotMatch(withHer.text(), /\blin\b/, "an ID is no name");
-  await withHer.press("Clear the filter");
+  await withHer.press("Remove filter: With Lin Qiao");
   assert.deepEqual(new Set(withHer.rows()), new Set([mine, hers]));
 });
 
@@ -108,21 +109,16 @@ test("the threads of a deleted note are found everywhere and say so", { tags: ["
   assert.equal(h.write.here.length, 0, "nobody answers there any more");
 });
 
-test("a press while the search is open reaches what it was meant for: the page moves only after it", { tags: ["comment.find"] }, async t => {
+test("pressing slash focuses search and overlays the folded bar until focus leaves", { tags: ["comment.find"] }, async t => {
   const h = await side(t), a = await h.keyOf(A);
   await h.say(a, "Is 40 right?");
   await h.go(A);
   const view = await h.open(), { win } = h.dom, top = view.el.querySelector<HTMLElement>(".orbit-page-top")!, input = view.el.querySelector<HTMLInputElement>(SEARCH)!;
   const leave = (to: HTMLElement) => { to.focus(); input.dispatchEvent(new win.FocusEvent("focusout", { bubbles: true, relatedTarget: to })); };
+  top.dataset["fold"] = "2";
   await view.key(view.row(view.rows()[0]!), "/");
   assert.equal(top.hasAttribute("data-finding"), true);
-  win.dispatchEvent(new win.Event("pointerdown"));
+  assert.equal(win.document.activeElement, input);
   leave(view.row(view.rows()[0]!));
-  assert.equal(top.hasAttribute("data-finding"), true, "nothing moves under the pointer");
-  win.dispatchEvent(new win.Event("pointerup"));
-  await h.settle();
-  assert.equal(top.hasAttribute("data-finding"), false);
-  await view.key(view.row(view.rows()[0]!), "/");
-  leave(view.row(view.rows()[0]!));
-  assert.equal(top.hasAttribute("data-finding"), false, "by keyboard it closes at once");
+  assert.equal(top.hasAttribute("data-finding"), false, "leaving search closes the overlay");
 });

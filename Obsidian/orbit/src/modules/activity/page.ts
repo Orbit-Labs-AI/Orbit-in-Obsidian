@@ -110,7 +110,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
 
     // What a line says
 
-    const zh = () => language.value === "zh", format = (at: string | Date, how: Intl.DateTimeFormatOptions) => (["zh-CN", "en"] as const).map(one => new Intl.DateTimeFormat(one, how).format(new Date(at))) as unknown as Words;
+    const zh = () => language.value === "zh", format = (at: string | Date, how: Intl.DateTimeFormatOptions): Words => [new Intl.DateTimeFormat("zh-CN", how).format(new Date(at)), new Intl.DateTimeFormat("en", how).format(new Date(at))];
     const clock = (at: string) => format(at, { hour: "2-digit", minute: "2-digit", hour12: false });
     const dayWords = (day: string): Words => {
       const now = context.now(), today = localDay(now);
