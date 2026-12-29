@@ -1,6 +1,6 @@
 import type { DraftBase } from "../../contracts/editor.ts";
 import type { Name } from "../../kernel/index.ts";
-import { ActionRow, AlertBar, asWritten, Button, EditableWord, fill, h, menu, Native, parseNaturalDate, sentence, UnfoldingAction, type Child, type From, type Life, type ToolbarAction } from "../../ui/index.ts";
+import { ActionRow, AlertBar, asWritten, Button, EditableWord, fill, h, menu, Native, parseNaturalDate, sentence, UnfoldingAction, type Child, type From, type Life, type ToolbarAction, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { DraftSeen, DraftTarget } from "./drafts.ts";
 import { arrange, controlOf, hasValue, takesNull } from "./rules.ts";

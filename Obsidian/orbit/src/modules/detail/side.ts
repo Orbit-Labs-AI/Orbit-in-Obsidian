@@ -1,7 +1,7 @@
 import { place, sideView, type Place } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Json, Screen as ViewScreen, Stay } from "../../kernel/index.ts";
-import { asWritten, component, EmptyState, fill, h, mount, Native, Page as Frame, s, state, Toolbar, type Child, type Life, type Screens, type ToolbarAction, type Words } from "../../ui/index.ts";
+import { asWritten, component, EmptyState, fill, h, mount, Native, Page as Frame, s, state, type Child, type Life, type Screens, type Tool, type ToolbarAction, type Words } from "../../ui/index.ts";
 import type { Shown } from "./desk.ts";
 import type { Pair, Seat } from "./pair.ts";
 import { Screen, type Around } from "./screen.ts";
@@ -71,7 +71,8 @@ export class Side extends Screen implements Seat {
       ...below ? [{ id: "back", icon: "arrow-left", label: fill(words.back, { title: asWritten(below.shown.title) }), onPress: () => { this.back(); } }] : [],
       ...top?.view.tools() ?? [], { id: "release", icon: "picture-in-picture-2", label: words.release, onPress: () => this.#release() },
     ];
-    return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), heading: top?.view.heading(), tools: h(Toolbar, { label: words.tools, actions }) },
+    const tools: readonly Tool[] = actions.map(one => ({ id: one.id, icon: one.icon ?? "ellipsis", label: one.label, ...(one.blocked && { blocked: one.blocked }), onPress: one.onPress }));
+    return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), heading: top?.view.heading(), tools },
       ...leaves.map(leaf => h(Native, { key: leaf.shown.key, mount: (element: HTMLElement, life: Life) => {
         const draw = () => leaf.view.body(), drawn = mount(this.ui.host, element, () => h(Held, { draw }));
         element.classList.add("orbit-dialog-text");

@@ -501,7 +501,7 @@ export const reviewCreated = event({ id: "review.created", feature: "review.requ
 
 const on = itemKind("review");
 export const reviewItem = on.item({
-  wide: true,
+  wide: "changes",
   name: { zh: "审阅", en: "Review" }, icon: "file-check",
   fields: {
     title: on.field(text(limits.title), { name: reviewFields.title, in: "title" }),

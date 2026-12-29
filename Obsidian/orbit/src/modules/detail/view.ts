@@ -1,8 +1,8 @@
 import { watchPoint } from "../../shared/points.ts";
-import { noRoom, type ItemNow, type Line, type Row, type Seen, type Step, type Values } from "../../contracts/detail.ts";
+import { noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values } from "../../contracts/detail.ts";
 import type { ComposerHandle } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import type { Key, Name, Stamp } from "../../kernel/index.ts";
+import type { Day, Key, Name, Open, Revision, Stamp } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankIn } from "../../shared/rank.ts";
@@ -10,11 +10,11 @@ import {
   ActionRow, AlertBar, asWritten, Button, Contribution, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, popover, PropertyList, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type From, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
-import type { SavedDraft } from "./drafts.ts";
+import type { DraftTarget, SavedDraft } from "./drafts.ts";
 import { Page, shownOf, type Part, type Rival, type Version } from "./page.ts";
-import { arrange, controlOf, hasValue } from "./rules.ts";
+import { arrange, controlOf, hasValue, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
-import { both, idOf, Opened, pair, sentOf, text, View, words, type CloseSlip, type DetailForm, type Held } from "./base-view.ts";
+import { both, idOf, inside, Opened, pair, sentOf, text, View, words, type CloseSlip, type DetailForm, type Held } from "./base-view.ts";
 import { BlankView } from "./blank-view.ts";
 
 export { BlankView, pair, sentOf, type DetailForm };
