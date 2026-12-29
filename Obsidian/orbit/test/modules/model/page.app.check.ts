@@ -62,7 +62,12 @@ const secret = '.orbit-dialog input[type="password"]', text = '.orbit-dialog inp
 const closed = () => pane.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const connect = async (label: string | null, typed: string) => {
   await press("connect", t("连接账号", "Connect an account"));
+  await pane.until("the provider choice", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="radio"]')].some(one => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return one.innerText.trim() === "Google" && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }));
   await press("the provider", "Google");
+  await pane.until("Google chosen", () => document.querySelector<HTMLElement>('.orbit-dialog [role="radio"][aria-checked="true"]')?.innerText.trim() === "Google");
   if (label) await into(text, label);
   await into(secret, typed);
 };
@@ -131,6 +136,29 @@ const flow: [string, () => Promise<void>][] = [
     await says(t("Google，使用中", "Google, in use"));
     await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
     await pane.picture("done");
+    if (scenario === "phone") {
+      const room = await pane.run(() => {
+        const item = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(row => row.innerText.includes("Work"))!;
+        const status = item.querySelector<HTMLElement>(".orbit-setting-item-beside")!, box = status.getBoundingClientRect();
+        const bounds = item.getBoundingClientRect();
+        const controls = [...item.querySelectorAll("button")].map(button => {
+          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
+          if (!words || getComputedStyle(words).visibility !== "visible" || !words.getClientRects().length) return rect;
+          const range = document.createRange();
+          range.selectNodeContents(words);
+          const text = range.getBoundingClientRect();
+          return { left: Math.min(rect.left, text.left), right: Math.max(rect.right, text.right), top: rect.top, bottom: rect.bottom };
+        }).filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+        const overlap = controls.some((a, index) => [box, ...controls.slice(index + 1)].some(b => Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) && Math.min(a.right, b.right) > Math.max(a.left, b.left)));
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(status).lineHeight)), overlap, outside: controls.some(rect => rect.right > bounds.right + 1 || rect.left < bounds.left - 1) };
+      });
+      assert.deepEqual(room, { lines: 1, overlap: false, outside: false });
+      await act("Work", "More");
+      await pane.until("all account actions in one menu", () => document.querySelectorAll(".orbit-menu-line").length === 4);
+      const labels = await pane.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].map(line => line.innerText.trim()));
+      assert.deepEqual(labels, ["Check again", "Enter another key", "Rename", "Remove"]);
+      await pane.key("Escape", "Escape", 27);
+    }
   }],
   ["another model and another level, by the words of the sentence", async () => {
     await press("the level", t("中", "Medium"));
@@ -306,6 +334,10 @@ const phone: [string, () => Promise<void>][] = [
     await wait(2_500);
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    if (await hand.run(() => [...document.querySelectorAll<HTMLElement>(".notice button")].some(one => one.innerText.trim() === "Keep as copy"))) {
+      await hand.press("the isolated vault is a copy", "Keep as copy");
+      await hand.until("the provider can be reached", () => !document.querySelector(".notice button"));
+    }
     await pastFirstPage(hand);
     assert.deepEqual(await hand.run(() => {
       const { services } = (window as any).app.plugins.plugins.orbit;
