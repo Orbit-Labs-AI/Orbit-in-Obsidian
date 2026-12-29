@@ -1,11 +1,14 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { createServer, type RequestListener } from "node:http";
 import { test, type TestContext } from "node:test";
 import { beginStart, config, finishStart } from "../../../src/contracts/config.ts";
-import { net, surroundings, type NetRequest, type NetResponse, type Surroundings } from "../../../src/contracts/services.ts";
+import { net, surroundings, type Net, type NetRequest, type NetAnswer, type Surroundings } from "../../../src/contracts/services.ts";
 import { days, listMessages, save, send } from "../../../src/contracts/telemetry.ts";
 import { contract, implement, offer, operation, Orbit, Refusal, shape, text, undo, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { begun, finished } from "../../../src/modules/config/start.ts";
 import { usageBuild, withUsage } from "../../../src/modules/usage.ts";
+import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
+import { createNetController } from "../../../src/platform/services/net.ts";
 import { mondayOf, route, type Message } from "../../../src/shared/usage.ts";
 import { createTask } from "../../kit/world/contracts/tasks.ts";
 import { modules } from "../../kit/world/modules/index.ts";
@@ -31,7 +34,7 @@ const parts: Module[] = [
 ];
 type Pending = { request: NetRequest; signal: AbortSignal; answer(status: number): void };
 
-async function device(t: TestContext, endpoint = server(t)) {
+async function device(t: TestContext, endpoint = server(t), network?: Net) {
   const remote = await endpoint, to = "http://127.0.0.1:" + remote.port;
   const world = new World();
   const mac = new Device(world, [], mark);
@@ -49,18 +52,18 @@ async function device(t: TestContext, endpoint = server(t)) {
     if (result.status === "rejected") throw result.reason;
     return result.value;
   }
-  async function open(v = version) {
-    const enabled = withUsage(parts, { version: v, to });
-    if (!(await remote.store.builds()).has(v)) await remote.store.addBuild(JSON.stringify(usageBuild(parts, v)), map);
+  async function open(v = version, installed = parts) {
+    const enabled = withUsage(installed, { version: v, to });
+    if (!(await remote.store.builds()).has(v)) await remote.store.addBuild(JSON.stringify(usageBuild(installed, v)), map);
     orbit = await run(Orbit.open(mac.host(), enabled, {
       workspace: { kind: "solo", name: mark }, person: mark, services: [
         ...mac.setup().services ?? [],
         offer(surroundings, env),
-        offer(net, {
+        offer(net, network ?? {
           get online() { return online; }, streams: false,
-          open: async () => { throw new Error("unexpected stream"); },
-          fetch: (request, signal) => new Promise<NetResponse>((resolve, reject) => {
-            calls.push({ request, signal, answer: status => resolve({ status, headers: {}, body: new Uint8Array() }) });
+          fetch: async () => { throw new Error("unexpected redirect support"); },
+          open: (request, signal) => new Promise<NetAnswer>((resolve, reject) => {
+            calls.push({ request, signal, answer: status => resolve({ status, headers: {}, out: (async function* () {})() }) });
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
         }),
@@ -93,7 +96,7 @@ async function device(t: TestContext, endpoint = server(t)) {
     calls, remote, mac, world, now, tick, run, tell, change, wake, receive, delivery,
     get orbit() { return orbit; },
     online(value: boolean) { online = value; },
-    async restart(v = version) { mac.cut("power"); await open(v); },
+    async restart(v = version, installed = parts) { mac.cut("power"); await open(v, installed); },
     list: async () => (await run(orbit.me.call(listMessages, {}))).out,
     saved: () => orbit.me.get(days, "here"),
     async advance() { await wake(day); await delivery(); },
@@ -128,6 +131,179 @@ test("only the page that showed this switch permits a request, and switching off
   await d.change(true);
   await d.tick(61_000);
   strictEqual(d.calls.length, 1);
+});
+
+test("switching off writes the cleared journal before switching on and losing power", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.advance();
+  d.calls[0]!.answer(204);
+  await d.tick();
+  await d.wake(2 * day);
+  await d.delivery();
+  const aborted = d.calls.at(-1)!;
+  await d.change(false);
+  ok(aborted.signal.aborted);
+  deepStrictEqual(d.orbit.problems.map(p => [p.where, String(p.error)]), []);
+  deepStrictEqual(d.saved()?.days.map(row => row.state), ["sent", "unsure"]);
+  ok(!d.saved()?.counted);
+  await d.change(true);
+  await d.restart();
+  await d.delivery();
+  strictEqual(d.calls.length, 2);
+  deepStrictEqual((await d.list()).map(row => row.state), ["counting", "unsure", "sent"]);
+});
+
+for (const status of [302, 307, 308]) test(`a ${status} cannot forward usage or acknowledge a day with another server's 204`, { timeout: 10_000, tags: ["telemetry.send"] }, async t => {
+  async function listen(answer: RequestListener) {
+    const server = createServer(answer);
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return "http://127.0.0.1:" + (server.address() as { port: number }).port;
+  }
+  let requests = 0, forwarded = 0;
+  const location = await listen((_, reply) => { forwarded++; reply.writeHead(204).end(); });
+  const url = await listen((_, reply) => { reply.writeHead(status, { location }).end(); });
+  const done = Promise.withResolvers<void>();
+  const net = createNetController({ signal: t.signal, transport: async (request, signal, follow) => {
+    requests++;
+    try { return await desktopNetTransport({ ...request, url }, signal, follow); }
+    finally { done.resolve(); }
+  } });
+  t.after(() => net.dispose());
+  const d = await device(t, server(t), net.service);
+  await d.tell();
+  await d.wake(day);
+  for (let i = 0; i < 13 && !requests; i++) await d.tick(5_000);
+  strictEqual(requests, 1);
+  await done.promise;
+  await d.tick();
+  strictEqual(forwarded, 0);
+  strictEqual(d.saved()?.days[0]?.state, "waiting");
+  strictEqual(d.saved()?.days[0]?.tries, 1);
+  ok(!d.saved()?.counted);
+  strictEqual(net.stats.active, 0);
+});
+
+test("a step back across midnight reopens the same day and never sends today", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  d.online(false);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.wake(day + 300_000);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.wake(-600_000);
+  await d.run(d.orbit.me.call(read, {}));
+  d.online(true);
+  await d.wake();
+  await d.delivery();
+  strictEqual(d.calls.length, 0);
+  strictEqual((await d.list()).length, 2);
+  await d.wake(600_000);
+  await d.delivery();
+  const call = d.calls[0]!;
+  const message: Message = JSON.parse(String(call.request.body));
+  strictEqual(message.uses.find(use => use.op === read.id)?.ms[0], 2);
+  call.answer(await d.receive(call));
+  await d.tick();
+  strictEqual(d.calls.length, 1);
+  await d.wake(-600_000);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 1);
+  await d.advance();
+  strictEqual(d.calls.length, 2);
+});
+
+test("after a 503 future, the corrected day contributes first and fresh only once", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  const use = async () => {
+    await d.run(d.orbit.me.call(read, {}));
+    d.orbit.report("trial", new TypeError(mark));
+    await d.tick();
+  };
+  await d.tell();
+  await d.change(false);
+  await d.wake(day);
+  await d.change(true);
+  await use();
+  await d.advance();
+  const future = d.calls[0]!;
+  d.remote.set.time = d.now() - 2 * day;
+  strictEqual(await d.receive(future), 503);
+  future.answer(503);
+  await d.tick();
+  await d.wake(-2 * day);
+  await use();
+  await d.advance();
+  const real = d.calls[1]!;
+  real.answer(await d.receive(real));
+  await d.tick();
+  await d.advance();
+  await d.tick(3_600_000);
+  const retry = d.calls[2]!;
+  strictEqual(await d.receive(retry), 204);
+  const msg: Message = JSON.parse(String(retry.request.body));
+  deepStrictEqual(msg.first, { day: true, week: false, month: false });
+  strictEqual(msg.uses.find(row => row.op === read.id)?.fresh, false);
+  strictEqual(msg.errors[0]?.fresh, false);
+});
+
+test("a corrected clock never leaves the retry more than one day away", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.wake(10 * day);
+  await d.delivery();
+  d.calls[0]!.answer(503);
+  await d.tick();
+  await d.wake(-9 * day);
+  ok(Date.parse(d.saved()!.days[0]!.next!) - d.now() <= day);
+  await d.tick(day);
+  strictEqual(d.calls.length, 2);
+});
+
+test("an uncertain request expires as a receipt and is not retried", { tags: ["telemetry.sent"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.advance();
+  await d.tick(30_001);
+  d.online(false);
+  await d.wake(15 * day);
+  const receipt = d.saved()?.days.find(row => row.body === d.calls[0]!.request.body);
+  strictEqual(receipt?.state, "unsure");
+  ok(receipt?.settled && !receipt.sums);
+});
+
+test("a byte-for-byte replay survives removal of its operation in a new build", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  const original = d.calls[0]!;
+  strictEqual(await d.receive(original), 204);
+  await d.restart("0.1.0-dev.92", parts.filter(part => part.of !== trial));
+  await d.delivery();
+  strictEqual(d.calls[1]?.request.body, original.request.body);
+  strictEqual(await d.receive(d.calls[1]!), 204);
+  deepStrictEqual(await linesOf(d.remote.place.folder), [original.request.body]);
+});
+
+test("a skipped release backing off after 503 does not hold up the current version", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t), current = "0.1.0-dev.92";
+  await d.tell();
+  await d.run(d.orbit.me.call(save, {}));
+  await d.restart(current);
+  await d.advance();
+  d.calls[0]!.answer(503);
+  await d.tick();
+  await d.delivery();
+  strictEqual(d.calls.length, 2);
+  const call = d.calls[1]!;
+  strictEqual(JSON.parse(String(call.request.body)).version, current);
+  call.answer(await d.receive(call));
+  await d.tick();
+  await d.tick(3_600_000);
+  strictEqual(JSON.parse(String(d.calls[2]!.request.body)).first.day, false);
 });
 
 test("real calls, undo, computed error names and job keys leave no content in a message or its receipt", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {

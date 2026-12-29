@@ -36,6 +36,16 @@ export function totals(sums: Sums) {
   return { calls: sum(Object.values(sums.uses).map(value => sum(value.ms))), errors: sum(Object.values(sums.errors)) };
 }
 
+export function previousBuild(version: string, sums: Sums): Build {
+  const name = (key: string) => key.split(" ", 1)[0]!;
+  return {
+    version,
+    operations: Object.keys(sums.uses).map(name),
+    modules: Object.keys(sums.errors).map(name),
+    reasons: Object.values(sums.uses).flatMap(row => Object.keys(row.bad)),
+  };
+}
+
 export function grouped(sums: Sums, build: Build) {
   const uses: Use[] = Object.entries(sums.uses)
     .filter(([key]) => build.operations.includes(key.split(" ", 1)[0]!))
@@ -46,9 +56,15 @@ export function grouped(sums: Sums, build: Build) {
         .sort(([, a], [, b]) => b - a).slice(0, limits.bad).map(([code, n]) => [code, amount(n)]);
       return { op, who, ms: [amount(ms[0]), amount(ms[1]), amount(ms[2]), amount(ms[3])], bad: Object.fromEntries(codes), fresh: false };
     });
-  const errors: Fault[] = Object.entries(sums.errors).sort(sorted).map(([key, n]) => {
+  const places = new Map<string, number>();
+  for (const [key, n] of Object.entries(sums.errors)) {
+    const where = key.split(" ", 1)[0]!;
+    const place = build.modules.includes(where) || build.operations.includes(where) ? key : "orbit" + key.slice(where.length);
+    places.set(place, (places.get(place) ?? 0) + n);
+  }
+  const errors: Fault[] = [...places].sort(sorted).map(([key, n]) => {
     const [where, kind, ...at] = key.split(" ") as [string, Fault["kind"], ...string[]];
-    return { in: build.modules.includes(where) || build.operations.includes(where) ? where : "orbit", kind, at, times: amount(n), fresh: false };
+    return { in: where, kind, at, times: amount(n), fresh: false };
   });
   return { uses, errors };
 }

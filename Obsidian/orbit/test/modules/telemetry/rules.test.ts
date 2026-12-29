@@ -2,6 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { days, save } from "../../../src/contracts/telemetry.ts";
 import { check, mondayOf, placeKey, type Build, type Fault, type Message, type Use } from "../../../src/shared/usage.ts";
+import { grouped } from "../../../src/modules/telemetry/tally.ts";
 import { actorOf, answered, cleared, counts, flagged, isOn, nothing, taken, type Day } from "../../../src/modules/telemetry/rules.ts";
 
 const build = (version: string): Build => ({ version, operations: ["task.create", "task.update"], modules: ["task"], reasons: [] });
@@ -10,6 +11,13 @@ const fault = (at: readonly string[]): Fault => ({ in: "task", kind: "TypeError"
 const message = (day: string, version: string, more: Partial<Message> = {}): Message => ({
   v: 1, id: "8f14e45fceea167a5a36dedd4bea2543", day, version, app: "1.16", system: "mac", workspace: "solo", carrier: "none", notes: 1,
   first: { day: false, week: false, month: false }, uses: [], errors: [], ...more,
+});
+
+test("renamed error places are combined before sorting and bucketing", { tags: ["telemetry.send"] }, () => {
+  const { errors } = grouped({ uses: {}, errors: {
+    "removed.op TypeError 10:5": 2, "task TypeError 10:5": 1, "orbit TypeError 10:5": 1,
+  } }, build("1.0.0"));
+  deepStrictEqual(errors.map(row => [row.in, row.times]), [["orbit", 2], ["task", 1]]);
 });
 
 test("an ended version takes only its own waiting days, and the version after it goes on", { tags: ["telemetry.send"] }, () => {
@@ -40,7 +48,10 @@ test("an operation is new once a month, whoever calls it, and an error once in a
   const then = taken(nothing, first);
   const next = flagged({ ...both, day: "2027-01-06", uses: [use("task.create", "agent"), use("task.update")] }, then);
   deepStrictEqual([...next.uses, ...next.errors].map(one => one.fresh), [false, true, false, false]);
-  deepStrictEqual(flagged({ ...both, day: "2027-02-01", version: "0.1.0-dev.25" }, then).errors.map(one => one.fresh), [true, true]);
+  const updated = flagged({ ...both, day: "2027-02-01", version: "0.1.0-dev.25" }, then);
+  deepStrictEqual(updated.errors.map(one => one.fresh), [true, true]);
+  const late = taken(taken(then, updated), both);
+  deepStrictEqual(flagged(updated, late).errors.map(one => one.fresh), [false, false]);
 });
 
 test("a clock that goes back and forth counts nothing twice", { tags: ["telemetry.send"] }, () => {

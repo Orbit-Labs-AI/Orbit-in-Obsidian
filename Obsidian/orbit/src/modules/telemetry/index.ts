@@ -4,7 +4,7 @@ import { days, messages, save, send, telemetryModule } from "../../contracts/tel
 import { files, implement, leaving, operationEnded, Refusal, thrown, type Context, type Tx, type Values } from "../../kernel/index.ts";
 import { check, classOf, firstOf, floors, limits, reaction, route, waits, type Build, type Message } from "../../shared/usage.ts";
 import { answered, cleared, counts, flagged, isOn, nothing, taken, type Counted } from "./rules.ts";
-import { call, empty, fault, grouped, totals, type Sums } from "./tally.ts";
+import { call, empty, fault, grouped, previousBuild, totals, type Sums } from "./tally.ts";
 
 type Row = Omit<Values<typeof days>["days"][number], "sums"> & { readonly sums: Sums | null };
 const hour = 3_600_000, day = hour * 24;
@@ -64,7 +64,7 @@ class Sender {
 
   #changed(now = false) {
     const work = this.#context.work;
-    if (now) work.once("write", "now", () => this.#flush());
+    if (now) work.once("write", "now", async () => { await Promise.resolve(); await this.#flush(); });
     else if (!this.#dirty) work.after(300_000, "save", () => this.#flush());
     this.#dirty = true;
   }
@@ -77,7 +77,11 @@ class Sender {
     this.#dirty = false;
     this.#writing = c.own.call(save, {}).then(() => {});
     try { await this.#writing; }
-    finally { this.#writing = undefined; }
+    catch (error) {
+      this.#dirty = true;
+      if (!c.signal.aborted) c.work.after(300_000, "save", () => this.#flush());
+      throw error;
+    } finally { this.#writing = undefined; }
   }
 
   save(tx: Tx) {
@@ -97,13 +101,24 @@ class Sender {
   #today() {
     if (!this.#on || !this.#enabled() || !counts(this.#build.version, this.#counted)) return;
     const today = date(this.#context.now());
-    if (!this.#rows.some(row => row.state === "counting" && row.day === today)) this.refresh();
-    return this.#rows.find(row => row.state === "counting")?.sums;
+    const current = (row: Row) => row.state === "counting" && row.day === today;
+    if (!this.#rows.some(current)) this.refresh();
+    return this.#rows.find(current)?.sums;
   }
 
   #waiting() {
-    const today = date(this.#context.now());
-    return this.#rows.find(row => row.state === "waiting" && row.day <= today);
+    const now = this.#context.now(), today = date(now), time = iso(now);
+    const seen = new Set<string>();
+    let first: Row | undefined;
+    for (const row of this.#rows) {
+      if (row.state !== "waiting") continue;
+      const due = row.day < today || row.day === today && row.version !== this.#build.version;
+      if (row.body) return due ? row : undefined;
+      if (!due || seen.has(row.version)) continue;
+      seen.add(row.version);
+      if (!first || first.next && first.next > time && (!row.next || row.next < first.next)) first = row;
+    }
+    return first;
   }
 
   #schedule(immediately = false) {
@@ -122,38 +137,46 @@ class Sender {
     if (!this.#ready || this.#context.signal.aborted) return;
     const now = this.#context.now(), today = date(now), version = this.#build.version;
     this.#on = this.#enabled();
-    const before = this.#rows;
-    this.#rows = before.filter(row => row.settled ? Date.parse(row.settled) > now - 30 * day : Date.parse(row.day) >= Date.parse(today) - limits.keeps * day);
-    let changed = before.length !== this.#rows.length;
+    const oldest = date(Date.parse(today) - limits.keeps * day);
+    const latest = iso(now + day), current = (row: Row) => row.day === today && row.version === version;
+    let changed = false;
     if (!this.#on) {
       this.#request?.abort();
-      this.#context.work.forget("save");
-      changed ||= this.#counted !== nothing || this.#rows.some(row => row.state === "waiting" || row.state === "counting");
+      changed = this.#counted !== nothing;
       this.#counted = nothing;
-      this.#rows = cleared(this.#rows).map(row => row.state === "unsure" && !row.settled ? { ...row, settled: iso(now) } : row);
-    } else {
-      this.#rows = this.#rows.map(row => {
-        if (row.state !== "counting" || row.day === today && row.version === version) return row;
+    }
+    this.#rows = this.#rows.flatMap<Row>(row => {
+      if (row.settled) {
+        if (Date.parse(row.settled) > now - 30 * day) return row;
         changed = true;
-        return { ...row, state: "waiting" };
-      });
-      if (counts(version, this.#counted) && !this.#rows.some(row => row.state === "counting")) {
-        this.#rows.push({ day: today, version, state: "counting", sums: empty(), body: "", tries: 0 });
-        this.#rows.sort((a, b) => a.day.localeCompare(b.day));
-        this.#rows = this.#rows.slice(-90);
+        return [];
       }
+      if (!this.#on || row.day < oldest) {
+        changed = true;
+        return cleared([row]).map(item => ({ ...item, sums: null, settled: iso(now) }));
+      }
+      const state = current(row) && !row.body ? "counting" : "waiting";
+      const next = row.next && row.next > latest ? latest : row.next;
+      if (row.state === state && row.next === next) return row;
+      changed = true;
+      return { ...row, state, ...(next && { next }) };
+    });
+    if (this.#on && counts(version, this.#counted) && !this.#rows.some(current)) {
+      this.#rows.push({ day: today, version, state: "counting", sums: empty(), body: "", tries: 0 });
+      this.#rows.sort((a, b) => a.day.localeCompare(b.day));
+      this.#rows = this.#rows.slice(-90);
     }
     if (changed) this.#changed(true);
     this.#schedule();
   }
 
-  #body(row: Row) {
+  #body(row: Row, build: Build) {
     const c = this.#context, { app, system, carrier } = c.use(surroundings);
     const notes = c.has(files) ? c.use(files).notes ?? 0 : 0;
     return JSON.stringify(flagged({
       v: 1, id: id(), day: row.day, version: row.version, app, system, carrier: carrier ?? "none",
       workspace: c.workspace.kind, notes: classOf(notes, floors.notes) as Message["notes"],
-      first: firstOf(row.day, null), ...grouped(row.sums!, this.#build),
+      first: firstOf(row.day, null), ...grouped(row.sums!, build),
     }, this.#counted));
   }
 
@@ -165,10 +188,12 @@ class Sender {
     c.work.forget("day");
     let next = false;
     try {
-      const body = waiting.body || this.#body(waiting);
+      const build = waiting.version !== this.#build.version && waiting.sums
+        ? previousBuild(waiting.version, waiting.sums) : this.#build;
+      const body = waiting.body || this.#body(waiting, build);
       if (request.signal.aborted || !this.#rows.includes(waiting)) return;
-      const checked = check(body, version => version === waiting.version ? { ...this.#build, version } : undefined, date(c.now()));
-      const row: Row = { ...waiting, body: checked.ok ? body : "", sums: null };
+      const checked = check(body, version => version === waiting.version ? build : undefined, date(c.now()));
+      const row: Row = { ...waiting, body: checked.ok ? body : "" };
       this.#rows[this.#rows.indexOf(waiting)] = row;
       let status: number | null = 400;
       if (checked.ok) {
@@ -176,10 +201,11 @@ class Sender {
         if (request.signal.aborted || !this.#canSend() || !this.#rows.includes(row)) return;
         c.work.after(30_000, "timeout", () => request.abort());
         try {
-          const response = await c.use(net).fetch({
+          const response = await c.use(net).open({
             url: this.#url, method: "POST", headers: { "content-type": "text/plain;charset=UTF-8" },
             body, most: 1024, why: send.id,
           }, request.signal);
+          for await (const _ of response.out) break;
           status = response.status;
         } catch {
           status = null;
@@ -190,11 +216,11 @@ class Sender {
       }
       const answer = reaction(status), now = c.now();
       if (answer === "later") {
-        this.#rows[this.#rows.indexOf(row)] = { ...row, tries: row.tries + 1, next: iso(now + (waits[row.tries] ?? 24) * hour) };
+        this.#rows[this.#rows.indexOf(row)] = { ...(status === 503 || status === 429 ? waiting : row), tries: row.tries + 1, next: iso(now + (waits[row.tries] ?? 24) * hour) };
       } else {
         if (answer === "sent" && checked.ok) this.#counted = taken(this.#counted, checked.message);
         if (answer === "ended") this.#counted = { ...this.#counted, ended: row.version };
-        this.#rows = answered(this.#rows, row, answer).map(item => item.body === row.body && !item.settled && item.state === answer ? { ...item, settled: iso(now) } : item);
+        this.#rows = answered(this.#rows, row, answer).map(item => item.body === row.body && !item.settled && item.state === answer ? { ...item, sums: null, settled: iso(now) } : item);
         next = true;
       }
       await this.#flush();
