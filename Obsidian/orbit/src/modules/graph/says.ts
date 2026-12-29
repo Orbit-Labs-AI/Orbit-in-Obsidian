@@ -5,7 +5,7 @@ import { daysBetween } from "../../shared/day.ts";
 import type { Tie } from "../../shared/graph/map.ts";
 import type { Cycle, Issue } from "../../shared/graph/read.ts";
 import type { Read } from "./seat.ts";
-import { holds, wayOf } from "./ties.ts";
+import { holds, stepToTie, wayOf } from "./ties.ts";
 
 const issueKind: Readonly<Record<Issue["code"], FaultName>> = {
   cycle: "loop",
@@ -50,14 +50,7 @@ function dayWords(days: number): Name {
 export function cutOf({ path, via }: Pick<Cycle, "path" | "via">, read: Read): Tie | null {
   const choices: Tie[] = [];
   for (let i = 0; i < via.length; i++) {
-    const a = path[i]!, b = path[i + 1]!, step = via[i]!;
-    const tie: Tie | null = step === "waitsFor"
-      ? { kind: "blocks", from: b, to: a }
-      : step === "partOf"
-        ? { kind: "parent", from: b, to: a }
-        : step === "contains"
-          ? { kind: "parent", from: a, to: b }
-          : null;
+    const tie = stepToTie(via[i]!, path[i]!, path[i + 1]!);
     if (!tie || !read.rows.has(tie.to as TaskKey) || read.title(tie.from) === undefined || !holds(tie, read)) continue;
     choices.push(tie);
   }
@@ -65,6 +58,25 @@ export function cutOf({ path, via }: Pick<Cycle, "path" | "via">, read: Read): T
     || (a.to < b.to ? -1 : a.to > b.to ? 1 : 0)
     || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
   return choices[0] ?? null;
+}
+
+function pairFault(
+  is: FaultName,
+  first: { key: string; title: string },
+  other: string | undefined,
+  read: Read,
+  gone: ReadonlyMap<string, string>,
+  days: number | null,
+  makeCut: (otherKey: string) => Tie,
+): Fault {
+  const second = other ? namedOf(read, gone, other) : undefined;
+  const candidate = other && second ? makeCut(other) : null;
+  return {
+    is,
+    items: second ? [first, second] : [first],
+    days,
+    cut: candidate && holds(candidate, read) ? candidate : null,
+  };
 }
 
 export function faultOf(issue: Issue, read: Read, gone: ReadonlyMap<string, string> = goneTitles(read)): Fault | null {
@@ -83,39 +95,15 @@ export function faultOf(issue: Issue, read: Read, gone: ReadonlyMap<string, stri
   }
   const first = namedOf(read, gone, issue.id);
   if (!first) return null;
-  if (issue.code === "missing" || issue.code === "missingParent") {
-    return { is, items: [first], days: null, cut: null };
-  }
   if (issue.code === "dueBeforePrerequisite") {
-    const second = issue.other ? namedOf(read, gone, issue.other) : undefined;
     const owner = issue.inheritedFrom ?? issue.id;
-    const candidate: Tie | null = issue.other && second ? { kind: "blocks", from: issue.other, to: owner } : null;
-    return {
-      is,
-      items: second ? [first, second] : [first],
-      days: dayGap(read, issue.id, issue.other),
-      cut: candidate && holds(candidate, read) ? candidate : null,
-    };
+    return pairFault(is, first, issue.other, read, gone, dayGap(read, issue.id, issue.other), other => ({ kind: "blocks", from: other, to: owner }));
   }
   if (issue.code === "parentDueBeforePart") {
-    const second = issue.other ? namedOf(read, gone, issue.other) : undefined;
-    const candidate: Tie | null = issue.other && second ? { kind: "parent", from: issue.id, to: issue.other } : null;
-    return {
-      is,
-      items: second ? [first, second] : [first],
-      days: dayGap(read, issue.id, issue.other),
-      cut: candidate && holds(candidate, read) ? candidate : null,
-    };
+    return pairFault(is, first, issue.other, read, gone, dayGap(read, issue.id, issue.other), other => ({ kind: "parent", from: issue.id, to: other }));
   }
   if (issue.code === "deleted" || issue.code === "dropped") {
-    const second = issue.other ? namedOf(read, gone, issue.other) : undefined;
-    const candidate: Tie | null = issue.other && second ? { kind: "blocks", from: issue.other, to: issue.id } : null;
-    return {
-      is,
-      items: second ? [first, second] : [first],
-      days: null,
-      cut: candidate && holds(candidate, read) ? candidate : null,
-    };
+    return pairFault(is, first, issue.other, read, gone, null, other => ({ kind: "blocks", from: other, to: issue.id }));
   }
   return { is, items: [first], days: null, cut: null };
 }
