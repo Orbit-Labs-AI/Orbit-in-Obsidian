@@ -351,6 +351,6 @@ test("only access guards, and each shared collection is accounted for by its own
     "split.device-rules", "split.device-state", "split.moves", "split.snapshots",
     "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
     "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });

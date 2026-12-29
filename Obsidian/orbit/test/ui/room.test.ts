@@ -226,7 +226,7 @@ test("touch toasts follow the navbar as it resizes, leaves and returns, only whi
   const inset = () => documentElement.style.getPropertyValue("--orbit-navbar");
   try {
     (Platform as { isPhone: boolean }).isPhone = true;
-    const app = { workspace: { containerEl } } as unknown as App;
+    const app = { workspace: { containerEl, on: () => ({}), offref: () => {} } } as unknown as App;
     obsidianHost(app, { language: signal("en"), clock: fakeClock(), leaving: leaving.signal, report: error => { throw error; } });
     assert.equal(inset(), "56px");
     navbar.style.height = "88px";
