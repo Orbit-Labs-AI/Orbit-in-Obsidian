@@ -1,5 +1,5 @@
 import { oldDecisions } from "./old.ts";
-import { decisionList, decisionModule, oldDecisionWriter } from "../../contracts/decision.ts";
+import { decisionList, decisionModule } from "../../contracts/decision.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { decisionKindCode, decisionsKindCode } from "./blocks.ts";
@@ -20,7 +20,6 @@ export default implement(decisionModule, context => {
   return {
     alarms: alarms(context),
     operations: {
-      importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
       ...writes(context, receipts), ...reads(context, receipts),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
