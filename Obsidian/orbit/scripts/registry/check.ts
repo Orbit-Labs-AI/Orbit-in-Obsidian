@@ -188,6 +188,42 @@ function scanDelimited(source: string, start: number, open: string, close: strin
   return source.length;
 }
 
+function testCasesOf(source: string): readonly { readonly title: string; readonly body: string }[] {
+  const cases: { readonly title: string; readonly body: string }[] = [];
+  const re = /\b(?:test|it)\s*\(/g;
+  for (let match = re.exec(source); match !== null; match = re.exec(source)) {
+    const open = match.index + match[0].length - 1;
+    let i = open + 1;
+    while (i < source.length && /\s/.test(source[i]!)) i++;
+    let title = "";
+    const quote = source[i];
+    if (quote === '"' || quote === "'" || quote === "`") {
+      let j = i + 1;
+      while (j < source.length) {
+        if (source[j] === "\\") { j += 2; continue; }
+        if (source[j] === quote) break;
+        j++;
+      }
+      title = source.slice(i + 1, j);
+    }
+    cases.push({ title, body: source.slice(open, scanDelimited(source, open, "(", ")")) });
+  }
+  return cases;
+}
+
+function isStringNameList(stripped: string, base: string): boolean {
+  const re = new RegExp(`\\b(?:export\\s+)?const\\s+${escapeRegex(base)}\\b[^=;]*=\\s*\\[`);
+  const match = re.exec(stripped);
+  if (!match) return false;
+  const open = match.index + match[0].length - 1;
+  const end = scanDelimited(stripped, open, "[", "]");
+  const inner = stripped.slice(open + 1, Math.max(open + 1, end - 1));
+  const withoutStrings = inner
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, "")
+    .replace(/[\s,]+/g, "");
+  return inner.trim().length > 0 && withoutStrings.length === 0;
+}
+
 function splitDroppedBlocks(file: string, stripped: string): { active: string; dropped: string } {
   if (!oldSettingsFile.test(file) && file !== transferPlacesFile) {
     return { active: stripped, dropped: "" };
@@ -750,6 +786,14 @@ export function check(input: RegistryInput, release = false) {
     strippedCache.set(repoPath, val);
     return val;
   };
+  const casesCache = new Map<string, readonly { readonly title: string; readonly body: string }[]>();
+  const readCases = (repoPath: string, source: string) => {
+    const cached = casesCache.get(repoPath);
+    if (cached) return cached;
+    const cases = testCasesOf(source);
+    casesCache.set(repoPath, cases);
+    return cases;
+  };
   const refsToCheck: { moduleId: string; needs: readonly string[]; at: string; target: Ref; soft?: boolean }[] = [];
   const itemsByFeature = new Map<FeatureId, { thing: Declaration; at: string }[]>();
   const resolvedNames = new Map<Ref, Name>();
@@ -977,6 +1021,8 @@ export function check(input: RegistryInput, release = false) {
             }
             if (!hasDeclaredSymbol(raw, sym)) {
               errors.push(`${key}: reader symbol "${sym}" is not declared in "${file}"`);
+            } else if (isStringNameList(stripComments(raw), sym.split(".")[0] ?? sym)) {
+              errors.push(`${key}: reader "${reader}" points to a constant name list, not an active reader`);
             }
           }
         }
@@ -993,10 +1039,15 @@ export function check(input: RegistryInput, release = false) {
           testSource = readStripped(file);
           if (testSource === null) {
             errors.push(`${key}: test file "${file}" does not exist in the repository`);
-          } else if (!/\b(?:test|it)\s*\(/.test(testSource)) {
-            errors.push(`${key}: test file "${file}" defines no test() or it() cases`);
-          } else if (!testSource.includes(probe)) {
-            errors.push(`${key}: test probe "${probe}" not found in "${file}"`);
+          } else {
+            const cases = readCases(file, testSource);
+            if (!cases.length) {
+              errors.push(`${key}: test file "${file}" defines no test() or it() cases`);
+            } else if (!testSource.includes(probe)) {
+              errors.push(`${key}: test probe "${probe}" not found in "${file}"`);
+            } else if (!cases.some(one => one.title.includes(probe) || one.body.includes(probe))) {
+              errors.push(`${key}: test probe "${probe}" is outside any test() or it() case in "${file}"`);
+            }
           }
         }
       }

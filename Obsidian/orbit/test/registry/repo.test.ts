@@ -517,6 +517,59 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
   }
 });
 
+test("removing a row for a released key in a follow-up commit is not treated as lost origin growth", async () => {
+  const root = makeRepoFixture(dir => {
+    const put = (rel: string, body: string) => {
+      const abs = join(dir, rel);
+      mkdirSync(resolve(abs, ".."), { recursive: true });
+      writeFileSync(abs, body);
+    };
+    put("Obsidian/orbit/src/modules/ops/old.ts", 'export function readPinNote() { return "pin-note"; }\n');
+    put("Obsidian/orbit/test/modules/ops/old.test.ts", 'import { test } from "node:test";\ntest("reads pin-note command", () => {});\n');
+    const ops = JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" });
+    const sync = JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" });
+    const released = JSON.stringify({
+      old: "team/orbit-demo/command/pin-note",
+      reader: "Obsidian/orbit/src/modules/ops/old.ts#readPinNote",
+      test: "Obsidian/orbit/test/modules/ops/old.test.ts#reads pin-note command",
+    });
+    writeFileSync(join(dir, "Obsidian", "orbit", "registry", "old.jsonl"), [ops, sync, released].join("\n") + "\n");
+  });
+  const gitEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
+    GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const git = (...args: string[]) => {
+    const run = spawnSync("git", args, { cwd: root, encoding: "utf8", env: gitEnv });
+    assert.equal(run.status, 0, `git ${args.join(" ")} failed: ${run.stderr}`);
+    return run.stdout.trim();
+  };
+  try {
+    git("init", "-b", "next");
+    git("add", ".");
+    git("commit", "-m", "base with released row");
+    assert.deepEqual((await loadRepoRegistry(root)).errors, []);
+
+    const file = join(root, "Obsidian", "orbit", "registry", "old.jsonl");
+    writeFileSync(file, [
+      JSON.stringify({ old: "kernel/ops.dispatch", to: "ops.dispatch" }),
+      JSON.stringify({ old: "sync/sync.conflict", to: "sync.conflict-card" }),
+    ].join("\n") + "\n");
+    git("add", ".");
+    git("commit", "-m", "leave released key open");
+
+    const after = await loadRepoRegistry(root);
+    assert.deepEqual(after.errors, []);
+    const release = await loadRepoRegistry(root, { release: true });
+    const out = release.errors.join("\n");
+    assert.doesNotMatch(out, /have none here/);
+    assert.match(out, /team\/orbit-demo\/command\/pin-note: released and gone/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("unreadable test tags are reported alongside other registry errors instead of aborting the check", async () => {
   const root = makeRepoFixture(dir => {
     const testDir = join(dir, "Obsidian", "orbit", "test");

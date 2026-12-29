@@ -18,21 +18,24 @@ async function kit() {
   state.files.clear();
   const put = (file: string, text: string) => state.files.set(file, Buffer.from(text));
   const db = (writer: string, ...lines: object[]) => put(root + writer + "--one.jsonl", lines.map(row => JSON.stringify(row)).join("\n"));
+  const dbJson = (writer: string, ...lines: object[]) => put(root + writer + "--two.json", JSON.stringify(lines));
   const rows = () => [...state.orbit.me.all(places)];
-  return { ...state, put, db, rows };
+  return { ...state, put, db, dbJson, rows };
 }
 
 test("an earlier clock cannot undo a move, and a replacement at the old path gets only its own rule", { tags: ["access.policy-lines", "access.policy-moves", "access.note-policy"] }, async () => {
-  const { put, db, rows, run, device } = await kit();
+  const { put, db, dbJson, rows, run, device } = await kit();
   try {
     put(path, "New");
     put("Final.md", "Old");
+    put("Json.md", "Json");
     const first = old({ patch: { permission: "participants", editors: ["mei"], assignees: ["joe"], priority: "high" } });
     const moved = old({ op: "move", from: path, path: "Final.md", after: sign(first), at: "2025-01-01T00:00:00Z" });
     db("lin", moved, first, first, old({ doc: "new", patch: { permission: "owner" } }));
+    dbJson("bea", old({ actor: "bea", doc: "json-doc", path: "Json.md", patch: { permission: "owner" } }));
     await run();
     const all = rows();
-    assert.equal(all.length, 2);
+    assert.equal(all.length, 3);
     const current = all.find(row => row.path === "Final.md")!;
     assert.equal(current.note, "file:Final.md");
     assert.equal(current.edits, "chosen");
@@ -40,8 +43,10 @@ test("an earlier clock cannot undo a move, and a replacement at the old path get
     assert.equal(current.priority, "high");
     assert.equal(all.find(row => row.path === path)?.edits, "owners");
     assert.equal(current.$.made.by?.person, "lin");
+    const fromJson = all.find(row => row.path === "Json.md")!;
+    assert.equal(fromJson.edits, "owners");
     await run();
-    assert.equal(rows().length, 2);
+    assert.equal(rows().length, 3);
   } finally { await device.close(); }
 });
 

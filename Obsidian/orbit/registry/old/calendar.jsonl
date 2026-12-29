@@ -5,7 +5,6 @@
 {"old":"discuss/inbox.reminder-dialog","to":"calendar.dialog","why":"Standalone status-bar count and overdue-first reminder dialog live in calendar.dialog, while legacy show-my-reminders routes to inbox.open when Inbox is active."}
 {"old":"kernel/calendar.bridge-ack","to":"calendar.acknowledge"}
 {"old":"kernel/calendar.bridge-reminders","to":"calendar.reminders","why":"Unifies Team and Personal reminder engines into one Calendar and reminders service."}
-{"old":"team/orbit-identity/operation/reminders.open","reader":"Obsidian/orbit/src/contracts/calendar.ts#openReminders","test":"Obsidian/orbit/test/modules/calendar/list.test.ts#my reminder list starts three days before the due date, keeps overdue dates first, and skips starts and other people's tasks","successor":"operation:calendar.open-reminders"}
 {"old":"work/calendar.acknowledge","to":"calendar.acknowledge"}
 {"old":"work/calendar.dialog","to":"calendar.dialog","why":"The Inbox shows them already; whoever wants the number and the dialog chooses them."}
 {"old":"work/calendar.due","to":"calendar.due"}

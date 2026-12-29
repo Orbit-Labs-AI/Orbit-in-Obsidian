@@ -44,7 +44,4 @@
 {"old":"sync/sync.status-bar","to":"sync.status-bar"}
 {"old":"sync/sync.status-op","to":"sync.status-op"}
 {"old":"sync/sync.wake","to":"sync.wake"}
-{"old":"team/orbit-sync/operation/sync.access","reader":"Obsidian/orbit/src/modules/sync/index.ts#syncHeld","test":"Obsidian/orbit/test/modules/sync/sync.test.ts#a held edit can only be replaced with the other version and a changed version stops the batch","successor":["operation:sync.held","operation:sync.choose","operation:sync.take-held","operation:access.ask","operation:access.list-crossings","operation:access.clear-crossings","operation:sync.list-conflicts","operation:sync.read-conflict","operation:sync.resolve-conflict"]}
-{"old":"team/orbit-sync/setting/enabled","reader":"Obsidian/orbit/src/shared/device-sync-choice.ts#migrateLegacySyncChoice","test":"Obsidian/orbit/test/modules/config/device-and-legacy.test.ts#device sync choice flushes atomically, never guesses when damaged, and preserves damaged copies on explicit decide"}
-{"old":"team/orbit-sync/setting/obsidianGit","reader":"Obsidian/orbit/src/shared/device-sync-choice.ts#migrateLegacySyncChoice","test":"Obsidian/orbit/test/modules/config/device-and-legacy.test.ts#device sync choice flushes atomically, never guesses when damaged, and preserves damaged copies on explicit decide"}
 {"old":"work/task.merge-devices","to":"sync.merge-tasks"}

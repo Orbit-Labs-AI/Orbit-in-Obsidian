@@ -376,6 +376,7 @@ function mappedOriginsIn(
 function checkOldOriginGrowth(
   rootDir: string,
   mapped: ReadonlySet<string>,
+  released: ReadonlySet<string>,
   errors: string[],
 ): void {
   if (!existsSync(join(rootDir, ".git"))) return;
@@ -395,7 +396,7 @@ function checkOldOriginGrowth(
 
   const cache = new Map<string, ReadonlySet<string>>();
   for (const [commit, label] of baselines) {
-    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin)).sort();
+    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin) && !released.has(origin)).sort();
     if (!lost.length) continue;
     errors.push(`registry/old: ${lost.length} old functions that have a place at ${label} have none here: ${lost.slice(0, 5).join(", ")}${lost.length > 5 ? " ..." : ""}`);
     return;
@@ -676,7 +677,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   };
 
   const mapped = new Set(old.map(o => o.old)), ownedOrigins = [...mapped].filter(key => origins.has(key)).length;
-  checkOldOriginGrowth(rootDir, mapped, errors);
+  const releasedKeys = new Set<OldKey>([...releasedTeam, ...releasedPersonal, ...releasedOrbit]);
+  checkOldOriginGrowth(rootDir, mapped, releasedKeys, errors);
 
   const result = check(input, Boolean(options.release));
   const checkedErrors = roundProof?.errors.length
