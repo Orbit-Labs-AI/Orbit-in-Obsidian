@@ -20,6 +20,12 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | `question.ts` | The question before another person's agent gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
 
+## Reading a name
+
+Select an underlined name while editing or reading a note, or in a finished field, to see who it means without sending anything. Code, formulas, ordinary links and properties are left alone. In a solo workspace only your agents have buttons. In a team, `@all`, `@everyone` and `@所有人` name everyone, never an agent.
+
+Use `mention.reads` to read text. For a task, keep the additions from `writeInto` in `task.names` and use `readWith` when reading it. If two offline edits assign the same spelling to different people, both choices survive and neither is selected.
+
 ## In the text of a note
 
 A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. A name whose box doesn't show the terms yet asks nobody: the box draws them first. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide puts it away. If nobody could be asked, the reason stands there and the name waits again.

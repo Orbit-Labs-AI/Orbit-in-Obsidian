@@ -474,13 +474,6 @@ export interface MentionReads {
   written(target: Address, everyone?: string): string;
   writeInto(target: Address, meant: Meant, everyone?: string): { readonly text: string; readonly add: Meant };
   readWith(text: string, meant: Meant): { readonly names: readonly Named[]; readonly unclear: readonly Unclear[] };
-  called(before: string, after: string, by: string | null, opts?: { readonly again?: boolean }): readonly Address[];
-  oldRound(
-    before: Readonly<Record<string, unknown>>,
-    after: Readonly<Record<string, unknown>>,
-    author: string | null,
-    maintainer: boolean,
-  ): number | null;
   open(target: Address, event?: Event): void;
 }
 export const mentionReads = point<Record<never, never>, MentionReads>({
@@ -822,11 +815,13 @@ export const mentionModule = contract({
   collections: [putAway, sendings],
   reads: [comments, threads],
   operations: { openMention, putAwayRequest, settleSending, showRequest, storeSending },
-  points: [asking],
+  points: [asking, mentionReads],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     mentionLink,
+    give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
+    give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
   labels: {
@@ -864,13 +859,6 @@ export const mentionModule = contract({
  * Each piece moves its own block from here into mentionModule and registers its handlers; the last piece removes this.
  */
 export const toBuild = {
-  names: {
-    points: [mentionReads],
-    gives: [
-      give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
-      give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
-    ],
-  },
   sources: {
     points: [mentionSources],
     operations: { listTargets },
