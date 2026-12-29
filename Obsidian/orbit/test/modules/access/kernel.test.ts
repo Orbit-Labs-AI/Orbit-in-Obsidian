@@ -236,7 +236,7 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
 
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
-  assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["document"]);
+  assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
   const unguarded = [settings, deviceSettings, questions].map(c => c.id);
   for (const { of } of modules) {
     const rules = of.gives?.filter(g => g.to === recordRules) ?? [];

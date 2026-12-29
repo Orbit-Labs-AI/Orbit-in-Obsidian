@@ -241,7 +241,7 @@ test("the decision page shows which decisions it follows and can remove a link",
   stop();
 });
 
-test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
+test("the dialog deletes at once, and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
   const { a: { me, call, decide }, world, decision } = await desk();
   let code: ItemCode | undefined;
   me.items(items, all => { code = all.find(one => one.id === "decision.item")?.code; });
@@ -258,14 +258,9 @@ test("the dialog refreshes the consequences of Delete and restores the same ques
     await call(by, input, { expect });
     await world.run();
   };
-  await world.run();
-  assert.equal(step("delete").says?.[1]?.with?.["title"], "Send files");
-  await call(createTask, { title: "Bind the book", prerequisites: [decision] });
-  await world.run();
-  assert.equal(step("delete").says?.length, 3);
   await decide(decision, 1, "Less waste");
   await world.run();
-  assert.equal(step("delete").says?.length, 1);
+  assert.deepEqual([step("delete").words, step("delete").along], [undefined, undefined]);
   await take("delete");
   assert.equal(shown.at(-1)?.fate, "deleted");
   await take("restore");

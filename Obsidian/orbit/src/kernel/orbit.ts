@@ -63,6 +63,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -718,11 +719,8 @@ export class Orbit {
     const watch = this.#watch(caller, part, reads.observe);
     const services = new Map<Service, unknown>();
     const own = this.#voice(signal, part);
-    const voice = Object.freeze<Context["own"]>({
-      ...this.#speaker(own),
-      get: (of, id) => { own.observe(of.id); return watch.get(of, id); },
-      all: (of, scope) => { own.observe(of.id); return watch.all(of, scope); },
-    });
+    const { get, all } = this.#gate.look(caller.by, signal, (name, id) => { own.observe(name); return reads.follow(name, id); });
+    const voice = Object.freeze<Context["own"]>({ ...this.#speaker(own), get, all });
     this.#callers.set(voice, own);
     const source = (from?: Speaker, use?: "job" | "emit"): Caller => {
       this.#gate.outside();
@@ -732,8 +730,31 @@ export class Orbit {
       if (turn.own !== part || !(use === "job" || use === "emit" && !from)) throw denied();
       return this.#inheritHops(signal, turn);
     };
+    const look: Context["look"] = from => {
+      living();
+      const turn = from && source(from);
+      if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
+      const reads = this.#gate.moduleReads(() => [turn]);
+      const observe: NonNullable<Caller["observe"]> = (name, id) => {
+        if (signal.aborted || turn.run?.signal.aborted) return false;
+        this.#gate.outside();
+        return reads.observe(name, id);
+      };
+      const { by, readPrivate, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
+      const known = (of: AnyCollection) => {
+        if (this.store.has(of)) return this.store.table(of).of === of;
+        observe(of.id);
+        return false;
+      };
+      return {
+        by, readPrivate, nameOf, deleted, deletedOf, fate, wrote,
+        sharedAnswer: turn.run ? turn.run.shared : turn.by.agent !== undefined, confine: readers => this.#gate.confine(turn, readers),
+        get: (of, id) => known(of) ? get(of, id) : undefined,
+        all: (of, scope) => known(of) ? all(of, scope) : [],
+      };
+    };
     const context: Context = {
-      ...watch, own: voice, device: this.store.device,
+      ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
@@ -760,14 +781,7 @@ export class Orbit {
           get: (speaker, of, key) => {
             const caller = this.#callers.get(speaker);
             if (signal.aborted || !caller?.run || caller.signal.aborted || caller.run.signal.aborted) return undefined;
-            this.#gate.outside();
-            const { observe } = this.#gate.moduleReads(() => [caller]);
-            if (!this.store.has(of)) {
-              observe(of.id);
-              return undefined;
-            }
-            if (this.store.table(of).of !== of) return undefined;
-            return this.#gate.look(caller.by, caller.signal, observe).get(of, key);
+            return look(speaker).get(of, key);
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
@@ -867,13 +881,11 @@ export class Orbit {
     if (!part || !found || !foundPoint) throw new Refusal("unknown", `there is no view "${id}"`);
     const alive = await part.start(), view = alive.handlers.views?.[id] ?? alive.handlers.gives?.[id];
     if (typeof view !== "function") throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
+    if (!this.#gifts.get(foundPoint)?.has(found)) throw new Refusal("unknown", `there is no view "${id}"`);
     const shown = new AbortController(), live = AbortSignal.any([signal, alive.signal, shown.signal]);
-    if (!this.#gifts.get(foundPoint)?.has(found)) shown.abort();
-    else {
-      const open = slot(this.#shown, found, () => new Set());
-      open.add(shown);
-      live.addEventListener("abort", () => { open.delete(shown); if (!open.size) this.#shown.delete(found); }, { once: true });
-    }
+    const open = slot(this.#shown, found, () => new Set());
+    open.add(shown);
+    live.addEventListener("abort", () => { open.delete(shown); if (!open.size) this.#shown.delete(found); }, { once: true });
     try { await view(screen, this.stay(caller, live)); }
     catch (error) { this.report(id, error); throw error; }
   }

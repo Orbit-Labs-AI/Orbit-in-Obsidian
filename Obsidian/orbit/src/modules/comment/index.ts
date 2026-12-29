@@ -1,4 +1,5 @@
 import { localRights } from "../../contracts/access.ts";
+import { oldCommentsWriter, oldThreadsWriter } from "../../contracts/comment.ts";
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -10,6 +11,7 @@ import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { commentRules } from "./access.ts";
+import { oldComments, oldThreads } from "./old.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
@@ -138,6 +140,8 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
+      importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
       createComment: {
         checkUndo,
         async look({ on, text: body }: Of<typeof createComment.input>, eye: Eye): Promise<About> {
@@ -311,6 +315,8 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       ...commentRules(context, creditOf, options.currentPrivacy),
+      "comment.old-comments": oldComments(context),
+      "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },

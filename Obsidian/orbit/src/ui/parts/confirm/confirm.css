@@ -7,13 +7,13 @@
 
   .orbit-confirm {
     position: absolute;
-    inset: 0;
+    inset: var(--orbit-room-top, 0px) var(--orbit-room-right, 0px) var(--orbit-room-bottom, 0px) var(--orbit-room-left, 0px);
     display: grid;
     align-content: start;
     gap: 10px;
-    inline-size: min(27.5em, calc(100% - 24px));
+    inline-size: min(27.5em, calc(100% - var(--orbit-room-left, 0px) - var(--orbit-room-right, 0px) - 24px));
     block-size: fit-content;
-    max-block-size: calc(100% - 24px);
+    max-block-size: calc(100% - var(--orbit-room-top, 0px) - var(--orbit-room-bottom, 0px) - 24px);
     margin: auto;
     overflow: auto;
     padding: 20px 24px 0;
