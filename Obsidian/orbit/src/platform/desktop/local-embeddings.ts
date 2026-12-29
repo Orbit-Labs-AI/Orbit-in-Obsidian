@@ -7,7 +7,7 @@ import type { Processes } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 import type { NetController } from "../services/net.ts";
 import { gemma, unsupported, type GemmaFiles } from "./gemma.ts";
-import { embeddingCommand, embeddingProgram } from "./program.ts";
+import { embeddingProgram, type EmbeddingPrograms } from "./program.ts";
 
 const partial = /^(?:([1-9]\d{0,9})-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/;
 
@@ -104,7 +104,7 @@ function embeddings(raw: string, count: number) {
   });
 }
 
-export function desktopEmbeddings(vault: string, processes: Processes, net: NetController) {
+export function desktopEmbeddings(vault: string, processes: Processes, net: NetController, embeddingCommand: EmbeddingPrograms["command"]) {
   return gemma(cache(vault), {
     available: async () => !!await embeddingProgram(vault),
     async run(file, texts, signal, leaves) {
