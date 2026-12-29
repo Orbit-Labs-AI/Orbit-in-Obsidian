@@ -199,3 +199,64 @@ test("work-34: 20 unchanged reopenings on 2,000 tasks build the projection once"
     await device.close()
   }
 })
+
+test("work-34: shared cache respects wrapped stay.live for stalled loads and injected rows", async () => {
+  const { world, device, orbit, cache } = await setup()
+  try {
+    await world.finish(orbit.me.call(createTask, { title: "Real task" }))
+    const day = () => Date.parse("2026-12-29T12:00:00Z")
+    const warm = await openOnce(orbit, world, cache, { now: day })
+    await warm.close()
+
+    const end1 = new AbortController(), stops1: (() => void)[] = []
+    const realStay1 = orbit.stay(orbit.me, end1.signal)
+    const stalledWho = Object.create(orbit.me)
+    const realStayFn = orbit.stay.bind(orbit)
+    const stalledOrbit = Object.create(orbit, {
+      stay: {
+        value: (_who: unknown, signal: AbortSignal) => {
+          const base = realStayFn(orbit.me, signal)
+          return Object.create(base, {
+            live: {
+              value: (of: unknown, query: unknown, cb: (...args: unknown[]) => void) =>
+                of === taskRecords ? () => {} : (base.live as Function)(of, query, cb),
+            },
+          })
+        },
+      },
+    })
+    const stalledBoard = boardOn(stalledOrbit, stalledWho, end1.signal, stops1, { view: { layout: "list" } }, new Map(), undefined, cache, day)
+    await world.run()
+    strictEqual(stalledBoard.rows.value, null)
+    strictEqual(stalledBoard.tasks.value, null)
+    for (const stop of stops1) stop(); end1.abort(); await world.run()
+
+    const end2 = new AbortController(), stops2: (() => void)[] = []
+    const extraOrbit = Object.create(orbit, {
+      stay: {
+        value: (_who: unknown, signal: AbortSignal) => {
+          const base = realStayFn(orbit.me, signal)
+          return Object.create(base, {
+            live: {
+              value: (of: unknown, query: unknown, cb: (rows: readonly unknown[], diff: unknown, caller: unknown) => void) =>
+                (base.live as Function)(of, query, (rows: readonly unknown[], diff: unknown, caller: unknown) => {
+                  if (of !== taskRecords) return cb(rows, diff, caller)
+                  const sample = rows[0] as Record<string, unknown>
+                  cb([...rows, { ...sample, key: "task:injected", title: "Injected row" }], diff, caller)
+                }),
+            },
+          })
+        },
+      },
+    })
+    const extraBoard = boardOn(extraOrbit, orbit.me, end2.signal, stops2, { view: { layout: "list" } }, new Map(), undefined, cache, day)
+    await world.run()
+    strictEqual(extraBoard.rows.value!.length, 2)
+    strictEqual(extraBoard.tasks.value!.byKey.get("task:injected" as TaskKey)?.title, "Injected row")
+    notStrictEqual(extraBoard.tasks.value, warm.tasks)
+    for (const stop of stops2) stop(); end2.abort(); await world.run()
+  } finally {
+    cache.dispose()
+    await device.close()
+  }
+})
