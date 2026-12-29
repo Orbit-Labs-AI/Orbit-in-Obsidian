@@ -37,7 +37,9 @@ const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".works
 const press = (label: string, name: string) => hand.reach(label, row, name);
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === title);
-const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.getAttribute("aria-label"));
+/** What the tour marks: the sign itself, the menu of a phone, or the button of the sidebar in which a tablet keeps the signs. */
+const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.matches(".mobile-navbar-action-menu") ? "menu" : one.matches(".sidebar-toggle-button") ? "sidebar" : one.getAttribute("aria-label"));
+const marked = (id: string) => [form === "phone" ? "menu" : form === "tablet" ? "sidebar" : say(stop(id).by.name)];
 const covered = () => {
   const [card, title] = ["[role=dialog]:not([data-leaving])", ".workspace-leaf.mod-active .orbit-page-title"].map(one => document.querySelector(one)!.getBoundingClientRect());
   return card!.left < title!.right && title!.left < card!.right && card!.top < title!.bottom && title!.top < card!.bottom;
@@ -108,10 +110,10 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   ["the tour points at the board, stays while one tries it, and goes on", async () => {
     await press("the tour", step("tour"));
     await hand.until("the card of the board", card, say(stop("board").name));
-    if (form !== "phone") assert.deepEqual(await hand.run(pointed), [say(stop("board").by.name)]);
+    assert.deepEqual(await hand.run(pointed), marked("board"));
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
     await hand.until("still one card", () => document.querySelectorAll("[role=dialog]:not([data-leaving])").length === 1);
-    if (form !== "phone") assert.deepEqual(await hand.run(pointed), [say(stop("board").by.name)], "the mark survives a card that takes the place of another");
+    assert.deepEqual(await hand.run(pointed), marked("board"), "the mark survives a card that takes the place of another");
     await picture("7-tour-board");
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));
@@ -120,6 +122,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     assert.equal(await hand.run(card, say(stop("board").name)), true, "a press in the board leaves the card open");
     await hand.reach("the next stop", button, two("下一处", "Next"), "[role=dialog]");
     await hand.until("the card of the inbox", card, say(stop("inbox").name));
+    assert.deepEqual(await hand.run(pointed), marked("inbox"));
+    assert.equal(await hand.run(covered), false, "the card leaves the title of the page free");
     await picture("9-tour-inbox");
   }],
   ["a tour that was left waits in the guide, also after a restart, and is finished there", async () => {

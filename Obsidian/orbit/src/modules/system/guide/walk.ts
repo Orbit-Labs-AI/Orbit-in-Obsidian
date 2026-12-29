@@ -86,7 +86,7 @@ export class Walk implements Stage {
     const { at, side, sign } = place;
     const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop, before = this.#card;
     this.#card = popover({
-      title: pair(stop.name), stays: true, side, align: sign ? "start" : "end", draw: () => this.#draw(stop),
+      title: pair(stop.name), stays: true, side, align: at === sign ? "start" : "end", draw: () => this.#draw(stop),
       onClose: reason => {
         if (!stands()) return;
         if (reason === "anchor") this.#life.frame(() => { if (stands()) this.#open(stop, at); });
@@ -94,7 +94,7 @@ export class Walk implements Stage {
       },
     })({ at, ground: this.#ui.host.home, life: this.#life });
     before?.close();
-    if (stands()) this.#point(sign ? at : null);
+    if (stands()) this.#point(sign);
   }
 
   #point(at: Element | null) {

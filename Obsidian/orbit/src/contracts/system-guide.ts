@@ -4,14 +4,14 @@ import { guideTop, openGuide } from "./system-reader.ts";
 const steps = "system.getting-started-guide", tour = "system.interface-tour";
 
 export interface GuidePlace {
+  /** Where the card stands, and on which side of it as long as there is room. */
   readonly at: HTMLElement;
-  /** On which side of it the card stands, as long as there is room. */
   readonly side: "after" | "above" | "below";
-  /** It is what the stop speaks of, or the way to it; else only a place where the card covers little. */
-  readonly sign: boolean;
+  /** What is marked: the sign itself, or what opens the menu or the sidebar in which it lies. */
+  readonly sign: HTMLElement | null;
 }
 export interface GuideHost {
-  /** Where a card about the sign with this name can stand in the first window: what can be seen now, the best place first. */
+  /** Where a card about the sign with this name can stand in the first window: only what can be seen now, the best place first. */
   places(name: string): readonly GuidePlace[];
   /** The note that was open last and is still there, else the first one at the top of the vault. */
   lastNote(): string | null;
