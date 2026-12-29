@@ -348,13 +348,13 @@ try {
     available: window.app.plugins.plugins.orbit.exportPdf.adapter.availability(),
   }));
   check(
-    "Legacy orbit-pdf/data.json settings are read on startup without writing back",
+    "Legacy orbit-pdf/data.json dialog options are read on startup without writing back or importing CSS",
     migrated.available.available === true
       && migrated.settings.pageSize === "B5"
       && migrated.settings.landscape === true
       && migrated.settings.scale === 85
       && migrated.settings.headerLeft === "{{title}}"
-      && migrated.settings.customCss === "h1 { letter-spacing: 0.4px; }"
+      && migrated.settings.customCss === ""
       && (await readFile(path.join(legacyDir, "data.json"), "utf8")) === legacyPayload,
     migrated,
   );

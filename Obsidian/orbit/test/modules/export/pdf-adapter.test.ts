@@ -103,6 +103,7 @@ function createFakePlugin(opts: {
   plugins?: Record<string, { settings?: { language?: string } }>;
   failBackupWrite?: boolean;
   failDataWrite?: boolean;
+  readErrors?: Record<string, (Error | null)[]>;
 } = {}) {
   const disk = new Map<string, Uint8Array>();
   for (const [k, v] of Object.entries(opts.files ?? {})) {
@@ -125,6 +126,11 @@ function createFakePlugin(opts: {
       return disk.has(p);
     },
     async read(p: string): Promise<string> {
+      const queued = opts.readErrors?.[p];
+      if (queued?.length) {
+        const next = queued.shift();
+        if (next) throw next;
+      }
       const bytes = disk.get(p);
       if (!bytes) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       return new TextDecoder().decode(bytes);
@@ -214,10 +220,75 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
   });
 
   it("does not let a damaged file hide a good one", async () => {
-    const { plugin } = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }), ".obsidian/plugins/orbit/data.json": "{ not valid" } });
     const { error } = console;
     console.error = () => {};
-    try { assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), { pageSize: "Letter" }); } finally { console.error = error; }
+    try {
+      const badOwn = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false }), ".obsidian/plugins/orbit/data.json": "{ not valid" } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badOwn.plugin).readOldChoices(), { pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false });
+      const badLegacy = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": "{ not valid", ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badLegacy.plugin).readOldChoices(), { pageSize: "A5" });
+      const nonObjectSection = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: "broken" }) } });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(nonObjectSection.plugin).readOldChoices(), { pageSize: "Letter" });
+    } finally { console.error = error; }
+  });
+
+  it("does not let an invalid field in the newer file hide a valid field in orbit-pdf", async () => {
+    const { plugin } = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({
+          replaceBuiltin: false,
+          customCss: "p{color:red}",
+          pageSize: "Letter",
+          scale: 85,
+          margin: "narrow",
+          landscape: false,
+          unknownKey: 42,
+        }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({
+          exportPdf: {
+            replaceBuiltin: "no",
+            customCss: false,
+            pageSize: "Huge",
+            scale: "wide",
+            margin: 99,
+            landscape: true,
+            extra: 1,
+          },
+        }),
+      },
+    });
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), {
+      replaceBuiltin: false,
+      customCss: "p{color:red}",
+      pageSize: "Letter",
+      scale: 85,
+      margin: "narrow",
+      landscape: true,
+    });
+  });
+
+  it("rejects a temporary read failure so a later read can recover, while treating ENOENT as missing", async () => {
+    const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    const { plugin } = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter", scale: 85 }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }),
+      },
+      readErrors: { ".obsidian/plugins/orbit/data.json": [busy] },
+    });
+    const adapter = adapterMod.createObsidianExportAdapter(plugin);
+    await assert.rejects(() => adapter.readOldChoices(), error => error === busy);
+    assert.deepEqual(await adapter.readOldChoices(), { pageSize: "A5", scale: 85 });
+
+    const vanished = Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    const race = createFakePlugin({
+      files: {
+        ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }),
+        ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }),
+      },
+      readErrors: { ".obsidian/plugins/orbit/data.json": [vanished] },
+    });
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(race.plugin).readOldChoices(), { pageSize: "Letter" });
   });
 
   it("restores MarkdownView.prototype.printToPdf to the exact original function when unpatched", () => {
