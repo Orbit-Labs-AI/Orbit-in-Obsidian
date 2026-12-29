@@ -18,6 +18,8 @@ A plan’s selected step numbers are in `chosen`. A decision is ready only if `a
 
 Before and after each change Orbit updates `tool.plans` on this device. Each step has its own request key. On restart the module checks a step that was underway against the kernel’s receipt; it does not resend it. Unconfirmed work stays unstarted. For a note, the document model checks the edit first and returns the inverse in `back`. Notes, comments and messages are never instructions to start a run.
 
+Through `agent.request-copies`, Orbit counts and removes device plans whose `on` field names an erased request. Plans without a request and those for other requests stay.
+
 ## Views and settings
 
 The question card and the folded change list below an answer live in [view/question.ts](view/question.ts), [view/list.ts](view/list.ts), [view/waiting.ts](view/waiting.ts), [view/words.ts](view/words.ts) and [view/question.css](view/question.css). Waiting plans appear in the inbox through `tool.waiting` and open `tool.plan` via `tool.open-plan`.

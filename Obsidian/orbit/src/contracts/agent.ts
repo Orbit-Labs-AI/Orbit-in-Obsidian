@@ -661,6 +661,22 @@ export const requestCopies = point<EraseCopyData, EraseCopyScrubber>({
   name: { zh: "抹除请求的本机副本", en: "Erase local copies of a request" },
 });
 
+export const purgeAskBack = operation({
+  id: "agent.purge-ask-back", feature: "agent.ask-back", does: "write", silent: true, agent: "never",
+  name: { zh: "抹除请求的追问", en: "Erase a follow-up question" },
+  what: { zh: "彻底抹除请求时，清理这台设备上的追问和答复。", en: "Remove the question and reply on this device when its request is erased." },
+  input: shape({ askBack: key("ask-back") }), writes: [writes(askBacks, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const purgeProposal = operation({
+  id: "agent.purge-proposal", feature: "agent.proposals", does: "write", silent: true, agent: "never",
+  name: { zh: "抹除请求的修改建议", en: "Erase a proposed change" },
+  what: { zh: "彻底抹除请求时，清理这台设备上的修改建议。", en: "Remove the proposed change on this device when its request is erased." },
+  input: shape({ proposal: key("proposal") }), writes: [writes(proposals, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
 export const purgeRequests = operation({
   id: "agent.purge-requests",
   feature: "agent.progress",
@@ -673,8 +689,8 @@ export const purgeRequests = operation({
     en: "Removes device-local agent requests referencing permanently erased records.",
   },
   input: shape({ requests: list(key("request"), 1_000) }),
-  output: shape({ removed: whole(0, Number.MAX_SAFE_INTEGER) }),
-  writes: [writes(askBacks, { delete: true }), writes(proposals, { delete: true }), writes(requests, { delete: true })],
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(requests, { delete: true })],
   refuses: { "not-trusted": refusals["not-trusted"] },
 });
 
@@ -716,7 +732,7 @@ export const agentModule = contract({
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
-    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeAskBack, purgeProposal, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
   },
   signals: [requestEnded],
   points: [answering, belowAnswer, consents, desk, drivers, permission, programsHere, requestCopies, requestsView, runJournal],

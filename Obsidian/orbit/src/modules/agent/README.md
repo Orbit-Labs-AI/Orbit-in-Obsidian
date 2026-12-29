@@ -18,6 +18,8 @@ Routes a confirmed request to the built-in agent on this device or to a program 
 - The records stay on this device: state, terms and place. The words of a question never reach a disk. The program gets them from the call that was confirmed, as a private copy that nobody can change, and they are checked against their digest once more right before it starts. A preview or a refused call leaves no question in memory. The kernel hands over the approved words only after the request is saved, before the module sees the new record. Another preview cannot displace them while the save is in progress. What the program keeps while it works is described [there](../alphaino/README.md#what-holds).
 - A change that the agent may not make itself is kept in `agent.proposals` on this device until the person applies it. In a team, a run that has read something private may propose only changes of private records and private notes. This is decided as the proposal is recorded, and again before each step is applied, because a place can become shared in between. A run for somebody else never proposes anything drawn from private sources.
 
+- Permanent erasure matches requests by key. It counts and scrubs follow-up questions, proposals and local copies contributed through `agent.request-copies` before removing kept answers and requests. Each deletion checks the revision.
+
 ## For the box with Send
 
 `requestsBy(stay, press)` gives the port `Requests` of `mention`. `press` returns the gesture of the click, `screen.pressed(event)`.

@@ -202,19 +202,18 @@ export default implement(agentModule, async context => {
         if (forgotten.length) answers.forget(forgotten);
         return { removed };
       },
+      purgeAskBack(tx, { askBack }) {
+        if (tx.via !== "module" || tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        tx.delete(askBacks, askBack);
+      },
+      purgeProposal(tx, { proposal }) {
+        if (tx.via !== "module" || tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
+        tx.delete(proposals, proposal);
+      },
       purgeRequests(tx, input) {
         if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
         let removed = 0;
         const forgotten: (typeof input.requests)[number][] = [];
-        const keys = new Set(input.requests);
-        for (const row of tx.all(askBacks)) if (keys.has(row.request)) {
-          tx.delete(askBacks, row.askBack);
-          removed++;
-        }
-        for (const row of tx.all(proposals)) if (keys.has(row.request)) {
-          tx.delete(proposals, row.proposal);
-          removed++;
-        }
         for (const req of input.requests) {
           if (tx.get(requests, req)) {
             tx.delete(requests, req);

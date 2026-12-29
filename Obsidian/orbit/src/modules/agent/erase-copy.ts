@@ -1,7 +1,6 @@
-import { askBacks, proposals, purgeAnswers, purgeRequests, requestCopies, requests, type RequestRow } from "../../contracts/agent.ts";
+import { askBacks, proposals, purgeAnswers, purgeAskBack, purgeProposal, purgeRequests, requestCopies, requests, type AskBackRow, type ProposalRow, type RequestRow } from "../../contracts/agent.ts";
 import { answers, type KeptAnswer } from "../../contracts/answer.ts";
-import { eraseRequestKeys, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
-import type { RequestKey } from "../../contracts/mention.ts";
+import { eraseRequestKeys, eraseRows, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 
 function requestMatches(row: RequestRow, exact: ReadonlySet<string>, derivedRequests: ReadonlySet<string>): boolean {
@@ -35,18 +34,31 @@ function answerMatches(
 }
 
 export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
-  const copies = async function* (rows: readonly RequestRow[]) {
-    if (!rows.length) return;
-    const targets = rows.map(row => ({ in: requests.id, id: row.request }));
+  const matches = (targets: readonly EraseRecordTarget[]) => {
+    const keys = new Set(targets.map(target => target.id));
+    return (row: AskBackRow | ProposalRow) => keys.has(row.request);
+  };
+  const questions = eraseRows<AskBackRow>(context, {
+    all: () => context.all(askBacks), current: row => context.get(askBacks, row.askBack), matches,
+    remove: (caller, row) => caller.call(purgeAskBack, { askBack: row.askBack }, { expect: row.$.revision }),
+  });
+  const changes = eraseRows<ProposalRow>(context, {
+    all: () => context.all(proposals), current: row => context.get(proposals, row.proposal), matches,
+    remove: (caller, row) => caller.call(purgeProposal, { proposal: row.proposal }, { expect: row.$.revision }),
+  });
+  const copies = async function* (matched: ReadonlySet<string>) {
+    if (!matched.size) return;
+    const targets = [...matched].map(id => ({ in: requests.id, id }));
     const items: Promise<EraseCopyScrubber>[] = [];
     context.items(requestCopies, all => {
       for (const item of all) items.push(item.load());
     })();
-    for (const item of items) yield { scrubber: await item, targets };
+    for (const scrubber of [...await Promise.all(items), questions, changes]) yield { scrubber, targets };
   };
-  const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests = new Set<RequestKey>()) => {
+  const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests: Set<string>) => {
     const { exact, derivedRequests } = eraseRequestKeys(targets);
     if (!exact.size) return { requestRows: [] as RequestRow[], answerRows: [] as KeptAnswer[] };
+    for (const request of derivedRequests) matchedRequests.add(request);
     const requestRows: RequestRow[] = [];
     for (const row of context.all(requests)) {
       if (requestMatches(row, exact, derivedRequests)) {
@@ -63,17 +75,15 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
 
   return {
     async count(targets) {
-      const matched = new Set<RequestKey>();
+      const matched = new Set<string>();
       const { requestRows, answerRows } = findMatches(targets, matched);
       let total = requestRows.length + answerRows.length;
-      for (const row of context.all(askBacks)) if (matched.has(row.request)) total++;
-      for (const row of context.all(proposals)) if (matched.has(row.request)) total++;
-      for await (const copy of copies(requestRows)) total += await copy.scrubber.count?.(copy.targets) ?? 0;
+      for await (const copy of copies(matched)) total += await copy.scrubber.count?.(copy.targets) ?? 0;
       return total;
     },
     async scrub(targets, signal) {
       signal.throwIfAborted();
-      const matched = new Set<RequestKey>();
+      const matched = new Set<string>();
       let scrubbed = 0;
       const purge = async <Row extends RequestRow | KeptAnswer>(
         rows: readonly Row[],
@@ -88,7 +98,7 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
         signal.throwIfAborted();
         const { requestRows, answerRows } = findMatches(targets, matched);
         try {
-          for await (const copy of copies(requestRows)) {
+          for await (const copy of copies(matched)) {
             signal.throwIfAborted();
             scrubbed += (await copy.scrubber.scrub(copy.targets, signal)).scrubbed;
           }

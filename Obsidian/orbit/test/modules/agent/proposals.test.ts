@@ -108,7 +108,8 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
       };
       await bench.send(bench.request({
         key: `own-chat-${++asked}`, words: "@{AlphainO} Summarize my salary",
-        about: [ownTurnKey, ...note ? [note] : []].map(item => ({ on: { to: "item", item }, seen: null, words: null, why: "here" })),
+        about: [{ on: { to: "item", item: ownTurnKey }, seen: null, words: null, why: "here" },
+          ...note ? [{ on: { to: "item", item: note }, seen: null, words: null, why: "here" } as const] : []],
       }));
       await bench.pass(4_000);
       return error;
