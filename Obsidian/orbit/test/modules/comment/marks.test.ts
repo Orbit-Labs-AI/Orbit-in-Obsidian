@@ -149,6 +149,7 @@ for (const [form, width, height] of [["phone", 390, 844], ["tablet", 1180, 820]]
   test(`a finger on ${form} comments on the chosen occurrence even when tapping collapses the selection`, { tags: ["comment.write", "comment.exact-selection", "comment.marks"] }, async t => {
     const { dom, win, host, errors, dispose } = domHost();
     t.after(dispose);
+    assert.ok("resize" in dom && typeof dom.resize === "function");
     dom.resize({ width, height });
     const doc = win.document, note = state<OpenNote | null>({ path: NOTE, selected: false });
     const hands = state(host.hands.peek()), from = BODY.lastIndexOf("40"), to = from + 2;
