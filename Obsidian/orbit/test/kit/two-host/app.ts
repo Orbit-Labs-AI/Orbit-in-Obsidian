@@ -145,6 +145,11 @@ export function parseConflictPaneAuthor(label: string, viewer: string): string {
   return "";
 }
 
+export function isOrbitStatusSynced(text: string): boolean {
+  const clean = text.trim();
+  return /^(?:(?:(?:上午|下午)\s*)?\d{1,2}:\d{2}\s+已同步|已同步|Synced(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?)$/i.test(clean);
+}
+
 export function parseCommentAuthorLabel(label: string, viewer: string): string {
   const clean = label.trim();
   if (!clean) return "";
@@ -1157,7 +1162,7 @@ export class OrbitAdapter implements PeerAdapter {
       const tone = node.dataset.tone ?? "";
       return { text, label: tone ? `${text} [${tone}]` : text, tone };
     });
-    const barSaysSynced = /^(?:(?:\d{1,2}:\d{2}\s+)?已同步|Synced(?:\s+\d{1,2}:\d{2})?)$/i.test(bar.text);
+    const barSaysSynced = isOrbitStatusSynced(bar.text);
     const saysSynced = bar.text
       ? barSaysSynced
       : (phase === "settled" && waiting === 0 && asks === 0 && (!fileAt || fileAt === "elsewhere"));

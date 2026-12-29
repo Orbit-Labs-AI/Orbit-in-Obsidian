@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { createAdapter, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor } from "./app.ts";
+import { createAdapter, isOrbitStatusSynced, ORBIT_CARRIER_GAPS, parseCommentAuthorLabel, parseConflictPaneAuthor } from "./app.ts";
 import { ANCHOR_P1, ANCHOR_P2, TARGET_NOTE } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { DEV23_COMMIT, DEV23_PLUGINS, makeOrbitSeed, validateOrbitPackage } from "./seed.ts";
@@ -731,6 +731,20 @@ test("quality-29: offline requires 1 thread during split as well as 2 threads at
   const verdict = judge(run.plan, [run.here, run.mini], run.pair);
   assert.equal(verdict.word, "failed");
   assert.match(verdict.reason, /showed 2 threads instead of 1/);
+});
+
+test("isOrbitStatusSynced matches plain Synced status bar labels across locales and excludes warnings", () => {
+  assert.equal(isOrbitStatusSynced("Synced 11:28 AM"), true);
+  assert.equal(isOrbitStatusSynced("Synced 09:05 PM"), true);
+  assert.equal(isOrbitStatusSynced("Synced 23:05"), true);
+  assert.equal(isOrbitStatusSynced("Synced"), true);
+  assert.equal(isOrbitStatusSynced("11:28 已同步"), true);
+  assert.equal(isOrbitStatusSynced("已同步"), true);
+  assert.equal(isOrbitStatusSynced("Synced 11:28 AM · 1 for you to decide"), false);
+  assert.equal(isOrbitStatusSynced("11:28 已同步 · 1 项等你决定"), false);
+  assert.equal(isOrbitStatusSynced("Synced 11:28 AM, 1 file to send"), false);
+  assert.equal(isOrbitStatusSynced("1 file to send"), false);
+  assert.equal(isOrbitStatusSynced("Offline, 2 files to send"), false);
 });
 
 test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labels", () => {
