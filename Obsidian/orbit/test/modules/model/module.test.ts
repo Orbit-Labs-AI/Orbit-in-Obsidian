@@ -1,8 +1,8 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
+import { choices, choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, theChoice, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
 import { workers } from "../../../src/contracts/services.ts";
-import { contract, give, implement, offer, Orbit, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, Orbit, undo, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
 import { modelHost, listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
 import { createFakeWorkers, type FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -92,22 +92,58 @@ test("another key in the same account ends the yes and every seal made with it",
   strictEqual(why(await ask()), null);
 });
 
-test("agents read, and only a person's press chooses or agrees", { tags: ["model.disclosure"] }, async () => {
+test("agents read, but only a person’s press chooses who pays or permits sending", { tags: ["model.disclosure"] }, async () => {
   const { world, orbit, terms } = await agreed(), agent = orbit.as({ person: "me", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
   strictEqual((await world.finish(agent.call(status, {}))).out.terms?.name, "Gemini 4 Neon");
   const consentInput = { account: work.account, model: neon.model, notice: terms.notice };
   const preview = await world.finish(orbit.me.call(createConsent, consentInput, { dry: true }));
   ok(preview.plan?.seal);
   const calls = [
-    [choose, { model: "google/gemini-2.5-flash", level: "high" }, {}],
     [chooseAccount, { account: own.account }, {}],
-    [deleteConsent, { account: work.account }, {}],
     [createConsent, consentInput, { plan: preview.plan.seal }],
   ] as const;
   for (const [operation, input, options] of calls) {
     await rejects(world.finish(agent.call(operation as AnyOperation, input, options)), code("person-only"));
     await rejects(world.finish(orbit.me.call(operation as AnyOperation, input, options)), code("person-only"));
   }
+});
+
+test("Undo restores no choice after the agent’s first selection and leaves the model selectable", { tags: ["model.choose"] }, async () => {
+  const { world, orbit, ask } = await open();
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  const input = { model: neon.model, level: neon.level };
+  const chosen = await world.finish(agent.call(choose, input));
+  await world.finish(orbit.me.call(choose, chosen.out.back));
+  strictEqual(why(await ask()), "no-choice");
+  await world.finish(orbit.me.call(choose, input));
+  deepStrictEqual((await ask()).choice, neon);
+});
+
+test("an agent can choose a model and withdraw consent but the next question needs a fresh yes", { tags: ["model.choose", "model.disclosure"] }, async () => {
+  const { world, orbit, ask, terms } = await agreed({ device: "phone" });
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  const before = orbit.me.get(choices, theChoice)!;
+  const change = await world.finish(agent.call(choose, { model: "google/gemini-2.5-flash", level: "high" }, { expect: before.$.revision }));
+  strictEqual((await ask()).choice?.model, "google/gemini-2.5-flash");
+  await world.finish(orbit.me.call(choose, change.out.back, { expect: orbit.me.get(choices, theChoice)!.$.revision }));
+  strictEqual(why(await ask()), null);
+  const row = [...orbit.me.all(consents)][0]!;
+  await world.finish(agent.call(deleteConsent, { account: work.account }, { expect: row.$.revision }));
+  strictEqual(why(await ask({ seal: terms.seal })), "consent");
+  await rejects(world.finish(agent.call(undo, { act: orbit.me.get(consents, row.key)!.$.last.act })), code("missing"));
+  strictEqual(why(await ask()), "consent");
+});
+
+test("an agent cannot restore a person's withdrawn consent through the grant or through Undo", { tags: ["model.disclosure"] }, async () => {
+  const { world, orbit, press, ask, terms } = await agreed();
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  await press(deleteConsent, { account: terms.account });
+  const row = [...orbit.me.all(consents)][0]!;
+  await rejects(world.finish(agent.call(undo, { act: row.$.last.act })), code("missing"));
+  const input = { account: terms.account, model: terms.model, notice: terms.notice };
+  const preview = await world.finish(orbit.me.call(createConsent, input, { dry: true }));
+  await rejects(world.finish(agent.call(createConsent, input, { press: orbit.press(), plan: preview.plan!.seal })), code("person-only"));
+  strictEqual(why(await ask()), "consent");
 });
 
 test("a model or level that is not offered cannot be chosen, and the old choice stays", { tags: ["model.choose"] }, async () => {

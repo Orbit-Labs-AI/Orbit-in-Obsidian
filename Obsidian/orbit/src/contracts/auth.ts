@@ -95,7 +95,7 @@ export const deleteAccount = operation({
   refuses: { gone },
 });
 export const finishRemoval = operation({
-  id: "auth.finish-removal", feature: "auth.remove-account", does: "write", silent: true, agent: "asks", uses: [secrets],
+  id: "auth.finish-removal", feature: "auth.remove-account", does: "write", silent: true, agent: "may", uses: [secrets],
   name: { zh: "完成移除", en: "Finish a removal" },
   what: { zh: "密钥已经不在钥匙串里时，把正在移除的账号从列表去掉。", en: "Takes an account that is being removed off the list once its key has left the keychain." },
   input: shape({ account }),

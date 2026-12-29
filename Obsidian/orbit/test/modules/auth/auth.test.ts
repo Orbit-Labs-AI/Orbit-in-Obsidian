@@ -185,7 +185,7 @@ test("only the press of the person connects, changes or removes, and nothing is 
       await rejects(it.world.finish(caller.call(operation as AnyOperation, input)), code("person-only"));
     }
   }
-  await rejects(it.world.finish(agent.call(finishRemoval, { account }, { expect: it.orbit.me.get(accounts, account)!.$.revision })), Refusal);
+  await rejects(it.world.finish(agent.call(finishRemoval, { account }, { expect: it.orbit.me.get(accounts, account)!.$.revision })), code("gone"));
   strictEqual((await it.world.finish(agent.call(checkAccount, { account }))).out.state, "ready");
   deepStrictEqual([(await it.list()).length, it.kept()], [1, before]);
 });

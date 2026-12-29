@@ -15,7 +15,7 @@ const price = shape({ read: number(0, most), written: number(0, most) }, { zh: "
 
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
-  fields: { model: modelName, name: text(120), level: maybe(level) },
+  fields: { model: maybe(modelName), name: text(120), level: maybe(level) },
 });
 export const theChoice = "choice:answers";
 
@@ -137,11 +137,13 @@ export const listAccounts = operation({
   output: shape({ accounts: list(payer, 100), blocked }),
   example: { input: { provider: "anthropic" } },
 });
+const selection = shape({ model: orNull(modelName), level: maybe(level) });
 export const choose = operation({
-  id: "model.choose", feature: "model.choose", does: "write", silent: true, agent: "never", uses: [workers, surroundings],
+  id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
   what: { zh: "选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。", en: "Sets the model and thinking level that answer on this device. Text is sent only after you agree." },
-  input: shape({ model: modelName, level: maybe(level) }),
+  input: selection, output: shape({ back: selection }),
+  says: ({ model }, language) => model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`,
   writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
   refuses: {
     unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
@@ -173,7 +175,8 @@ export const listUsage = operation({
   example: { input: {} },
 });
 export const deleteConsent = operation({
-  id: "model.delete-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never",
+  id: "model.delete-consent", feature: "model.disclosure", does: "write", agent: "may",
+  says: ({ account }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送` : `Stop sending with “${nameOf(account)}”`,
   name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
   what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
   input: shape({ account }),
