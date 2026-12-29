@@ -709,7 +709,8 @@ test("export.markdown: unclosed HTML code tags never hide a leak and closed code
   });
   const choices = { reader: "github" as const, as: "folder" as const, several: "separate" as const, properties: [] as string[] };
   for (const text of ["<code> file:///Users/me/Work", "<pre> file:///Users/me/Work"]) {
-    await assert.rejects(makeBundle(sourceFor(text), realTools)([noteRef("Note.md")], "Note", choices, watch), { code: "unsafe" }, text);
+    const out = await makeBundle(sourceFor(text), realTools)([noteRef("Note.md")], "Note", choices, watch);
+    assert.doesNotMatch(out.texts[0]!.text, /file:|Users\/me/, text);
   }
   for (const safe of [
     "<code>file:///Users/me/Work</code>",
@@ -754,6 +755,12 @@ test("export.markdown: slash-separated, adjacent and entity-encoded HTML URL att
     "<img/src=\"file&#58;///Users/me/Work\">",
     "",
     "<img/src=\"file&#x3a;///Users/me/Work\">",
+    "",
+    "<file:///Users/me/Work>",
+    "",
+    "<cursor://open>",
+    "",
+    "<zotero://select>",
   ].join("\n");
   const source: MarkdownSource = {
     language: "en", vault: "HiddenVault", breaks: false,
@@ -765,5 +772,40 @@ test("export.markdown: slash-separated, adjacent and entity-encoded HTML URL att
   const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", {
     reader: "github", as: "folder", several: "separate", properties: [],
   }, watch);
-  assert.doesNotMatch(out.texts[0]!.text, /Port\/Guide\.md|Users\/me|file:|<a|<img/);
+  assert.doesNotMatch(out.texts[0]!.text, /Port\/Guide\.md|Users\/me|file:|<a|<img|cursor:|zotero:/);
+});
+
+test("export.markdown: real export keeps prose and frontmatter that mention schemes, escapes and UNC-like text", { tags: ["export.markdown"] }, async () => {
+  const text = [
+    "---",
+    "app: Orbit",
+    "file: README.md",
+    "pattern: \"\\\\d+\"",
+    "---",
+    "",
+    "Edit the config file: add the flag.",
+    "Open the app: click the button.",
+    "Obsidian: a note about things.",
+    "Keep \\\\n as an escape.",
+    "See //todo later.",
+  ].join("\n");
+  const source: MarkdownSource = {
+    language: "en", vault: "HiddenVault", breaks: false,
+    shared: () => true,
+    async read() { return { text, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const out = await makeBundle(source, realTools)([noteRef("Note.md")], "Note", {
+    reader: "github", as: "folder", several: "separate", properties: ["app", "file", "pattern"],
+  }, watch);
+  const body = out.texts[0]!.text;
+  assert.ok(body.includes("app: Orbit"));
+  assert.ok(body.includes("file: README.md"));
+  assert.ok(body.includes("pattern: \"\\\\d+\""));
+  assert.ok(body.includes("Edit the config file: add the flag."));
+  assert.ok(body.includes("Open the app: click the button."));
+  assert.ok(body.includes("Obsidian: a note about things."));
+  assert.ok(body.includes("Keep \\\\n as an escape."));
+  assert.ok(body.includes("See //todo later."));
 });

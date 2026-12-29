@@ -130,7 +130,18 @@ test("export.markdown: a shared attachment in an existing assets folder still ha
 
 test("export.markdown: ordinary prose and note names that contain the vault name or a source path leave unchanged", { tags: ["export.markdown"] }, async () => {
   const { source, notes } = harbour();
-  for (const text of ["ForbiddenVault", "Port/Guide.md", "We use ForbiddenVault here.", "Orbit Roadmap.md", "Daily.md"]) {
+  for (const text of [
+    "ForbiddenVault",
+    "Port/Guide.md",
+    "We use ForbiddenVault here.",
+    "Orbit Roadmap.md",
+    "Daily.md",
+    "Edit the config file: add the flag.",
+    "Open the app: click the button.",
+    "Obsidian: a note about things.",
+    "Keep \\\\n as an escape.",
+    "See //todo later.",
+  ]) {
     notes.set(root.path, text);
     const out = await makeBundle(source, tools)([root], "Guide", choices, watch);
     assert.equal(out.texts[0]!.text, text);
@@ -179,6 +190,11 @@ test("export.markdown: every unrewritten local destination, definition, attribut
     "<img/src=\"file&#58;///Users/me/Work\">",
     "<img src=\"file&#x3a;///Users/me/Work\">",
     "<img src=\"fi&#x09;le:///Users/me/Work\">",
+    "<file:///Users/me/Work>",
+    "<vscode-insiders://file/Users/me/a.md>",
+    "<cursor://open>",
+    "<zotero://select>",
+    "[x](//todo)",
   ];
   for (const text of leaks) {
     notes.set(root.path, text);
@@ -200,6 +216,11 @@ test("export.markdown: every unrewritten local destination, definition, attribut
   notes.set(root.path, "---\nurl: https://example.com/Port/Guide.md\n---\nBody");
   const web = await makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["url"] }, watch);
   assert.match(web.texts[0]!.text, /https:\/\/example\.com\/Port\/Guide\.md/);
+  notes.set(root.path, "---\napp: Orbit\nfile: README.md\npattern: \"\\\\d+\"\n---\nBody");
+  const safe = await makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["app", "file", "pattern"] }, watch);
+  assert.match(safe.texts[0]!.text, /app: Orbit/);
+  assert.match(safe.texts[0]!.text, /file: README\.md/);
+  assert.match(safe.texts[0]!.text, /pattern: "\\\\d\+"/);
   notes.set(root.path, "![](Images/Pasted%20image%202026.png)");
   const image: MarkdownSource = { ...source, follow: (name, from) => name === "Images/Pasted image 2026.png" ? name : source.follow(name, from) };
   const touched: MarkdownTools = { ...tools, outgo(raw, ways) {

@@ -78,9 +78,9 @@ interface CheckContext {
 }
 
 const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
-const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode):/;
+const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):[^\s<>"')\]]/;
 const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
-const UNC_PATH = /(?:^|[\s("'=])(?:\\{2,}|\/{2,})[^/\\\s]/;
+const UNC_PATH = /(?:^|[\s("'=])(?:\\\\|\/\/)[a-z0-9._-]+(?:\\|\/)[^\s\\/"'<>]+/;
 const MD_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_\x60{|}~])/g;
 const TEXT_CONTROL = /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]+/g;
 const URL_CONTROL = /[\u0000-\u001f\u007f]+/g;
@@ -135,8 +135,9 @@ function destinationUnsafe(raw: string, context: CheckContext, from: string): bo
   if (uncUnsafe(raw)) return true;
   const dest = unfold(raw, URL_CONTROL).trim();
   if (!dest) return false;
+  if (dest.startsWith("//")) return true;
   if (/^(?:https?|ftps?):\/\//.test(dest) || /^(?:mailto|tel|doi):/.test(dest)) return false;
-  if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode):/.test(dest)) return true;
+  if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode(?:-insiders)?|cursor|zotero):/.test(dest)) return true;
   if (/^(?:[a-z]:\/|\/users\/|\/home\/)/.test(dest) || /(?:^|\/)[a-z]:\//.test(dest)) return true;
   const param = /[?&]vault=([^&#]*)/.exec(dest);
   if (param && context.vaultKey && folderKey(param[1]!) === context.vaultKey) return true;

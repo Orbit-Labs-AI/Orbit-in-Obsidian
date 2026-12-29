@@ -524,6 +524,27 @@ test("slash-separated and adjacent HTML attributes are parsed and their entity-e
   ok(res.text.includes("<div>keep</div>"));
 });
 
+test("autolinks are never parsed as HTML tags and local app URLs are cleaned", { tags: ["export.redact"] }, () => {
+  const res = assertIdempotent([
+    "<file:///Users/me/Work>",
+    "<app://open?x=1>",
+    "<vscode://file/Users/me/a.md>",
+    "<vscode-insiders://file/Users/me/a.md>",
+    "<cursor://open>",
+    "<zotero://select/items/A1>",
+  ].join("\n"), undefined, "autolinks");
+  ok(res.cuts.length >= 6, JSON.stringify(res.cuts));
+  ok(!/file:|Users|app:|vscode:|cursor:|zotero:/.test(res.text), res.text);
+});
+
+test("unclosed HTML code and pre tags do not shield following local addresses", { tags: ["export.redact"] }, () => {
+  for (const raw of ["<code> file:///Users/me/Work", "<pre> file:///Users/me/Work"]) {
+    const res = assertIdempotent(raw, undefined, "unclosed code tag");
+    ok(!/file:|Users/.test(res.text), res.text);
+    ok(res.text.startsWith("<code>") || res.text.startsWith("<pre>"), res.text);
+  }
+});
+
 test("adversarial HTML attributes, script/style bodies, link titles, UNC paths, quoted comments, and embed splices never leak", { tags: ["export.redact"] }, () => {
   const htmlAttrs = assertIdempotent([
     '<input type="image" src="Private/secret.png">',
