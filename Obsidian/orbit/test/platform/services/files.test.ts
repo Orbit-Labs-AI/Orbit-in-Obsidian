@@ -156,7 +156,7 @@ test("page creation and replacement are reserved for docmodel, including mixed-c
   }
 });
 
-test("a cancelled file writer cannot change a queued path or take credit for another writer", async () => {
+test("a cancelled file writer cannot change a queued path or take credit for another writer", { tags: ["host.atomic-write"] }, async () => {
   const received: FileChange[] = [];
   const mem = new MemoryFiles({
     clock: new Device(new World(13), []).clock,
