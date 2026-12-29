@@ -182,7 +182,7 @@ test("a stale reading, a restricted caller or a note held back by sync is refuse
     state: { phase: "stopped", waiting: 1, since: null, says: null, cause: "held" },
     held: () => [[path, "clash"] as const],
     place: file => file === path ? { at: "held-back", why: "clash" } : null,
-    choices: () => null, choose: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
+    choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
   });
   assert.equal((await held.call(syncStatus, { file: path })).out.file?.at, "held-back");
   const other = await held.create();
