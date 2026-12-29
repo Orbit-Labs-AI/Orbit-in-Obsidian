@@ -7,13 +7,19 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
-import type { AccountInput } from "../../../src/modules/model/types.ts";
-import type { CatalogueSnapshot } from "../../../src/shared/model/catalogue.ts";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { moonshotaiProvider } from "@earendil-works/pi-ai/providers/moonshotai";
+import { minimaxProvider } from "@earendil-works/pi-ai/providers/minimax";
+import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
+import { listing } from "../../../src/contracts/door.ts";
+import type { AccountFacts } from "../../../src/contracts/model.ts";
+import { selection, type Wanted } from "../../../src/modules/model/selection.ts";
+import { routerModels, routes } from "../../../src/shared/model/routes.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
-
-const piBuiltInDefault: Readonly<Record<string, string | undefined>> = { anthropic: "claude-opus-5-5", google: "gemini-4-argon", openai: "gpt-6.2-sol" };
 
 const forbidden = ["process", "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "indexedDB", "localStorage"];
 const prelude = `
@@ -46,51 +52,29 @@ async function ask(command: Command): Promise<Catalogue> {
   return data as Catalogue;
 }
 
-function adapterFor(catalogue: CatalogueSnapshot) {
-  const account = (providerId: string): AccountInput => ({
-    accountId: "own-" + providerId, providerId, label: "Own key", method: "api-key", status: "ready", revision: 1,
-  });
-  const accounts = ["anthropic", "google", "openai"].map(account);
-  return createModelCapabilityAdapter({
-    form: "phone", secretStorage: "keychain", catalogue,
-    accounts: { listAccounts: () => accounts, getAccount: id => accounts.find(one => one.accountId === id) },
-  });
-}
-
-test("the bundled worker lists what Pi's own providers offer, with the model Pi 1.12 takes at each when nobody has chosen one, without storage, network or environment", async () => {
+test("the bundled worker lists what Pi's own providers offer without storage, network or environment", async () => {
   const { snapshot, missing } = await ask({ kind: "list" });
   assert.deepEqual(missing, []);
   assert.equal(snapshot.revision, getBuiltinModelDataGeneratedAt());
-  const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider()];
-  assert.deepEqual(snapshot.providers.map(({ models: _, ...provider }) => provider), providers.map(provider => {
-    const { id, name, auth } = provider, defaultModelId = provider.getDefaultModelId?.() ?? piBuiltInDefault[id];
-    return {
-      id, name,
-      ...(defaultModelId !== undefined ? { defaultModelId } : {}),
-      auth: {
-        ...(auth.apiKey ? { apiKey: { name: auth.apiKey.name, interactiveLogin: !!auth.apiKey.login } } : {}),
-        ...(auth.oauth ? { oauth: {
-          name: auth.oauth.name, isSubscription: !!auth.oauth.isSubscription,
-          ...(auth.oauth.loginLabel ? { loginLabel: auth.oauth.loginLabel } : {}),
-          ...(auth.oauth.signedInLabel ? { signedInLabel: auth.oauth.signedInLabel } : {}),
-        } } : {}),
-      },
-    };
-  }));
-  const adapter = adapterFor(snapshot);
+  const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider(), deepseekProvider(), moonshotaiProvider(), minimaxProvider(), xaiProvider(), openrouterProvider(), groqProvider(), mistralProvider()];
+  assert.deepEqual(snapshot.providers.map(({ id, name }) => [id, name]), routes.map(({ provider, name }) => [provider, name]));
+  assert.deepEqual(snapshot.providers.map(({ id }) => id), providers.map(({ id }) => id));
   for (const provider of providers) {
-    const expected = (provider.getAllModels?.() ?? provider.getModels()).map(model => {
-      const chat = isModelType(model, "chat") ? model : undefined;
-      return {
-        id: model.id, name: model.name, providerId: provider.id, api: model.api, type: model.type ?? "chat",
-        input: model.input, ...(model.inputLimits ? { inputLimits: model.inputLimits } : {}),
-        reasoning: !!chat?.reasoning, supportedThinkingLevels: chat ? getSupportedThinkingLevels(chat) : [],
-        ...("contextWindow" in model ? { contextWindow: model.contextWindow } : {}),
-        ...(chat ? { maxTokens: chat.maxTokens } : {}), cost: model.cost,
-      };
-    });
+    const models = provider.getModels().filter(model => isModelType(model, "chat"));
+    const offered = provider.id === "openrouter" ? routerModels.map(id => models.find(model => model.id === id)!) : models;
+    const expected = offered.map(model => ({
+      id: model.id, name: model.name, provider: provider.id, api: model.api, input: model.input, reasoning: model.reasoning,
+      supportedThinkingLevels: getSupportedThinkingLevels(model), contextWindow: model.contextWindow, maxTokens: model.maxTokens, cost: model.cost,
+      inputLimits: {
+        ...(model.inputLimits?.maxRequestBytes !== undefined && { maxRequestBytes: model.inputLimits.maxRequestBytes }),
+        images: {
+          ...(model.inputLimits?.images?.maxPerRequest !== undefined && { maxPerRequest: model.inputLimits.images.maxPerRequest }),
+          ...(model.inputLimits?.images?.maxPerMessage !== undefined && { maxPerMessage: model.inputLimits.images.maxPerMessage }),
+        },
+      },
+    }));
     assert.ok(expected.length > 0);
-    assert.deepEqual(adapter.listModels({ providerId: provider.id }), expected);
+    assert.deepEqual(snapshot.providers.find(({ id }) => id === provider.id)!.models, expected);
   }
 });
 
@@ -108,56 +92,59 @@ test("the catalogue message holds plain facts only", async () => {
   }
   visit(snapshot);
   assert.deepEqual([...keys].sort(), [
-    "api", "apiKey", "auth", "cacheRead", "cacheWrite", "contextWindow", "cost", "defaultModelId", "id", "images", "input", "inputLimits",
-    "inputTokensAbove", "interactiveLogin", "isSubscription", "jpegQuality", "loginLabel", "maxBytes", "maxHeight",
-    "maxPerRequest", "maxRequestBytes", "maxTokens", "maxWidth", "models", "name", "oauth", "output", "provider",
-    "providers", "reasoning", "resize", "revision", "supportedThinkingLevels", "tiers", "type",
+    "api", "cacheRead", "cacheWrite", "contextWindow", "cost", "id", "images", "input", "inputLimits", "inputTokensAbove", "maxPerRequest",
+    "maxRequestBytes", "maxTokens", "models", "name", "output", "provider", "providers", "reasoning", "revision", "supportedThinkingLevels", "tiers",
   ]);
 });
 
 test("a requested subset comes alone and a provider outside the catalogue is named as missing", async () => {
   const all = await ask({ kind: "list" });
-  const some = await ask({ kind: "list", providers: ["openai", "openrouter", "anthropic", "openrouter"] });
+  const some = await ask({ kind: "list", providers: ["openai", "kimi-coding", "anthropic", "kimi-coding"] });
   assert.deepEqual(some.snapshot, {
-    revision: all.snapshot.revision, providers: all.snapshot.providers.filter(({ id }) => id !== "google"),
+    revision: all.snapshot.revision, providers: all.snapshot.providers.filter(({ id }) => id === "anthropic" || id === "openai"),
   });
-  assert.deepEqual(some.missing, ["openrouter"]);
-  assert.equal(adapterFor(some.snapshot).inspectProvider("openrouter"), undefined);
+  assert.deepEqual(some.missing, ["kimi-coding"]);
   const none = await ask({ kind: "list", providers: ["constructor"] });
   assert.deepEqual(none.snapshot.providers, []);
   assert.deepEqual(none.missing, ["constructor"]);
 });
 
-test("the existing adapter enforces the listed levels, pictures and answer limit of a real model on a phone", async () => {
+test("the worker's list carries the levels, pictures and answer limit of a real model to the selection on a phone", async () => {
   const { snapshot } = await ask({ kind: "list" });
-  const adapter = adapterFor(snapshot);
-  const model = adapter.listModels({ providerId: "anthropic" }).find(({ supportedThinkingLevels, inputLimits }) =>
+  const accounts = ["anthropic", "google", "openai"].map((provider): AccountFacts =>
+    ({ account: `account:${provider}`, provider, label: "Own key", method: "api-key", state: "ready", revision: 1 }));
+  const model = snapshot.providers.find(({ id }) => id === "anthropic")!.models.find(({ supportedThinkingLevels, inputLimits }) =>
     !supportedThinkingLevels.includes("off") && inputLimits?.images?.maxPerRequest);
   assert.ok(model);
-  const wanted = { providerId: "anthropic", accountId: "own-anthropic", modelId: model.id } as const;
-  for (const thinkingLevel of model.supportedThinkingLevels) {
-    assert.equal(adapter.resolveSelection({ ...wanted, thinkingLevel }).ok, true);
-  }
-  const refused = (change: Partial<Parameters<typeof adapter.resolveSelection>[0]>) => {
-    const result = adapter.resolveSelection({ ...wanted, thinkingLevel: "high", ...change });
-    return result.ok ? undefined : result.code;
-  };
-  assert.equal(refused({ thinkingLevel: "off" }), "unsupported-thinking-level");
-  const pictures = Array.from({ length: model.inputLimits!.images!.maxPerRequest! }, () => ({ kind: "image" as const, bytes: 1 }));
-  assert.equal(refused({ attachments: pictures }), undefined);
-  assert.equal(refused({ attachments: [...pictures, { kind: "image" }] }), "too-many-images-per-request");
-  assert.equal(refused({ requestBytes: model.inputLimits!.maxRequestBytes! + 1 }), "request-bytes-exceeded");
-  assert.equal(refused({ answerLimit: { maxOutputTokens: model.maxTokens! } }), undefined);
-  assert.equal(refused({ answerLimit: { maxOutputTokens: model.maxTokens! + 1 } }), "output-token-limit-exceeded");
+  const plan = (wanted: Wanted, longest = 0) =>
+    selection({ form: "phone", catalogue: snapshot, routes, accounts, choice: undefined, payers: accounts, servers: [], longest })
+      .plan({ model: `anthropic/${model.id}`, level: "high", ...wanted });
+  const refused = (wanted: Wanted) => { const found = plan(wanted); return "why" in found ? found.why : undefined; };
+  const answer = (longest: number) => { const found = plan({}, longest); return "why" in found ? found.why : found.answer; };
+  for (const level of model.supportedThinkingLevels) assert.equal(refused({ level }), undefined);
+  assert.equal(refused({ level: "off" }), "unsupported-thinking-level");
+  const pictures = model.inputLimits!.images!.maxPerRequest!;
+  assert.equal(refused({ pictures }), undefined);
+  assert.equal(refused({ pictures: pictures + 1 }), "too-many-images-per-request");
+  assert.equal(refused({ bytes: model.inputLimits!.maxRequestBytes! + 1 }), "request-bytes-exceeded");
+  assert.equal(answer(model.maxTokens), model.maxTokens);
+  assert.equal(answer(model.maxTokens + 1), model.maxTokens);
 });
 
-test("the worker carries all three supported provider APIs via shims and none of the vendor SDKs or sign-in clients", () => {
+test("the host takes no list that carries an address or anything else that it doesn't know", async () => {
+  const said = await ask({ kind: "list" }), [first, ...others] = said.snapshot.providers, [model, ...models] = first!.models;
+  assert.equal(listing.check(said).ok, true);
+  const leaking = [{ ...first, models: [{ ...model, baseUrl: "https://user:pass@proxy.example.invalid/v1" }, ...models] }, ...others];
+  assert.equal(listing.check({ ...said, snapshot: { ...said.snapshot, providers: leaking } }).ok, false);
+});
+
+test("the worker carries the supported provider APIs and none of the vendor SDKs or sign-in clients", () => {
   assert.deepEqual(bundle.imports, []);
   assert.deepEqual(bundle.shipped.filter(file =>
     /\/pi-ai\/dist\/auth\//.test(file) ||
     (/\/pi-ai\/dist\/providers\//.test(file) && !/\/providers\/(data\/|[\w-]+\.models\.js|model-data-)/.test(file)) ||
     /node_modules\/(@google|@anthropic-ai|@aws-sdk|openai)\//.test(file)), []);
-  for (const apiFile of ["google-generative-ai.js", "anthropic-messages.js", "openai-responses.js"]) {
+  for (const apiFile of ["google-generative-ai.js", "anthropic-messages.js", "openai-responses.js", "openai-completions.js", "mistral-conversations.js"]) {
     assert.ok(bundle.shipped.some(file => file.endsWith(`/pi-ai/dist/api/${apiFile}`)), apiFile);
   }
 });

@@ -391,13 +391,15 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
         let next: string | null = null;
         if (slice.length && (more || skip + slice.length < ordered.length)) {
           next = String(++sequence);
-          lruSet(pages, next, { ...position, heads: readable, partial, skip: skip + slice.length });
+          lruSet(pages, next, {
+            ...position, heads: readable, tip: tip && readable.includes(tip) ? tip : null, partial, skip: skip + slice.length,
+          });
         }
         const mark = "git:" + readable.join(",");
         for (const item of slice) {
           const key = item.id + "\0" + item.path;
           if (listed.size >= 2000) listed.delete(listed.keys().next().value!);
-          listed.set(key, heads.length === 1 && tip ? null : binding);
+          listed.set(key, readable.length === 1 && readable[0] === tip ? null : binding);
         }
         return {
           state: partial ? "partial" : slice.length ? "ready" : "empty",
@@ -423,7 +425,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
         for (const item of versions) out.set(item.id, { is: "unreadable" });
         return out;
       }
-      const { binding } = await bindingFor(repo, signal);
+      const { binding, failed } = await bindingFor(repo, signal);
       let current: Awaited<ReturnType<typeof tips>> | undefined;
       const valid: { readonly id: string; readonly oid: string; readonly path: string }[] = [];
       for (const { id, path } of versions) {
@@ -437,7 +439,7 @@ export function gitSource(root: string, options: GitSourceOptions = {}): GitNote
           if (seen !== null && seen !== binding) {
             current ??= await tips(repo, binding, signal);
             if (!await reachable(repo, commit, current.heads, signal)) {
-              out.set(id, { is: "gone" });
+              out.set(id, { is: failed || current.partial ? "unreadable" : "gone" });
               continue;
             }
           }

@@ -109,7 +109,7 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
 }
 
 const rankOf = ({ what }: Declared) => (what.data as ViewData).rank;
-export const isSide = ({ what }: Declared) => (what.data as ViewData).place === "side";
+export const isSide = ({ what }: Declared) => (what.data as ViewData).place !== "main";
 /** The views that are places, in their order, those beside the notes last; with `orbit` only those that are there now for this person, by the question that every way is asked. */
 export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
 

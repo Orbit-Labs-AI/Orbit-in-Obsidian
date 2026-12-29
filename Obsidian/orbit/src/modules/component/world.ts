@@ -249,7 +249,7 @@ export class BlockRegistry {
   }
 
   language(): Language {
-    return this.#context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh";
+    return this.#context.say({ zh: "中文", en: "English" }) === "English" ? "en" : "zh";
   }
 
   workspace(): Here["workspace"] {

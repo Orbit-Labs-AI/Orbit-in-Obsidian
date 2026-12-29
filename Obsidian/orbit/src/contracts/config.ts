@@ -136,7 +136,7 @@ export const places = {
   general: ["basics", "window", "work"],
   features: [],
   sync: ["method", "git"],
-  files: ["file-list", "file-list-more", "folders", "into-notes"],
+  files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "citations", "card-look", "card-x", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],
@@ -210,6 +210,7 @@ export interface Setting<T = any> {
   readonly normal: T;
   readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device";
+  readonly private?: true;
   readonly level: "main" | "advanced";
   readonly at?: Place;
   readonly order?: number;
@@ -292,6 +293,8 @@ export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void)
 
 export interface PartData {
   readonly id: string;
+  readonly name?: Name;
+  readonly words?: readonly Name[];
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
