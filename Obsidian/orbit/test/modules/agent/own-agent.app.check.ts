@@ -10,11 +10,14 @@ const NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of the
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
 
-const call = (name: string, input: object, press = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean) => {
-  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  try { return (await orbit.me.call(orbit.named(name), input, press ? { press: orbit.press() } : {})).out ?? null; }
+const call = (name: string, input: object, press = false, shown = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean, shown: boolean) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, op = orbit.named(name);
+  try {
+    const plan = shown ? (await orbit.me.call(op, input, { dry: true })).plan.seal : undefined;
+    return (await orbit.me.call(op, input, press ? { press: orbit.press(), ...plan ? { plan } : {} } : {})).out ?? null;
+  }
   catch (error: any) { return { refused: error.code, says: error.says?.en ?? String(error) }; }
-}, name, input, press);
+}, name, input, press, shown);
 const done = (out: any): any => { assert.ok(!out?.refused, JSON.stringify(out)); return out; };
 
 const next = () => Promise.race([providers.next(), new Promise<never>((_, reject) => setTimeout(async () => reject(new Error("nothing reached the provider: " + (await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "")).slice(0, 600))), 8000))]);
@@ -74,7 +77,7 @@ const begin: Steps = [
     const before = done(await call("model.status", {}));
     console.log("    " + JSON.stringify(before).slice(0, 900));
     assert.equal(before.blocked?.why, "consent");
-    done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true));
+    done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true, true));
     assert.equal(done(await call("model.status", {})).blocked, null);
   }],
 ];
