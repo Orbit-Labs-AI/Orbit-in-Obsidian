@@ -81,7 +81,7 @@ Asks the server which models it has and notes them. Nothing of your notes is sen
 
 ### Choose a model (`model.choose`)
 
-Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree.
+Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use.
 
 | Property | Value |
 | --- | --- |
@@ -202,7 +202,7 @@ Adds a model server by its address, such as Ollama on this computer.
 
 ### Stop sending text to a provider (`model.delete-consent`)
 
-Takes back everything this device has agreed to for this account.
+Revoke consent on this device for one purpose or, if omitted, for all uses of this account.
 
 | Property | Value |
 | --- | --- |
@@ -215,6 +215,7 @@ Takes back everything this device has agreed to for this account.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `account` | `key(account)` | Yes | Which account |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 
 #### Answer
 
@@ -347,7 +348,7 @@ No input.
 
 ### Check the local search model (`model.local-info`)
 
-Checks the runtime, model size and free space on this computer without going online.
+Checks the runtime, model size and free space on this computer, and whether another member still uses it, without going online.
 
 | Property | Value |
 | --- | --- |
@@ -368,6 +369,7 @@ No input.
 | `free` | `integer (>= 0)` | Yes | — |
 | `bytes` | `integer (>= 0)` | Yes | — |
 | `sha` | `string (<= 64)` | Yes | — |
+| `usedByOthers` | `boolean` | Yes | Another member on this device still uses this model |
 
 #### Example
 
@@ -379,7 +381,7 @@ No input.
 
 ### Manage the local search model (`model.manage-local`)
 
-Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file.
+Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file; while another member on this device still uses it, removing only clears your own choice.
 
 | Property | Value |
 | --- | --- |

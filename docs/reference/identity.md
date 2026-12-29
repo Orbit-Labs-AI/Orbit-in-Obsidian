@@ -9,7 +9,7 @@ Who acts here: I, my devices and my agents.
 | Module | `identity` |
 | Needs | `host`, [`store`](store.md) |
 | Availability | Always on |
-| Platforms | 20 not stated |
+| Platforms | 19 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -417,7 +417,7 @@ What was written there shows my name. It changes the name only and gives no righ
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person or agent |
 | Feature | `identity.writer` |
 
 #### Input
@@ -437,8 +437,10 @@ No output.
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
 | `over` | Orbit is about to start anew on this device. Try again in a moment |
+| `person-only` | Only you can stop trusting this device. |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
+| `trusted` | This device is still trusted and can’t be marked as not mine. Remove it instead. |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
 
 ### List remote agents (`identity.list-agents`)
@@ -595,8 +597,10 @@ No output.
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
 | `over` | Orbit is about to start anew on this device. Try again in a moment |
+| `person-only` | Only you can stop trusting this device. |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
+| `trusted` | This device is still trusted and can’t be marked as not mine. Remove it instead. |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
 
 ### Start this device anew (`identity.renew-device`)
@@ -703,18 +707,20 @@ No output.
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
 | `over` | Orbit is about to start anew on this device. Try again in a moment |
+| `person-only` | Only you can stop trusting this device. |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
+| `trusted` | This device is still trusted and can’t be marked as not mine. Remove it instead. |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
 
 ### I didn’t write that (`identity.unlink-records`)
 
-What was written there no longer shows my name; if it is a device, it isn’t trusted any more either.
+What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust.
 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person or agent |
 | Feature | `identity.writer` |
 
 #### Input
@@ -722,6 +728,7 @@ What was written there no longer shows my name; if it is a device, it isn’t tr
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `source` | `string (<= 200)` | Yes | The key of a device, or a name in old records such as old:personal:me |
+| `undecided` | `boolean` | No | Leave the author undecided |
 
 #### Answer
 
@@ -734,8 +741,10 @@ No output.
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
 | `over` | Orbit is about to start anew on this device. Try again in a moment |
+| `person-only` | Only you can stop trusting this device. |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
+| `trusted` | This device is still trusted and can’t be marked as not mine. Remove it instead. |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
 
 ### Change a name (`identity.update`)
@@ -745,7 +754,7 @@ Changes my name, or the name of this device.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person or agent |
 | Feature | `identity.alias` |
 
 #### Input
