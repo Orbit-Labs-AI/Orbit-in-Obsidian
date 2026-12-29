@@ -1,6 +1,6 @@
 import { repository } from "../../contracts/project.ts";
 import type { Net } from "../../contracts/services.ts";
-import type { Item, Message, Mode, Problem, Reading } from "../../contracts/forge.ts";
+import { copyLimit, type Item, type Message, type Mode, type Problem, type Reading, type Snapshots } from "../../contracts/forge.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 
 const api = "https://api.github.com";
@@ -89,6 +89,8 @@ function checks(node: unknown, id: string): Item["checks"] {
   }
 }
 
+const bytes = (reading: Reading) => new TextEncoder().encode(JSON.stringify(reading)).length;
+
 export function withoutItem(answer: Reading, number: number): Reading {
   return { ...answer, items: answer.items.filter(item => item.number !== number), partial: true };
 }
@@ -98,6 +100,7 @@ function withdraw(copy: Copy, number: number) {
   copy.answer = withoutItem(copy.answer, number);
   copy.byNumber = new Map(copy.answer.items.map(item => [item.number, item]));
   copy.items = [];
+  copy.size = bytes(copy.answer);
 }
 
 export class GitHub {
@@ -118,6 +121,37 @@ export class GitHub {
     this.#token = token;
     this.#rejected = rejected;
     ctx.signal.addEventListener("abort", this.#stop, { once: true });
+  }
+
+  get copies(): Snapshots {
+    return Array.from(this.#copies, ([key, { answer }]) => ({ key, answer }));
+  }
+
+  restore(copies: Snapshots) {
+    for (const { key, answer } of copies) {
+      this.#keep(key, {
+        answer, order: ++this.#serial, byNumber: new Map(answer.items.map(item => [item.number, item])),
+        size: bytes(answer), items: [], comments: [], reviews: [],
+      });
+    }
+  }
+
+  #keep(key: string, copy: Copy) {
+    this.#copies.delete(key);
+    this.#copies.set(key, copy);
+    let bytes = 0, lists = 0, details = 0, items = 0;
+    for (const [name, kept] of [...this.#copies].reverse()) {
+      const list = name.endsWith("#0");
+      if (bytes + kept.size > copyLimit.bytes || items + kept.byNumber.size > copyLimit.items ||
+        (list ? lists >= copyLimit.lists : details >= copyLimit.details)) {
+        this.#copies.delete(name);
+        continue;
+      }
+      bytes += kept.size;
+      items += kept.byNumber.size;
+      if (list) lists++;
+      else details++;
+    }
   }
 
   #stop = () => this.end();
@@ -202,14 +236,7 @@ export class GitHub {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
         for (const number of withdrawn) withdraw(copy, number);
         if (!this.#current(repo, key, copy)) return empty("failed");
-        this.#copies.delete(key);
-        this.#copies.set(key, copy);
-        let size = [...this.#copies.values()].reduce((total, kept) => total + kept.size, 0);
-        for (const [name, kept] of this.#copies) {
-          if (this.#copies.size <= 16 && size <= 4_000_000) break;
-          size -= kept.size;
-          this.#copies.delete(name);
-        }
+        this.#keep(key, copy);
         return copy.answer;
       }).catch((error: unknown): Reading => {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
@@ -338,7 +365,7 @@ export class GitHub {
     } catch (error) {
       if (error instanceof Failure && (error.problem === "rejected" ||
         (!checking && !["limited", "offline", "failed"].includes(error.problem)))) throw error;
-      if (saved && number && (!comments.length || (saved.reviews.length && !reviews.length))) throw error;
+      if (saved && number && (!comments.length || (saved.answer.conversation.some(message => message.review) && !reviews.length))) throw error;
       problem = error instanceof Failure ? error.problem : "failed";
     }
     const conversation = [...comments, ...reviews].flatMap(page => page.rows.flatMap(row => row.value ?? []))
@@ -346,6 +373,6 @@ export class GitHub {
     const partial = !!(problem || items.at(-1)?.next || comments.at(-1)?.next || reviews.at(-1)?.next);
     const answer: Reading = { source: "live", checked, partial, items: values, conversation,
       ...(problem && { problem }), ...this.#wait() };
-    return { answer, order, byNumber: new Map(values.map(item => [item.number, item])), items, comments, reviews, size: JSON.stringify(answer).length };
+    return { answer, order, byNumber: new Map(values.map(item => [item.number, item])), items, comments, reviews, size: bytes(answer) };
   }
 }

@@ -41,16 +41,25 @@ export const readGitHub = operation({
   },
   input: shape({ repository: text(200), number: maybe(number), mode: maybe(mode) }), output: reading,
 });
+export const copyLimit = { lists: 16, details: 20, items: 2_000, bytes: 4_000_000 };
+const snapshots = list(shape({ key: text(220), answer: reading }), copyLimit.lists + copyLimit.details);
+export type Snapshots = Of<typeof snapshots>;
 export const connection = collection({
   id: "forge.connection", feature: "forge.account-pinned", name: { zh: "这台设备上的 GitHub 连接", en: "GitHub connection on this device" },
   place: "device", most: 1, key: { key: key("connection") },
-  fields: { revision: number, host: maybe(text(200)), login: maybe(text(100)), id: maybe(number), since: maybe(moment()) },
+  fields: { revision: number, copies: maybe(snapshots), host: maybe(text(200)), login: maybe(text(100)), id: maybe(number), since: maybe(moment()) },
 });
 export const rotate = operation({
   id: "forge.change-account", feature: "forge.account-pinned", does: "write", silent: true, agent: "never", uses: [secrets],
   name: { zh: "更换 GitHub 连接", en: "Change GitHub connection" },
   what: { zh: "立即停用旧连接。新令牌只能在窗口里填写。", en: "End the old connection. A new token can only be entered in the window." },
-  input: shape({}), output: shape({ revision: number }), writes: [writes(connection, { create: true, fields: ["revision"] })],
+  input: shape({}), output: shape({ revision: number }), writes: [writes(connection, { create: true, fields: ["revision", "copies"] })],
+});
+export const keepCopies = operation({
+  id: "forge.keep-copies", feature: "forge.snapshots", does: "write", silent: true, agent: "may",
+  name: { zh: "保存 GitHub 本机副本", en: "Save GitHub device copies" },
+  what: { zh: "只在这台设备上保存当前连接读到的内容。", en: "Keep this connection’s readings on this device only." },
+  input: shape({ revision: number }), writes: [writes(connection, { fields: ["copies"] })],
 });
 export type Account = { login: string } | { problem: Problem };
 export interface Entry { change(token: string | null, caller: Speaker, press: Gesture | undefined): Promise<Account> }
@@ -123,7 +132,7 @@ export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
   needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed],
-  operations: { rotate, copyLink, keepAttempt, linkItem, openGitHub, readGitHub, settleAttempt }, points: [gitHubEntry],
+  operations: { rotate, copyLink, keepAttempt, keepCopies, linkItem, openGitHub, readGitHub, settleAttempt }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
     github,

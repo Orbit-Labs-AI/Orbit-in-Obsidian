@@ -337,5 +337,7 @@ test("bounded copies, bad repo keys and pagination links never expand the creden
   fake.items = Array.from({ length: 40 }, (_, i) => issue(i + 1));
   for (const item of fake.items) await client.read(repo, item.number);
   assert.equal((await client.read(repo, 1, "copy")).source, "none");
+  assert.equal((await client.read(repo, 20, "copy")).source, "none");
+  assert.equal((await client.read(repo, 21, "copy")).source, "copy");
   assert.equal((await client.read(repo, 40, "copy")).source, "copy");
 });

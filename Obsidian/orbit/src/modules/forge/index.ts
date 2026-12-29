@@ -31,9 +31,14 @@ export default implement(forgeModule, ctx => {
       rotate(tx) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
         const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
-        if (row) tx.change(connection, account, { revision });
+        if (row) tx.change(connection, account, { revision, copies: [] });
         else tx.create(connection, { revision }, { key: account });
         return { revision };
+      },
+      keepCopies(tx, { revision }) {
+        const copies = session.copies;
+        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
+          tx.change(connection, account, { copies });
       },
       readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? session.read(input.repository, input.number, input.mode) : empty("denied"),

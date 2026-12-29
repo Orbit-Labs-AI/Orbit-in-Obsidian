@@ -1,4 +1,4 @@
-import { changed, connection, rotate, type Account, type Entry, type Mode, type Problem } from "../../contracts/forge.ts";
+import { changed, connection, keepCopies, rotate, type Account, type Entry, type Mode, type Problem } from "../../contracts/forge.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { empty, GitHub } from "./client.ts";
@@ -17,10 +17,13 @@ export class Session implements Entry {
   constructor(context: Context) {
     this.#ctx = context;
     this.#name = "github.com/" + digest(JSON.stringify([context.device, context.me]));
-    this.#revision = context.get(connection, account)?.revision ?? 0;
+    const saved = context.get(connection, account);
+    this.#revision = saved?.revision ?? 0;
     context.live(connection, {}, () => this.#sync());
+    if (saved?.copies?.length && context.has(secrets) && context.has(net)) this.#loading = this.#restore(saved.revision);
   }
   get login() { return this.#login; }
+  get copies() { return this.#login ? this.#client?.copies : this.#problem === "rejected" ? [] : undefined; }
   #sync() {
     const revision = this.#ctx.get(connection, account)?.revision ?? 0;
     if (revision !== this.#revision) {
@@ -82,8 +85,14 @@ export class Session implements Entry {
       if (!raw) return;
       const saved: unknown = JSON.parse(raw);
       if (!Array.isArray(saved) || saved[0] !== revision || typeof saved[1] !== "string" || typeof saved[2] !== "string") return;
-      this.#start(saved[2], revision);
+      const client = this.#start(saved[2], revision);
       this.#login = saved[1];
+      const copies = this.#ctx.get(connection, account)?.copies;
+      if (copies?.length) {
+        client.restore(copies);
+        for (const repository of new Set(copies.map(copy => copy.key.split("#")[0]!)))
+          this.#ctx.emit(changed, { repository, reset: false });
+      }
     } catch {
       if (this.#revision === revision && !this.#ctx.signal.aborted) {
         this.#loading = undefined;
@@ -99,10 +108,16 @@ export class Session implements Entry {
     const client = this.#client;
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
+    const withdrawn = answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem);
+    if (revision === this.#sync() && (answer.source === "live" || withdrawn || this.#problem === "rejected")) {
+      await this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async caller => {
+        await caller.call(keepCopies, { revision });
+      });
+    }
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
     const point = { repository: repo, ...(number && { number }) };
     if (answer.source === "live") this.#ctx.emit(changed, { ...point, reset: false });
-    else if (answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem))
+    else if (withdrawn)
       this.#ctx.emit(changed, { ...point, reset: true, problem: answer.problem });
     return answer;
   }

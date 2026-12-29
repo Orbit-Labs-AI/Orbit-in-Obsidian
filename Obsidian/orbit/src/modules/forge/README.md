@@ -11,13 +11,15 @@ Enter a personal access token for github.com in the window. Orbit asks GitHub wh
 
 Search by title, number, author or label, then filter by kind and state. “Closed” includes merged pull requests. Open a row to read its description and thread, copy the link or open GitHub in a browser. Orbit displays external text literally and offers HTTPS links instead of loading images.
 
-“Create task” uses the repository and number as the title so a private title won’t appear on a shared board. If a task already refers to that item, Orbit opens it. To connect a different task, select it under “Related tasks”. Choose “Make task wait for this item” if the task needs the issue closed or the pull request closed or merged. An unknown item cannot release a task. Open it to check its state again.
+“Create task” uses the repository and number as the title so a private title won’t appear on a shared board. If a non-archived task already refers to that item, Orbit opens it. To connect a different task, select it under “Related tasks”. Choose “Make task wait for this item” if the task needs the issue closed or the pull request closed or merged. An unknown item cannot release a task. Open it to check its state again.
 
 ## Which answer am I seeing?
 
 Opening or refreshing can ask GitHub. While the page is visible, the kernel checks once a minute whether the answer is at least a minute old. Closing the page stops these checks. REST reads use page validators; pull request checks come from separate read-only GraphQL queries in batches of up to 100. Those queries can cost quota even when no title changed.
 
-A list stops at 500 items. An item shows up to 100 comments and 100 reviews. Orbit marks partial answers and shows the age of a saved copy when a refresh fails. A missing item may be private; only an explicit removal is called gone. A redirect stops the request. A refused token ends the session. The client holds up to 16 answers and 4,000,000 serialized characters in memory. Closing Orbit discards them.
+A list stops at 500 items. An item shows up to 100 comments and 100 submitted reviews. Orbit marks partial answers and shows the age of a saved copy when a refresh fails. A missing item may be private; only an explicit removal is called gone. A redirect stops the request. A refused token ends the session. Losing access to one item or repository does not close other pages.
+
+Orbit keeps up to 16 lists and 20 item details on this device, with at most 2,000 items and 4,000,000 bytes of reading data in all. After a restart offline, you can read those copies and tasks can use their last known state. Switching accounts or disconnecting removes them. They never go into the vault or the shared log.
 
 ## Adding an act
 

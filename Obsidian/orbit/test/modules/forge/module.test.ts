@@ -6,7 +6,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createProject, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, getTask, tasks } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, getTask, tasks, ties } from "../../../src/contracts/task.ts";
 import { changed, forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
 import { bound } from "../../../src/modules/forge/display.ts";
 import { observe } from "../../../src/modules/forge/view.ts";
@@ -59,6 +59,63 @@ test("connecting needs a press, only the device keychain holds the key, and only
   assert.equal((await read()).items.length, 1);
   await device.close();
 });
+
+test("after a day and a restart offline the list, open item, conversation and waiting task keep their last reading", { tags: ["forge.snapshots"] }, async () => {
+  const { fake, world, device, project, change, read, begin, me } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  fake.items = [{ ...issue(1, true), title: "Only on Alice's device", state: "closed", pull_request: { merged_at: "2026-11-28T12:00:00Z" } }];
+  const list = await read();
+  const detail = async () => (await world.finish(me().call(readGitHub, { repository: repo, number: 1 }))).out;
+  const item = await detail();
+  const { out: { task } } = await world.finish(me().call(linkItem, { repository: repo, number: 1, project, wait: true }));
+  const ready = async () => (await world.finish(me().call(getTask, { task }))).out.facts?.ready;
+  assert.equal(await ready(), true);
+  const requests = fake.requests.length;
+  await device.close();
+  world.now += 86_400_000;
+  fake.online = false;
+  await begin();
+  let loaded = false;
+  const stop = me().items(ties, all => { loaded = all.some(item => item.data.kind === "github" && !!item.code); });
+  await world.run();
+  stop();
+  assert.equal(loaded, true, "the task view eagerly loads the GitHub tie source");
+  assert.equal(await ready(), true);
+  const copy = await read(), thread = await detail();
+  assert.equal(copy.source, "copy");
+  assert.equal(copy.problem, "offline");
+  assert.equal(copy.checked, list.checked);
+  assert.equal(copy.partial, false);
+  assert.equal(copy.items[0]?.state, "merged");
+  assert.equal(thread.checked, item.checked);
+  assert.equal(thread.conversation[0]?.body, "Message 1");
+  assert.equal(fake.requests.length, requests);
+  for (const path of device.disk.names()) assert.ok(!device.disk.peek(path)?.includes("Only on Alice's device"));
+  await device.close();
+});
+
+for (const how of ["sign out", "switch", "rejection", "withdrawal"] as const) {
+  test("device copies cannot survive " + how + " and restart", async () => {
+    const { fake, world, device, change, read, begin, me } = await start();
+    await world.finish(change("synthetic-first-entry"));
+    fake.items[0]!.title = "Retired private title";
+    await read();
+    const persisted = () => device.local.names().some(path => device.local.peek(path)?.includes("Retired private title"));
+    assert.equal(persisted(), true);
+    if (how === "sign out" || how === "switch") await world.finish(change(how === "switch" ? "synthetic-second-entry" : null));
+    else {
+      fake.intercept = () => response(how === "withdrawal" ? 410 : 401);
+      await world.finish(me().call(readGitHub, { repository: repo, number: 1 }));
+    }
+    await world.run();
+    assert.equal(persisted(), false);
+    await device.close();
+    fake.online = false;
+    await begin();
+    assert.equal((await read()).items.length, 0);
+    await device.close();
+  });
+}
 
 test("switching account aborts a held private answer, rejects an obsolete observer and sign-out drops the secret", { tags: ["forge.account-pinned"] }, async () => {
   const { world, fake, me, device, change, read, raw } = await start();
