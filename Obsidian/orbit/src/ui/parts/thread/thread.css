@@ -401,8 +401,20 @@
     padding: 0 0 7px 7px;
   }
 
-  /* Beside the press that sends there is no room for words in a sidebar. */
-  @container orbit (inline-size < 320px) {
+  /* Beside the press that sends there is no room for words in a sidebar, and in a narrow one none for the actions either. */
+  @container orbit (inline-size < 17em) {
+    .orbit-thread-head {
+      flex-wrap: wrap;
+    }
+
+    .orbit-thread-foot-extra[data-inside] {
+      grid-area: 3 / 1;
+      max-inline-size: none;
+      padding: 4px 0 0;
+    }
+  }
+
+  @container orbit (17em <= inline-size < 23em) {
     .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action {
       padding-inline: var(--orbit-inset);
     }
