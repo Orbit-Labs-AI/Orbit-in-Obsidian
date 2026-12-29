@@ -76,7 +76,7 @@ Git 团队中写入私密内容前的严格证明。在没有共享同步的 Git
 
 费用上限与用量记录。请求发出前，`model.reserve-request` 会按公开价格预留其最高估算费用。设备设置 `model.month-limit` 默认每月估算 20 美元（`0` 表示不限制）。可能把本月估算费用推过上限的请求会在发送前以 `month-limit` 拒绝。发送后被中断或缺少完整用量计数的请求会按最高估算保留。发往你自己模型服务器的请求不受此上限拦截。价格未知的服务不会计入美元总额，也不会瞎猜价格。这些数字是本机估算，不是服务商账单；可通过 `model.list-usage` 查看。
 
-账号与订阅方式。AlphainO 的直接账号（`auth.accounts`）只接受 `api-key` 方式。密钥通过请求服务商模型列表来检查（在移动端 Anthropic 会自动加上浏览器直连请求头）。内置直接路由覆盖 Anthropic、Google、OpenAI、DeepSeek、Moonshot AI（月之暗面）、MiniMax、xAI、OpenRouter、Groq、Mistral，以及自建的 OpenAI 兼容模型服务。在电脑上还可以接入外部 Pi（1.12 或更高版本），用 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅供 `@Pi` 使用；这些配置档案位于仓库之外，不与 AlphainO 共享登录状态，并且当 Pi 未登录时不会自动改扣 API 密钥。
+账号与订阅方式。AlphainO 的直接账号（`auth.accounts`）只接受 `api-key` 方式。密钥通过请求服务商模型列表来检查（在移动端 Anthropic 会自动加上浏览器直连请求头）。内置直接路由覆盖 Anthropic、Google、OpenAI、DeepSeek、Moonshot AI（月之暗面）、MiniMax、xAI、OpenRouter、Groq、Mistral，以及自建的 OpenAI 兼容模型服务。在电脑上还可以接入外部 Pi（已用 Pi 1.12 测试），用 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra 订阅供 `@Pi` 使用；这些配置档案位于仓库之外，不与 AlphainO 共享登录状态，并且当 Pi 未登录时不会自动改扣 API 密钥。
 
 搜索向量与排序模型。电脑上的本地语义搜索只有在审阅 Apache 2.0 许可证和文件大小并接受下载后才会下载 EmbeddingGemma 2；下载前会预留额外的 512 MiB 可用磁盘空间，并拒绝把缓存放进仓库内部或符号链接指向的位置。语义搜索和排序模型也可以改用 Google API 账号或你自己的模型服务器；每项用途单独征求同意，更换模型或付费账号会撤回待生效的许可。在手机和平板电脑上，Orbit 搜索文字、名称和拼音，而不加载向量模型。
 
@@ -105,7 +105,7 @@ Orbit 的使用数据上报是一个可选的构建期模块，运行时默认�
 
 带 `--usage` 的直接构建包中的行为。设置 `telemetry.send`（id 为 `telemetry.send`，标签为 **发送使用数据**）的默认值是 false（`src/contracts/telemetry.ts` 中 `normal: false`）。只有同时满足以下条件，发送器才开始统计或发送：
 
-1. 首页窗口在这台设备上记录了该设置已经向用户说明过（`start.told` 包含 `telemetry.send`）；
+1. 首页窗口在这台设备上记录了该设置已经向用户说明过（`config.start` 的 `told` 包含 `telemetry.send`）；
 2. 该开关已启用且未被策略锁定；
 3. 生效值的来源是本人或这台设备（`choice.from` 为 `"person"` 或 `"device"`），而非远程脚本或未经确认的修改；
 4. 环境检测与网络服务检查都判断设备当前联网。

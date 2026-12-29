@@ -26,7 +26,7 @@ Orbit 要求的最低 Obsidian 版本为 `1.15.0`（见 `Obsidian/orbit/manifest
 | --- | --- | --- |
 | macOS | 主要桌面目标 | 主要开发环境与本地 Obsidian 应用测试宿主。任务、评论、审阅、导出、设置和隔离测试仓库均在 macOS 上运行检查。尚未记录使用经校验的正式发布包完成安装的验证结果。 |
 | Windows | 支持的桌面目标，验证尚不完整 | `src/platform/desktop/` 中已有桌面打包代码以及 Windows 路径、进程与原子写入处理，`.github/workflows/windows-app.yml` 也定义了 Windows 上的 Obsidian 应用检查。但在 2026-12-30 查看的近期托管工作流运行均为跳过状态，尚未在 Windows 硬件上用正式发布包完成完整人工走查。 |
-| Linux | 可运行桌面构建，人工验证尚不完整 | 使用同一插件产物，并提供 Linux 安装启动脚本（`install.sh`）。Linux 已用于自动化构建与测试，但用打包发布物完成完整人工走查仍待执行。在 Windows 或 Linux 导出 PDF 时，如有需要请在“中文、日文、韩文”下选择对应字体。 |
+| Linux | 可运行桌面构建，人工验证尚不完整 | 使用同一插件产物，并提供 Linux 安装启动脚本（`install.sh`）。Linux 已用于自动化构建与测试，但用打包发布物完成完整人工走查仍待执行。在 Windows 或 Linux 导出 PDF 时，如有需要请在 **中日韩字体** 下选择对应字体。 |
 | iOS（iPhone） | 未用正式发布包在实体设备上验证 | 移动端类型检查随 `npm run typecheck` 运行，界面适配手机抽屉与底部面板。Git 子进程、本地模型服务、向量语义搜索和外部 Agent 程序改由电脑承担；手机使用关键词搜索与网页模型接口。移动端 PDF 导出依赖 Obsidian `1.16` 及以上版本的原生打印能力，并受相应平台限制。 |
 | iPadOS（iPad） | 未用正式发布包在实体设备上验证 | 触控布局、个人仓库的 Obsidian Sync、Word 与 Markdown 导出以及网页模型 AlphainO 调用均已声明支持平板。Git 同步、本地模型服务与向量搜索模型仍在电脑上运行；PDF 导出在 Obsidian `1.16` 及以上版本使用原生打印，不支持 CSS 页眉页脚。使用正式发布包的 iPad 实机验证仍待完成。 |
 | Android | 暂停 | 项目负责人已暂停 Android 的主动开发与模拟器测试。当前发布计划不依赖 Android 验证，在测试恢复前不声明支持 Android。 |

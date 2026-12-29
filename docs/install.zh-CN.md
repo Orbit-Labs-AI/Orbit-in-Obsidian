@@ -61,11 +61,11 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-`npm run build` 把 `main.js`、`manifest.json`、`styles.css` 和 `THIRD_PARTY_NOTICES.txt` 写入 `Obsidian/orbit/dist/`，该目录不纳入 Git。按[手动安装](#手动安装)把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `Orbit Test/.obsidian/plugins/orbit/`，然后刷新插件列表并启用 Orbit in Obsidian。源码上要跑的检查见[参与贡献](../CONTRIBUTING.zh-CN.md)。
+`npm run build` 把 `main.js`、`manifest.json` 和 `styles.css` 写入 `Obsidian/orbit/dist/`，该目录不纳入 Git（第三方许可说明会从 `Obsidian/orbit/THIRD_PARTY_NOTICES.txt` 嵌入 `main.js`）。按[手动安装](#手动安装)把这三个文件复制到 `Orbit Test/.obsidian/plugins/orbit/`，然后刷新插件列表并启用 Orbit in Obsidian。源码上要跑的检查见[参与贡献](../CONTRIBUTING.zh-CN.md)。
 
 ## 首次启动
 
-重新打开测试仓库并关闭设置。Orbit 会立即启动，不修改你当前的主题。首页 **Orbit 可以用了** 说明在这台设备上从哪里打开看板、收件箱和设置：电脑在右下角，平板在左侧边栏，手机在右下角的菜单。需要你选择的设置和选项列在它下面，例如窗口的外观；带下划线的词都可以改。点 **开始使用** 确认。这一页最多出现两次。
+重新打开测试仓库并关闭设置。Orbit 会立即启动，不修改你当前的主题；角落里的轻提示会提供 Orbit 自己的外观，点击 **试试看** 即可试用（试用后可点击 **撤销**），之后不再出现。要打开指南，可在命令面板运行 **打开指南**。
 
 在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板，运行 **打开看板**。新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
 

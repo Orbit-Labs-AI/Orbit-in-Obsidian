@@ -18,7 +18,7 @@ updated: 2026-12-30
 1. 合入并核对各模块迁移。将仍在进行中的模块分支合入 `next`，核对 63 个功能目录与 `src/modules/index.ts` 接入的模块契约，并根据声明重新生成 `docs/reference/`。验收证据是在 `next` 上通过 `npm run check:registry`、`npm run check:docs` 和 `npm run check:boundaries`，而不是分支存在本身。
 2. 证明接管过程不丢数据。关闭正在跟踪的迁移与并发缺陷：[#127](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/127)（损坏或乱序的旧记录导致条目隐藏或重开）、[#120](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/120)（另一台设备移动笔记时产生的编辑仍停留在旧路径）以及 [#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)（传输方式与备份相互独立）。在虚构数据的副本上预演从 10 插件 dev.23 套件和 8 插件个人版 0.0.12 布局的接管，逐项核对设置、草稿、评论、审阅记录、任务日期以及重命名笔记的链接。参见[更新与迁移](docs/update.zh-CN.md)。
 3. 在两台机器上验证四种同步与备份组合。在两台具有独立身份、使用虚构仓库的真实机器上，验证纯本地、Obsidian Sync、Git 同步（`sync.git`），以及 Obsidian Sync 配合 Git 实时备份（`git.backup`）。私密路径不进入团队 Git，共享仓库中的私密内容只留在原设备上。参见[隐私说明](docs/privacy.zh-CN.md)。
-4. 完成首次进入模块的交互式引导。合入 `zone12/interactive-onboarding` 分支的模块浮动引导引擎与 14 个界面目录，提供 system.module-guides 设置以及 system.start-module-guide 和 system.reset-module-guides 操作。验证浮动卡片不会遮挡弹窗，不会破坏现有检查弹窗数量的测试，并在中英文和窄屏下行为正确。
+4. 完成首次进入模块交互式引导的界面打磨。模块浮动引导引擎、14 个界面目录、`system.module-guides` 设置以及 `system.start-module-guide` 和 `system.reset-module-guides` 操作已合入 `next`；完成精简卡片样式调整，并在中英文与窄屏下验证浮动卡片不会遮挡弹窗或破坏弹窗数量测试。
 5. 在启用遥测打包前确定策略。消除代码现状（`telemetry.send` 默认 false、回环接收地址 `http://127.0.0.1:8411`、发布工作流不传 `--usage`）与负责人关于 `fhxgs.cc` 接收服务器决定之间的差距。根据负责人最终确认的策略统一修改 `host.offline-default` 文字、默认值和[隐私说明](docs/privacy.zh-CN.md)，并验证社区构建不含上报模块。
 6. 产出并验证候选发布包。在 `next` 上选定提交，记录发布检查与受保护修改的确切提交审阅结果，按[发布流程](docs/releases.zh-CN.md)构建并核验 `orbit-installer.zip` 和 `SHA256SUMS`，并在[发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md#验证状态)中如实写明预发布状态。
 

@@ -22,7 +22,14 @@ No. Use a new, empty test vault with made-up notes, and rehearse migration only 
 
 ## How do I move from the 10-plugin Team suite or the 8-plugin Personal suite?
 
-Do the plugin switch and record import on a computer; phones and tablets do not rewrite the plugin list. Keep the old plugin folders installed, but Orbit stays asleep while an earlier Orbit plugin is enabled or running (`obsidian-git` alone does not put it to sleep). Keep the active plugin list local to each computer, run **Review legacy plugins**, choose **Check only** in **Switch Orbit plugins** to inspect findings, and press **Switch and reload** only when preflight is clear. Then run **Import records** and, for unsent local work, **Import old drafts on this device**. Original plugin files, settings, and drafts stay in place as backups, and Orbit backs up `community-plugins.json` and `hotkeys.json` before replacing them. Full steps are in [Update and migrate](update.md) and [Come from an earlier Orbit](guide/earlier.md).
+Do the plugin switch and record import on a computer; phones and tablets do not rewrite the plugin list.
+
+1. Keep the old plugin folders installed and keep the active plugin list local to each computer. While an earlier Orbit plugin is on, Orbit stays asleep (`obsidian-git` alone does not put it to sleep).
+2. Click **Orbit is asleep. Check the switch** in the status bar to open **Switch Orbit plugins**, check **Details**, and click **Switch and reload** once preflight is clear.
+3. After Obsidian reloads with Orbit awake, run **Review legacy plugins**, choose **Check only** to inspect counts, and then click **Import records**.
+4. For unsent local drafts, click **Import old drafts on this device**. Original plugin files, settings, and drafts stay in place as backups, and Orbit backs up `community-plugins.json` and `hotkeys.json` before replacing them.
+
+Full steps are in [Update and migrate](update.md) and [Come from an earlier Orbit](guide/earlier.md).
 
 ## Is Orbit open source, and what does it cost?
 
@@ -32,7 +39,7 @@ Orbit in Obsidian is free software under the [MIT License](../LICENSE). Model re
 
 Not inside AlphainO itself today. AlphainO's direct model accounts accept API keys only (`auth.accounts` allows method `api-key`) or a model server of your own. Anthropic's plan row states that Anthropic does not allow other programs to sign in with a Claude subscription, and Orbit is not registered for direct ChatGPT or Google AI Ultra sign-in in `src/modules/auth/providers.ts`.
 
-On a computer with Pi 1.12 or later, you can separately add a Pi profile under **Other agent programs** for ChatGPT (Codex), GitHub Copilot, or Google AI Ultra and use it when addressing `@Pi`. That Pi profile signs in with Pi's own command in a directory outside your vault. It does not sign AlphainO in, never passes a token to AlphainO, and never falls back to spending an API key when Pi is signed out. Details are in [Choose models and limit the cost](guide/models.md).
+On a computer (tested with Pi 1.12), you can separately add a Pi profile under **Other agent programs** for ChatGPT (Codex), GitHub Copilot, or Google AI Ultra and use it when addressing `@Pi`. That Pi profile signs in with Pi's own command in a directory outside your vault. It does not sign AlphainO in, never passes a token to AlphainO, and never falls back to spending an API key when Pi is signed out. Details are in [Choose models and limit the cost](guide/models.md).
 
 ## Does Orbit work offline?
 

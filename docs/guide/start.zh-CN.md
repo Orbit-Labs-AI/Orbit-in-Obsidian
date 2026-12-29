@@ -29,7 +29,7 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 
 只有某项设置没有合适的默认值、确实需要你决定时，才会弹出**Orbit 可以用了**（更新带来新选项时为**Orbit 更新了**），只列出新增的部分。点**开始使用**或关闭窗口即可完成；如果没关掉就退出了 Obsidian，下次打开时会再出现一次。
 
-想先跟着做几步，就点**看看第一步怎么走**，打开的会是指南，而不是看板。
+这个窗口出现时，可以点 **看看第一步怎么走** 打开指南，而不是看板；平时随时可以在命令面板运行 **打开指南**。
 
 ## 上手步骤和界面导览
 
@@ -54,7 +54,7 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 更新会保留测试仓库里的任务、评论、决策、已解决的讨论、设置和已停用的功能。更新前建议在同步范围外备份测试仓库并保留旧版 zip，万一新版本无法启动可以恢复。
 
 1. 完全退出 Obsidian。
-2. 解压新的 zip 安装包，仅用里面的 `main.js`、`manifest.json` 和 `styles.css` 替换测试仓库 `.obsidian/plugins/orbit/` 中的同名文件（保留 `data.json`，不要替换整个文件夹）。macOS 在访达里按 Cmd+Shift+. 显示以点开头的文件夹；Windows 在文件资源管理器里开启显示隐藏项目；Linux 在文件管理器里按 Ctrl+H。
+2. 重新运行新版 `orbit-installer.zip` 里的离线安装程序，或解压仅含插件的 ZIP（`orbit-<version>.zip`），仅用其中的 `main.js`、`manifest.json` 和 `styles.css` 替换测试仓库 `.obsidian/plugins/orbit/` 中的同名文件（保留 `data.json`，不要替换整个文件夹）。macOS 在访达里按 Cmd+Shift+. 显示以点开头的文件夹；Windows 在文件资源管理器里开启显示隐藏项目；Linux 在文件管理器里按 Ctrl+H。
 3. 重新打开 Obsidian。
 
 ## 暂停或移除

@@ -29,7 +29,7 @@ On install or update, Orbit starts at once and leaves your Obsidian theme alone.
 
 Only when a setting has no good default and needs your choice does **Orbit is ready** (or **Orbit was updated** after an update) open to show only what is new. Press **Start** or close the window to finish; if Obsidian closes before you dismiss it, it appears once more on the next start.
 
-To begin with a few guided steps, press **Take the first steps**: the guide opens instead of the board.
+When that window opens, you can press **Take the first steps** to open the guide instead of the board; otherwise run **Open the guide** from the command palette at any time.
 
 ## First steps and the tour
 
@@ -54,7 +54,7 @@ Each guide page below walks through one task from start to finish:
 Updating keeps your tasks, comments, decisions, resolved threads, settings and switched-off features inside the test vault. Keep a copy of the test vault outside sync and keep the previous zip so you can restore it if a new build does not start.
 
 1. Quit Obsidian completely.
-2. Unpack the new zip file and replace only `main.js`, `manifest.json` and `styles.css` inside `.obsidian/plugins/orbit/` of the test vault (keeping `data.json`, not replacing the whole folder). On macOS, press Cmd+Shift+. in Finder to show folders that begin with a dot; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H in your file manager.
+2. Run the new offline installer from `orbit-installer.zip`, or unpack the plugin-only ZIP (`orbit-<version>.zip`) and replace only `main.js`, `manifest.json` and `styles.css` inside `.obsidian/plugins/orbit/` of the test vault (keeping `data.json`, not replacing the whole folder). On macOS, press Cmd+Shift+. in Finder to show folders that begin with a dot; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H in your file manager.
 3. Open Obsidian again.
 
 ## Pause or remove it

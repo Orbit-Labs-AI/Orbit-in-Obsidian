@@ -61,11 +61,11 @@ npm ci --ignore-scripts
 npm run build
 ```
 
-`npm run build` writes `main.js`, `manifest.json`, `styles.css` and `THIRD_PARTY_NOTICES.txt` to `Obsidian/orbit/dist/`, which Git ignores. Copy `main.js`, `manifest.json` and `styles.css` into `Orbit Test/.obsidian/plugins/orbit/` as in [manual installation](#manual-installation), then refresh the plugin list and enable Orbit in Obsidian. The checks that run on the sources are listed in [Contributing](../CONTRIBUTING.md).
+`npm run build` writes `main.js`, `manifest.json` and `styles.css` to `Obsidian/orbit/dist/`, which Git ignores (third-party notices are embedded in `main.js` from `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`). Copy those three files into `Orbit Test/.obsidian/plugins/orbit/` as in [manual installation](#manual-installation), then refresh the plugin list and enable Orbit in Obsidian. The checks that run on the sources are listed in [Contributing](../CONTRIBUTING.md).
 
 ## First launch
 
-Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is. The first page, **Orbit is ready**, says where the board, the inbox and the settings are on this device: at the bottom right on a computer, in the left sidebar on a tablet, in the menu at the bottom right on a phone. Settings that need your choice stand below it, such as the look of the window; every underlined word can be changed. Select **Start** to confirm. The page appears at most twice.
+Reopen the test vault and close Settings. Orbit starts at once and leaves your theme as it is; a small notice in the corner offers Orbit's own look with **Try it** (followed by **Undo** if you try it) and never comes back. To open the guide, run **Open the guide** from the command palette.
 
 Open the command palette with `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux and run **Open the board**. Create a test task, restart Obsidian and check that the task is still there. Orbit stores its records in `Orbit-Ob/` at the vault root, and your notes stay in Markdown.
 
