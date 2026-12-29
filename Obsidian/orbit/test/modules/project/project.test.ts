@@ -7,6 +7,21 @@ import { Hub } from "../../kit/world/carriers.ts";
 
 const module = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
 
+test("a project may have several repository names, compared without case but displayed as written", async () => {
+  const world = new World(), device = new Device(world, [module], "ada");
+  const { me } = await device.open();
+  const { out: { project } } = await world.finish(me.call(createProject, { name: "Guide", repositories: ["Orbit/Tools", "Orbit/Docs"] }));
+  const repos = async () => (await world.finish(me.call(getProject, { project }))).out.repositories;
+  assert.deepEqual(await repos(), ["Orbit/Tools", "Orbit/Docs"]);
+  await world.finish(me.call(updateProject, { project, set: { repositories: { remove: ["orbit/tools"], add: ["Owner/Some.Name"] } } }));
+  assert.deepEqual(await repos(), ["Orbit/Docs", "Owner/Some.Name"]);
+  for (const repositories of [["x/Y", "X/y"], ["a/" + "x".repeat(199)], ["repo"], ["owner/.."], ["https://example.com/path"]]) {
+    await assert.rejects(world.finish(me.call(createProject, { name: "Other", repositories })), { code: "invalid" });
+  }
+  await assert.rejects(world.finish(me.call(updateProject, { project, set: { repositories: { add: ["../bad"] } } })), { code: "invalid" });
+  assert.deepEqual(await repos(), ["Orbit/Docs", "Owner/Some.Name"]);
+});
+
 test("the key survives changes of name and archive; a current name takes priority over a former one", async () => {
   const world = new World(), device = new Device(world, [module], "ada");
   const { me } = await device.open();

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 import type { Finding } from "../kit/visual/inspect.ts";
-import type { OrbitAppSession } from "./app.ts";
+import type { WalkSession } from "./hand.ts";
 import { Hand } from "./hand.ts";
 
 export type TouchStep = readonly [name: string, run: (hand: Touch) => Promise<void>];
@@ -36,6 +36,17 @@ function visualProbeBundle(): Promise<string> {
   return visualProbePromise;
 }
 
+export async function ensureVisualProbe(hand: Hand, app: WalkSession) {
+  if (await hand.run(() => "__orbitVisual" in window)) return;
+  const source = await visualProbeBundle();
+  const res = (await app.host.cdp!.send("Runtime.evaluate", { expression: source, returnByValue: true })) as {
+    exceptionDetails?: { text?: string; exception?: { description?: string } };
+  };
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "visual probe load failed");
+  }
+}
+
 interface KnownTouchGeometry {
   readonly finding: string;
   readonly code: Finding["code"];
@@ -50,11 +61,10 @@ const KNOWN_TOUCH_GEOMETRY: readonly KnownTouchGeometry[] = [
   { finding: "ui-131", code: "target-too-small", target: "span.orbit-list-fact>span.orbit-editable-word" },
   { finding: "ui-131", code: "control-overlap", target: "orbit-path-step", related: "span.orbit-editable-word" },
   { finding: "ui-131", code: "control-overlap", target: "span.orbit-editable-word", related: "orbit-path-step" },
-  { finding: "work-58", code: "control-overlap", target: "span.orbit-sentence-pattern-place>span.orbit-editable-word", related: "span.orbit-sentence-pattern-place>button.orbit-unfolding-action" },
-  { finding: "work-58", code: "control-overlap", target: "span.orbit-sentence-pattern-place>button.orbit-unfolding-action", related: "span.orbit-sentence-pattern-place>span.orbit-editable-word" },
+
 ];
 
-function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
+export function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
   return KNOWN_TOUCH_GEOMETRY.some(rule =>
     rule.code === hit.code
     && hit.target.includes(rule.target)
@@ -98,7 +108,7 @@ function inspect(selector: string, target: boolean, safe: ReturnType<typeof room
 }
 
 export class Touch extends Hand {
-  readonly #app: OrbitAppSession;
+  readonly #app: WalkSession;
   readonly #issues: string[] = [];
   readonly #geometrySeen = new Set<string>();
   #geometryMs = 0;
@@ -106,21 +116,10 @@ export class Touch extends Hand {
   #width = 0;
   #height = 0;
 
-  constructor(app: OrbitAppSession) {
+  constructor(app: WalkSession) {
     const pictures = process.env.ORBIT_APP_PICTURES;
     super((method, params) => app.host.cdp!.send(method, params), pictures && join(pictures, "touch-"));
     this.#app = app;
-  }
-
-  async #ensureVisualProbe() {
-    if (await this.run(() => "__orbitVisual" in window)) return;
-    const source = await visualProbeBundle();
-    const res = (await this.#app.host.cdp!.send("Runtime.evaluate", { expression: source, returnByValue: true })) as {
-      exceptionDetails?: { text?: string; exception?: { description?: string } };
-    };
-    if (res.exceptionDetails) {
-      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "visual probe load failed");
-    }
   }
 
   async #dismissEmulationMoveNotice() {
@@ -164,7 +163,7 @@ export class Touch extends Hand {
   }
 
   async geometry(label: string, hintSelector?: string) {
-    await this.#ensureVisualProbe();
+    await ensureVisualProbe(this, this.#app);
     await this.run((hintSelector: string | null) => new Promise<void>(done => {
       const SURFACE = ".orbit-dialog, .modal.mod-settings .vertical-tab-content, .orbit-page";
       let prev = "";
@@ -255,6 +254,11 @@ export class Touch extends Hand {
     console.log("Touch viewport:", this.#width, this.#height, "usable:", await this.run(room));
   }
 
+  async device() {
+    await this.until("Android phone", () => document.body.classList.contains("is-phone") && navigator.maxTouchPoints > 0 && typeof (window as any).require === "undefined");
+    [this.#width, this.#height] = await this.run(() => [innerWidth, innerHeight] as const);
+  }
+
   async emulate(form: Form) {
     const [width, height] = sizes[form === "split" ? "tablet" : form];
     await this.#size(width, height);
@@ -334,7 +338,7 @@ export class Touch extends Hand {
     const cdp = this.#app.host.cdp!, before = await this.run(() => performance.timeOrigin);
     await cdp.send("Inspector.enable");
     const crashed = Promise.withResolvers<void>();
-    cdp.on("Inspector.targetCrashed", crashed.resolve);
+    cdp.on("Inspector.targetCrashed", () => crashed.resolve());
     const remaining = age - (performance.now() - typed);
     if (remaining > 0) await delay(remaining);
     console.log("Page.crash after typing (ms):", Math.round(performance.now() - typed));

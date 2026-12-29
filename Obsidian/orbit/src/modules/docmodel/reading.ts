@@ -1,4 +1,5 @@
 import { notePath } from "../../contracts/docmodel.ts"
+import { noteTitle } from "../../shared/path.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import type { Files, Look } from "../../kernel/index.ts"
 import { limitedTo, nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
@@ -8,7 +9,7 @@ import { isUnit } from "../../shared/markdown/units.ts"
 import { HERE } from "./prove.ts"
 import { noNote, onItsWay } from "./words.ts"
 
-const titleOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "").toLowerCase()
+const titleOf = (path: string) => noteTitle(path).toLowerCase()
 
 export type ResolvedNote = ReturnType<typeof resolveNote>
 
