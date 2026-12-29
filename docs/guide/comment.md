@@ -26,7 +26,7 @@ Open threads sit under **Open threads**, resolved ones under **Resolved threads*
 
 Reply inside a thread when you want follow-up thoughts to stay beside the original comment in time order.
 
-Open the thread, type in **Write a reply**, and press **Reply**. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
+Open the thread and type in **Write a reply**. The underline changes color when the box has focus. When the draft is ready to send, the **Reply** button fills with color. Press it to send. If the thread was resolved, the button reads **Reply and reopen**, and sending opens the thread again.
 
 ## Resolve, reopen or delete
 

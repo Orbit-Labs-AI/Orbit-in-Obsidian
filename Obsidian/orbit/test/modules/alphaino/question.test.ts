@@ -2,7 +2,8 @@ import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual, thro
 import { test } from "node:test";
 import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
 import type { Ask } from "../../../src/contracts/mention.ts";
-import { isConfirmed, questionFor, withQuestion } from "../../../src/modules/alphaino/question.ts";
+import { questionFor, withQuestion } from "../../../src/modules/alphaino/question.ts";
+import { isConfirmed } from "../../../src/shared/agent/question.ts";
 import type { FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Lab } from "./lab.ts";
 

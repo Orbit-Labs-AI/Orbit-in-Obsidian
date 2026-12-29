@@ -23,12 +23,17 @@ import { Device, World } from "../kit/world/world.ts";
 type Category = "rights" | "money-or-limit" | "sends-data" | "protection";
 
 const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; readonly reason: string }>> = {
+  "memory.along": { category: "sends-data", reason: "Allows memories to accompany a question sent to a model." },
+  "memory.by-itself": { category: "protection", reason: "Allows agents to remember personal information while answering." },
+  "memory.most-along": { category: "money-or-limit", reason: "Changes the limit on memories that may accompany one question." },
   "agent.full-access": { category: "rights", reason: "Lets agents change records directly without asking first." },
   "agent.program-paths": { category: "rights", reason: "Sets external agent executable paths run on this device." },
   "git.program": { category: "rights", reason: "Sets the external Git executable path run on this device." },
   "forge.auth-source": { category: "rights", reason: "Selects which credential source authenticates GitHub requests." },
   "agent.try-again": { category: "money-or-limit", reason: "Automatically retries interrupted requests and may spend more." },
   "agent.minutes": { category: "money-or-limit", reason: "Raises the maximum duration of an agent run." },
+  "search.closed-folders": { category: "protection", reason: "Opening a closed folder exposes its notes to search and any model selected for indexing." },
+  "agent.daily-remote": { category: "money-or-limit", reason: "Raises how many teammate requests may use this account each day." },
   "agent.at-once": { category: "money-or-limit", reason: "Raises the number of concurrent agent requests." },
   "model.longest-answer": { category: "money-or-limit", reason: "Raises or removes the per-answer token spending limit." },
   "model.month-limit": { category: "money-or-limit", reason: "Raises or removes the monthly model spending cap." },

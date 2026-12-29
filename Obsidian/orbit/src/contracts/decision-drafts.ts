@@ -164,7 +164,7 @@ export const importLegacyDecisionDrafts = operation({
   agent: "never",
   name: { zh: "导入旧版决策草稿", en: "Import legacy decision drafts" },
   what: {
-    zh: "把旧版团队版与个人版留在这台设备上的未保存决策草稿一次性迁入，不重复导入。",
+    zh: "把旧版团队空间与个人空间留在这台设备上的未保存决策草稿一次性迁入，不重复导入。",
     en: "Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.",
   },
   input: shape({

@@ -129,7 +129,7 @@ Makes a task, with its subtasks if you like. Whoever makes it has asked for it; 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person or agent |
+| Rights | Person or agent; allowed in note buttons |
 | Feature | `task.create` |
 
 #### Input
@@ -275,7 +275,7 @@ Finish only the tasks shown, with expect for each. Other open subtasks are named
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person only; allowed in note buttons |
 | Feature | `task.acceptance` |
 
 #### Input
@@ -529,7 +529,7 @@ Returns a done or canceled task to Todo and keeps the earlier completion in hist
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person or agent |
+| Rights | Person or agent; allowed in note buttons |
 | Feature | `task.status` |
 
 #### Input

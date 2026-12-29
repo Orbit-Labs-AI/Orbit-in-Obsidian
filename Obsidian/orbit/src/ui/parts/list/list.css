@@ -280,6 +280,10 @@
       margin-block: calc((var(--orbit-lead) - 44px) / 2);
       margin-inline: -12px;
     }
+
+    .orbit-list-under > .orbit-stem-fold:first-child {
+      margin-inline-start: 6px;
+    }
   }
 
   .orbit-list-more {

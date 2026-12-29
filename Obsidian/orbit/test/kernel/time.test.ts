@@ -22,7 +22,7 @@ test("a quiet hour costs nothing: no wake-up, no file, no timer", async () => {
 });
 
 test("an alarm rings at its moment, right after three days of sleep, once, and not when its part is gone", async () => {
-  const rang: number[] = [], alarm = contract({ id: "alarm", words: { en: "Alarm", zh: "提醒" }, gives: [], collections: [] });
+  const rang: number[] = [], alarm = contract({ id: "alarm", name: { en: "Alarm", zh: "提醒" }, gives: [], collections: [] });
   let set!: (moment: number) => void;
   const part: Module = { of: alarm, load: async () => ({ default: implement(alarm, context => { set = moment => context.work.at(new Date(moment).toISOString(), "one", () => { rang.push(moment); }); return {}; }) }) };
   const world = new World(2), mac = new Device(world, [part]), orbit = await mac.open();
@@ -72,7 +72,7 @@ test("a storm of changes is one look and one picture", { tags: ["jobs.frame-batc
   await world.finish(mac.orbit.still());
   ok(mac.disk.count.rename <= 6, `${mac.disk.count.rename} files for 500 acts of one moment`);
   const pictures: number[] = [], end = new AbortController();
-  void mini.orbit.show("tasks.board", { show: (rows: unknown[]) => pictures.push(rows.length) }, end.signal);
+  mini.orbit.stay(mini.orbit.me, end.signal).live(tasks, { limit: 200 }, rows => { pictures.push(rows.length); });
   await world.run();
   const lists = mini.disk.count.list;
   for (let i = 0; i < 300; i++) mini.disk.tell();

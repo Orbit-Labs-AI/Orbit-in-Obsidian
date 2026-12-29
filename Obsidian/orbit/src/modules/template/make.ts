@@ -77,7 +77,7 @@ function checkOutput(context: Context, eye: Eye, loaded: LoadedTemplate, filled:
   const sharesTasks = context.workspace.kind === "team" && context.isOn(taskModule) &&
     filled.tasks.some(task => !chosen || chosen.includes(task.line));
   if (privacy(destination) !== "private" || sharesTasks) throw new Refusal("private", {
-    zh: "模板或引用的笔记不是公开内容。请选择私有笔记，并取消勾选要创建的团队任务。",
+    zh: "模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。",
     en: "The template or an included note is not shared. Choose a private note and deselect team tasks.",
   });
 }

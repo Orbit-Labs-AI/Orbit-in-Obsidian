@@ -26,7 +26,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `transfer.host` |
+| 权限 | 本人或 Agent；依赖服务 `transfer.host` |
 | 所属功能 | `transfer.decision-format-readiness` |
 
 #### 输入
@@ -55,7 +55,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `transfer.host` |
+| 权限 | 本人或 Agent；依赖服务 `transfer.host` |
 | 所属功能 | `transfer.plugin-takeover` |
 
 #### 输入
@@ -76,7 +76,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `transfer.host` |
+| 权限 | 本人或 Agent；依赖服务 `transfer.host` |
 | 所属功能 | `transfer.device-readiness` |
 
 #### 输入
@@ -100,7 +100,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `transfer.host` |
+| 权限 | 本人或 Agent；依赖服务 `transfer.host` |
 | 所属功能 | `transfer.plugin-takeover` |
 
 #### 输入
@@ -120,7 +120,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体；依赖服务 `transfer.host` |
+| 权限 | 本人或 Agent；依赖服务 `transfer.host` |
 | 所属功能 | `transfer.announce-build` |
 
 #### 输入
