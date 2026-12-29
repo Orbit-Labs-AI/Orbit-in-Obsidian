@@ -59,39 +59,36 @@ export function discoverApps(dir: string): AppCase[] {
 
 export type ShardOf = { index: number; of: number };
 export type Share = { index: number; of: number; cases: AppCase[]; seconds: number };
+export type System = "linux" | "windows";
+export type Mode = "package-try" | "package" | "package-all";
+type Labelled = { seconds?: number; windows?: true; rehearsal?: true };
+type Timing = number | Labelled;
 
-export const shareCount = 10;
+export const shareCounts: Record<System, number> = { linux: 12, windows: 3 };
 export const rehearsalShare = 4;
 export const defaultSeconds = 12.8;
-export const windowsCases: readonly string[] = [
-  "test/e2e/crash-reopen.app.check.ts",
-  "test/e2e/git-two.app.check.ts",
-  "test/e2e/install-reopen.app.check.ts",
-  "test/modules/agent/programs.app.check.ts",
-  "test/modules/agent/seen.app.check.ts#restart",
-  "test/modules/auth/keychain.app.check.ts",
-  "test/modules/git/backup.app.check.ts",
-  "test/modules/guard/versions.app.check.ts",
-  "test/modules/identity/folders.app.check.ts",
-  "test/modules/split/obsidian.app.check.ts",
-  "test/modules/sync/sync.app.check.ts",
-];
+export const slowdown = 2.5;
+export const retryShare = 0.2;
 
-const measuredSeconds: Record<string, number> = {
-  "test/e2e/crash-reopen.app.check.ts": 4.8,
-  "test/e2e/install-reopen.app.check.ts": 7.8,
+const measuredSeconds: Record<string, Timing> = {
+  "test/e2e/crash-reopen.app.check.ts": { seconds: 4.8, windows: true, rehearsal: true },
+  "test/e2e/git-two.app.check.ts": { windows: true, rehearsal: true },
+  "test/e2e/install-reopen.app.check.ts": { seconds: 7.8, windows: true, rehearsal: true },
+  "test/modules/access/window.app.check.ts": { windows: true },
+  "test/modules/agent/programs.app.check.ts": { windows: true, rehearsal: true },
   "test/modules/agent/seen.app.check.ts#decide": 12.4,
   "test/modules/agent/seen.app.check.ts#given": 6.8,
   "test/modules/agent/seen.app.check.ts#hidden": 10.8,
-  "test/modules/agent/seen.app.check.ts#restart": 9.2,
+  "test/modules/agent/seen.app.check.ts#restart": { seconds: 9.2, windows: true, rehearsal: true },
   "test/modules/agent/seen.app.check.ts#task": 7.2,
   "test/modules/alphaino/page.app.check.ts": 10.2,
   "test/modules/alphaino/passage.app.check.ts": 6.1,
   "test/modules/alphaino/shelf.app.check.ts": 10.8,
   "test/modules/anchor/anchor.app.check.ts": 7.0,
-  "test/modules/auth/keychain.app.check.ts": 4.6,
-  "test/modules/board/trash.app.check.ts#en": 14.6,
-  "test/modules/board/trash.app.check.ts#zh": 16.3,
+  "test/modules/auth/keychain.app.check.ts": { seconds: 4.6, windows: true, rehearsal: true },
+  "test/modules/board/board.app.check.ts": { windows: true },
+  "test/modules/board/trash.app.check.ts#en": { seconds: 14.6, windows: true },
+  "test/modules/board/trash.app.check.ts#zh": { seconds: 16.3, windows: true },
   "test/modules/board/views.app.check.ts": 16.1,
   "test/modules/card/card.app.check.ts": 9.8,
   "test/modules/card/change.app.check.ts": 5.2,
@@ -100,40 +97,48 @@ const measuredSeconds: Record<string, number> = {
   "test/modules/comment/marks.app.check.ts": 19.4,
   "test/modules/comment/reading.app.check.ts": 11.1,
   "test/modules/comment/task.app.check.ts": 7.3,
-  "test/modules/config/connected.app.check.ts#again": 9.6,
-  "test/modules/config/connected.app.check.ts#find": 3.6,
-  "test/modules/config/connected.app.check.ts#find-own": 3.3,
-  "test/modules/config/connected.app.check.ts#first": 6.8,
-  "test/modules/config/connected.app.check.ts#kept": 5.4,
-  "test/modules/config/connected.app.check.ts#kept-own": 5.9,
-  "test/modules/config/connected.app.check.ts#looks-en": 7.4,
-  "test/modules/config/connected.app.check.ts#looks-zh": 9.1,
-  "test/modules/config/connected.app.check.ts#off": 3.9,
-  "test/modules/config/connected.app.check.ts#off-own": 4.1,
-  "test/modules/config/connected.app.check.ts#ways-bar": 10.4,
-  "test/modules/config/connected.app.check.ts#ways-ribbon": 7.4,
+  "test/modules/config/connected.app.check.ts#again": { seconds: 9.6, windows: true },
+  "test/modules/config/connected.app.check.ts#find": { seconds: 3.6, windows: true },
+  "test/modules/config/connected.app.check.ts#find-own": { seconds: 3.3, windows: true },
+  "test/modules/config/connected.app.check.ts#first": { seconds: 6.8, windows: true },
+  "test/modules/config/connected.app.check.ts#kept": { seconds: 5.4, windows: true },
+  "test/modules/config/connected.app.check.ts#kept-own": { seconds: 5.9, windows: true },
+  "test/modules/config/connected.app.check.ts#looks-en": { seconds: 7.4, windows: true },
+  "test/modules/config/connected.app.check.ts#looks-zh": { seconds: 9.1, windows: true },
+  "test/modules/config/connected.app.check.ts#off": { seconds: 3.9, windows: true },
+  "test/modules/config/connected.app.check.ts#off-own": { seconds: 4.1, windows: true },
+  "test/modules/config/connected.app.check.ts#ways-bar": { seconds: 10.4, windows: true },
+  "test/modules/config/connected.app.check.ts#ways-ribbon": { seconds: 7.4, windows: true },
   "test/modules/detail/beside.app.check.ts": 6.8,
   "test/modules/detail/detail.app.check.ts#desk": 14.5,
   "test/modules/detail/detail.app.check.ts#history": 5.3,
   "test/modules/detail/detail.app.check.ts#judged": 7.1,
   "test/modules/detail/detail.app.check.ts#phone": 24.5,
   "test/modules/detail/detail.app.check.ts#tablet": 23.2,
-  "test/modules/docmodel/docmodel.app.check.ts#desk": 25.6,
-  "test/modules/docmodel/docmodel.app.check.ts#door": 42.9,
-  "test/modules/docmodel/docmodel.app.check.ts#phone": 10.0,
-  "test/modules/document/dialog.app.check.ts": 9.1,
+  "test/modules/docmodel/docmodel.app.check.ts#desk": { seconds: 25.6, windows: true },
+  "test/modules/docmodel/docmodel.app.check.ts#door": { seconds: 42.9, windows: true },
+  "test/modules/docmodel/docmodel.app.check.ts#phone": { seconds: 10.0, windows: true },
+  "test/modules/document/dialog.app.check.ts": { seconds: 9.1, windows: true },
   "test/modules/editor/editor-notes.app.check.ts": 9.3,
+  "test/modules/editor/kill.app.check.ts#phone": { windows: true },
+  "test/modules/editor/kill.app.check.ts#tablet": { windows: true },
   "test/modules/editor/reading-marks.app.check.ts": 19.6,
   "test/modules/embed/embed.app.check.ts": 6.8,
-  "test/modules/export/dialog.app.check.ts": 21.9,
+  "test/modules/export/dialog.app.check.ts": { seconds: 21.9, windows: true },
+  "test/modules/export/settings.app.check.ts": { windows: true },
   "test/modules/genui/figures.app.check.ts": 4.6,
   "test/modules/genui/form.app.check.ts": 7.0,
+  "test/modules/git/backup.app.check.ts": { windows: true, rehearsal: true },
   "test/modules/graph/graph.app.check.ts": 6.6,
-  "test/modules/guard/versions.app.check.ts": 10.7,
-  "test/modules/history/timeline.app.check.ts": 14.0,
-  "test/modules/identity/folders.app.check.ts": 12.3,
+  "test/modules/guard/versions.app.check.ts": { seconds: 10.7, windows: true, rehearsal: true },
+  "test/modules/history/timeline.app.check.ts": { seconds: 14.0, windows: true },
+  "test/modules/identity/day.app.check.ts": { windows: true },
+  "test/modules/identity/folders.app.check.ts": { seconds: 12.3, windows: true, rehearsal: true },
+  "test/modules/identity/identity.app.check.ts": { windows: true },
   "test/modules/identity/team.app.check.ts": 7.3,
   "test/modules/inbox/inbox.app.check.ts": 8.1,
+  "test/modules/layout/obsidian.app.check.ts": { windows: true },
+  "test/modules/lifecycle/attachments.app.check.ts": { windows: true },
   "test/modules/lifecycle/marks.app.check.ts": 5.6,
   "test/modules/lifecycle/menu.app.check.ts": 9.2,
   "test/modules/lint/lint.app.check.ts": 5.2,
@@ -142,29 +147,32 @@ const measuredSeconds: Record<string, number> = {
   "test/modules/mention/note.app.check.ts": 7.1,
   "test/modules/message/compose.app.check.ts": 14.6,
   "test/modules/project/project.app.check.ts": 9.5,
+  "test/modules/property/tidy.app.check.ts": { windows: true },
   "test/modules/search/door.app.check.ts#desktop": 6.8,
   "test/modules/search/door.app.check.ts#phone": 9.7,
   "test/modules/search/meaning.app.check.ts": 7.9,
-  "test/modules/split/obsidian.app.check.ts": 5.7,
-  "test/modules/sync/sync.app.check.ts": 8.5,
+  "test/modules/split/obsidian.app.check.ts": { seconds: 5.7, windows: true, rehearsal: true },
+  "test/modules/sync/sync.app.check.ts": { seconds: 8.5, windows: true, rehearsal: true },
   "test/modules/system/build/version.app.check.ts": 44.8,
   "test/modules/system/care/device.app.check.ts": 6.5,
   "test/modules/system/guide/guide.app.check.ts": 19.9,
   "test/modules/system/reader/guide.app.check.ts": 9.0,
   "test/modules/task/repeat.app.check.ts": 6.9,
   "test/modules/template/template.app.check.ts": 6.2,
-  "test/modules/transfer/takeover.app.check.ts": 17.1,
+  "test/modules/transfer/takeover.app.check.ts": { seconds: 17.1, windows: true },
   "test/modules/ui/look.app.check.ts#first": 8.8,
   "test/modules/ui/look.app.check.ts#looks-en": 16.5,
   "test/modules/ui/look.app.check.ts#looks-zh": 18.0,
   "test/modules/ui/look.app.check.ts#own": 4.8,
   "test/modules/ui/look.app.check.ts#refused": 3.4,
-  "test/modules/ui/look.app.check.ts#start": 9.7,
+  "test/modules/ui/look.app.check.ts#start": { seconds: 9.7, windows: true },
   "test/modules/ui/look.app.check.ts#updated": 4.7,
+  "test/platform/obsidian-sync/obsidian.app.check.ts": { windows: true },
   "test/ui/rich-field/field.app.check.ts#can": 31.9,
   "test/ui/rich-field/field.app.check.ts#clicks": 63.4,
   "test/ui/rich-field/field.app.check.ts#cost": 17.6,
   "test/ui/rich-field/field.app.check.ts#files": 36.2,
+  "test/ui/rich-field/field.app.check.ts#ime": 12.8,
   "test/ui/rich-field/field.app.check.ts#inplace": 28.5,
   "test/ui/rich-field/field.app.check.ts#internals": 31.8,
   "test/ui/rich-field/field.app.check.ts#session": 47.9,
@@ -181,11 +189,25 @@ const measuredSeconds: Record<string, number> = {
 };
 
 function caseKey(one: AppCase) {
-  return one.part ? `${one.file}#${one.part}` : one.file;
+  return one.part ? one.file + "#" + one.part : one.file;
+}
+
+export function timingOf(one: AppCase) {
+  const found = measuredSeconds[caseKey(one)];
+  if (typeof found === "number") return { seconds: found, windows: false, rehearsal: false };
+  return { seconds: found?.seconds ?? defaultSeconds, windows: found?.windows === true, rehearsal: found?.rehearsal === true };
 }
 
 export function secondsOf(one: AppCase) {
-  return measuredSeconds[caseKey(one)] ?? defaultSeconds;
+  return timingOf(one).seconds;
+}
+
+export function windowsCases(cases: readonly AppCase[]) {
+  return cases.filter(one => timingOf(one).windows);
+}
+
+export function stepMinutes(seconds: number) {
+  return seconds * slowdown * (1 + retryShare) / (2 * 60);
 }
 
 export function planShares(cases: readonly AppCase[], count: number): Share[] {
@@ -194,7 +216,7 @@ export function planShares(cases: readonly AppCase[], count: number): Share[] {
   const anchored = new Set<AppCase>();
   const rehearsal = shares[Math.min(rehearsalShare, count) - 1]!;
   for (const one of cases) {
-    if (!windowsCases.includes(caseKey(one))) continue;
+    if (!timingOf(one).rehearsal) continue;
     anchored.add(one);
     rehearsal.cases.push(one);
     rehearsal.seconds += secondsOf(one);
@@ -219,31 +241,61 @@ export function parseShard(shard: string): ShardOf {
   return { index, of };
 }
 
-function shardOf(cases: readonly AppCase[], shard: string | undefined): readonly AppCase[] {
+function shardOf(cases: readonly AppCase[], shard: string | undefined, platform: NodeJS.Platform): readonly AppCase[] {
   if (shard === undefined) return cases;
   const { index, of } = parseShard(shard);
-  return planShares(cases, of)[index - 1]!.cases;
+  const chosen = platform === "win32" && of === shareCounts.windows ? windowsCases(cases) : cases;
+  return planShares(chosen, of)[index - 1]!.cases;
 }
 
-export function workflowShards(ref: string): ShardOf[] {
-  const chosen = ref === "ci/package-try" ? [rehearsalShare] : Array.from({ length: shareCount }, (_, at) => at + 1);
-  return chosen.map(index => ({ index, of: shareCount }));
+export type WorkflowSettings = {
+  app_jobs: { os: string; index: number; of: number }[];
+  installer_os: string[];
+  installer_job_timeout: number;
+  installer_step_timeout: number;
+  app_job_timeout: number;
+  app_step_timeout: number;
+};
+
+export function modeOf(ref: string): Mode {
+  return ref === "ci/package-try" ? "package-try" : ref === "ci/package-all" ? "package-all" : "package";
 }
 
-export function planText(cases: readonly AppCase[], count: number): string[] {
-  const shares = planShares(cases, count);
-  const lines = [`${count} shares by measured seconds (default ${defaultSeconds} s, rehearsal share ${Math.min(rehearsalShare, count)})`];
-  for (const share of shares) {
-    const mac = share.seconds / 120;
-    const step = share.seconds / 40;
-    const job = step + 1;
-    const billed = Math.ceil(job);
-    lines.push(`share ${share.index}/${share.of}: ${share.cases.length} cases, ${share.seconds.toFixed(1)} s, mac ${mac.toFixed(2)} min, step ${step.toFixed(2)} min, job ${job.toFixed(2)} min, billed ${billed} linux + ${billed * 2} windows`);
-    lines.push("  " + share.cases.map(caseKey).sort().join(" "));
+export function workflowSettings(ref: string): WorkflowSettings {
+  const mode = modeOf(ref);
+  const linux = "ubuntu-latest", windows = "windows-latest";
+  const app_jobs: WorkflowSettings["app_jobs"] = [];
+  if (mode === "package-try") {
+    app_jobs.push({ os: linux, index: rehearsalShare, of: shareCounts.linux });
+    app_jobs.push({ os: windows, index: Math.min(rehearsalShare, shareCounts.windows), of: shareCounts.windows });
+    return { app_jobs, installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 7, app_step_timeout: 5 };
+  }
+  const windowsCount = mode === "package" ? shareCounts.windows : shareCounts.linux;
+  for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
+  for (let index = 1; index <= windowsCount; index += 1) app_jobs.push({ os: windows, index, of: windowsCount });
+  return { app_jobs, installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 10, app_step_timeout: 8 };
+}
+
+export function planText(cases: readonly AppCase[]): string[] {
+  const lines: string[] = [];
+  for (const mode of ["package-try", "package", "package-all"] as const) {
+    const ref = "ci/" + mode;
+    const settings = workflowSettings(ref);
+    lines.push("=== " + ref + " ===");
+    let shareBilled = 0;
+    for (const job of settings.app_jobs) {
+      const system: System = job.os === "windows-latest" ? "windows" : "linux";
+      const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
+      const share = planShares(selected, job.of)[job.index - 1]!;
+      const step = stepMinutes(share.seconds), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
+      shareBilled += billed;
+      lines.push("  " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
+    }
+    const installer = settings.installer_os.length === 1 ? 4 : 6;
+    lines.push("  total expected billed: " + (1 + shareBilled + installer) + " (build 1 + shares " + shareBilled + " + installer " + installer + ")");
   }
   return lines;
 }
-
 function kill(pid: number, signal: NodeJS.Signals) {
   if (process.platform === "win32") {
     stopProcessSync(Math.abs(pid), { force: signal === "SIGKILL", tree: pid < 0 });
@@ -419,7 +471,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     if (on !== "desktop" && on !== "android") throw new Error("--on must be desktop or android");
     const all = selection ?? discoverApps(dir);
     const eligible = on === "android" ? all.filter(check => check.file === "test/e2e/touch.app.check.ts" && check.part === "phone") : all;
-    const planned = shardOf(eligible, shard);
+    const planned = shardOf(eligible, shard, process.platform);
     if (!planned.length) throw new Error(on === "android" ? "Android needs the phone touch check" : "No app checks selected");
     for (const { file, part } of planned) {
       if (!/^test\/(?:[\w-]+\/)*[\w.-]+\.ts$/.test(file) || (part !== null && !/^[\w-]+$/.test(part))) {
@@ -469,14 +521,16 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
 if (import.meta.main) {
   try {
     const [command, argument] = process.argv.slice(2);
-    if (command === "--shards") {
-      process.stdout.write(JSON.stringify(workflowShards(argument ?? "")) + "\n");
+    if (command === "--workflow") {
+      const settings = workflowSettings(argument ?? "");
+      for (const [key, value] of Object.entries(settings)) {
+        process.stdout.write(key + "=" + (typeof value === "string" ? value : JSON.stringify(value)) + "\n");
+      }
     } else if (command === "--plan") {
-      const count = argument === undefined ? shareCount : Number(argument);
       const cases = discoverApps(resolve(import.meta.dirname, ".."));
-      for (const line of planText(cases, count)) console.log(line);
+      for (const line of planText(cases)) console.log(line);
     } else {
-      throw new Error("Usage: apps.ts --plan [count] | --shards <branch>");
+      throw new Error("Usage: apps.ts --plan | --workflow <branch>");
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

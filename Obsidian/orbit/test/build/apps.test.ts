@@ -138,26 +138,34 @@ test("an out-of-range app shard cannot silently run all checks", t => {
   assert.match(output, /--shard/);
 });
 
-test("measured-time shares keep every discovered case exactly once for five to ten counts", async () => {
-  const { discoverApps, planShares, shareCount, rehearsalShare, windowsCases } =
+test("measured-time shares keep every discovered case exactly once for five to twelve counts", async () => {
+  const { discoverApps, planShares, shareCounts, rehearsalShare, timingOf, windowsCases, stepMinutes } =
     await import(new URL("../../scripts/apps.ts", import.meta.url).href);
   const dir = fileURLToPath(new URL("../..", import.meta.url));
   const cases = discoverApps(dir);
-  const keys = (list: readonly { file: string; part: string | null }[]) =>
-    list.map(one => one.part ? one.file + "#" + one.part : one.file).sort();
+  const key = (one: { file: string; part: string | null }) => one.part ? one.file + "#" + one.part : one.file;
+  const keys = (list: readonly { file: string; part: string | null }[]) => list.map(key).sort();
   const all = keys(cases);
-  for (let count = 5; count <= 10; count += 1) {
+  for (let count = 5; count <= 12; count += 1) {
     const shares = planShares(cases, count);
     assert.equal(shares.length, count);
     assert.deepEqual(keys(shares.flatMap(share => share.cases)), all);
     assert.ok(shares.every(share => share.cases.length > 0));
   }
-  assert.equal(shareCount, 10);
-  const shares = planShares(cases, shareCount);
-  for (const share of shares) assert.ok(share.seconds / 40 <= 6, "share " + share.index + " exceeds 6 min");
-  const chosen = new Set(keys(shares[rehearsalShare - 1]!.cases));
-  for (const key of windowsCases) if (all.includes(key)) assert.ok(chosen.has(key), key);
-  assert.equal(windowsCases.filter(key => all.includes(key)).length, windowsCases.length);
+  assert.deepEqual(shareCounts, { linux: 12, windows: 3 });
+  const allShares = planShares(cases, shareCounts.linux);
+  for (const share of allShares) assert.ok(stepMinutes(share.seconds) <= 5, "share " + share.index + " exceeds 5 min");
+  const rehearsal = cases.filter(one => timingOf(one).rehearsal);
+  assert.equal(rehearsal.length, 11);
+  const chosen = new Set(keys(allShares[rehearsalShare - 1]!.cases));
+  for (const one of rehearsal) assert.ok(chosen.has(key(one)), key(one));
+  const marked = windowsCases(cases);
+  assert.ok(marked.length >= 35 && marked.length <= 55, String(marked.length));
+  const subset = planShares(marked, shareCounts.windows);
+  assert.deepEqual(keys(subset.flatMap(share => share.cases)), keys(marked));
+  for (const share of subset) assert.ok(stepMinutes(share.seconds) <= 5, "windows share " + share.index);
+  const windowsChosen = new Set(keys(subset[shareCounts.windows - 1]!.cases));
+  for (const one of rehearsal) assert.ok(windowsChosen.has(key(one)), key(one));
 });
 
 test("shares split by measured seconds, not by position in the list", async () => {
@@ -170,24 +178,45 @@ test("shares split by measured seconds, not by position in the list", async () =
   assert.ok(Math.abs(shares[0]!.seconds - shares[1]!.seconds) <= 12.8);
 });
 
-test("workflow picks every share for ci/package and share 4 of 10 for ci/package-try", async () => {
-  const { workflowShards, parseShard } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
-  assert.deepEqual(workflowShards("ci/package-try"), [{ index: 4, of: 10 }]);
-  assert.deepEqual(workflowShards("ci/package"), Array.from({ length: 10 }, (_, at) => ({ index: at + 1, of: 10 })));
+test("workflow settings choose shares and limits for try, package and package-all", async () => {
+  const { workflowSettings, parseShard } = await import(new URL("../../scripts/apps.ts", import.meta.url).href);
+  const trying = workflowSettings("ci/package-try");
+  assert.deepEqual(trying.app_jobs, [
+    { os: "ubuntu-latest", index: 4, of: 12 },
+    { os: "windows-latest", index: 3, of: 3 },
+  ]);
+  assert.deepEqual(trying.installer_os, ["windows-latest"]);
+  assert.equal(trying.installer_job_timeout, 4);
+  assert.equal(trying.installer_step_timeout, 3);
+  assert.equal(trying.app_job_timeout, 7);
+  assert.equal(trying.app_step_timeout, 5);
+  assert.equal(3 + trying.installer_os.length * 4 * 2 + trying.app_job_timeout + trying.app_job_timeout * 2, 32);
+  const pkg = workflowSettings("ci/package");
+  assert.equal(pkg.app_jobs.filter(job => job.os === "ubuntu-latest").length, 12);
+  assert.equal(pkg.app_jobs.filter(job => job.os === "windows-latest").length, 3);
+  assert.deepEqual(pkg.installer_os, ["windows-latest", "ubuntu-latest"]);
+  assert.equal(pkg.app_job_timeout, 10);
+  assert.equal(pkg.app_step_timeout, 8);
+  const all = workflowSettings("ci/package-all");
+  assert.equal(all.app_jobs.filter(job => job.os === "ubuntu-latest").length, 12);
+  assert.equal(all.app_jobs.filter(job => job.os === "windows-latest").length, 12);
   assert.throws(() => parseShard("0/10"), /--shard/);
   assert.throws(() => parseShard("11/10"), /--shard/);
 });
 
-test("a dry run prints the plan of all shares", () => {
-  const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan", "10"], {
+test("a dry run prints both package plans with billed minutes", () => {
+  const result = spawnSync(process.execPath, [new URL("../../scripts/apps.ts", import.meta.url).pathname, "--plan"], {
     encoding: "utf8", timeout: 30_000,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
-  const shares = result.stdout.split("\n").filter(line => line.startsWith("share "));
-  assert.equal(shares.length, 10);
-  assert.match(shares[3]!, /^share 4\/10: \d+ cases, \d+\.\d s, mac [\d.]+ min, step [\d.]+ min, job [\d.]+ min, billed \d+ linux \+ \d+ windows$/);
-  assert.match(result.stdout, /test\/modules\/auth\/keychain\.app\.check\.ts/);
+  assert.match(result.stdout, /=== ci\/package-try ===/);
+  assert.match(result.stdout, /ubuntu-latest 4\/12: \d+ cases, [\d.]+ s, step [\d.]+ min, job [\d.]+ min, billed 6/);
+  assert.match(result.stdout, /windows-latest 3\/3: \d+ cases, [\d.]+ s, step [\d.]+ min, job [\d.]+ min, billed 12/);
+  assert.match(result.stdout, /=== ci\/package ===/);
+  assert.match(result.stdout, /=== ci\/package-all ===/);
+  assert.match(result.stdout, /total expected billed: 115 \(build 1 \+ shares 108 \+ installer 6\)/);
+  assert.match(result.stdout, /total expected billed: 223 \(build 1 \+ shares 216 \+ installer 6\)/);
 });
 
 test("an empty package selection cannot be green", t => {
