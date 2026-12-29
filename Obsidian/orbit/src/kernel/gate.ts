@@ -369,8 +369,12 @@ export class Gate {
     return notice ? { yes: true, notice } : { yes: true };
   }
 
+  #visible(by: By, of: AnyCollection, id: string): boolean {
+    return (!by.agent || !of.personOnly) && this.#store.visible(by, id);
+  }
+
   sees(by: By, of: Collection<any>, id: string, disabling?: string): boolean {
-    if (!this.#store.visible(by, id)) return false;
+    if (!this.#visible(by, of, id)) return false;
     if (of === questions) {
       const key = questions.key.key.check(id);
       const row = key.ok && this.#store.lookUp.get(questions, key.value);
@@ -450,9 +454,9 @@ export class Gate {
     const { lookUp, archive } = this.#store;
     const allowed = (of: AnyCollection, id: string) => {
       if (signal.aborted) return false;
-      if (source && source === this.#judging) return this.#store.visible(by, id);
+      if (source && source === this.#judging) return this.#visible(by, of, id);
       if (observe?.(of.id, id) === false) return false;
-      return source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id);
+      return source === "internal" ? this.#visible(by, of, id) : this.sees(by, of, id);
     };
     const readPrivate = () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent);
     const metadata = (of: AnyCollection, id: string) => allowed(of, id) &&

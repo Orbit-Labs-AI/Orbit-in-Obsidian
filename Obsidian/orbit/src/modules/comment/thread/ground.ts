@@ -265,6 +265,7 @@ export function createCommentEnv(
     });
     const box = fields(own).composer(element, {
       ...writes,
+      asksAgents: true,
       send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } },
       shape: "short",
       label: say(hint),
