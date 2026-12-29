@@ -9,7 +9,7 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
-  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
+  readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
 export interface Property<T = any> {
@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
@@ -153,7 +153,12 @@ export function give<Data, Code, K extends string = string, const M extends Meta
 
 declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
+/** One press that a person really made in a note. `by` speaks as a note: it can start nothing without this press, and only what is opened to notes. */
+export interface NotePress { readonly by: Speaker; readonly press: Gesture }
+/** Where a block stands in its note. `path` follows the note when it is moved. `around`: the whole text of the note and the lines of the block, counted from 0; null where the text drawn is no note. `pressed` gives nothing without a person's own event, so a block that is only drawn, scrolled to or updated has no voice. */
+export interface NotePlace { readonly path: string; around(): { readonly text: string; readonly from: number; readonly to: number } | null; archived(): boolean; pressed(event: unknown): NotePress | undefined }
 export interface Screen {
+  readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
 }
