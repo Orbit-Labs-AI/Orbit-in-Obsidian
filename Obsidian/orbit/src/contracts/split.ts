@@ -157,7 +157,7 @@ export const places = collection({
   id: "split.places", feature: "split.move-section",
   name: { zh: "路径分区归属", en: "Per-path file section assignments" },
   key: { path: pathText },
-  fields: { section: maybe(sectionType), kind: maybe(placeKind), prior: maybe(placeEntryShape) },
+  fields: { section: maybe(sectionType), kind: maybe(placeKind), prior: maybe(shape({ choice: key("choice"), before: placeEntryShape })) },
 });
 
 export const snapshots = collection({
@@ -332,7 +332,7 @@ export const markKind = operation({
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，无法标记为 Agent 日志或笔记。", en: "No Agent pane is visible; cannot mark items as Agent logs or Agent notes." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
   },
-  says: ({ paths, kind }, lang) => lang === "zh" ? `修改 ${paths.length} 项的 ${kind === "record" ? "Agent 日志" : "Agent 笔记"}标记` : `Toggle ${kind === "record" ? "Agent log" : "Agent note"} mark on ${paths.length} item(s)`,
+  says: ({ paths }, lang) => lang === "zh" ? `修改 ${paths.length} 项的标记` : `Change marks on ${paths.length} items`,
 });
 
 export const moveDeviceRulesToVault = operation({
@@ -520,7 +520,7 @@ export const importRules = operation({
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
   writes: [writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] }),
     writes(deviceState, { create: true, fields: ["legacySource"] })],
-  says: () => "Read .split-explorer",
+  says: (_, lang) => lang === "zh" ? "读取 .split-explorer" : "Read .split-explorer",
 });
 
 export const updateRules = operation({

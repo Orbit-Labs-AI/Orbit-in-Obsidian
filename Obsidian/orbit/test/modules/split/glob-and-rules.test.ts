@@ -185,7 +185,7 @@ test("Agent log and Agent note kind classification follows Types, tags, kind rul
 test("6,000 ordered dev.23 rule sets preserve both sections and kinds through inheritance", { tags: ["split.section-rules"] }, () => {
   type Item = { path: string; name: string; folder: boolean };
   const old = createRequire(import.meta.url)("../../../../orbit-core/split-explorer/rules.js");
-  let seed = 77123;
+  let seed = 1153907965;
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const pick = (items: string[]) => items[Math.floor(random() * items.length)]!;
   const atoms = ["/Notes", "/Notes/", "Notes", "Notes/", "/Notes/x", "/Notes/x/a.md", "/Notes/*",
@@ -212,5 +212,16 @@ test("6,000 ordered dev.23 rule sets preserve both sections and kinds through in
       assert.equal(c.sectionOf(path, folder), chain(path, it => old.ruleSection(sections, it) ?? undefined, "human"), why);
       assert.equal(c.kindOf(path, folder), chain(path, it => old.ruleKind(kinds, it), null), why);
     }
+  }
+});
+
+test("in a team only the winning exact path rule can override an old workspace property", { tags: ["split.section-rules"] }, () => {
+  const c = new Classifier({
+    sectionProperty: "workspace", isTeam: true, isStoreRoot: () => false,
+    readNoteMeta: () => ({ frontmatter: { workspace: "human" }, tags: [] }),
+  });
+  for (const [text, expected] of [["/Notes/plan.md", "agent"], ["/Notes/plan.md\n*.md", "human"]] as const) {
+    c.setState({ vaultPlaces: {}, devicePlaces: {}, vaultPatterns: takeoverLegacyRules(text).patterns, devicePatterns: [] });
+    assert.equal(c.sectionOf("Notes/plan.md"), expected);
   }
 });

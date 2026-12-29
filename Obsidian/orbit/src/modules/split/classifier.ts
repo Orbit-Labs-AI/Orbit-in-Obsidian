@@ -156,43 +156,27 @@ export class Classifier {
     return section ? { key, section } : null;
   }
 
-  #exactPlace(lowPath: string): { readonly scope: "device" | "vault"; readonly entry: PlaceEntry } | null {
-    const dev = this.#devicePlaces.get(lowPath);
-    if (dev?.section) return { scope: "device", entry: dev };
-    const vault = this.#vaultPlaces.get(lowPath);
-    if (vault?.section) return { scope: "vault", entry: vault };
-    return null;
-  }
-
   #ownSection(path: string, folder: boolean, isNote: boolean): { readonly section: FileSection; readonly reason: ClassificationReason } | null {
     if (this.#options.isStoreRoot(path)) {
       return { section: "agent", reason: { by: "store-root", root: path.split("/")[0] ?? path } };
     }
     const low = path.toLowerCase();
 
-    const exact = this.#exactPlace(low);
-    const prop = isNote ? this.#notePropertySection(path) : null;
-    if (prop) {
-      if (this.#options.isTeam && exact?.entry.section && exact.entry.section !== prop.section) {
-        return { section: exact.entry.section, reason: { by: "place", scope: exact.scope, path } };
-      }
-      return { section: prop.section, reason: { by: "property", key: prop.key, value: prop.section } };
-    }
-
+    const property = isNote ? this.#notePropertySection(path) : null;
     const name = path.slice(path.lastIndexOf("/") + 1);
     const target = { path, name, folder, lowerPath: low, lowerName: name.toLowerCase() };
-
-    const devExact = this.#devicePlaces.get(low);
-    if (devExact?.section) return { section: devExact.section, reason: { by: "place", scope: "device", path } };
-
-    const devGlob = ruleMatch(this.#deviceSectionRules, target);
-    if (devGlob?.section) return { section: devGlob.section, reason: { by: "glob", scope: "device", pattern: devGlob.text } };
-
-    const vaultExact = this.#vaultPlaces.get(low);
-    if (vaultExact?.section) return { section: vaultExact.section, reason: { by: "place", scope: "vault", path } };
-
-    const vaultGlob = ruleMatch(this.#vaultSectionRules, target);
-    if (vaultGlob?.section) return { section: vaultGlob.section, reason: { by: "glob", scope: "vault", pattern: vaultGlob.text } };
+    if (!property || this.#options.isTeam) {
+      for (const scope of ["device", "vault"] as const) {
+        const device = scope === "device";
+        const exact = (device ? this.#devicePlaces : this.#vaultPlaces).get(low)?.section;
+        if (exact) return { section: exact, reason: { by: "place", scope, path } };
+        const rule = ruleMatch(device ? this.#deviceSectionRules : this.#vaultSectionRules, target);
+        if (!rule?.section) continue;
+        if (property && !rule.glob.literal) break;
+        return { section: rule.section, reason: { by: "glob", scope, pattern: rule.text } };
+      }
+    }
+    if (property) return { section: property.section, reason: { by: "property", key: property.key, value: property.section } };
 
     const hidden = this.#options.hiddenDefault?.(path) ?? null;
     if (hidden) return { section: hidden, reason: { by: "hidden-default", section: hidden } };

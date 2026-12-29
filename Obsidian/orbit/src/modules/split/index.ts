@@ -22,7 +22,7 @@ export default implement(splitModule, async context => {
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host);
 
-  const paneKey = key("pane");
+  const paneKey = key("pane"), choiceKey = key("choice");
 
   const watchChanged = <C extends Parameters<Context["live"]>[0]>(
     col: C,
@@ -31,6 +31,7 @@ export default implement(splitModule, async context => {
     let primed = false;
     const stop = context.live(col, {}, (_rows, change) => {
       if (!primed) { primed = true; return; }
+      if (reason === "rules" || reason === "place") engine.markDirty();
       const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
       engine.notify(reason, changedKeys.length ? changedKeys : "all");
     });
@@ -107,8 +108,10 @@ export default implement(splitModule, async context => {
   };
 
   const changePlace = (tx: Tx, input: Of<typeof switchSection.input> | Of<typeof markKind.input>) => {
-    const scope = input.scope ?? engine.defaultMoveScope();
     const updated = outermostPaths(input.paths);
+    const devicePlaces = engine.readDeviceRules(tx).places;
+    const ownMark = "kind" in input && updated.some(path => devicePlaces[path]?.kind);
+    const scope = input.scope ?? (ownMark ? "device" : engine.defaultMoveScope());
     if (!updated.length) throw new Refusal("missing", { zh: "请先选择文件。", en: "Select at least one file." });
     if (scope === "vault" && updated.some(path => engine.isPrivate(path))) {
       throw new Refusal("private-in-vault", switchSection.refuses!["private-in-vault"]!);
@@ -116,11 +119,12 @@ export default implement(splitModule, async context => {
     engine.syncClassifier(tx);
     const local = scope === "device" ? engine.ensureDeviceRules(tx) : null;
     const patch: Record<string, PlaceEntry | null> = {};
+    const choice = tx.fresh(choiceKey);
     for (const path of updated) {
       const folder = vaultFiles?.get(path)?.folder ?? false;
       const old = local ? local.places[path] : tx.get(places, path);
-      const prior: PlaceEntry = { ...(old?.section && { section: old.section }), ...(old?.kind && { kind: old.kind }) };
-      const next = { ...prior };
+      const before: PlaceEntry = { ...(old?.section && { section: old.section }), ...(old?.kind && { kind: old.kind }) };
+      const prior = { choice, before }, next = { ...before };
       const blocked = (why: string) => new Refusal("stronger-rule", {
         zh: `${path} 由${why}决定，请先修改该规则。`, en: `${path} is controlled by ${why}. Change that rule first.`,
       });
@@ -140,7 +144,7 @@ export default implement(splitModule, async context => {
       }
       if (local) patch[path] = next.section || next.kind ? next : null;
       else if (!old) tx.create(places, { ...next, prior }, { key: path });
-      else if (prior.kind !== next.kind || prior.section !== next.section) {
+      else if (before.kind !== next.kind || before.section !== next.section) {
         tx.change(places, path, { ...next, kind: next.kind ?? null, prior });
       }
     }
@@ -408,9 +412,11 @@ export default implement(splitModule, async context => {
         if (latest?.by?.person === tx.by.person && latest.device === context.device) {
           let undone = false;
           for (const row of [...tx.all(places)]) {
-            if (!row.prior || row.$.last.act !== latest.act || row.$.open.length ||
-              tx.wrote(places, row.path, "prior")?.act !== latest.act) continue;
-            tx.change(places, row.path, { section: null, kind: null, ...row.prior, prior: null });
+            if (!row.prior || row.$.last.act !== latest.act || tx.wrote(places, row.path, "prior")?.act !== latest.act) continue;
+            if (row.$.open.length) throw new Refusal("conflict", {
+              zh: `${row.path} 也在别处改过，本次未撤销。`, en: `${row.path} was also changed elsewhere. Nothing was undone.`,
+            });
+            tx.change(places, row.path, { section: null, kind: null, ...row.prior.before, prior: null });
             undone = true;
           }
           if (undone) { engine.markDirty(); return { undone }; }

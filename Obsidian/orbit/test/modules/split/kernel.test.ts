@@ -4,7 +4,7 @@ import {
   deviceRules, deviceState, vaultRules, restoreStep, createInPane, createSnapshot, inspectPath,
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, scopePane,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
-  toggleUnified, undoDeviceChange, updatePane, updateRules,
+  toggleUnified, undoDeviceChange, undoLastChange, updatePane, updateRules,
   type SplitHostAdapter,
 } from "../../../src/contracts/split.ts";
 import { contract, files, filesChanged, implement, offer, Orbit, undo, ways as waysPoint, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
@@ -643,5 +643,28 @@ test("a height adjustment cannot fold an expanded pane or unfold one the person 
     const { panes } = (await world.finish(orbit.me.call(listPanes, {}))).out;
     assert.equal(panes.find(row => row.pane.id === "upper")?.collapsed, collapsed);
     assert.equal([...orbit.me.all(deviceState)][0]?.weights["upper"], 42);
+  }
+});
+
+test("clearing a device mark from the menu never publishes a vault override", { tags: ["split.mark-logs-and-agent-notes"] }, async () => {
+  const { world, orbit } = await openSplit();
+  const path = "Notes/plan.md";
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", scope: "device" }));
+  await world.finish(orbit.me.call(markKind, { paths: [path], kind: "ordinary", marked: true }));
+  assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.kind, null);
+  assert.equal(orbit.me.get(places, path), undefined);
+});
+
+test("the undo command keeps a concurrent identical assignment made offline by another person", { tags: ["split.section-history"] }, async () => {
+  const world = new World(211), hub = new Hub(world);
+  const a = new Device(world, [splitMod], "alice"), b = new Device(world, [splitMod], "ben");
+  const da = await a.open(), db = await b.open();
+  const path = "Book";
+  for (const orbit of [da, db]) await world.finish(orbit.me.call(switchSection, { paths: [path], section: "agent" }));
+  for (const d of [a, b, a, b]) await world.finish(hub.meet(d, "git"));
+  for (const orbit of [da, db]) {
+    if (orbit.me.get(places, path)!.$.last.by?.person !== orbit.me.me) continue;
+    await assert.rejects(world.finish(orbit.me.call(undoLastChange, {})), { code: "conflict" });
+    assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
   }
 });
