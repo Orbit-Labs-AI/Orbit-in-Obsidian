@@ -546,7 +546,7 @@ export class GitCarrier implements Carrier, Transport {
     if (ownCommits && !ownCommits.kept) {
       const reason = heldReasons[ownCommits.reason];
       return at("settled", {
-        zh: "此分支有无法共享的本地提交。" + reason.zh,
+        zh: "这个分支有无法共享的本地提交。" + reason.zh,
         en: "This branch has commits of its own that can't be shared. " + reason.en,
       });
     }

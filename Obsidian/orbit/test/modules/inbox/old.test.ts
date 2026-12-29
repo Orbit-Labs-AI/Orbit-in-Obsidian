@@ -17,7 +17,7 @@ const oldId = (login: string, key: readonly string[]) => createHash("sha256").up
 const account = (device: string, entries: Record<string, [unknown, number]>) => JSON.stringify({ schema: 1, namespace: "notify", device, entries });
 const delivery = (login: string, rows: readonly OldRow[]) =>
   JSON.stringify({ format: 1, seq: 1, moved: "", actors: { [login]: { receipts: {}, folds: {}, inbox: rows, recent: [] } }, coverage: {}, cursors: {} });
-const unreadable = { zh: "这个旧文件读不出来，原样留着。", en: "This old file could not be read and stays as it is." };
+const unreadable = { zh: "无法读取这个旧文件，原文件保持原样。", en: "This old file could not be read and stays as it is." };
 
 async function alone(t: TestContext, files: Record<string, string>, second = false) {
   files["Orbit/store.json"] = JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" });

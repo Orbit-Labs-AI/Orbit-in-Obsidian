@@ -45,14 +45,8 @@ Git checks ownership against the person’s `safe.directory`. Each handle then l
 
 Network transfers take one extra Git call to read personal and system SSH, credential, proxy and URL rewrite settings, including `core.sshCommand`. Use password-free HTTPS, SSH or SCP-style addresses such as `work:org/repo.git`. SSH needs a known host and noninteractive sign-in. Prefer a credential helper: if a personal `insteadOf` rewrite embeds a token, Git itself can expose it in a helper’s arguments. An absolute local remote must be trusted because it controls its own server hooks.
 
-## Offline comparison
+## Git process budgets
 
-Mac mini, one run per task, the previous Team edition / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
+The [budget tests](../../../../test/platform/desktop/git/budgets.test.ts) use a [local repository](../../../../test/platform/desktop/git/scale.ts) to limit how often Orbit starts Git. They check history and line authorship, reading subsequent commits, reading objects, reopening at the same commit, and recording and pushing a change. A simulated hour without changes must not start Git.
 
-| Task | Launches | CPU seconds | Pipe bytes |
-| --- | ---: | ---: | ---: |
-| History and 3,002 line credits | 1503 / 5 | 26.29 / 6.32 | 4214723 / 13417159 |
-| Catch up 100 commits | 1 / 2 | 0.08 / 0.33 | 16077 / 39517 |
-| Read 1,000 objects | 1 / 1 | 0.1 / 0.35 | 146280 / 220072 |
-| Restart at the same tip | 2 / 4 | 0.08 / 0.27 | 106 / 316 |
-| Record and push one page | 7 / 3 | 0.22 / 0.35 | 1324 / 1389 |
+When comparing runs, count direct Git launches, CPU time for Node and its children, and bytes across all standard streams. Include the cost of opening the repository only for the initial history read and the restart.

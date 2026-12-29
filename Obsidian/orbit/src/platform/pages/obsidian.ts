@@ -30,7 +30,7 @@ function tellKept(language: "zh" | "en", path: string, others: readonly string[]
   const other = others.map(text => text.trim()).find(Boolean) ?? "";
   const short = other.length > 200 ? other.slice(0, 200) + "…" : other;
   new Notice(language === "zh"
-    ? `《${note}》中你正在输入的这一段刚在别处改过。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
+    ? `《${note}》中你正在输入的这一段刚在别处被修改。你的文字留在笔记里，另一个版本已保存在这台设备上${short ? "：\n" + short : "：那边删除了这一段。"}`
     : `The passage of “${note}” that you are typing in was changed elsewhere. Your text stays; the other version is kept on this device${short ? ":\n" + short : ": the passage was deleted there."}`, 15000);
 }
 

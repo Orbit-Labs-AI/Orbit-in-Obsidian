@@ -123,6 +123,13 @@ export class Table {
     return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
   }
 
+  erase(id: string): void {
+    if (this.rows.delete(id)) {
+      this.dirty.add(id);
+      this.#ordered = undefined;
+    }
+  }
+
   #prior(id: string, path: string, value: unknown, removed: readonly string[]): Head["prior"] {
     if (!this.recovery || !removed.length || value === null || this.recovery.accepts(path, value)) return;
     for (const head of this.heads(id, path)) {
@@ -154,8 +161,8 @@ export class Table {
       for (const [name, stamp] of choices) if (!present.has(name)) heads.push({ stamp, value: null });
     }
   }
-
   fold(stamp: Stamp, change: Change, twin = false): void {
+    if (this.#order.erased.has(this.of.id + "/" + change.id)) return this.erase(change.id);
     const { id, made, set, old } = change;
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
@@ -312,7 +319,8 @@ export class Table {
     const gone = row.heads.get(GONE);
     return row.deleted = !!gone?.length && gone.every(h => h.value) && gone.some(h => !this.#since(row.id, h).length);
   }
-  fate(id: string): "here" | "deleted" | "travelling" {
+  fate(id: string): "here" | "deleted" | "travelling" | "erased" {
+    if (this.#order.erased.has(this.of.id + "/" + id)) return "erased";
     const row = this.rows.get(id);
     return !row || this.missing(id).length ? "travelling" : this.#hidden(row) ? "deleted" : "here";
   }

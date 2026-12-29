@@ -543,7 +543,7 @@ const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
 export const memberFolder = setting({
   ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
   name: { zh: "成员文件夹位置", en: "Member folders location" },
-  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has a folder of his own here." },
+  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has their own folder here." },
   says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
   words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
   replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],

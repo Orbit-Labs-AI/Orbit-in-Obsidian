@@ -176,7 +176,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
             by,
             rule: false,
             summary: withdrawn
-              ? say("撤回了选票", "Withdrew ballot")
+              ? say("撤回了选票", "Withdrew vote")
               : index > 0
                 ? say(`改投：${chosen}`, `Changed vote to: ${chosen}`)
                 : say(`投票：${chosen}`, `Voted: ${chosen}`),
@@ -371,7 +371,7 @@ export function historyPart(context: Context, people: People): PartCode {
     says(item, stay, show) {
       const stop = stay.answer(decisionHistory, { decision: item as DecisionKey }, out => {
         const n = out.entries.length;
-        show({ zh: `${n} 条历史记录`, en: n === 1 ? "1 history entry" : `${n} history entries` });
+        show({ zh: `${n} 条历史记录`, en: n === 1 ? "1 history entry" : `${n} history entries` }, n > 0 ? n : null);
       }, () => show(null));
       return stop;
     },

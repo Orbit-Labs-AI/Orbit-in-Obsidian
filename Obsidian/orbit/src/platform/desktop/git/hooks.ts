@@ -27,7 +27,7 @@ export async function managedHook(file: string) {
 
 export async function syncHook(common: string, script: string | null, signal: AbortSignal): ReturnType<GuardGit["syncPreCommitHook"]> {
   const folder = join(common, "hooks"), file = join(folder, "pre-commit");
-  const skipped = { status: "skipped", reason: { en: "Your existing Git hook was left unchanged.", zh: "现有 Git 钩子未改动。" } } as const;
+  const skipped = { status: "skipped", reason: { en: "Your existing Git hook was left unchanged.", zh: "现有 Git 钩子未作修改。" } } as const;
   signal.throwIfAborted();
   const dir = await exists(folder);
   if (dir && (!dir.isDirectory() || await realpath(folder) !== folder)) return skipped;

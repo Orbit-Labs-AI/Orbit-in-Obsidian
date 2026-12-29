@@ -42,7 +42,7 @@ test("the saved copy and its age are explicit; opening a recent copy or reading 
   assert.equal(fake.requests.length, 2);
 });
 
-test("only rel=next advances a list, even when every page URL contains next", async () => {
+test("only rel=next advances a list, even when every page URL contains next", { tags: ["forge.lists"] }, async () => {
   const { fake, client } = start();
   fake.items = Array.from({ length: 105 }, (_, i) => ({ ...issue(i + 1), repository_url: "https://api.github.com/repos/vercel/next.js" }));
   const list = await client.read("vercel/next.js");

@@ -204,8 +204,8 @@ function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [
     if (field) {
       const status = statuses[task.status];
       throw new Refusal("task-changed", {
-        zh: `任务的${field[0]}已变更，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
-        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Review it before deciding.`,
+        zh: `任务的${field[0]}已修改，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
+        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Check it before deciding.`,
       });
     }
     return now;
