@@ -110,7 +110,8 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
   }
   const launch = observeLaunch(memory, version, starts, restore => options.offer(async () => {
     await save();
-    requireBuild(!blocked());
+    const reason = blocked();
+    requireBuild(reason === undefined || reason === "recording");
     app.saveLocalStorage(rollback, "failed");
     await restore();
     app.saveLocalStorage(rollback, "restored");
@@ -129,10 +130,15 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
       return () => { activity.delete(run); stop?.(); };
     },
     rollback() {
-      const result = app.loadLocalStorage(rollback);
-      if (result !== "restored" && result !== "failed") return;
-      app.saveLocalStorage(rollback, null);
-      return result;
+      try {
+        const result = app.loadLocalStorage(rollback);
+        if (result !== "restored" && result !== "failed") return;
+        app.saveLocalStorage(rollback, null);
+        return result;
+      } catch (error) {
+        options.problem(error);
+        return "failed";
+      }
     },
     async installed() {
       const manifest = JSON.parse(await disk.read("manifest.json"));

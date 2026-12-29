@@ -8,7 +8,7 @@ import { Touch } from "../../../e2e/touch.ts";
 const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
 const note = "# Unchanged\n";
 const written = "# Kept across two failed starts\nMy last line is here.\n";
-const session = await openOrbitApp({ name: "system-build", seedFiles: { "Keep.md": note, "Second.md": "# Second\n" }, deadlineMs: 200_000 });
+let session = await openOrbitApp({ name: "system-build", seedFiles: { "Keep.md": note, "Second.md": "# Second\n" }, deadlineMs: 200_000 });
 const send = (method: string, args?: Record<string, unknown>) => session.host.cdp!.send(method, args);
 const hand = new Hand(send as never, shots && join(shots, "build-"), 15_000);
 const files = ["styles.css", "manifest.json", "main.js"];
@@ -99,6 +99,12 @@ try {
   });
   await hand.picture("restored");
   console.log("system.build-rollback: two failed starts, one press, exact program files, both tabs and edited note restored");
+  assert.deepEqual(session.host.consoleErrors.filter(error => !error.includes("synthetic build startup failure")).slice(0, 3), []);
+  const closed = await session.close();
+  assert.ok(closed.dirGone && closed.allPidsGone, "the recovery profile closed");
+  session = await openOrbitApp({ name: "system-build-phone", seedFiles: { "Keep.md": note }, deadlineMs: 90_000 });
+  await session.launch({ enableOrbit: true });
+  await pastFirstPage(hand);
   await new Touch(session).emulate("phone");
   await pastFirstPage(hand);
   const keep = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".notice button")].find(node => /^(Keep as copy|New vault)$/.test(node.innerText))?.innerText);
@@ -108,7 +114,7 @@ try {
   }
   await hand.run(() => (window as any).app.changeTheme("obsidian"));
   await versions("phone", version);
-  assert.deepEqual(session.host.consoleErrors.filter(error => !error.includes("synthetic build startup failure")).slice(0, 3), []);
+  assert.deepEqual(session.host.consoleErrors.slice(0, 3), []);
   console.log("system.release-announcements: running version only, no unverified actions, Escape on desktop and phone");
 } catch (error) {
   await hand.picture("failure");

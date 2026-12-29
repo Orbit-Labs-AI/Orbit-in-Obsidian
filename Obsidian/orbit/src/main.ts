@@ -34,6 +34,7 @@ export default class OrbitPlugin extends Plugin {
   exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
   #build: ReturnType<typeof beginBuild> | undefined;
+  #startNotice: Notice | undefined;
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
   #pages: PagesRuntime | undefined;
@@ -80,7 +81,7 @@ export default class OrbitPlugin extends Plugin {
     this.ready = this.#open().catch(error => {
       this.#build?.failed();
       console.error(error);
-      new Notice(failed[getLanguage().startsWith("zh") ? "zh" : "en"], 10000);
+      this.#startNotice = new Notice(getLanguage().startsWith("zh") ? "Orbit 未能完成启动。" : "Orbit could not finish starting.", 10000);
     });
   }
 
@@ -106,6 +107,7 @@ export default class OrbitPlugin extends Plugin {
       },
       offer: restore => {
         if (life.signal.aborted) return;
+        this.#startNotice?.hide();
         const body = document.createDocumentFragment();
         body.createDiv({ text: language === "zh" ? "Orbit 已有两次未能启动。" : "Orbit failed to start twice." });
         const button = new ButtonComponent(body.createDiv({ cls: "setting-item-control" }))
@@ -125,6 +127,7 @@ export default class OrbitPlugin extends Plugin {
         life.signal.addEventListener("abort", () => notice.hide(), { once: true });
       },
     });
+    this.registerDomEvent(window, "pagehide", boot.close);
     const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
@@ -361,5 +364,5 @@ export default class OrbitPlugin extends Plugin {
     })();
   }
 
-  override onunload() { return this.close(); }
+  override onunload() { this.#startNotice?.hide(); return this.close(); }
 }
