@@ -153,7 +153,6 @@ export const goes = [
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
   { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
-  { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
@@ -182,8 +181,6 @@ export const goes = [
   { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
   { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
-  { kind: "operation", id: "model.choose", gate: "never", zone: "agent", instead: "Change to agent may with Undo; model.create-consent gates outbound text." },
-  { kind: "operation", id: "model.delete-consent", gate: "never", zone: "agent", instead: "Change to agent may with Undo; revoking consent is reversible." },
 
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },
 ] as const satisfies readonly GoesAsk[];
