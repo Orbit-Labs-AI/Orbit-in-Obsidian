@@ -1,13 +1,13 @@
 import type { StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
-export type EditorReport = (where: string, error: unknown) => void;
+export type EditorReport = (where: string, error: unknown, owner: string) => void;
 
 export class EditorCalls {
   readonly #seen = new Set<string>();
-  readonly #report: EditorReport;
+  readonly #report: EditorReport | undefined;
 
-  constructor(report: EditorReport = (where, error) => globalThis.reportError(new Error(where, { cause: error }))) {
+  constructor(report?: EditorReport) {
     this.#report = report;
   }
 
@@ -15,7 +15,7 @@ export class EditorCalls {
     const where = owner + "." + method;
     if (this.#seen.has(where)) return;
     this.#seen.add(where);
-    this.#report(where, error);
+    this.#report?.(where, error, owner);
   }
 
   run<T>(owner: string, method: string, call: () => T): T | undefined {
@@ -44,7 +44,7 @@ export class NoteEffects {
       return;
     }
     this.#pending.push({ owner, effect });
-    if (this.#pending.length === 1) queueMicrotask(() => {
+    if (this.#pending.length === 1) void Promise.resolve().then(() => {
       if (this.#pending.length) this.#view.dispatch({ effects: this.#pending.splice(0).map(item => item.effect) });
     });
   }

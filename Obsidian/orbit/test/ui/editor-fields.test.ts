@@ -179,7 +179,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
     input: shape({}),
   });
   const atTrigger = give(triggers, {
-    id: "probe.at",
+    id: "outside.at",
     feature: "probe.at",
     data: { opens: "@", where: ["line", "short", "long"] },
   });
@@ -199,7 +199,8 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
         return {
           operations: { openProbe: () => undefined },
           gives: {
-            "probe.at": {
+            "outside.at": {
+              onPicks() { throw new Error("picks failed"); },
               find: () => ["ada"],
               show: () => {},
               text: x => "@" + String(x),
@@ -216,7 +217,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
       workspace: { kind: "solo", name: "" },
       person: "ada",
       language: "zh",
-      services: [...offerEditorServices(app)],
+      services: [...offerEditorServices(app, { report: (where, error) => device.orbit!.report(where, error) })],
     }),
   );
   await world.finish(orbit.caughtUp());
@@ -235,7 +236,14 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
 
   const status0 = await world.finish(orbit.me.call(editorStatus, {}));
   assert.equal(status0.out.mode, "plain", "stubbed Obsidian without internal embed reports plain fallback mode");
-  assert.ok(status0.out.triggers.includes("probe.at"), "contributed trigger is registered");
+  assert.ok(status0.out.triggers.includes("outside.at"), "contributed trigger is registered");
+  const suggestions = registered[0] as import("../../src/ui/rich-field/triggers.ts").Triggers;
+  const trigger = [...suggestions.all].find(item => item.id === "outside.at")!;
+  for (let i = 0; i < 2; i++) {
+    trigger.onPicks!({ where: "note", note: "N.md", pane: "n", picks: [], why: "picked", refresh() {} });
+  }
+  assert.deepEqual(orbit.problems.map(problem => problem.where), ["probe.outside.at.onPicks"]);
+  orbit.problems.length = 0;
 
   const life = createFakeLife();
   const bound = gotFields!(life);

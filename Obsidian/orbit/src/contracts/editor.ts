@@ -447,6 +447,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;
   readonly triggers: () => readonly ContributedTrigger[];
@@ -463,6 +464,7 @@ export interface EditorHostStatus {
 }
 
 export interface EditorMountedHost {
+  fault?(id: string, method: string, error: unknown): void;
   readonly fields: FieldsService;
   syncTriggers(): void;
   syncNoteMarks?(): void;

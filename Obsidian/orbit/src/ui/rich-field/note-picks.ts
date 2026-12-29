@@ -3,6 +3,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, typ
 import type { NotePaneId, NotePickAction, NoteParagraph, PicksChangeReason } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
 import { isComposingKey } from "./core.ts";
+import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { Platform, setIcon } from "./internals.ts";
 import { isVimNormalMode, noteInfoOf, paneIdOf, paragraphAt, rectFromCoords } from "./paragraph.ts";
@@ -16,6 +17,7 @@ export interface NotePicksPaneHandle {
 }
 
 export interface NotePicksRuntime {
+  readonly calls: EditorCalls;
   isActive(): boolean;
   triggers(): readonly Trigger[];
   isSuggestOpen(): boolean;
@@ -31,6 +33,7 @@ function isModEnter(event: KeyboardEvent): boolean {
 }
 
 class PickActionWidget extends WidgetType {
+  readonly #calls: EditorCalls;
   readonly #pick: Picked;
   readonly #trigger: Trigger;
   readonly #action: NotePickAction;
@@ -40,6 +43,7 @@ class PickActionWidget extends WidgetType {
   #life: Life | undefined;
 
   constructor(
+    calls: EditorCalls,
     pick: Picked,
     trigger: Trigger,
     action: NotePickAction,
@@ -48,6 +52,7 @@ class PickActionWidget extends WidgetType {
     refresh: () => void,
   ) {
     super();
+    this.#calls = calls;
     this.#pick = pick;
     this.#trigger = trigger;
     this.#action = action;
@@ -105,7 +110,7 @@ class PickActionWidget extends WidgetType {
       event.stopPropagation();
       const livePick = picksOf(view.state).find(p => p.id === this.#pick.id) ?? this.#pick;
       const paragraph = paragraphAt(view.state.doc, livePick.from);
-      void this.#trigger.act?.({
+      this.#calls.run(this.#trigger.id, "act", () => this.#trigger.act?.({
         note: this.#note,
         pane: this.#pane,
         paragraph,
@@ -118,7 +123,7 @@ class PickActionWidget extends WidgetType {
         target: button,
         rect: button.getBoundingClientRect(),
         refresh: this.#refresh,
-      });
+      }));
     });
     return button;
   }
@@ -169,12 +174,12 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
       const paragraph = paragraphFor(pick.from);
-      const action = trigger.waiting({ note, pane, pick, paragraph, text: () => view.state.doc.toString() });
+      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({ note, pane, pick, paragraph, text: () => view.state.doc.toString() }));
       if (!action) continue;
       ranges.push(
         Decoration.widget({
           side: 1,
-          widget: new PickActionWidget(pick, trigger, action, note, pane, refresh),
+          widget: new PickActionWidget(runtime.calls, pick, trigger, action, note, pane, refresh),
         }).range(pick.to),
       );
     }
@@ -189,23 +194,18 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       readonly #unregister: () => void;
       #note = "";
       #lastPicks: readonly Picked[] = [];
-      #updating = false;
-      #refreshPending = false;
+      readonly #effects: NoteEffects;
       #alive = true;
 
       constructor(view: EditorView) {
         this.#view = view;
+        this.#effects = new NoteEffects(view);
         this.#pane = paneIdOf(view);
         const info = noteInfoOf(view.state);
         if (info) {
           this.#note = info.note;
           this.#lastPicks = picksOf(view.state);
-          this.#updating = true;
-          try {
-            this.decorations = buildDecorations(view, this.#note, this.#pane, this.#refresh);
-          } finally {
-            this.#updating = false;
-          }
+          this.decorations = buildDecorations(view, this.#note, this.#pane, this.#refresh);
         }
         if (info) this.#return([]);
         liveViews.add(view);
@@ -241,17 +241,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
 
       readonly #refresh = (): void => {
         if (!this.#alive || !noteInfoOf(this.#view.state)) return;
-        if (this.#updating) {
-          if (this.#refreshPending) return;
-          this.#refreshPending = true;
-          Promise.resolve().then(() => {
-            this.#refreshPending = false;
-            if (!this.#alive || !noteInfoOf(this.#view.state)) return;
-            this.#view.dispatch({ effects: refreshWaiting.of(undefined) });
-          });
-          return;
-        }
-        this.#view.dispatch({ effects: refreshWaiting.of(undefined) });
+        this.#effects.send(refreshWaiting.of(undefined));
       };
 
       readonly #clear = (): void => {
@@ -263,12 +253,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         }
         const current = picksOf(this.#view.state);
         if (current.length || this.decorations !== Decoration.none) {
-          this.#view.dispatch({
-            effects: [
-              clearNotePicks.of(undefined),
-              ...(current.length ? [dropPicks.of(current)] : []),
-            ],
-          });
+          this.#effects.send(clearNotePicks.of(undefined));
+          if (current.length) this.#effects.send(dropPicks.of(current));
         }
       };
 
@@ -283,61 +269,57 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
           const before = prev.filter(p => p.trigger === trigger.id);
           const after = next.filter(p => p.trigger === trigger.id);
           if (why === "closed" ? before.length > 0 : !picksEqual(before, after)) {
-            trigger.onPicks({
+            runtime.calls.run(trigger.id, "onPicks", () => trigger.onPicks?.({
               where: "note",
               note,
               pane: this.#pane,
               picks: after,
               why,
               refresh: this.#refresh,
-            });
+            }));
           }
         }
       }
 
       update(update: ViewUpdate): void {
-        this.#updating = true;
-        try {
-          const info = noteInfoOf(update.state);
-          if (!info) {
-            this.decorations = Decoration.none;
-            return;
-          }
-          if (info.note !== this.#note) {
-            const prevNote = this.#note;
-            const had = this.#lastPicks;
-            this.#note = info.note;
-            this.#lastPicks = [];
-            this.#leave(prevNote, had);
-            this.decorations = Decoration.none;
-            this.#return(picksOf(update.state));
-            return;
-          }
-          if (update.docChanged) this.#return([]);
-          const forced = update.transactions.some(tr =>
-            tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
-          );
-          const nextPicks = picksOf(update.state);
-          if (!forced && !nextPicks.length && !this.#lastPicks.length) {
-            return;
-          }
-          const changed = !picksEqual(this.#lastPicks, nextPicks);
-          if (changed) {
-            const prev = this.#lastPicks;
-            this.#lastPicks = nextPicks;
-            const why = picksChangeReason(update.transactions);
-            this.#tellTriggers(prev, nextPicks, why, this.#note);
-          }
-          if (forced || changed || update.docChanged) {
-            this.decorations = buildDecorations(update.view, this.#note, this.#pane, this.#refresh);
-          }
-        } finally {
-          this.#updating = false;
+        const info = noteInfoOf(update.state);
+        if (!info) {
+          this.decorations = Decoration.none;
+          return;
+        }
+        if (info.note !== this.#note) {
+          const prevNote = this.#note;
+          const had = this.#lastPicks;
+          this.#note = info.note;
+          this.#lastPicks = [];
+          this.#leave(prevNote, had);
+          this.decorations = Decoration.none;
+          this.#return(picksOf(update.state));
+          return;
+        }
+        if (update.docChanged) this.#return([]);
+        const forced = update.transactions.some(tr =>
+          tr.effects.some(effect => effect.is(refreshWaiting) || effect.is(clearNotePicks)),
+        );
+        const nextPicks = picksOf(update.state);
+        if (!forced && !nextPicks.length && !this.#lastPicks.length) {
+          return;
+        }
+        const changed = !picksEqual(this.#lastPicks, nextPicks);
+        if (changed) {
+          const prev = this.#lastPicks;
+          this.#lastPicks = nextPicks;
+          const why = picksChangeReason(update.transactions);
+          this.#tellTriggers(prev, nextPicks, why, this.#note);
+        }
+        if (forced || changed || update.docChanged) {
+          this.decorations = buildDecorations(update.view, this.#note, this.#pane, this.#refresh);
         }
       }
 
       destroy(): void {
         this.#alive = false;
+        this.#effects.drop();
         liveViews.delete(this.#view);
         paneRefreshes.delete(this.#view);
         this.#unregister();
@@ -367,7 +349,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       if (pick.from < paragraph.from || pick.to > paragraph.to) continue;
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting || !trigger.act) continue;
-      const action = trigger.waiting({ note: info.note, pane, pick, paragraph, text });
+      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({ note: info.note, pane, pick, paragraph, text }));
       if (!action) continue;
       const list = byTrigger.get(trigger) ?? [];
       list.push(pick);
@@ -382,7 +364,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       view.dispatch({ effects: refreshWaiting.of(undefined) });
     });
     for (const [trigger, waitingPicks] of byTrigger) {
-      void trigger.act?.({
+      runtime.calls.run(trigger.id, "act", () => trigger.act?.({
         note: info.note,
         pane,
         paragraph,
@@ -393,7 +375,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         event,
         ...(rect ? { rect } : {}),
         refresh,
-      });
+      }));
     }
     return true;
   };

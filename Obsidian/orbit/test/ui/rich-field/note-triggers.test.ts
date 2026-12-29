@@ -9,6 +9,7 @@ import type { EditorCommand, InternalApp, SuggestList } from "../../../src/ui/ri
 import type { Picked, Trigger } from "../../../src/ui/rich-field/types.ts";
 
 installObsidianStub();
+const { EditorCalls } = await import("../../../src/ui/rich-field/editor-calls.ts");
 
 const { editorInfoField } = await import("../../../src/ui/rich-field/internals.ts");
 const { choose, opened, readTriggerPrefix, textCommands, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
@@ -78,6 +79,21 @@ function makeFakeView(docText: string, head: number, notePath = "Note.md") {
     },
   };
 }
+
+test("a failing find leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, () => {
+  const fake = makeFakeView("@", 1);
+  const faults: string[] = [];
+  const list = new Triggers({ workspace: {} } as App, new EditorCalls(where => faults.push(where)));
+  const good = { id: "mention.at", opens: "@", find: () => ["Ada"], show() {}, text: () => "@Ada" };
+  list.add({ ...good, id: "bad.at", find() { throw Error("find"); } });
+  list.add(good);
+  for (let i = 0; i < 2; i++) {
+    assert.ok(list.onTrigger({ line: 0, ch: 1 }, fake.editor));
+    assert.equal((list.getSuggestions() as { item: string }[])[0]?.item, "Ada");
+  }
+  assert.deepEqual(faults, ["bad.at.find"]);
+  list.close();
+});
 
 test(
   "slash textCommands opens in notes as well as fields and allows only safe text-insert commands",
