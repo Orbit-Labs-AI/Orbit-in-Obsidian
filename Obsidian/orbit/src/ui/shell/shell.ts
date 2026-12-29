@@ -21,7 +21,7 @@ import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
-import { fill, pair, type Words } from "../words.ts";
+import { fill, inLanguage, pair, type Words } from "../words.ts";
 import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
@@ -69,6 +69,8 @@ export class Shell extends Component {
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
   readonly #waiting = signal(0);
+  /** Whether the ribbon can be seen with the inbox in it: then the number stands there, for every page and note, and no page repeats it. */
+  readonly #inboxInRibbon = signal(false);
   readonly #surfaceHears = new Set<(change: GuideSurface) => void>();
   #surface: { readonly kind: GuideSurface["kind"]; readonly id: string; readonly module: string } | null = null;
   /** The places that are there for this person; null until the kernel has said it. */
@@ -321,6 +323,14 @@ export class Shell extends Component {
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
+    life.effect(() => {
+      void [this.#ways.value, this.#offers.value, this.#layout.value, this.host.language.value];
+      const count = this.#waiting.value, says = this.#waitingFor(inboxView.id), sign = app.workspace.containerEl.ownerDocument.querySelector<HTMLElement>('.side-dock-ribbon-action[data-orbit-way="inbox.ribbon"]');
+      this.#inboxInRibbon.value = Boolean(sign?.isShown());
+      if (!sign) return;
+      if (says) { sign.dataset.orbitCount = count > 99 ? "99+" : String(count); sign.setAttribute("aria-description", inLanguage(says, this.host.language.value)); }
+      else { delete sign.dataset.orbitCount; sign.removeAttribute("aria-description"); }
+    });
     life.on(window as Win, "unhandledrejection", event => {
       if (!(event.reason instanceof Refusal)) return;
       event.preventDefault();
@@ -466,7 +476,7 @@ export class Shell extends Component {
       const lines = all.map((one, order): Line => {
         const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
         return {
-          id: `places.${what.id}`, label: pair(what.name), icon: current && what.id !== inboxView.id ? "check" : what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && { count: this.#waiting.value ?? 0 },
+          id: `places.${what.id}`, label: pair(what.name), icon: what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && !this.#inboxInRibbon.value && { count: this.#waiting.value },
           section: side ? "change" : "open", order,
           onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
         };

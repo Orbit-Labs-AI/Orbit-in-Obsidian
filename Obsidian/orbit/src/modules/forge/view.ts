@@ -310,7 +310,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     });
     const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
       id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) },
-      icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      icon: id ? "book-marked" : "folder", current: row.key === project.value?.key && id === repo.value, section: "open", order,
       onPress: () => { selected.value = row.key; repo.value = id; },
     })));
 

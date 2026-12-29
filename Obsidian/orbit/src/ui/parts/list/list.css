@@ -69,8 +69,21 @@
     min-inline-size: 4em;
   }
 
+  .orbit-list-name > .orbit-list-after:has(.orbit-state-mark[data-state="waiting"]) {
+    min-inline-size: 10.5em;
+  }
+
   .orbit-list-after > * + * {
     margin-inline-start: 8px;
+  }
+
+  .orbit-list-name > .orbit-list-belongs {
+    min-inline-size: 5em;
+  }
+
+  .orbit-list-name > .orbit-list-belongs .orbit-path-item:first-child:not(:last-child) {
+    flex: none;
+    max-inline-size: 45%;
   }
 
   .orbit-list-belongs {
@@ -196,6 +209,11 @@
   @media (hover: none) {
     .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
       padding-block: 10px;
+    }
+
+    /* The last sign of a row ends at the edge of the page, as those above and below the list do. */
+    :is(.orbit-dialog-body, .orbit-page-body) .orbit-list-actions > .orbit-unfolding-action:last-child {
+      margin-inline-end: var(--orbit-hang);
     }
 
     .orbit-list-under > .orbit-stem-fold {

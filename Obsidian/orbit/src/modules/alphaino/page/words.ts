@@ -48,7 +48,7 @@ export const words = {
   part: ["AlphainO 没有写完的回答", "Unfinished answer of AlphainO"],
   field: ["给 AlphainO 的问题", "Question to AlphainO"],
   hint: ["问 AlphainO", "Ask AlphainO"],
-  on: ["接着问", "Ask on"],
+  on: ["继续提问，@ 引用笔记", "Ask on, @ adds a note"],
   send: ["发送", "Send"],
   stop: ["停止", "Stop"],
   goOn: ["继续写", "Go on"],
