@@ -48,6 +48,7 @@ async function previewNote(actor: Speaker, input: Json, key: string) {
   });
   const { out } = await actor.call(patchNote, { file, edits, ...since !== undefined && { since }, key, dryRun: true });
   if (out.already) throw changed();
+  change.fields.input.check(out, "out");
   const before = textOf(out.back), after = textOf(edits);
   return { input: change.fields.input.check({ file, edits, since: out.version, key }, "input"), back: out.back.length > 0, texts: { before, after } };
 }
@@ -170,8 +171,9 @@ export class Changes implements Steps {
     const options: Options = { key, ...step.expect && { expect: step.expect as readonly Revision[] } };
     const note = operation === patchNote ? await previewNote(work.actor, input, key) : null;
     const used = note?.input ?? input;
-    const { plan: preview } = await work.actor.call(operation, used, { ...options, dry: true });
+    const { plan: preview, out } = await work.actor.call(operation, used, { ...options, dry: true });
     if (!preview) throw changed();
+    if (out !== undefined) change.fields.input.check(out, "out");
     const reversible = note?.back ?? (operation.does === "write" && operation.writes.every(rule => rule.place !== "device"));
     const prepared = { operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
     work.actions.set(n, prepared);
@@ -185,10 +187,10 @@ export class Changes implements Steps {
       if (step.state !== "next") continue;
       if (work.signal.aborted) return this.#save(work, "stopped");
       if (allowed && !allowed.includes(n + 1)) { steps[n] = { ...step, state: "left-out" }; continue; }
-      const resolved = inputs[n]!(steps);
-      if (resolved.is === "left-out") { steps[n] = { ...step, state: "left-out" }; continue; }
-      if (resolved.is === "waits") continue;
       try {
+        const resolved = inputs[n]!(steps);
+        if (resolved.is === "left-out") { steps[n] = { ...step, state: "left-out" }; continue; }
+        if (resolved.is === "waits") continue;
         if (!actions.has(n)) {
           await this.#prepare(work, n, resolved.input);
           if (allowed && steps[n]!.because.length) throw changed();
@@ -202,10 +204,12 @@ export class Changes implements Steps {
         if (work.signal.aborted || this.#reasons(work, prepared).some(why => !steps[n]!.because.includes(why))) throw changed();
         const { operation, input, options } = prepared;
         const { out, act } = await work.actor.call(operation, input, options);
-        steps[n] = { ...steps[n]!, state: "done", act: act ?? null, out: change.fields.input.check(out ?? null, "out") };
+        steps[n] = { ...steps[n]!, state: "done", act: act ?? null };
+        steps[n] = { ...steps[n]!, out: change.fields.input.check(out ?? null, "out") };
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        steps[n] = { ...steps[n]!, state: error.code === "uncertain" ? "unclear" : "failed", why: error.says };
+        const state = steps[n]!.state === "done" ? "done" : error.code === "uncertain" ? "unclear" : "failed";
+        steps[n] = { ...steps[n]!, state, why: error.says };
         return this.#save(work, "stopped");
       }
       await this.#save(work, "working");
