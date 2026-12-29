@@ -639,8 +639,8 @@
       "en": "Put live parts into a note",
       "zh": "在笔记里放交互块",
       "question": {
-        "en": "How do I get buttons, forms and charts into a note?",
-        "zh": "怎样在笔记里放按钮、表单和统计图？"
+        "en": "How do I add a row to a table from a form in my note?",
+        "zh": "怎样用笔记里的表单给表格加一行？"
       },
       "lines": 60,
       "old": [],
@@ -3023,8 +3023,8 @@
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
-        "en": "How do I move, archive or delete notes without breaking anything?",
-        "zh": "怎样移动、归档或删除笔记，又不弄坏别的内容？"
+        "en": "How do I archive, delete or restore a note and its tasks?",
+        "zh": "怎样归档、删除或恢复一篇笔记和它的任务？"
       },
       "lines": 45,
       "old": [
