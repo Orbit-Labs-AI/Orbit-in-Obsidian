@@ -1,6 +1,6 @@
 import { usernameOf } from "./naming.ts";
 import { earlierNames, groups, identityChanged, memberFolders, people, type MemberGroup, type Members } from "../../../../contracts/identity.ts";
-import type { Context, Look } from "../../../../kernel/index.ts";
+import type { Context, Look, Speaker } from "../../../../kernel/index.ts";
 import type { List, Me } from "../../rules.ts";
 import { compare, names, type Noted } from "./names.ts";
 import { fromNote, type FromNote } from "./note.ts";
@@ -11,8 +11,8 @@ export const namedMembers = (look: Look, list: List, me: Me, noted?: readonly No
 /** The list for everybody, and for the pages here what became of the note with the names. */
 export interface Directory extends Members { note(): FromNote | null }
 
-export function directory(context: Context, now: () => List, me: Me): Directory {
-  const team = context.workspace.kind === "team", note = team ? fromNote(context, caller => context.emit(identityChanged, null, caller)) : () => null;
+export function directory(context: Context, now: () => List, me: Me, announce: (from: Speaker) => void): Directory {
+  const team = context.workspace.kind === "team", note = team ? fromNote(context, caller => announce(caller)) : () => null;
   let cached: { act: string | undefined; list: List; noted: readonly Noted[] | undefined; names: ReturnType<typeof names> } | undefined;
   let grouped: { act: string | undefined; names: ReturnType<typeof names>; all: readonly MemberGroup[] } | undefined;
   const current = () => {
@@ -29,7 +29,7 @@ export function directory(context: Context, now: () => List, me: Me): Directory 
     return grouped!.all;
   };
   if (team) for (const collection of [people, groups, memberFolders, earlierNames] as const)
-    context.defer(context.live(collection, {}, (_, __, caller) => context.emit(identityChanged, null, caller)));
+    context.defer(context.live(collection, {}, (_, __, caller) => announce(caller)));
   return {
     note,
     list: () => team ? current().rows : [],
