@@ -3,13 +3,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [shots] = process.argv.slice(2), DELTA = "Projects/Delta.md", ODD = "Projects/Odd.md", MOD = process.platform === "darwin" ? 4 : 2;
 const old = (name: string) => `---\ncreated: 2026-12-28\ntype: plan\nproject: Estuary # where\n---\n# ${name}\n\nThe coast retreats two metres a year.\n`;
 const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`Notes/${String(i).padStart(3, "0")}.md`, i % 7 ? old(`Note ${i}`) : "\uFEFF" + old(`Note ${i}`).replaceAll("\n", "\r\n")]));
 const session = await openOrbitApp({ name: "property-tidy", deadlineMs: 110_000, seedFiles: { [DELTA]: old("Delta"), [ODD]: "---\ncreated: 2026-12-28\ncreated: 2026-12-27\n---\n# Odd\n", ...many } });
-await installWith(session.pluginDir, "../../test/modules/property/page/tidying.ts", "modules", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "tidy-"));
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 

@@ -5,6 +5,7 @@ import type { Language, Of, Solid } from "../kernel/index.ts";
 import { accessModule, recordRule } from "./access.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
+import { documentModule } from "./document.ts";
 import { deviceTakers, oldDevice, taken } from "./transfer.ts";
 
 const NOTES = 1_000_000;
@@ -389,7 +390,7 @@ export const tidyDialog = dialog({ id: "property.tidy-window", feature: "propert
 export const propertyModule = contract({
   id: "property", name: { zh: "属性", en: "Properties" },
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
-  needs: [docmodelModule, accessModule], collections: [handovers, runs],
+  needs: [docmodelModule, documentModule, accessModule], collections: [handovers, runs],
   operations: {
     continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, takeOver, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },

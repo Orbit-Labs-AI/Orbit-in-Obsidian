@@ -61,4 +61,4 @@ export type PeoplePart = (desk: Desk) => Pick<Doing, "getProperties" | "handOver
 /** Hears what the person types, for as long as the module runs. Each callback of the context brings its own caller; the one of the start is over by then. */
 export type CreditPart = (desk: Desk) => Pick<Doing, "creditNote">;
 /** Draws people and agents in the properties and in the title bar. */
-export type FieldsPart = (desk: Desk) => void;
+export type FieldsPart = (desk: Desk) => (() => void) | undefined;

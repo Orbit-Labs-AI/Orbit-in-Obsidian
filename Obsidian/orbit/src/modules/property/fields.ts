@@ -1,4 +1,4 @@
-import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
   agentAuthor, agents, authors, handOver, owner, ownScheme, reviewers, teamScheme, updatePeople, updateProperties,
   type About, type PropertyKind, type PropertyPlace, type PropertyTakes, type PropertyValues,
@@ -154,5 +154,7 @@ export const fields: FieldsPart = desk => {
   };
   context.defer(stay.rights(() => { around.rights.value += 1; }));
   context.defer(stay.items(identityReads, ([given]) => { reads = given?.code; }));
+  if (inTeam) stay.on(identityChanged, () => { around.rights.value += 1; });
   context.defer(stay.settings([inTeam ? teamScheme : ownScheme], draw));
+  return draw;
 };
