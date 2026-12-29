@@ -31,18 +31,16 @@ npm test -- bundle
 npm run test:changed -- --base HEAD~1
 npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
-node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
+npm run test:apps
 ```
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,000,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`，会在跑完所有批次后再报告失败。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
 
-`node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en`、`looks-zh`、`ways-one`、`ways-six` 和 `ways-ribbon`。在 `kept`、`off` 或 `find` 后加上 `-own`，设置会在独立窗口中打开，这也是 Obsidian 的默认方式。
+最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：接管 `orbit-pdf` 原来保存的值，修改后“导出为 PDF”立即生效。
-
-最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。改用 `detail` 可检查 `detail.open` 返回后任务页是否仍能接收更新并启动任务。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
+失败的检查在最后单独重试一次。重试通过记为 `moody`，不影响通过（退出码 0）。两次失败记为 `failed`（退出码 1）。检查缺失、中断或没有输出时，除非另有检查失败两次，否则整轮记为 `broken`（退出码 2）。新增检查时，请打印结果，失败时以非零状态退出。若有多个部分，用数组字面量声明，例如 `export const appParts = ["desk", "phone"]`，从 `process.argv[2]` 读取本次运行的名称。截图存到 `process.env.ORBIT_APP_PICTURES` 指定的目录。
 
 ## 代码放在哪里
 

@@ -27,7 +27,7 @@ export class Hand {
   readonly #send: Send;
   readonly #shots: string | undefined;
   /** `shots`: the folder for pictures and how their names begin; without it none are taken. */
-  constructor(send: Send, shots?: string) { this.#send = send; this.#shots = shots; }
+  constructor(send: Send, shots?: string) { this.#send = send; this.#shots = shots ?? (process.env.ORBIT_APP_PICTURES && join(process.env.ORBIT_APP_PICTURES, "step-")); }
   async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
     const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);

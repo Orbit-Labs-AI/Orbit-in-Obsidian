@@ -31,18 +31,16 @@ npm test -- bundle
 npm run test:changed -- --base HEAD~1
 npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
-node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
+npm run test:apps
 ```
 
 `npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
-`node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en`, `looks-zh`, `ways-one`, `ways-six` and `ways-ribbon`. With `-own` after `kept`, `off` or `find` the settings stand in a window of their own, as Obsidian does by default.
+The last two commands need Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks imports and looks for leftover nodes, listeners and globals after reloads in `lifecycle.mjs`. Run `npm run test:apps` to build Orbit once and run every `test/**/*.app.check.ts` in a fresh profile and synthetic vault. The walkthrough in `test/e2e/person.app.check.ts` goes first when present. The rest run two at a time. To change the limit and keep the results, use `npm run test:apps -- --at-once 1 --json results/apps.json`. The report links to log excerpts and failure screenshots under its own folder. Outside a Git checkout, set `ORBIT_COMMIT` to the full commit ID.
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”.
-
-The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `offered`, `lost`, `team`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. Use `detail` instead to check that a task page still receives changes and can start the task after `detail.open` returns. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
+A check that fails runs once more on its own at the end. A passing retry is `moody` and does not block the run (exit 0). Two failures mean `failed` (exit 1). A missing, interrupted or silent check leaves the run `broken` (exit 2) unless another check failed twice. To add a check, print its result and exit nonzero on failure. For multiple parts, declare a literal array such as `export const appParts = ["desk", "phone"]` and read the selected name from `process.argv[2]`. Save screenshots under `process.env.ORBIT_APP_PICTURES`.
 
 ## Where code goes
 
