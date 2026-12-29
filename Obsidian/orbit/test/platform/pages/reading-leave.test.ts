@@ -22,7 +22,7 @@ class MemoryLocal implements Local {
   }
 }
 
-test("core-128: leaving a reading-view note with an orbit-decision fence never throws device storage not open after startup conflict read", { tags: ["conflict.card"] }, async t => {
+test("core-128: leaving a reading-view note with an orbit-decision fence never throws device storage not open after startup conflict read", { tags: ["sync.conflict-card"] }, async t => {
   const stubUrl = new URL("./__stub-obsidian-core128.mjs", import.meta.url).href;
   const stubSource = `
     import { StateField } from "@codemirror/state";
@@ -111,7 +111,7 @@ test("core-128: leaving a reading-view note with an orbit-decision fence never t
     mobile: false,
     emit() {},
     origins: new OriginTracker(clock),
-    protection: { excluded: () => false, check() {}, async keep() {}, async list() { return { versions: [], next: null }; }, async show() { throw new Error("unused"); }, async restore() { throw new Error("unused"); }, async purge() { return { removed: 0 }; } },
+    protection: { excluded: () => false, check() {}, async keep() {}, async list() { return { versions: [], count: 0, used: 0, limit: 0 }; }, async show() { throw new Error("unused"); }, async restore() { throw new Error("unused"); }, async purge() { return 0; } },
     registerEditorExtension() {},
   });
   t.after(() => world.finish(pages.close()));
