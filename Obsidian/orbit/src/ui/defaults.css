@@ -1,13 +1,21 @@
 @layer orbit.parts {
   .orbit-thread-entry-body,
   .orbit-thread-passage-text,
-  .orbit-thread-quote,
+  .orbit-thread-quote-text,
   .orbit-margin-text,
-  .orbit-list-name,
+  .orbit-list-words,
+  .orbit-list-after,
   .orbit-list-more,
-  .orbit-picker-list-title {
+  .orbit-picker-list-title,
+  .orbit-picker-list-title > .orbit,
+  .orbit-picker-list-title .orbit-person-mark-name,
+  .orbit-shown :is(p, li, blockquote, h1, h2, h3, h4, td, th) {
     unicode-bidi: plaintext;
     text-align: start;
+  }
+
+  .orbit-thread-entry-quiet > .orbit-toolbar {
+    --orbit-hang: 0px;
   }
 
   .orbit-editable-word[data-state="changing"],

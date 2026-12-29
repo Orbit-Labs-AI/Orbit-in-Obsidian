@@ -7,13 +7,12 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { filesChanged, type Context, type Item, type ModuleState, type Operation, type Stop, type Watch } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { find as findName } from "../../shared/block/words.ts";
-import { find as findPlace, nameOf as markdownNameOf, placeOf, spotOf, type FileKey, type Place } from "../../shared/markdown/place.ts";
+import { find as findPlace, placeFor, type Place } from "../../shared/markdown/place.ts";
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { isUnit } from "../../shared/markdown/units.ts";
 import { isOldDecisionFence, type BlockFence } from "./old.ts";
 
-const HERE = "" as FileKey;
+export { placeFor };
 
 export interface OffKind {
   readonly kind: KindData;
@@ -53,10 +52,6 @@ export function componentBlocksOf(tree: MarkdownTree): readonly CodeBlock[] {
   const found: CodeBlock[] = [];
   for (const block of tree.blocks()) if (isComponentCode(block)) found.push(block);
   return found;
-}
-
-export function placeFor(tree: MarkdownTree, block: Block): string {
-  return isUnit(tree, block) ? markdownNameOf(tree, block) : placeOf(tree, HERE, spotOf([block]));
 }
 
 export function headingsOf(tree: MarkdownTree): readonly NoteHeading[] {

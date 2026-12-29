@@ -27,16 +27,16 @@ import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
-import { identityModule } from "../contracts/identity.ts";
+import { devices, identityModule, known, memberFolders, people } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
-import { entries, memoryModule } from "../contracts/memory.ts";
+import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
-import { metricsModule } from "../contracts/metrics.ts";
+import { countKey, days, metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
 import { projectModule, projects } from "../contracts/project.ts";
@@ -60,6 +60,30 @@ import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
   ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
+
+const daysDenied = { yes: false, code: "not-allowed", says: { zh: "只有本人可以修改自己的每日统计。", en: "Only the author can change their own daily counts." } } as const;
+const daysRule = recordRule(days, (change, by) => {
+  if (by.agent) return daysDenied;
+  if (change.is === "create") {
+    const { day, from } = change.set;
+    if (!day || !from) return daysDenied;
+    return change.key === countKey(day, from, by.person, by.device, false) || change.key === countKey(day, from, by.person, by.device, true) ? { yes: true } : daysDenied;
+  }
+  const maker = change.before.$.made.by;
+  return maker && !maker.agent && maker.person === by.person ? { yes: true } : daysDenied;
+});
+
+const forgottenRule = recordRule(forgotten, (change, by) => {
+  const denied = { yes: false, code: "not-allowed", says: memoryRefusals.forgotten } as const;
+  if (change.is === "create") return change.set.trace && change.set.lifted === false ? { yes: true } : denied;
+  if (by.agent) return denied;
+  if (change.is === "change") {
+    if (change.field !== "lifted") return denied;
+    if (!by.restores) return change.new === true ? { yes: true } : denied;
+    return change.before.$.private || by.maintains || change.wrote("lifted")?.by?.person === by.person ? { yes: true } : denied;
+  }
+  return by.restores && (change.before.$.private || by.maintains || change.before.$.made.by?.person === by.person) ? { yes: true } : denied;
 });
 
 export const modules: readonly Module[] = [
@@ -92,17 +116,17 @@ export const modules: readonly Module[] = [
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
-  { of: identityModule, load: () => import("./identity/index.ts") },
+  { of: guarded(identityModule, recordRule(devices, "owner"), recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
-  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry)), load: () => import("./memory/index.ts") },
+  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
-  { of: metricsModule, load: () => import("./metrics/index.ts") },
+  { of: guarded(metricsModule, daysRule), load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
   { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },

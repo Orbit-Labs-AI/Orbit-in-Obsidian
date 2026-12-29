@@ -2587,7 +2587,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "By person, project, time and further dimensions."
+          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
         },
         {
           "id": "correct",
@@ -2603,7 +2603,7 @@
             "memory.merge",
             "memory.now"
           ],
-          "says": "What happens to what was drawn from it."
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -3179,7 +3179,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -4290,7 +4292,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",

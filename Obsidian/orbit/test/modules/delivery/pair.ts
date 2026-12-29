@@ -69,8 +69,8 @@ export class Mac {
       disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id }, privacy: { tell() {} },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
-      ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),
-      ...this.tasks ? modules.filter(({ of }) => ["access", "anchor", "detail", "editor", "project", "task"].includes(of.id)) : [],
+      ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
+      ...this.tasks ? modules.filter(({ of }) => ["anchor", "detail", "editor", "project", "task"].includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },

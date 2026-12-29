@@ -22,7 +22,7 @@ const session = await openOrbitApp({
 if (team) await installWith(session.pluginDir, "../../test/modules/review/team.ts", "modules", true);
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input), hand = new Hand(send, shots && join(shots, mode + "-"));
 
-const LINE = ".workspace-leaf.mod-active .orbit-note-top-slot > orbit-root:not(:empty)";
+const LINE = ".workspace-leaf.mod-active .orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
 const call = (id: string, input: object, agent = false) => hand.run(async (id, input, agent) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, who = agent ? orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent") : orbit.me;
   return (await who.call(orbit.named(id), input, agent ? {} : { press: orbit.press() })).out;
@@ -174,7 +174,7 @@ const alone: [string, () => Promise<void>][] = [
   }],
   ["two panes with the same note say the same", async () => {
     await open("Notes/Rollout.md", false, true);
-    const lines = ".orbit-note-top-slot > orbit-root:not(:empty)";
+    const lines = ".orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
     await hand.until("both panes offer the comparison", at => [...document.querySelectorAll<HTMLElement>(at + " .orbit-button")].filter(one => one.getClientRects().length).length === 2, lines);
     const panes = await hand.run(at => [...document.querySelectorAll<HTMLElement>(at)].filter(one => one.getClientRects().length).map(one => ({
       state: one.querySelector<HTMLElement>(".orbit-sentence-pattern")!.innerText.trim(),

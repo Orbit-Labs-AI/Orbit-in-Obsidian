@@ -163,3 +163,21 @@ test("unsigned device works without a key, shows no fabricated comparison code, 
   await phone.restart();
   assert.equal(phone.renewCalls.length, 1);
 });
+
+test("writes recheck live device identity instead of relying on cached status, and retry cleanly after reopen", { tags: ["identity.me"] }, async t => {
+  const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
+  t.after(async () => {
+    assert.deepEqual(mac.orbit.problems, []);
+    await mac.orbit.close();
+  });
+
+  assert.equal(mac.identity.here().called, "Ada");
+  assert.equal(mac.identity.here().person, mac.person);
+
+  await mac.host.renew("removed");
+  await assert.rejects(mac.press(update, { called: "Stale" }), { code: "over" });
+
+  await mac.restart();
+  await mac.press(update, { called: "Lin" });
+  assert.equal(mac.identity.here().called, "Lin");
+});

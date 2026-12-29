@@ -563,7 +563,7 @@ export default implement(documentModule, async context => {
     }
   };
 
-  const creation = newNotes(context, noteScope, register);
+  const creation = newNotes(context, noteScope, register, path => privacy(path) === "shared" && !guard?.excluded(path));
   return {
     guard: {
       may: () => ({ yes: true }),
@@ -873,6 +873,7 @@ export default implement(documentModule, async context => {
     },
     gives: {
       "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.birth": creation.birth,
       "document.notes": creation.receive,
       "document.privacy": {
         classify(target, path) {

@@ -9,14 +9,17 @@ import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
-  templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
+  templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
 import { files, offer, pages, Refusal, switchModule, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
 import { sanitizeFileName } from "../../../src/modules/template/read.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class TemplateDevice extends Device {
@@ -31,6 +34,7 @@ class TemplateDevice extends Device {
   };
 
   readonly ws: { readonly kind: "solo" | "team"; readonly name: string };
+  screensService?: Screens;
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
     super(world, [
@@ -74,6 +78,7 @@ class TemplateDevice extends Device {
         offer(files, { for: () => store }),
         offer(pages, this.pages),
         offer(templateHost, this.hostConfig),
+        ...(this.screensService ? [offer(screens, this.screensService)] : []),
       ],
     };
   }
@@ -360,5 +365,52 @@ test("template.insert merges missing frontmatter, undoes cleanly, works with tas
     (err: unknown) => err instanceof Refusal && err.code === "blanks",
   );
 
+  await dev.close();
+});
+
+test("the template dialog names its empty state and save fields in both languages", { tags: ["template.choose", "template.save"] }, async () => {
+  const ui = domHost();
+  const dev = new TemplateDevice(new World());
+  dev.screensService = {
+    host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
+    open: async () => {}, lines: () => [], again() {}, pressed: () => undefined,
+    stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
+  } as unknown as Screens;
+  await dev.open();
+  await dev.world.finish(dev.orbit.part("template").start());
+  await dev.world.finish(dev.orbit.part("task").start());
+  const pages = new Pages(dev.orbit, ui.host);
+  const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
+  const el = ui.win.document.createElement("div");
+  const closeSave = pages.open(el, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(el.textContent ?? "", /Template name/);
+  assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
+  assert.match(el.textContent ?? "", /Name of the blank/);
+  assert.match(el.textContent ?? "", /Add blank/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(el.textContent ?? "", /模板名称/);
+  assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
+  assert.match(el.textContent ?? "", /填空的名称/);
+  assert.match(el.textContent ?? "", /添加一处空/);
+  closeSave();
+  (ui.host.language as { value: "zh" | "en" }).value = "en";
+  const empty = ui.win.document.createElement("div");
+  const closeEmpty = pages.open(empty, templateModule, templateDialog, { input: { as: "note" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(empty.textContent ?? "", /No templates in your template folder yet/);
+  assert.match(empty.textContent ?? "", /meeting note, a design plan, a decision request, a weekly report or a log sheet with a form/);
+  assert.match(empty.textContent ?? "", /Add 5 ready-made templates/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(empty.textContent ?? "", /模板文件夹里还没有模板/);
+  assert.match(empty.textContent ?? "", /会议纪要、设计方案、决策请求、周报和带表单的记录表/);
+  closeEmpty();
+  pages.end();
+  ui.dispose();
   await dev.close();
 });
