@@ -25,13 +25,15 @@ export const refusals = {
   declined: { zh: "对方没有同意这次请求", en: "The owner declined this request" },
 };
 const why = orNull(one(refusals));
-const state = one(["sent", "arrived", "stop-requested", "started", "refused", "answered"]);
+export const states = ["sent", "arrived", "stop-requested", "started", "refused", "answered"] as const;
+const state = one(states);
 const event = shape({ state, device, at: moment(), why });
 export const letter = shape({ route, ...event.fields, by: shape({ person }), key: publicKey });
 export type Letter = Of<typeof letter>;
+export const longestLine = 10_000;
 export const letters = collection({
   id: "delivery.letters", feature: "delivery.send", name: { zh: "签名的请求和回执", en: "Signed requests and receipts" },
-  key: { id: text(100) }, fields: { line: text(4_000), key: publicKey, signature: text(100) }, quiet: ["line", "key", "signature"],
+  key: { id: text(100) }, fields: { line: text(longestLine), key: publicKey, signature: text(100) }, quiet: ["line", "key", "signature"],
 });
 export const evidence = collection({
   id: "delivery.evidence", feature: "delivery.proof", place: "device", name: { zh: "这台设备已核对的记录", en: "Records verified here" },

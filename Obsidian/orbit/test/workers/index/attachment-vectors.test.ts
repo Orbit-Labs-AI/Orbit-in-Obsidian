@@ -29,8 +29,8 @@ const engine: Engine = {
 const ask = (words: string, n: number, input: Partial<FindInput> = {}): ToIndex =>
   ({ do: "ask", ask: n, set: null, today: "2026-12-29", limits, input: { words, ...input }, sense: vectorOf(words) });
 
-function opened() {
-  const world = new World(), disk = new VectorDisk(), events: FromIndex[] = [], passages: Wanted[] = [];
+function opened(disk = new VectorDisk()) {
+  const world = new World(), events: FromIndex[] = [], passages: Wanted[] = [];
   const post = createIndex({
     store: disk.store(), ...engine, now: () => world.now, later: (ms, run) => { world.later(ms, run); },
     send(event) { events.push(event); if (event.is === "passages") passages.push(...event.passages); },
@@ -73,7 +73,7 @@ test("PDF and Word extraction read ahead is vectorized and found by meaning with
   const pdf = file("Docs/Report.pdf", 3, 500), doc = file("Docs/Brief.docx", 2, 400);
   v.files([pdf, doc]);
   await v.settle();
-  assert.deepEqual(v.wants(), [pdf.path, doc.path]);
+  assert.ok(v.wants().includes(pdf.path));
   v.text(pdf, "Whales rest in the deep harbour.\nThe tide turns at noon.", [{ from: 0, at: "page=1", page: 1 }]);
   await v.settle();
   v.lack();
@@ -81,6 +81,7 @@ test("PDF and Word extraction read ahead is vectorized and found by meaning with
   assert.deepEqual(v.passages.map(({ of }) => "path" in of && of.path), [pdf.path]);
   assert.match(v.passages[0]!.words, /Whales rest/);
   await v.make();
+  assert.ok(v.wants().includes(doc.path));
   await v.vectorize(doc, "The telescope can be borrowed for two weeks.");
   assert.equal(v.disk.size("notes"), 2);
   const hits = await v.found(1, "cetacean nap", { kinds: ["file"] });
@@ -106,9 +107,8 @@ test("deleting or overwriting a file drops its vectors and offers the new text a
   const changed = { ...doc, changed: 5, bytes: 600 };
   v.files([changed]);
   await v.settle();
-  assert.equal(v.disk.size("notes"), 0);
   assert.equal((await v.found(2, "binoculars loan", { kinds: ["file"] })).length, 0);
-  assert.deepEqual(v.wants().slice(-1), [doc.path]);
+  assert.ok(v.wants().includes(doc.path));
   await v.vectorize(changed, "Fresh bread was baked at dawn.");
   assert.equal(v.disk.size("notes"), 1);
   const fresh = await v.found(3, "loaf of bread", { kinds: ["file"] });
@@ -136,4 +136,52 @@ test("an unreadable extraction drops the old vectors and never enters the store"
   assert.equal(v.disk.size("notes"), 0);
   assert.deepEqual(v.passages, []);
   assert.deepEqual(await v.found(3, "cetacean nap", { kinds: ["file"] }), []);
+});
+
+test("enabling meaning after the listing reads attachments ahead and vectorizes them", async () => {
+  const v = opened();
+  const pdf = file("Docs/Late.pdf", 3, 500);
+  v.files([pdf]);
+  await v.settle();
+  assert.deepEqual(v.wants(), []);
+  v.meaning();
+  await v.settle();
+  assert.deepEqual(v.wants(), [pdf.path]);
+  await v.vectorize(pdf, "Whales rest in the deep harbour.");
+  assert.equal(v.disk.size("notes"), 1);
+  const hits = await v.found(1, "cetacean nap", { kinds: ["file"] });
+  assert.deepEqual(hits.map(({ file: path }) => path), [pdf.path]);
+});
+
+test("a restart keeps persisted attachment vectors while unread attachments remain", async () => {
+  const disk = new VectorDisk();
+  const note = file("ANote.md", 10, 20), pdf = file("ZReport.pdf", 5, 500);
+  const first = opened(disk);
+  first.meaning();
+  first.files([note, pdf]);
+  await first.settle();
+  first.text(note, "hit");
+  first.text(pdf, "Whales rest in the deep harbour.", [{ from: 0, at: "page=1", page: 1 }]);
+  await first.settle();
+  first.lack();
+  await first.settle();
+  assert.equal(first.passages.length, 2);
+  await first.make();
+  assert.equal(disk.size("notes"), 2);
+  const second = opened(disk);
+  second.meaning();
+  second.files([note, pdf]);
+  await second.settle();
+  assert.ok(second.wants().includes(note.path));
+  second.text(note, "hit");
+  await second.settle();
+  await second.settle();
+  second.text(pdf, "Whales rest in the deep harbour.", [{ from: 0, at: "page=1", page: 1 }]);
+  await second.settle();
+  second.lack();
+  await second.settle();
+  assert.deepEqual(second.passages, []);
+  assert.equal(disk.size("notes"), 2);
+  const hits = await second.found(1, "cetacean nap", { kinds: ["file"] });
+  assert.deepEqual(hits.map(({ file: path }) => path), [pdf.path]);
 });

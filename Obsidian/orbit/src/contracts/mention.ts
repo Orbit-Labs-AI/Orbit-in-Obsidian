@@ -9,7 +9,7 @@ import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife }
 import { mentionFailure, updateEntries, waiting as inboxWaiting } from "./inbox.ts";
 import { lintRules, type NoteRule } from "./lint.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
-import { parts } from "./detail.ts";
+import { parts, tabs } from "./detail.ts";
 import { messages, replyWaits } from "./message-records.ts";
 import { projects } from "./project.ts";
 import { chats, turns } from "./alphaino.ts";
@@ -723,7 +723,7 @@ export const mentionModule = contract({
       name: { zh: "未发出的请求", en: "Unsent requests" }, place: "centre", order: 145, as: "own", on: ["message"],
     } }),
     give(parts, { id: "mention.on-task", feature: "mention.convert", when: { workspace: "team" }, data: {
-      name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 145, as: "rows", on: ["task"], for: "team",
+      name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 237, tab: tabs.relations, as: "rows", on: ["task"], for: "team",
     } }),
     command(openAskBox, { needs: "note", icon: "at-sign" }),
     placeLink,

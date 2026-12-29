@@ -434,6 +434,28 @@ function isPlaceholder(value) {
   return !clean || /^(?:\(none(?:\s+yet)?\)|none|n\/a|—|-+|tbd|todo|\?)$/i.test(clean);
 }
 
+function hasBalancedParens(value) {
+  let depth = 0;
+  for (const char of value) {
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+const zeroBeaverClause = /^(?:(?:n\/a\s*\(\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)\s*\))|(?:n\/a\s*[—–:-]\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies))|(?:(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)))$/i;
+const beaverNegation = /\b(?:not|never|no|none|pending|tbd|todo|unstripped|unverified|missing|still|remain|remains|remaining|left|keep|keeps|kept|present|unremoved|awaiting|waiting|except|but|unless|imported)\b|@(?:beaver|alphainz)/i;
+
+function confirmsBeaverStripped(value) {
+  const clean = stripCell(value);
+  if (!hasBalancedParens(clean)) return false;
+  if (/^(?:yes|true|verified|stripped)\b/i.test(clean)) return !beaverNegation.test(clean);
+  return zeroBeaverClause.test(clean);
+}
+
 function hasArchivedConsentReference(cell) {
   const clean = stripCell(cell);
   if (isPlaceholder(clean)) return false;
@@ -512,8 +534,8 @@ export function checkAdaptedLedger(markdown, options = {}) {
     if (isPlaceholder(commit) || !/\b[0-9a-f]{7,40}\b/i.test(commit)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Source Commit must be a 7-40 char git SHA`);
     }
-    if (!/^(?:yes|true|verified|stripped)\b/i.test(beaver)) {
-      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes")`);
+    if (!confirmsBeaverStripped(beaver)) {
+      errors.push(`Adapted-File Ledger row ${rowNum} (${target}): Beaver Imports Stripped must be confirmed ("yes" or an explicit zero-Beaver statement)`);
     }
     if (requireConsent && !hasArchivedConsentReference(consent)) {
       errors.push(`Adapted-File Ledger row ${rowNum} (${target}): MIT Consent Recorded must cite an archived reference (URL, PR/issue #id, commit SHA, or signed file)`);

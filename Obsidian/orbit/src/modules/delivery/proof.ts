@@ -1,6 +1,6 @@
 import { cannot } from "../../contracts/agent.ts";
 import { comments, threads, threadOf, type CommentKey } from "../../contracts/comment.ts";
-import { choices, evidence, letter, type Aside, type Letter, type Route } from "../../contracts/delivery.ts";
+import { choices, evidence, letter, longestLine, refusals, states, type Aside, type Letter, type Route } from "../../contracts/delivery.ts";
 import type { IdentityReads, Signed } from "../../contracts/identity.ts";
 import { aboutOf, asked, canonical, isWhole, type Ask, type Handle, type RequestKey } from "../../contracts/mention.ts";
 import { messages, type MessageKey } from "../../contracts/message-records.ts";
@@ -11,6 +11,10 @@ type RestoreReader = Pick<Look, "get" | "all" | "fate">;
 export const same = (a: Route, b: Route) => canonical(a) === canonical(b);
 export const idOf = ({ route, state }: Pick<Letter, "route" | "state">) => digest(canonical([route, state]));
 export const slot = ({ key, line, signature }: Signed) => digest(JSON.stringify([key, line, signature]));
+const longest = <T extends string>(names: readonly T[]): T => names.reduce((a, b) => (a.length >= b.length ? a : b));
+const longestState = longest(states), longestWhy = longest(Object.keys(refusals) as NonNullable<Letter["why"]>[]);
+/** A record keeps the signed line of a letter; the longest state and reason of a receipt are counted, so a request that fits leaves room for every receipt of its route. */
+export const fits = (message: Letter): boolean => JSON.stringify({ ...message, state: longestState, why: longestWhy }).length <= longestLine;
 export const choiceOf = ({ from, to }: Pick<Route, "from" | "to">, once = "") => digest(JSON.stringify([from.key, to.key, to.agent, once]));
 export const targetKey = (route: Pick<Route, "comment" | "message">): CommentKey | MessageKey | null => route.comment ?? route.message ?? null;
 

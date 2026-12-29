@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { commentOf, createComment } from "../../../src/contracts/comment.ts";
 import { letters, send } from "../../../src/contracts/delivery.ts";
 import { digestOf, type Ask, type Wish } from "../../../src/contracts/mention.ts";
-import { read, restore, verify } from "../../../src/modules/delivery/proof.ts";
+import { fits, read, restore, verify } from "../../../src/modules/delivery/proof.ts";
 import { Mac, note, pair, text } from "./pair.ts";
 
 const wishOf = (to: Mac, model: string | null, thinking: string | null): Wish => ({ model, thinking, at: to.address });
@@ -98,4 +98,61 @@ test("a request without a model or level travels as before and its letter stays 
   assert.equal(alice.program.runs.length, 1);
   assert.deepEqual(alice.program.runs[0]!.ask.wish, wishOf(alice, null, null));
   assert.equal((await alice.state(ask.request)).state, "answered");
+});
+
+const letterLine = (mac: Mac, request: string) => {
+  const row = [...mac.orbit.me.all(letters)].find(item => item.line.includes(request));
+  assert.ok(row, "no signed letter was published for " + request);
+  return row.line;
+};
+
+test("the longest escaped model and level are sent and answered, and the next request is not held up", { tags: ["delivery.send", "delivery.proof", "mention.wish"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const model = '"\\\u0001'.repeat(400).slice(0, 400), thinking = "\u0002".repeat(80);
+  const ask = await askWithWish(bob, alice, "long", wishOf(alice, model, thinking));
+  const line = letterLine(bob, ask.request);
+  assert.ok(line.length > 2_000, "this letter is longer than the record used to keep: " + line.length);
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(ask.request)).state, "refused");
+  await bob.copy(alice);
+  assert.equal((await bob.state(ask.request)).events.at(-1)?.why, "unavailable");
+  const later = await askWithWish(bob, alice, "later", wishOf(alice, null, null));
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(later.request)).state, "answered");
+  assert.equal(alice.program.runs.length, 1);
+});
+
+test("the receipt of a request that fills the old record crosses, and after a restart nothing stays unheard", { tags: ["delivery.send", "delivery.proof", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const plain = await askWithWish(bob, alice, "plain", wishOf(alice, null, null));
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(plain.request)).state, "answered");
+  const base = letterLine(bob, plain.request).length;
+  const model = "\u0001".repeat(Math.floor((1_999 - base - 11) / 6));
+  assert.ok(model.length > 0 && model.length <= 400, "the model must stay within its 400 characters: " + model.length);
+  const ask = await askWithWish(bob, alice, "long", wishOf(alice, model, null));
+  const sent = letterLine(bob, ask.request).length;
+  assert.ok(sent <= 2_000, "the request itself must fit the record it used to have: " + sent);
+  await alice.copy(bob);
+  await bob.copy(alice);
+  assert.equal((await bob.state(ask.request)).state, "refused");
+  assert.equal((await bob.state(ask.request)).events.at(-1)?.why, "unavailable");
+  await alice.restart(); await bob.restart();
+  await alice.copy(bob); await bob.copy(alice);
+  const later = await askWithWish(bob, alice, "later", wishOf(alice, null, null));
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(later.request)).state, "answered");
+  assert.equal((await bob.state(later.request)).events.map(event => event.state).join(","), "sent,arrived,started,answered");
+});
+
+test("a letter may be published only while its signed line fits its record", { tags: ["delivery.proof"] }, async t => {
+  const { alice, bob } = await pair(t);
+  const ask = await askWithWish(bob, alice, "sending", wishOf(alice, "small-1", null));
+  const letter = read(letterLine(bob, ask.request));
+  assert.ok(letter);
+  assert.equal(fits(letter), true);
+  assert.equal(fits({ ...letter, route: { ...letter.route, model: "x".repeat(11_000) } }), false);
 });
