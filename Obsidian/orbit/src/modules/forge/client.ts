@@ -1,20 +1,18 @@
 import { repository } from "../../contracts/project.ts";
 import type { Net } from "../../contracts/services.ts";
 import { copyLimit, type Item, type Message, type Mode, type Problem, type Reading, type Snapshots } from "../../contracts/forge.ts";
-import { Refusal, type Context } from "../../kernel/index.ts";
+import type { Context } from "../../kernel/index.ts";
+import type { Account } from "../../contracts/forge-act.ts";
+import { api, Failure, Wire } from "./line.ts";
+import { lifetime } from "./limits.ts";
 
-const api = "https://api.github.com";
-export const lifetime = 60_000;
+export { lifetime };
 type RecordOf = Record<string, unknown>;
 type Timing = Pick<Context, "work" | "now" | "signal">;
 type Row = { value: Item; id: number; node: string };
 type Comment = { value?: Message; id: number };
 type Page<T> = { url: string; tag: string; rows: T[]; next: string };
 type Copy = { size: number; order: number; byNumber: ReadonlyMap<number, Item>; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
-class Failure extends Error {
-  readonly problem: Problem;
-  constructor(problem: Problem = "failed") { super(problem); this.problem = problem; }
-}
 export const empty = (why?: Problem): Reading => ({
   source: "none", checked: 0, partial: false, items: [], conversation: [], ...(why && { problem: why }),
 });
@@ -106,19 +104,18 @@ function withdraw(copy: Copy, number: number) {
 export class GitHub {
   readonly #ctx: Timing;
   readonly #net: Net;
-  readonly #token: string;
+  readonly #wire: Wire;
   readonly #rejected: () => void;
   readonly #copies = new Map<string, Copy>();
   readonly #running = new Map<string, { reading: Promise<Reading>; stop: AbortController; withdrawn: Set<number> }>();
   #life = new AbortController();
-  #until = 0;
   #serial = 0;
   #closed = false;
 
   constructor(ctx: Timing, net: Net, token: string, rejected: () => void) {
     this.#ctx = ctx;
     this.#net = net;
-    this.#token = token;
+    this.#wire = new Wire(ctx, net, token);
     this.#rejected = rejected;
     ctx.signal.addEventListener("abort", this.#stop, { once: true });
   }
@@ -250,49 +247,15 @@ export class GitHub {
     return reading;
   }
 
-  #wait() { return this.#until > this.#ctx.now() ? { until: this.#until } : {}; }
+  line(account: Account, current: () => boolean) {
+    return this.#wire.line(account, this.#life.signal, current, () => { this.end(); this.#rejected(); });
+  }
+
+  #wait() { return this.#wire.limits.wait(); }
   async #ask(url: string, signal: AbortSignal, tag = "", body?: string) {
-    signal.throwIfAborted();
-    if (this.#wait().until) throw new Failure("limited");
-    if (!this.#net.online) throw new Failure("offline");
-    const headers: Record<string, string> = {
-      "user-agent": "Orbit-in-Obsidian", authorization: "Bearer " + this.#token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28",
-      ...(tag && { "if-none-match": tag }), ...(body && { "content-type": "application/json" }),
-    };
-    const answer = await this.#net.open({ url, headers, why: "GitHub", most: 8 * 1024 * 1024,
-      ...(body && { method: "POST", body }),
-    }, signal).catch((error: unknown) => {
-      if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "redirect" in error.detail) throw new Failure("moved");
-      throw new Failure(this.#net.online ? "failed" : "offline");
-    });
-    signal.throwIfAborted();
-    const { status, headers: h } = answer, now = Math.ceil(this.#ctx.now());
-    const exhausted = h["x-ratelimit-remaining"] === "0", retry = h["retry-after"];
-    const until = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
-    const reset = Number(h["x-ratelimit-reset"]) * 1000;
-    const limited = status === 429 || (status === 403 && (exhausted || !!retry));
-    if (exhausted || limited || retry) {
-      const barrier = Math.max(exhausted && Number.isSafeInteger(reset) ? reset : 0, Number.isSafeInteger(until) ? until : 0);
-      this.#until = Math.max(this.#until, barrier > now ? barrier : now + lifetime);
-    }
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let text = "";
-    for await (const chunk of answer.out) text += decoder.decode(chunk, { stream: true });
-    text += decoder.decode();
-    signal.throwIfAborted();
-    if (limited) throw new Failure("limited");
-    if (status === 401) throw new Failure("rejected");
-    if (status === 403) {
-      if (/secondary rate limit|abuse detection/i.test(text)) {
-        this.#until = Math.max(this.#until, now + lifetime);
-        throw new Failure("limited");
-      }
-      throw new Failure("denied");
-    }
-    if (status === 404) throw new Failure("missing");
-    if (status === 410) throw new Failure("gone");
-    if (status !== 200 && status !== 304) throw new Failure();
-    return { status, tag: h.etag ?? "", link: h.link, data: status === 200 ? JSON.parse(text) as unknown : undefined };
+    const reply = await this.#wire.request(url, signal, body ? "POST" : "GET", body, tag);
+    if (reply.status !== 200 && reply.status !== 304) throw new Failure();
+    return reply;
   }
 
   async #pages<T extends { id: number }>(start: string, parse: (raw: RecordOf) => T, signal: AbortSignal,
@@ -353,7 +316,7 @@ export class GitHub {
         if (Array.isArray(answer.errors) && answer.errors.length) {
           const failures = answer.errors.map(error => object(error).type);
           if (failures.includes("RATE_LIMITED")) {
-            if (!this.#wait().until) this.#until = Math.ceil(this.#ctx.now()) + lifetime;
+            if (!this.#wait().until) this.#wire.limits.block();
             throw new Failure("limited");
           }
           throw new Failure(failures.includes("FORBIDDEN") ? "denied" : "failed");

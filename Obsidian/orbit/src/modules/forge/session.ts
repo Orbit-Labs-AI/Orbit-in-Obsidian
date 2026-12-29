@@ -2,6 +2,8 @@ import { changed, connection, keepCopies, rotate, type Account, type Entry, type
 import { net, secrets } from "../../contracts/services.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { empty, GitHub } from "./client.ts";
+import type { Account as Identity } from "../../contracts/forge-act.ts";
+import { refuse, type Line } from "./once.ts";
 
 export const account = "connection:github";
 export class Session implements Entry {
@@ -23,6 +25,20 @@ export class Session implements Entry {
     if (saved?.copies?.length && context.has(secrets) && context.has(net)) this.#loading = this.#restore(saved.revision);
   }
   get login() { return this.#login; }
+  get account(): Identity | undefined {
+    const connection = this.#sync();
+    return this.#login ? { host: "github.com", login: this.#login, connection } : undefined;
+  }
+
+  lineOf = async (confirmed: Identity): Promise<Line> => {
+    const account = Object.freeze({ ...confirmed }), revision = this.#sync();
+    if (revision !== account.connection || account.host !== "github.com") throw refuse("account");
+    if (!this.#client && this.#problem === "signed-out") await (this.#loading ??= this.#restore(revision));
+    const client = this.#client;
+    const current = () => this.#sync() === revision && !!this.#login && this.#login === account.login && this.#client === client;
+    if (!client || !current()) throw refuse("account");
+    return client.line(account, current);
+  };
   get copies() { return this.#login ? this.#client?.copies : this.#problem === "rejected" ? [] : undefined; }
   #sync() {
     const revision = this.#ctx.get(connection, account)?.revision ?? 0;

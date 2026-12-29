@@ -11,7 +11,7 @@ export interface NetRequest {
 
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body"> {
-  readonly body?: string | Uint8Array | (() => string);
+  readonly body?: string | Uint8Array | (() => string | undefined);
 }
 
 export interface NetResponse {
