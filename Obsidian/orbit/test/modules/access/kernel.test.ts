@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -245,10 +245,20 @@ test("only access guards, and each shared collection is accounted for by its own
       else assert.equal(found.length, 1);
     }
   }
-  assert.deepEqual(unguarded.sort(), [
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.selections",
-    "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot", "editor.drafts",
-    "identity.devices", "identity.known", "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "ops.questions", "project.projects", "review.reviews", "review.texts",
+  const shared = (id: string) => ![...modules.flatMap(m => m.of.collections ?? []), settings, deviceSettings, questions].some(of => of.id === id && of.place === "device");
+  assert.deepEqual(unguarded.filter(shared).sort(), [
+    "anchor.passages", "board.views", "config.settings", "document.files", "identity.devices", "inbox.marks", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "project.projects", "review.reviews", "review.texts",
   ]);
+});
+
+test("every operation that can write files says which, or is named here with the reason why it changes none", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const reads = "reads the text of a note and writes only records";
+  const none: Record<string, string> = {
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
 });

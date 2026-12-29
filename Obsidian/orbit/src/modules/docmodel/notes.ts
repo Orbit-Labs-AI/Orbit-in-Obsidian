@@ -254,7 +254,7 @@ export class Notes {
         mount: (box, blocks, grown) => this.#host.mount(box, live.path, blocks, grown),
         left: () => { live.drafts.delete(draft) },
         write: async text => {
-          const answer = await this.#write(live.path, { by, key, module: "docmodel", ends: key, request: hash(JSON.stringify(["answer", asked, text]), 10) }, (now, prepareRaw) => draft.plan(now.tree, text, this.#host.guards(), prepareRaw))
+          const answer = await this.#write(live.path, { by, key, module: "docmodel", ends: key, ask: () => request.ask?.(live.path), request: hash(JSON.stringify(["answer", asked, text]), 10) }, (now, prepareRaw) => draft.plan(now.tree, text, this.#host.guards(), prepareRaw))
           return answer.ok ? asWritten(live.path, answer) : { version: answer.version, refused: answer.refused }
         },
       })

@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
+import { contract, give, implement, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { World } from "../../kit/world/world.ts";
+import { Home, home } from "./home.ts";
+
+const VAULT = { "Finance/Budget.md": "Budget.\n", "Finance/Secret/Pay.md": "Pay.\n", "Notes/Plan.md": "Plan.\n" };
+/** What module `guard` will prove: who maintained when he wrote something. Without an entry nothing is known. */
+type Proof = Readonly<Record<string, { readonly from?: string; readonly until?: string } | null>>;
+const guardOf = (proof: Proof): Module => {
+  const of = contract({ id: "guard", points: [maintainers], gives: [give(maintainers, { id: "guard.maintainers", feature: maintainers.feature, data: {} })] });
+  const maintained = ({ by, at = "" }: Stamp) => { const one = by && proof[by.person]; return one === undefined ? null : one ? (!one.from || at >= one.from) && (!one.until || at < one.until) : false; };
+  const code: Maintainers = { maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "guard.maintainers": code } })) }) };
+};
+async function press(people: readonly string[], { proof, roles = ["alice"] }: { proof?: Proof; roles?: readonly string[] } = {}) {
+  const world = new World(), hub = new Hub(world), desks: Record<string, Home> = {};
+  for (const person of people) {
+    const one = desks[person] = await home(VAULT, { person, team: true, world, ...(proof && { more: [guardOf(proof)] }) });
+    if (roles.includes(person)) one.orbit.setRole("maintainer");
+  }
+  const meet = async () => { for (let round = 0; round < 2; round++) for (const one of Object.values(desks)) { await world.finish(one.orbit.store.log.settle()); await world.finish(hub.meet(one, "git")); await world.run(); } };
+  return { world, desks, meet, close: async () => { for (const one of Object.values(desks)) await one.close(); } };
+}
+const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
+const rule = { path: "Finance", edits: "chosen", editors: { add: ["bob"] }, owners: { add: ["dan"] } } as const;
+const may = async (one: Home, path = "Finance/Budget.md") => one.write(path, "me");
+
+test("a name that a maintainer entered opens on every device, and one from anybody else closes only", { tags: ["access.rules", "access.maintainers"] }, async () => {
+  for (const [who, proof, bob] of [["alice", { alice: {} }, null], ["carol", { alice: {}, carol: null }, "nobody"], ["carol", { alice: {} }, "nobody"], ["alice", undefined, "nobody"]] as const) {
+    const { desks, meet, close } = await press([who, "bob", "eve"], { roles: [who], ...(proof && { proof }) }), writer = desks[who]!;
+    await enforce(writer);
+    await writer.press(updateRule, rule);
+    await meet();
+    const what = who + " " + JSON.stringify(proof);
+    assert.deepEqual([await may(desks.bob!), await may(desks.eve!), await may(desks.bob!, "Notes/Plan.md")], [bob, bob === null ? "in-charge" : "nobody", null], what);
+    assert.equal(await may(writer), null, what);
+    await close();
+  }
+});
+
+test("what a maintainer entered still counts after he has left, and what he enters then does not", { tags: ["access.maintainers"] }, async () => {
+  const proof = { alice: { until: new Date(new World().now + 3_600_000).toISOString() } }, { world, desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof });
+  await enforce(alice!);
+  await alice!.press(updateRule, rule);
+  await meet();
+  assert.equal(await may(bob!), null);
+  world.now += 7_200_000;
+  await alice!.press(updateRule, { path: "Finance/Secret", edits: "chosen", editors: { add: ["bob"] } });
+  await meet();
+  assert.deepEqual([await may(bob!), await may(bob!, "Finance/Secret/Pay.md")], [null, "in-charge"]);
+  await close();
+});
+
+test("a rule that somebody else wrote counts as soon as a maintainer has set it anew, with the same words", { tags: ["access.change-rule"] }, async () => {
+  const { desks: { alice, carol, bob }, meet, close } = await press(["alice", "carol", "bob"], { proof: { alice: {}, carol: null }, roles: ["alice", "carol"] });
+  await enforce(alice!);
+  await carol!.press(updateRule, rule);
+  await meet();
+  assert.equal(await may(bob!), "nobody");
+  await alice!.press(updateRule, rule);
+  await meet();
+  assert.equal(await may(bob!), null);
+  await close();
+});
+
+test("only a maintainer sets, takes away or undoes the rule of a folder, whichever way somebody else tries it", { tags: ["access.change-rule", "access.protect"] }, async () => {
+  const { desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
+  await enforce(alice!);
+  const { act } = await alice!.press(updateRule, rule), lock = await alice!.press(protectPlace, { path: "Notes", locked: true });
+  await meet();
+  const tries = [bob!.press(updateRule, { path: "Finance", editors: { add: ["bob"] } }), bob!.press(deleteRule, { path: "Finance" }), bob!.press(undo, { act: act! }), bob!.press(undo, { act: lock.act! }), bob!.press(protectPlace, { path: "Notes", locked: false }), bob!.press(protectPlace, { path: "Finance", locked: true })];
+  assert.deepEqual((await Promise.allSettled(tries)).map(one => one.status === "rejected" ? one.reason.code : "done"), Array(6).fill("maintainers"));
+  assert.deepEqual([...bob!.orbit.me.all(places)].map(({ path, editors, locked }) => [path, editors, locked]).sort(), [["Finance", ["bob"], false], ["Notes", [], true]]);
+  assert.equal(bob!.offers(protectPlace, { path: "Notes", locked: false }), false);
+  await alice!.press(undo, { act: lock.act! });
+  await alice!.press(deleteRule, { path: "Finance" });
+  await meet();
+  assert.deepEqual([await may(bob!), await may(bob!, "Notes/Plan.md")], [null, null]);
+  await close();
+});
+
+test("the role that the kernel holds counts at once, when it comes and when it goes", { tags: ["access.maintainers"] }, async () => {
+  const { desks: { alice }, close } = await press(["alice"], { proof: {} });
+  await enforce(alice!);
+  await alice!.press(updateRule, { path: "Finance", edits: "owners" });
+  assert.equal(await may(alice!), null);
+  alice!.orbit.setRole(null);
+  assert.equal(await may(alice!), "nobody");
+  await assert.rejects(alice!.press(deleteRule, { path: "Finance" }), { code: "maintainers" });
+  alice!.orbit.setRole("maintainer");
+  assert.equal(await may(alice!), null);
+  await close();
+});
+
+test("a member whom the rule keeps out can't open the folder for the others by renaming it", { tags: ["access.rule-rename"] }, async () => {
+  const { desks: { alice, bob, eve }, meet, close } = await press(["alice", "bob", "eve"], { proof: { alice: {} } });
+  await enforce(alice!);
+  await alice!.press(updateRule, rule);
+  await alice!.press(updateRule, { path: "Finance/Secret", edits: "owners", owners: { add: ["dan"] } });
+  await meet();
+  await eve!.move("Finance", "Open");
+  await bob!.move("Finance", "Open");
+  await meet();
+  assert.deepEqual([...alice!.orbit.me.all(places)].map(({ path }) => path).sort(), ["Finance", "Finance/Secret"], "neither the one who is kept out, nor the one who may not touch what lies in it");
+  await alice!.move("Finance", "Money");
+  await meet();
+  assert.deepEqual([...bob!.orbit.me.all(places)].map(({ path }) => path).sort(), ["Money", "Money/Secret"]);
+  await close();
+});
+
+test("while a team only shows its rules, they remind and stop nobody, but a lock and the limit for agents hold", { tags: ["access.enforce", "access.check"] }, async () => {
+  const { desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
+  await alice!.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] }, duty: "Budget and invoices" });
+  await alice!.press(protectPlace, { path: "Notes", agents: "never" });
+  await alice!.press(protectPlace, { path: "Finance/Secret", locked: true });
+  await meet();
+  assert.deepEqual([await may(bob!), await bob!.write("Finance/Budget.md"), await bob!.write("Notes/Plan.md"), await may(bob!, "Finance/Secret/Pay.md")], [null, null, "agents", "locked"]);
+  const { may: isAllowed, code, ask, about } = await bob!.finish(bob!.orbit.me.call(checkAccess, { path: "Finance/Budget.md" }));
+  assert.deepEqual([isAllowed, code, ask, about.owners, about.duty, about.enforced], [true, "in-charge", ["dan"], [{ person: "dan", from: "Finance" }], { says: "Budget and invoices", from: "Finance" }, false]);
+  const asDan = await bob!.finish(bob!.orbit.me.call(checkAccess, { path: "Finance/Budget.md", person: "dan" }));
+  assert.deepEqual([asDan.may, asDan.code], [true, null]);
+  const { rows } = await bob!.finish(bob!.orbit.me.call(listPlaces, { under: "Finance" }));
+  assert.deepEqual(rows.map(row => [row.path, row.owners, row.locked]), [["Finance", ["dan"], false], ["Finance/Secret", [], true]]);
+  await close();
+});

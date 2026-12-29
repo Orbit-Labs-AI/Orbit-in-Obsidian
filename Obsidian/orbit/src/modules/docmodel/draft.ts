@@ -17,6 +17,8 @@ export interface DraftRequest extends Omit<GrowingRequest, "file" | "at" | "sinc
   readonly since?: Version | undefined
   readonly by: By
   readonly from?: Caller | undefined
+  /** Throws if the answer may no longer go into the note, which is asked again when it is finished. */
+  ask?(path: string): void
 }
 /** What the notes do for a draft. */
 export interface Desk {

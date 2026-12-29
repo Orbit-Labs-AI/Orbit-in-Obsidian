@@ -1,4 +1,5 @@
-import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { accessReads } from "../../contracts/access.ts"
+import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, notePath, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
@@ -34,7 +35,7 @@ export default implement(docmodelModule, context => {
     context.defer(context.items(point, now => { items = now; resolve() }))
     return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))) }
   }
-  const registers = listed(fileRegister), regions = listed(noteRegions)
+  const registers = listed(fileRegister), rights = listed(accessReads), regions = listed(noteRegions)
   const due = new Set<string>(), arrived = new Set<Pane>()
   const vault = context.has(files) ? context.use(files) : undefined
   const notes = context.has(pages) ? new Notes({
@@ -79,9 +80,8 @@ export default implement(docmodelModule, context => {
       if (state?.is === "here") return state.path
       throw state?.is === "on-its-way" ? onItsWay() : noNote(asked, [])
     }
-    const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replace(/^\.?\//, "").normalize("NFC"), isNote = /\.md$/i.test(path)
-    if (isNote && vault?.get(path)) return path
-    if (!isNote && vault?.get(path + ".md")) return path + ".md"
+    const path = notePath(asked)
+    if (vault?.get(path)) return path
     const near: string[] = [], name = nameOf(path)
     for (const info of vault?.all() ?? []) if (!info.folder && /\.md$/i.test(info.path) && nameOf(info.path) === name && near.push(info.path) === 5) break
     throw noNote(asked, near)
@@ -140,9 +140,11 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const path = await noteAt(file)
+          const path = await noteAt(file), [access] = await rights()
+          const ask = (path: string) => { const may = access?.code.may({ does: "edit", path }, caller.by); if (may?.yes === false) throw new Refusal(may.code, may.says, may) }
+          ask(path)
           await loadGuards()
-          const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
+          const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, ask, key: keyOfWork(caller.by, key) })
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
       },

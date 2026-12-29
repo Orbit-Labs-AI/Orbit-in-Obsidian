@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { carryRules, checkAccess, listPlaces, places, protectPlace, setPriority } from "../../../src/contracts/access.ts";
+import { growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
+import { contract, undo, type Module } from "../../../src/kernel/index.ts";
+import { Home, home } from "./home.ts";
+
+const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
+const placesIn = (one: Home) => [...one.orbit.me.all(places)].filter(row => row.locked || row.agents).map(({ path, locked, agents, $ }) => ({ path, locked, agents, private: $.private }));
+
+test("a folder that keeps agents out is closed to every agent, however its path is written, and open to his person", { tags: ["access.check", "access.protect"] }, async () => {
+  const one = await home(VAULT);
+  assert.equal(await one.write("Diary/Today.md"), null);
+  const { out: { file } } = await one.world.finish(one.agent.call(ensureFile, { path: "Diary/Today.md" }));
+  await one.protect("diary", { agents: "never" });
+  for (const path of ["Diary/Today.md", "Diary/2025/May.md", "Diary/Today", "[[Diary/Today]]", "./Diary/Today.md", "/Diary/Today.md", "Diary\\Today.md", "DIARY/today.md", "Diary/New.md", "Diary./Today.md", file]) assert.equal(await one.write(path), "agents", path);
+  assert.equal(await one.write("Notes/../Diary/Today.md"), "outside");
+  assert.equal(await one.write("Notes/Plan.md"), null);
+  assert.equal(await one.write("Diary/Today.md", "me"), null);
+  assert.match(one.pages.files.get("Diary/Today.md")!, /^Dear diary\.\n\nOne more line\.\n\nOne more line\.\n$/);
+  assert.equal(one.pages.files.get("Diary/2025/May.md"), "Rain.\n");
+  await one.close();
+});
+
+test("a folder with an accent is the same folder in either way of writing it", { tags: ["access.check"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Café".normalize("NFD"), { agents: "never" });
+  for (const form of ["NFC", "NFD"] as const) assert.equal(await one.write("café/Menu.md".normalize(form)), "agents", form);
+  await one.close();
+});
+
+test("an agent can neither unlock, nor let itself in, nor carry a rule away, nor take back what his person set", { tags: ["access.protect"] }, async () => {
+  const one = await home(VAULT);
+  const kept = await one.protect("Diary", { agents: "never" });
+  await one.protect("Notes/Plan.md", { locked: true });
+  assert.equal(await one.codeOf(one.agent.call(protectPlace, { path: "Diary", agents: "may" })), "person-only");
+  assert.equal(await one.codeOf(one.agent.call(protectPlace, { path: "Notes/Plan.md", locked: false })), "person-only");
+  assert.equal(await one.codeOf(one.agent.call(carryRules, { moves: [{ from: "Diary", to: "Notes" }], private: false })), "not-allowed");
+  assert.equal(await one.codeOf(one.orbit.me.call(carryRules, { moves: [{ from: "Diary", to: "Notes" }], private: false })), "not-allowed");
+  assert.equal(await one.codeOf(one.agent.call(undo, { act: kept.act! })), "person-only");
+  assert.equal(await one.codeOf(one.agent.call(setPriority, { path: "Diary/Today.md", priority: "high" })), "agents");
+  assert.equal(await one.codeOf(one.agent.call(setPriority, { path: "Notes/Plan.md", priority: "high" })), "locked");
+  assert.equal(one.agent.may(patchNote, { file: "Diary/Today.md", edits: [] }).yes, false);
+  assert.deepEqual(placesIn(one).map(({ path, locked, agents }) => [path, locked, agents]), [["Diary", false, "never"], ["Notes/Plan.md", true, null]]);
+  await one.close();
+});
+
+test("a locked note is changed by nobody until it is unlocked, and only one of the two lines is offered", { tags: ["access.protect", "access.check"] }, async () => {
+  const one = await home(VAULT), offered = (path: string) => [one.offers(protectPlace, { path, locked: true }), one.offers(protectPlace, { path, locked: false }), one.offers(protectPlace, { path, agents: "never" }), one.offers(protectPlace, { path, agents: "may" })];
+  assert.deepEqual(offered("Notes/Plan.md"), [true, false, true, false]);
+  await one.protect("Notes/Plan.md", { locked: true });
+  assert.deepEqual(offered("Notes/Plan.md"), [false, true, true, false]);
+  for (const by of ["me", "agent"] as const) assert.equal(await one.write("Notes/Plan.md", by), "locked");
+  assert.equal(await one.codeOf(one.orbit.me.call(protectPlace, { path: "Notes/Plan.md", locked: true }, { press: one.orbit.press() })), "unavailable");
+  await one.protect("Notes/Plan.md", { locked: false });
+  assert.equal(await one.write("Notes/Plan.md", "me"), null);
+  await one.protect("Notes", { locked: true });
+  assert.equal(await one.write("Notes/Plan.md", "me"), "locked");
+  assert.deepEqual(offered("Notes/Plan.md").slice(0, 2), [false, false]);
+  await one.close();
+});
+
+test("what a person lets in again leaves no word behind that would outlive a later limit", { tags: ["access.protect"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Diary/2025", { agents: "never" });
+  await one.protect("Diary/2025", { agents: "may" });
+  await one.protect("Diary", { agents: "never" });
+  assert.equal(await one.write("Diary/2025/May.md"), "agents");
+  await one.protect("Diary/2025", { agents: "may" });
+  assert.deepEqual([await one.write("Diary/2025/May.md"), await one.write("Diary/Today.md")], [null, "agents"]);
+  await one.close();
+});
+
+test("a rule goes along with a renamed folder and with every folder in it, and a new folder at the old path has none", { tags: ["access.rule-rename"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Diary/2025", { locked: true });
+  await one.protect("Diary", { agents: "never" });
+  await one.move("Diary", "Journal");
+  assert.deepEqual(placesIn(one).map(({ path }) => path).sort(), ["Journal", "Journal/2025"]);
+  assert.deepEqual([await one.write("Journal/Today.md"), await one.write("Journal/2025/May.md", "me"), await one.write("Journal/Today.md", "me")], ["agents", "locked", null]);
+  one.kit.files.seed("Diary/New.md", "New.\n");
+  one.pages.files.set("Diary/New.md", "New.\n");
+  assert.equal(await one.write("Diary/New.md"), null);
+  await one.protect("Diary", { locked: true });
+  assert.deepEqual([await one.write("Diary/New.md", "me"), await one.write("Journal/Today.md", "me")], ["locked", null]);
+  await one.close();
+});
+
+test("two folders that swap their names in one moment swap nothing of their rules", { tags: ["access.rule-rename"] }, async () => {
+  const one = await home({ "A/a.md": "a\n", "B/b.md": "b\n" });
+  await one.protect("A", { locked: true });
+  one.kit.files.rename("A", "C"); one.kit.files.rename("B", "A"); one.kit.files.rename("C", "B");
+  one.kit.files.flush();
+  await one.world.run();
+  assert.deepEqual(placesIn(one).map(({ path, locked }) => [path, locked]), [["B", true]]);
+  await one.close();
+});
+
+test("a folder that a carrier moved here brings its rule by itself, so nothing is carried twice", { tags: ["access.rule-rename"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Diary", { locked: true });
+  await one.move("Diary", "Journal", { is: "carrier" });
+  assert.deepEqual(placesIn(one).map(({ path }) => path), ["Diary"]);
+  await one.close();
+});
+
+test("a note keeps its lock wherever it goes, and another note at its old path has none", { tags: ["access.protect"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Notes/Plan.md", { locked: true });
+  await one.move("Notes/Plan.md", "Café/Plan.md");
+  assert.equal(await one.write("Café/Plan.md", "me"), "locked");
+  one.kit.files.put("Notes/Plan.md", "Another.\n");
+  one.pages.files.set("Notes/Plan.md", "Another.\n");
+  one.kit.files.flush();
+  await one.world.run();
+  assert.equal(await one.write("Notes/Plan.md", "me"), null);
+  await one.close();
+});
+
+test("nothing about a private place reaches the shared log, also when a folder moves there", { tags: ["access.protect", "access.rule-rename"] }, async () => {
+  const one = await home({ "Private/Love.md": "Secret.\n", "Diary/Today.md": "Dear diary.\n", "Private/Other/x.md": "x\n" });
+  await one.protect("Private/Love.md", { locked: true });
+  await one.protect("Private/Other", { agents: "never" });
+  await one.protect("Diary", { locked: true, agents: "never" });
+  assert.deepEqual(placesIn(one).map(row => [row.path, row.private]).sort(), [["Diary", false], ["Private/Love.md", true], ["Private/Other", true]]);
+  await one.move("Diary", "Private/Diary");
+  assert.deepEqual(placesIn(one).map(row => [row.path, row.locked, row.agents, row.private]).sort(), [["Private/Diary", true, "never", true], ["Private/Love.md", true, null, true], ["Private/Other", false, "never", true]]);
+  await one.world.finish(one.orbit.store.log.settle());
+  const shared = one.disk.names().filter(name => !name.startsWith("private/")).map(name => one.disk.peek(name)).join("\n");
+  assert.ok(shared.includes("Diary"));
+  assert.doesNotMatch(shared, /Private|Love/);
+  assert.deepEqual([await one.write("Private/Diary/Today.md", "me"), await one.write("Private/Other/x.md"), await one.write("Private/Love.md", "me")], ["locked", "agents", "locked"]);
+  await one.close();
+});
+
+test("an answer that grows into a note asks for the right when it begins and again when it is written", { tags: ["access.check", "docmodel.drafts"] }, async () => {
+  let growing: { begin(request: object, caller: unknown): Promise<any> } | undefined;
+  const asker: Module = { of: contract({ id: "asker" }), load: async () => ({ default: context => { context.items(growingAnswers, items => { void items[0]?.load().then(code => { growing = code as never; }); }); return {}; } }) };
+  const one = await home(VAULT, { more: [asker] });
+  await one.world.finish(one.orbit.part("asker").start());
+  await one.world.run();
+  const begin = (file: string, key: string) => growing!.begin({ file, at: "", where: "end", key }, one.agent);
+  const draft = await one.world.finish(begin("Diary/Today.md", "first"));
+  draft.push("The answer.");
+  await one.protect("Diary", { agents: "never" });
+  assert.equal(await one.codeOf(draft.finish()), "agents");
+  assert.deepEqual([draft.text, one.pages.files.get("Diary/Today.md")], ["The answer.", "Dear diary.\n"]);
+  assert.equal(await one.codeOf(begin("Diary/Today.md", "second")), "agents");
+  await one.protect("Diary", { agents: "may" });
+  await one.world.finish(draft.finish());
+  assert.match(one.pages.files.get("Diary/Today.md")!, /The answer\./);
+  await one.close();
+});
+
+test("a question before the lasting keys are known is a no, and after a restart the lock holds from the first question", { tags: ["access.check"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Notes/Plan.md", { locked: true });
+  await one.close();
+  const { Orbit } = await import("../../../src/kernel/index.ts"), codes = new Set<string>();
+  const opening = Orbit.open(one.host(), one.modules, one.setup()).then(orbit => {
+    const may = orbit.me.may(patchNote, { file: "Notes/Plan.md", edits: [] });
+    codes.add(may.yes ? "yes" : may.code);
+    return orbit;
+  });
+  one.orbit = await one.world.finish(opening);
+  await one.world.run();
+  const later = one.orbit.me.may(patchNote, { file: "Notes/Plan.md", edits: [] });
+  assert.ok(!codes.has("yes"), [...codes].join());
+  assert.equal(later.yes ? "yes" : later.code, "locked");
+  await one.close();
+});
+
+test("without any rule nobody waits, and neither the register nor identity starts", { tags: ["access.check"] }, async () => {
+  const one = new Home(VAULT, { only: ["access", "document", "docmodel", "identity"] });
+  await one.open();
+  assert.equal(one.orbit.me.may(patchNote, { file: "Notes/Plan.md", edits: [] }).yes, true);
+  assert.equal(one.reads.may({ does: "edit", path: "Notes/Plan.md" }, { person: "me", agent: { id: "alphaino" } }).yes, true);
+  assert.deepEqual(["document", "identity"].map(id => one.orbit.part(id).state), ["idle", "idle"]);
+  await one.protect("Notes", { agents: "never" });
+  await one.world.run();
+  assert.equal(one.orbit.part("identity").state, "idle");
+  await one.close();
+});
+
+test("a question says who decides, and the list names every place with a rule once", { tags: ["access.check", "access.rules"] }, async () => {
+  const one = await home(VAULT);
+  await one.protect("Diary", { agents: "never" });
+  await one.protect("Notes/Plan.md", { locked: true });
+  await one.press(setPriority, { path: "Notes/Plan.md", priority: "high" }).then(() => assert.fail("a locked note takes no priority"), error => assert.equal(error.code, "locked"));
+  const ask = async (path: string) => one.finish(one.agent.call(checkAccess, { path }));
+  const { may, code, says, about } = await ask("Diary/Today.md");
+  assert.deepEqual([may, code, says?.en, about.agents, about.locked], [false, "agents", "Agents may not change “Diary”.", { may: false, from: "Diary" }, null]);
+  assert.deepEqual((({ may, code }) => [may, code])(await ask("Notes")), [false, "locked"]);
+  assert.deepEqual((({ may, code, about }) => [may, code, about.edits, about.owners])(await ask("Café")), [true, null, { is: "everyone", from: null }, []]);
+  assert.equal(await one.codeOf(one.agent.call(checkAccess, { path: "../x.md" })), "outside");
+  await one.protect("Notes/Plan.md", { locked: false });
+  const { rows, all, enforced } = await one.finish(one.agent.call(listPlaces, {}));
+  assert.deepEqual([rows.map(row => [row.path, row.folder, row.gone, row.agents]), all, enforced], [[["Diary", true, false, "never"]], 1, false]);
+  await one.close();
+});
