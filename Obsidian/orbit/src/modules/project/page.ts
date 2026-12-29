@@ -1,4 +1,5 @@
 import { act, type Choice, type ItemCode, type ItemNow, type Line, type Seen, type Step } from "../../contracts/detail.ts";
+import { localRights } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveProject, connectProject, deleteProject, projectFields, projects, restoreProject, setPeople, updateProject, type Project, type ProjectKey,
@@ -79,7 +80,7 @@ export function page(context: Context, asked: Asked): ItemCode {
             void (gone ? context : stay).text(projects, key, "about").then(found => { if (found.revision === wanted) { text = found; tell(); } }, () => {});
           }
         }
-        const roles = rolesOf(look, row, stay.me, asked), can = (action: keyof typeof operations) => lets(action, roles) && stay.may(operations[action]).yes;
+        const roles = rolesOf(row, look.wrote(projects, row.key, "lead"), stay.me, who, localRights(context, { person: stay.me }).maintains), can = (action: keyof typeof operations) => lets(action, roles) && stay.may(operations[action]).yes;
         const shown = {
           item: seen(row), path: [], texts: text ? { about: text } : {}, lines: [] as readonly Line[],
           values: { name, about: row.about.length > 0, note, files: named, formerNames, folders: Object.values(folders).sort(), ...!asked.solo && { lead: leadOf(look, row, who), members: membersOf(look, row, who) } },

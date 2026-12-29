@@ -1,10 +1,10 @@
 import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
-import { mayChangeProject, projectReferences } from "./reference.ts";
+import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
-import { leadOf, membersOf, type Action } from "./rights.ts";
+import { leadOf, membersOf, projectPermission, type Action } from "./rights.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -38,14 +38,14 @@ const missing = () => new Refusal("missing", noProject);
 
 export default implement(projectModule, context => {
   const solo = context.workspace.kind === "solo";
-  const who = identities(context.workspace.kind, context.me, context.device), asked = { solo, me: context.me, who };
+  const who = identities(context.workspace.kind, context.me, context.device), asked = { solo, who };
   const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
 
   function check(tx: Tx, key: ProjectKey, action: Action) {
     const deleted = action === "restore";
     const row = deleted ? (tx.visible.deleted(projects, key) ? tx.deleted(projects, key) : undefined) : (tx.visible.get(projects, key) ? tx.get(projects, key) : undefined);
     if (!row) throw missing();
-    const allowed = mayChangeProject(context, tx, row, action, deleted);
+    const allowed = projectPermission(context, tx, row, action, deleted);
     if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
     return row;
   }

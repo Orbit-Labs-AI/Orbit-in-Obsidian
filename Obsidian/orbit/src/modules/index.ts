@@ -26,7 +26,7 @@ import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
-import { projectModule } from "../contracts/project.ts";
+import { projectModule, projects } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
@@ -36,6 +36,7 @@ import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeProject } from "./project/rights.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
@@ -71,7 +72,7 @@ export const modules: readonly Module[] = [
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
-  { of: projectModule, load: () => import("./project/index.ts") },
+  { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },

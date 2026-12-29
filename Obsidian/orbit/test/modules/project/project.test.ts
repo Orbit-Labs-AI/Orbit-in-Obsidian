@@ -4,8 +4,29 @@ import { archiveProject, createProject, deleteProject, getProject, listProjects,
 import { Device as Team, detail, editor, project } from "../task/fixture.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
+import { undo } from "../../../src/kernel/index.ts";
+import { open } from "./fixture.ts";
 
 const loaded = [project, detail, editor];
+
+for (const action of ["rename", "archive", "delete"] as const) {
+  test(`a member cannot undo another lead's project ${action}`, { tags: ["project.update", "project.restore"] }, async t => {
+    const { call, orbit, me, world, device } = await open({ team: true, person: "gh-alice" });
+    t.after(() => device.close());
+    const { out: { project } } = await call(createProject, { name: "Plan A" });
+    const bob = orbit.as({ person: "gh-bob" }, "window");
+    await assert.rejects(world.finish(bob.call(updateProject, { project, set: { name: "Bob" } }, { press: orbit.press() })), { code: "not-allowed" });
+    const { act } = action === "rename" ? await call(updateProject, { project, set: { name: "Plan B" } })
+      : action === "archive" ? await call(archiveProject, { project })
+      : await call(deleteProject, { project }, { expect: [me.get(projects, project)!.$.revision] });
+    await assert.rejects(world.finish(bob.call(undo, { act: act! }, { press: orbit.press() })), { code: "not-allowed" });
+    const row = me.get(projects, project);
+    assert.equal(action === "rename" ? row?.name : action === "archive" ? row?.archived : Boolean(row), action === "rename" ? "Plan B" : action === "archive");
+    await call(undo, { act: act! });
+    assert.equal(me.get(projects, project)?.name, "Plan A");
+    assert.equal(me.get(projects, project)?.archived, false);
+  });
+}
 
 test("the key survives changes of name and archive; a current name takes priority over a former one", async () => {
   const world = new World(), device = new Device(world, loaded, "ada");
