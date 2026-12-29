@@ -212,10 +212,12 @@ export const Timeline = component({
         else if ((event.key === "Enter" || event.key === " ") && openable) { event.preventDefault(); trigger(event); }
       };
 
+      const toneStyle = tone ? { color: `var(--orbit-${tone})` } : undefined;
       children.push(
         createElement("li", {
           key: step.id,
           ...ui.at("step", { muted: step.counts === false, openable, active: activeId.value === step.id }),
+          ...(step.counts === false ? { style: { opacity: 0.72 } } : {}),
           "data-timeline-step": "",
           "data-step-id": step.id,
           "data-mark": step.mark,
@@ -231,14 +233,14 @@ export const Timeline = component({
                 ...lanes.map((lane, index) =>
                   createElement("span", { key: lane.id, ...ui.at("cell", { here: index === laneIdx }) },
                     index === laneIdx
-                      ? createElement("span", ui.at("dot", tone ? { tone } : undefined),
+                      ? createElement("span", { ...ui.at("dot", tone ? { tone } : undefined), ...(toneStyle ? { style: toneStyle } : {}) },
                           createElement(Icon, { name: ICONS[step.mark] }),
                         )
                       : null,
                   ),
                 ),
               )
-            : createElement("span", { ...ui.at("dot", tone ? { tone } : undefined), "aria-hidden": "true" },
+            : createElement("span", { ...ui.at("dot", tone ? { tone } : undefined), ...(toneStyle ? { style: toneStyle } : {}), "aria-hidden": "true" },
                 createElement(Icon, { name: ICONS[step.mark] }),
               ),
           createElement("span", { id: ui.id("step-" + step.id), class: "orbit-sr" }, summary),
@@ -251,7 +253,7 @@ export const Timeline = component({
                   seal: true,
                 }),
               ),
-              createElement("span", ui.at("kind", tone ? { tone } : undefined), ui.say(step.kindLabel)),
+              createElement("span", { ...ui.at("kind", tone ? { tone } : undefined), ...(toneStyle ? { style: toneStyle } : {}) }, ui.say(step.kindLabel)),
               step.counts === false ? createElement("span", ui.at("ignored"), ui.say(WORDS.notCounted)) : null,
               step.at ? createElement("span", ui.at("time"), createElement(Time, { at: step.at })) : null,
             ),
