@@ -63,7 +63,7 @@ async function setup(withScope = true, team = false) {
     assert.equal(appModules.filter(module => module.of.id === id).length, 1, `the application registers ${id} exactly once`);
   }
   const modules = [
-    ...appModules.map(module => withScope || module.of.id !== "document" ? module : {
+    ...appModules.filter(part => part.of.id !== agentContract.id).map(module => withScope || module.of.id !== "document" ? module : {
       ...module, of: { ...module.of, gives: module.of.gives?.filter(one => !("to" in one) || one.to !== noteScope) ?? [] },
     }),
     { of: agentContract, load: async () => ({ default: implement(agentContract, context => { agents = context; return {}; }) }) },

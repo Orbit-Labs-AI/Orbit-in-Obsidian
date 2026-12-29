@@ -3,8 +3,9 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
+import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
@@ -13,6 +14,7 @@ import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
+export const canDeliver = (agent: string, mine: boolean): boolean => agent === BUILT_IN || mine && Object.hasOwn(programKinds, agent);
 
 const item = text<Key>(400);
 const replies = whole(0, 1_000_000);
@@ -211,11 +213,13 @@ export interface Handoff {
   readonly terms: Terms;
   readonly signal: AbortSignal;
   readonly as: Reader;
+  readonly crew?: Crew;
   unread(replies: number): void;
   used(cost: CostRecord): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
+  participants?(ask: Ask): ReadonlyMap<string, PartWorker>;
   terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
@@ -238,7 +242,7 @@ export interface RequestAct { readonly name: Words; run(event: Event): void; rea
  * Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more.
  * `stops`: the place has a Stop of its own for what is at work. `end`: what the place itself offers in the same line; the press goes along, for what only a person may start.
  */
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly end?: RequestAct; readonly again?: RequestAct }
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly beside?: true; readonly end?: RequestAct; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -329,12 +333,12 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, programs, requests],
+  collections: [answers, swarmParts, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  settings: [maxMinutes, programPaths],
+  settings: [atOnce, dailyRemote, maxMinutes, programPaths],
   operations: {
-    askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, stopRequest, viewAnswer,
+    askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView],
@@ -349,9 +353,11 @@ export const agentModule = contract({
     give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),
     give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
     give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
+    programsSettingsPart,
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
+    swarmDialog,
   ],
 });
 

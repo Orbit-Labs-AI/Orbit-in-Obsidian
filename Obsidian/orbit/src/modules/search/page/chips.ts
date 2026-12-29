@@ -1,5 +1,5 @@
 import { fileKinds, question, type Question } from "../../../contracts/search.ts";
-import { asWritten, Button, Checkbox, fill, FilterChip, h, pair, Picker, PlainField, popover, state, UnfoldingAction, type Child, type Words } from "../../../ui/index.ts";
+import { asWritten, Button, Checkbox, fill, FilterChip, h, pair, Picker, PlainField, popover, state, type Child, type Words } from "../../../ui/index.ts";
 
 type Names = Readonly<Record<string, Words>>;
 type Changed = NonNullable<Question["changed"]>;
@@ -79,7 +79,7 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
     ];
   } });
   return {
-    tools: h(UnfoldingAction, { icon: "list-filter", words: "icon", label: title, onPress: open }),
+    act: { icon: "list-filter", label: title, onPress: open },
     controls: chips(ask, items).map(({ label, without }) => h(FilterChip, { label, onRemove: () => apply(without) })),
   };
 }

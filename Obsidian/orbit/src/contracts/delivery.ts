@@ -15,7 +15,7 @@ export const refusals = {
   ...reasons,
   stopped: { zh: "请求已撤回", en: "The request was withdrawn" },
   "owner-stop": { zh: "Agent 的主人停止了这次请求", en: "The agent’s owner stopped this request" },
-  limit: { zh: "模型账号已达到用量上限", en: "The model account has reached its limit" },
+  limit: { zh: "已达到每日请求或模型账号用量上限", en: "The daily request limit or model account limit has been reached" },
   trust: { zh: "这台设备不再接受该设备的请求", en: "This device no longer accepts requests from that device" },
   off: { zh: "这个 Agent 不再接受异地请求", en: "This agent no longer answers remote requests" },
   declined: { zh: "对方没有同意这次请求", en: "The owner declined this request" },
@@ -95,4 +95,8 @@ export const deliveryModule = contract({
   collections: [choices, evidence, letters, setAside], reads: [requests, comments, threads], uses: [thisDevice],
   operations: { allow, publish, remember, send, status, stop },
   gives: [give(below, { id: "delivery.below-comment", feature: "delivery.reach", data: {} }), give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} }), problems],
+  skill: {
+    zh: "用 delivery.status 查看异地请求已核对的回执：unheard 或只有 arrived 都不能说明对方是否已开始，不要重复发送。发起、撤回异地请求和许可决定只由本人作出。",
+    en: "Use delivery.status to read the verified receipts of a remote request: unheard or arrived alone does not show whether work began, so never send a duplicate. Only the person sends, withdraws or allows a remote request.",
+  },
 });

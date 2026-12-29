@@ -11,14 +11,14 @@ export const readOf = ({ destination, accountLabel: label, price, dearest, discl
 
 const cares: Readonly<Record<string, Words>> = {
   minimax: {
-    zh: "如果用的是 M Plan 密钥，会消耗套餐额度和积分。上面的估算按用量计费，不代表套餐余量。",
-    en: " An M Plan key uses plan quota and credits. The estimate uses pay-as-you-go prices, not your remaining allowance.",
+    zh: "\n如果用的是 M Plan 密钥，会消耗套餐额度和积分。上面的估算按用量计费，不代表套餐余量。",
+    en: "\nAn M Plan key uses plan quota and credits. The estimate uses pay-as-you-go prices, not your remaining allowance.",
   },
   openrouter: {
-    zh: "OpenRouter 会把内容转交给它为这个模型选择的服务商。Orbit 不指定这家服务商，也不允许失败后改用另一家。",
-    en: " OpenRouter forwards the content to a provider it selects for this model. Orbit doesn't choose that provider and disables fallback to another.",
+    zh: "\nOpenRouter 会把内容转交给它为这个模型选择的服务商。Orbit 不指定这家服务商，也不允许失败后改用另一家。",
+    en: "\nOpenRouter forwards the content to a provider it selects for this model. Orbit doesn't choose that provider and disables fallback to another.",
   },
-  google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
+  google: { zh: "\n用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: "\nOn the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
 };
 
 function disclosureOf({ work, model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
@@ -38,8 +38,8 @@ function disclosureOf({ work, model: { name, provider }, payer: { label }, provi
     };
   }
   return {
-    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}，地址是 ${place}。由“${label}”付费。${zh}${care?.zh ?? ""}`,
-    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName} (${place}), for ${name}. “${label}” pays. ${en}${care?.en ?? ""}`,
+    zh: `你的问题，以及 AlphainO 为回答而读到的笔记和图片，会发给 ${providerName} 的 ${name}。\n由“${label}”付费。${zh}${care?.zh ?? ""}\n地址是 ${place}。`,
+    en: `Your questions, and the notes and pictures that AlphainO reads to answer them, go to ${providerName}, for ${name}.\n“${label}” pays. ${en}${care?.en ?? ""}\nThe address is ${place}.`,
   };
 }
 
@@ -57,12 +57,12 @@ export function termsOf(plan: Plan, month: Terms["month"]): Terms {
 /** A yes that was given for other terms: what has changed since. */
 function askedAgain(terms: Terms, read: Read | null | undefined): Words {
   const now = readOf(terms), same = (part: keyof Read) => JSON.stringify(now[part]) === JSON.stringify(read?.[part]);
-  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, the price, the key or the wording is another one"]
+  const [zh, en] = !read ? ["地址、价格、密钥或说明的文字变了", "the address, price, key, or wording has changed"]
     : !same("destination") ? [`内容改为发到 ${terms.destination.replace("https://", "")}`, `text now goes to ${terms.destination.replace("https://", "")}`]
-    : !same("price") || !same("dearest") ? ["价格变了", "the price is another one"]
+    : !same("price") || !same("dearest") ? ["价格变了", "the price has changed"]
     : !same("label") ? [`付费的账号改名为“${terms.accountLabel}”`, `the account that pays is now called “${terms.accountLabel}”`]
     : !same("disclosure") ? ["说明的文字变了，内容会怎样处理写得更清楚", "the wording has changed and says more clearly what happens to your text"]
-    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” has another key, or a detail of its price has changed`];
+    : [`“${terms.accountLabel}”换了密钥，或者计价的细节变了`, `“${terms.accountLabel}” uses a different key, or a detail of its price has changed`];
   return { zh: `你以前同意过，但在那之后${zh}，所以需要你再看一遍。`, en: `You agreed before, but since then ${en}, so please read it again.` };
 }
 

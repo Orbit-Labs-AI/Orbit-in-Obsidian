@@ -248,6 +248,7 @@ export class Answers implements Answering {
   }
 
   async #finish(draft: Growing, stillShared?: () => boolean): Promise<Why | null> {
+    if (draft.handoff.crew) draft.text = await draft.handoff.crew.join(draft.text);
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
     this.#context.work.forget(`preview:${request}`);

@@ -25,6 +25,7 @@ export interface Speaker {
 export interface AgentEntry {
   get<C extends AnyCollection>(run: Speaker, of: C, key: KeyOf<C>): Rec<C> | undefined;
   drew(run: Speaker): boolean;
+  lent(run: Speaker): readonly { readonly in: string; readonly id: string }[];
   open(run: {
     readonly agent: NonNullable<By["agent"]>;
     readonly from: Speaker;
@@ -191,6 +192,7 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
+      this.#gate?.onChange();
       if (!local) this.#follows.news(act, past);
       if (act.do.some(c => c.in === settings.id || c.in === deviceSettings.id)) {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
@@ -213,7 +215,7 @@ export class Orbit {
       const turn = Object.freeze({ ...this.#speaker(caller), ...eye, key });
       this.#callers.set(turn, caller);
       return turn;
-    }, (owner, caller, reach) => this.#enter(owner, caller, reach));
+    }, (owner, caller, reach) => this.#enter(owner, caller, reach), () => this.#environment.workspace === "team");
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
@@ -843,7 +845,16 @@ export class Orbit {
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
+            if (caller?.run) this.#gate.checkLent(caller.run);
             return !caller?.run || caller.signal.aborted || caller.run.signal.aborted || caller.run.reads.signal.aborted;
+          },
+          lent: speaker => {
+            const caller = this.#callers.get(speaker);
+            if (!caller?.run) return [];
+            return [...caller.run.lent].map(entry => {
+              const cut = entry.indexOf("\0");
+              return { in: entry.slice(0, cut), id: entry.slice(cut + 1) };
+            });
           },
           open: ({ agent, from, signal: until, bounds, answer }) => {
             if (!from || signal.aborted || until.aborted) throw new Refusal("over", "the run is over");

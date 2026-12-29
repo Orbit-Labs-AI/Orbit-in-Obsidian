@@ -37,8 +37,7 @@ const toolsOf = (ask: Ask, around: Around): Terms["tools"] => ask.about.flatMap(
   return on.to === "tool" && to !== null ? [{ tool: on.tool, to }] : [];
 });
 
-/** My own agent starts when I press Send. Somebody else's, or a tool outside Orbit, needs a yes of its own. */
-const needsYes = ({ asks: [first], terms }: Shown): boolean => terms.some(({ person, tools }) => person !== first!.asker || tools.length > 0);
+const needsYes = ({ asks: [first], terms }: Shown): boolean => terms.some(({ person }) => person !== first!.asker);
 
 async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: (why: T) => void) => Promise<T>): Promise<T | "closed"> {
   if (signal.aborted) return "closed";
