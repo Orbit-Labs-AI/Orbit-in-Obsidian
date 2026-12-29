@@ -356,7 +356,7 @@ async function recovery(): Promise<void> {
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
     await command(session);
     await until(session, "private note still lists old threads", now => now.text.includes("Before the team"));
-    await press(session, ["Before the team"]);
+    await press(session, ["Before the team"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "old thread", now => now.entries === 1 && now.passages.length === 1);
     await picture(session, "private");
     const privatePage = await seen(session);
