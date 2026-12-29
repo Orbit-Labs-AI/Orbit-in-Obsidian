@@ -86,6 +86,8 @@ export interface MarkdownTree {
   marks(block: Block): readonly Mark[]
   inline(block: Block): readonly Inline[]
   literals(block: Block): readonly Span[]
+  /** Where the words that a reader sees of this block stand, without its children and without what marks them up. */
+  shown(block: Block): readonly Span[]
   plainText(block: Block): string
   pieces(): Iterable<Piece>
 }

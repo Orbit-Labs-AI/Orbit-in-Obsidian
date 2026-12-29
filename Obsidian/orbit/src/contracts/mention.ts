@@ -2,6 +2,7 @@ import {
   collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
   type Gesture,
 } from "../kernel/index.ts";
+import { comments, threads } from "./comment.ts";
 import { notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
@@ -435,6 +436,7 @@ export const mentionModule = contract({
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
   collections: [putAway, sendings],
+  reads: [comments, threads],
   operations: { putAwayRequest, settleSending, storeSending },
   points: [asking],
   gives: [
