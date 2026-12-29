@@ -109,4 +109,46 @@ export const confirms: readonly Proof[] = [
     assert.deepEqual(await ringState(), { text: "删除", ring: true }, "non-destructive filled button rings at once when opened by keyboard");
     await screen.key("Escape");
   } },
+  { name: "a field marked first inside a confirmation gets the focus so typed text goes into it, even in a destructive question, while a plain danger question still starts on Cancel", async run({ screen }) {
+    await screen.run(() => {
+      const saved: string[] = [];
+      Object.assign(window, { saved });
+      const { createElement: e, Button, PlainField, Checkbox, confirm, state } = orbit;
+      const mainName = state("AlphainO"), dangerPhrase = state(""), alsoCheck = state(false);
+      const mainQ = confirm({ title: ["改名", "Rename"], says: ["输入新名字。", "Enter a new name."], tone: "main", also: e(PlainField, { label: ["名字", "Name"], value: mainName, first: true }), act: { label: ["保存", "Save"], onPress: () => { saved.push("main:" + mainName.peek()); } } });
+      const dangerQ = confirm({ title: ["清空？", "Clear?"], says: ["输入确认词。", "Type the confirmation word."], tone: "danger", also: e(PlainField, { label: ["确认词", "Word"], value: dangerPhrase, first: true }), act: { label: ["清空", "Clear"], onPress: () => { saved.push("danger:" + dangerPhrase.peek()); } } });
+      const checkQ = confirm({ title: ["删除？", "Delete?"], says: ["找不回来。", "For good."], tone: "danger", also: e(Checkbox, { label: ["连同子任务", "With subtasks"], checked: alsoCheck }), act: { label: ["删除", "Delete"], onPress: () => { saved.push("check"); } } });
+      orbit.stand("view", () => [
+        e(Button, { label: ["改名", "Rename"], onPress: mainQ }),
+        e(Button, { label: ["清空", "Clear"], onPress: dangerQ }),
+        e(Button, { label: ["删除", "Delete"], onPress: checkQ }),
+      ], "padding:20px");
+    });
+
+    await screen.click(await screen.at("#view button", 0));
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.activeElement?.tagName), "INPUT");
+    await screen.type("2");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => [document.querySelector<HTMLInputElement>(".orbit-confirm input")?.value, (window as unknown as { saved: string[] }).saved.slice()]), ["AlphainO2", []]);
+    await screen.click(await screen.at(yes));
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(() => (window as unknown as { saved: string[] }).saved.slice()), ["main:AlphainO2"]);
+
+    await screen.click(await screen.at("#view button", 1));
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.activeElement?.tagName), "INPUT", "explicit [data-first] field must take focus in danger confirm");
+    await screen.type("YES");
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-confirm input")?.value), "YES");
+    await screen.click(await screen.at(".orbit-confirm-foot > button"));
+    await screen.rest(40);
+    assert.equal(await asks(screen), 0);
+
+    await screen.click(await screen.at("#view button", 2));
+    await screen.rest(40);
+    assert.equal(await focused(screen), "取消", "danger confirm without [data-first] still starts on Cancel");
+    await screen.key("Escape");
+  } },
 ];
