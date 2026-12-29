@@ -47,7 +47,8 @@ export class Switch {
   owns(id: string) { return isLegacyPluginId(id) || (id === git && this.installed().length > 0); }
   async sleep() {
     try {
-      const ids = parseList(await this.device.read(this.path));
+      const raw = await this.device.read(this.path);
+      const ids = raw === null && !this.installed().length ? [] : parseList(raw);
       return [...ids, ...this.device.live()].some(id => this.owns(id));
     } catch (error) {
       console.error(error);

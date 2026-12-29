@@ -32,7 +32,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const fs = adapter as Partial<FileSystemAdapter>;
   const installed = () => Object.keys(plugins.manifests);
   const live = () => [...new Set([...plugins.enabledPlugins, ...Object.keys(plugins.plugins)])];
-  const read = async (path: string) => await adapter.exists(path) ? adapter.read(path) : null;
+  const read = async (path: string) => await adapter.stat(path) ? adapter.read(path) : null;
   const device = async <T>(work: (store: Local) => Promise<T>) => {
     if (!appId) throw new Error("Missing Obsidian vault ID");
     const failed = () => console.error("Cannot open Orbit’s local plugin backup");

@@ -34,6 +34,13 @@ export default class OrbitPlugin extends Plugin {
   #closing: Promise<void> | undefined;
 
   override async onload() {
+    this.ready = this.#open().catch(error => {
+      console.error(error);
+      new Notice(failed[getLanguage().startsWith("zh") ? "zh" : "en"], 10000);
+    });
+  }
+
+  async #open() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
     const shown = new Set<string>();
     const tell = (words: Name) => {
@@ -50,7 +57,7 @@ export default class OrbitPlugin extends Plugin {
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
     const { Switch, openSwitch } = await loadTransfer();
-    if (life.signal.aborted) return;
+    if (life.signal.aborted || this.#closing) return;
     const device = transferDevice(this.app, life.signal, this.transferSupport);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
@@ -59,11 +66,11 @@ export default class OrbitPlugin extends Plugin {
       if (orbit) await orbit.me.call(handback, {}, { press: orbit.press() });
       else await gate.back();
     };
-    const dialog = obsidianHost(this.app, {
+    let dialog: ReturnType<typeof obsidianHost> | undefined;
+    const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    });
-    const open = () => openSwitch(dialog, gate, sleeping, back, device.details);
+    }), gate, sleeping, back, device.details);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -91,7 +98,7 @@ export default class OrbitPlugin extends Plugin {
       if (!sleeping) void gate.sleep().then(stop => { if (stop) return pause(); }).catch(console.error);
     });
     if (await gate.sleep()) return pause();
-    if (sleeping || life.signal.aborted) return;
+    if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
     if (earlier) {
       status({ zh: "切回旧版 Orbit", en: "Switch back to legacy Orbit" });
@@ -103,7 +110,7 @@ export default class OrbitPlugin extends Plugin {
       if (sleeping || life.signal.aborted) return;
       if (await gate.sleep()) return pause();
     }
-    if (sleeping || life.signal.aborted) return;
+    if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     const loaded = Promise.all([
@@ -188,6 +195,7 @@ export default class OrbitPlugin extends Plugin {
       });
     };
     restart();
+    await this.ready;
   }
 
   async #offerExport(orbit: Running["orbit"], active: Plugin) {
