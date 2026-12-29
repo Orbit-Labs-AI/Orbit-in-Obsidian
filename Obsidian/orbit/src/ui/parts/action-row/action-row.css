@@ -35,6 +35,11 @@
     margin-inline-start: 8px;
   }
 
+  /* The sign itself, not its empty ground, ends at the edge where the buttons end. */
+  .orbit-action-row > .orbit-sentence-pattern:first-child + .orbit-action-row-end > .orbit-unfolding-action:last-child {
+    margin-inline-end: calc(-1 * var(--orbit-inset));
+  }
+
   /* A state with its acts and one sign that puts it away. */
   .orbit-action-row:has(> .orbit-state-mark:first-child ~ .orbit-action-row-end > .orbit-unfolding-action:only-child) {
     position: relative;
