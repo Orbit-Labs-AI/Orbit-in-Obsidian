@@ -432,6 +432,22 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
     assert.ok(res.faults.some(f => /bold label "Export" belongs to module export/.test(f.message)));
   });
 
+  it("pairs split locale dictionaries by key, never by position or across objects", () => {
+    const labels = extractLabelsFromSource(
+      `const WORDS = {
+        zh: { fullView: "全尺寸查看", copyImage: "复制图片", extra: "其他" },
+        en: { copyImage: "Copy image", fullView: "Full size" },
+      };
+      const MORE = { en: { extra: "Other", open: "Open" }, zh: { open: "打开" } };`,
+      "ui",
+    );
+    assert.deepEqual(labels, [
+      { zh: "全尺寸查看", en: "Full size", module: "ui" },
+      { zh: "复制图片", en: "Copy image", module: "ui" },
+      { zh: "打开", en: "Open", module: "ui" },
+    ]);
+  });
+
   it("extracts ZH_CATALOG, tuple, and object bilingual labels", () => {
     const extracted = extractLabelsFromSource(
       `const a = { zh: "新建", en: "Create" }; const b = { en: "Open", zh: "打开" }; const c = ["导出", "Export"]; const d = { "Save now": "立即保存" };`,
