@@ -170,8 +170,11 @@ const flow: [string, () => Promise<void>][] = [
   }],
   ["another level, by the control beside its explanation", async () => {
     const hasRadio = await pane.run(words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"]')].some(one => one.innerText.trim() === words), t("高", "High"));
-    if (!hasRadio) await press("the level", t("中", "Medium"));
-    await press("another level", t("高", "High"));
+    if (hasRadio) await press("another level", t("高", "High"));
+    else {
+      await press("the level", t("中", "Medium"));
+      await pane.reach("another level", words => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')].find(one => one.innerText.trim() === words), t("高", "High"));
+    }
     await pane.until("it is chosen", words => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes(words) && (one.innerText.includes("Thinking level") || one.innerText.includes("思考档位"))), t("高", "High"));
   }],
   ["the one in use of two is removed: the other is offered by name and pays only after a press", async () => {
