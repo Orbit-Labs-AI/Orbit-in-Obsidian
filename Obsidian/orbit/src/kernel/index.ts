@@ -1,5 +1,6 @@
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
+export { sha256Url } from "../shared/sha256.ts";
 export { same } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys } from "./store/host.ts";
 export { anonymous, profile, profilePrefix, writeWhole } from "./store/host.ts";

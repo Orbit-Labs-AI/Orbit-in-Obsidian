@@ -1,7 +1,6 @@
 import {
   asks, canonical, type Ask, type Asker, type Handle, type Offer, type Outcome, type RequestKey, type Requests, type Send, type Sending, type Stopped, type TermsShown, type Unasked, type Unfinished,
 } from "../../contracts/mention.ts";
-import { createMentionGate, type MentionGesture, type MentionTarget } from "./intent.ts";
 import { gone, standing, type Evidence, type Kept } from "./sendings.ts";
 
 const DAYS = 7, NEVER = new AbortController().signal;
@@ -23,12 +22,8 @@ export interface Terms extends Offer {
 }
 
 export interface Shown {
-  readonly gesture: MentionGesture;
   readonly requestId: string;
-  readonly actorId: string;
-  readonly targets: readonly MentionTarget[];
   readonly content: string;
-  readonly revision: string;
   readonly asks: readonly Ask[];
   readonly terms: readonly Terms[];
 }
@@ -40,6 +35,9 @@ const toolsOf = (ask: Ask, around: Around): Terms["tools"] => ask.about.flatMap(
   const to = on.to === "tool" ? around.outside(on.tool) : null;
   return on.to === "tool" && to !== null ? [{ tool: on.tool, to }] : [];
 });
+
+/** My own agent starts when I press Send. Somebody else's, or a tool outside Orbit, needs a yes of its own. */
+const needsYes = ({ asks: [first], terms }: Shown): boolean => terms.some(({ person, tools }) => person !== first!.asker || tools.length > 0);
 
 async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: (why: T) => void) => Promise<T>): Promise<T | "closed"> {
   if (signal.aborted) return "closed";
@@ -64,7 +62,7 @@ export class Asking implements Omit<Asker, "line"> {
       if (signal.aborted) return { stopped: "closed" };
       const had = this.#stored(key), is = had && this.#standing(had);
       if (typeof is === "object") return is;
-      if (had && is !== "draft") return this.#retry(had, "send", from.terms, signal);
+      if (had && is !== "draft") return this.#retry(had, from.terms, signal);
       if (from.dropped.length) return { stopped: "dropped", dropped: from.dropped };
       const [first, ...rest] = from.words.trim() || from.about.some(({ words }) => words?.trim()) ? asks(from) : [];
       const already = (): Stopped | null => { const why = gone({ asks: first ? [first, ...rest] : [], source }, this.#around); return why && { stopped: why }; };
@@ -77,7 +75,7 @@ export class Asking implements Omit<Asker, "line"> {
         return { asked: [], open: [] };
       }
       const sending: Sending = { key, asks: [first, ...rest], source, at, until: new Date(Date.parse(at) + DAYS * 86_400_000).toISOString() };
-      const agreed = await this.#agree(sending, sending.asks, "send", true, from.terms, signal);
+      const agreed = await this.#agree(sending, sending.asks, true, from.terms, signal);
       if ("stopped" in agreed) return agreed;
       if ((stop = already())) return stop;
       if (had) await this.#settle(had);
@@ -96,7 +94,7 @@ export class Asking implements Omit<Asker, "line"> {
       if (signal.aborted) return { stopped: "closed" };
       const had = this.#stored(key), is = had && this.#standing(had);
       if (!had || !is) return { stopped: "sent" };
-      return typeof is === "object" ? is : is === "draft" ? { stopped: "not-sent" } : this.#retry(had, "note-ask", terms, signal);
+      return typeof is === "object" ? is : is === "draft" ? { stopped: "not-sent" } : this.#retry(had, terms, signal);
     });
   }
 
@@ -156,10 +154,10 @@ export class Asking implements Omit<Asker, "line"> {
     return is === "unsure" ? { stopped: is } : is;
   }
 
-  async #retry(had: Sending, gesture: MentionGesture, terms: TermsShown, signal: AbortSignal): Promise<Outcome | Stopped> {
+  async #retry(had: Sending, terms: TermsShown, signal: AbortSignal): Promise<Outcome | Stopped> {
     const open = this.#open(had);
     if (!open.length) return { stopped: "sent" };
-    const agreed = await this.#agree(had, open, gesture, false, terms, signal);
+    const agreed = await this.#agree(had, open, false, terms, signal);
     return "stopped" in agreed ? agreed : signal.aborted ? { stopped: "closed" } : this.#dispatch(had, agreed);
   }
 
@@ -192,14 +190,14 @@ export class Asking implements Omit<Asker, "line"> {
     return canonical(toolsOf(ask, around)) === canonical(terms.tools) ? null : "changed";
   }
 
-  async #look({ key, until }: Sending, open: readonly Ask[], gesture: MentionGesture, first: boolean, shown: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
+  async #look({ key, until }: Sending, open: readonly Ask[], first: boolean, shown: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
     const around = this.#around, stranger = (): boolean => open.some(({ asker }) => asker !== around.me());
     if (stranger()) return { stopped: "other-person" };
     const offers = await waiting(signal, () => Promise.all(open.map(ask => around.offer({ ask, until }))));
     if (offers === "closed" || signal.aborted) return { stopped: "closed" };
     if (first && open[0]!.about.some(handle => !around.stands(handle))) return { stopped: "changed" };
     if (stranger()) return { stopped: "other-person" };
-    const terms: Terms[] = [], seals: string[] = [], can: Ask[] = [], targets: MentionTarget[] = [], skipped: Unasked[] = [];
+    const terms: Terms[] = [], seals: string[] = [], can: Ask[] = [], skipped: Unasked[] = [];
     let stop: Stopped | null = null;
     for (const [i, ask] of open.entries()) {
       const offered = offers[i]!, why = "cannot" in offered ? offered.cannot : !around.shares(ask) ? "not-shared" as const : !around.isShown(ask, offered.offer, shown) ? "terms" as const : null;
@@ -213,29 +211,25 @@ export class Asking implements Omit<Asker, "line"> {
       }
       const { person, agent } = ask.to, { device, pays, stays, starts, change, model, thinking, account, destination } = offered.offer, tools = toolsOf(ask, around);
       can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, model, thinking, account, destination, tools });
-      targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));
     }
     if (stop && !can.length) return stop;
-    return { shown: { gesture, requestId: key, actorId: can[0]!.asker, targets, content: can[0]!.words, revision: canonical(can.map(({ digest }) => digest)), asks: can, terms }, seals, skipped };
+    return { shown: { requestId: key, content: can[0]!.words, asks: can, terms }, seals, skipped };
   }
 
-  async #agree(sending: Sending, open: readonly Ask[], gesture: MentionGesture, first: boolean, terms: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
-    const gate = createMentionGate(), around = this.#around;
-    let read = await this.#look(sending, open, gesture, first, terms, signal);
-    if ("stopped" in read) return read;
-    let decision = gate.propose(read.shown);
-    while (decision.decision === "ask") {
-      const shown = decision.proposal, about = shown.asks[0]!.about;
+  /** A yes counts for exactly what was shown, and that is what leaves. Whatever has changed by then is shown again. */
+  async #agree(sending: Sending, open: readonly Ask[], first: boolean, terms: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
+    const around = this.#around;
+    for (let agreed: Agreement | null = null; ; ) {
+      const read = await this.#look(sending, open, first, terms, signal);
+      if ("stopped" in read) return read;
+      if (agreed ? canonical(agreed.shown) === canonical(read.shown) : !needsYes(read.shown)) return agreed ?? read;
+      const { shown } = read, { about } = shown.asks[0]!;
       const answer = await waiting<Answer>(signal, (over, stop) => {
         if (first) around.watch(about, () => { if (about.some(handle => !around.stands(handle))) stop("changed"); }, over);
         return around.question(shown, over).then(yes => (yes ? "yes" : "no"));
       });
       if (answer !== "yes") return { stopped: answer };
-      const now = await this.#look(sending, open, gesture, first, terms, signal);
-      if ("stopped" in now) return now;
-      decision = decision.confirm(now.shown);
-      if (decision.decision === "ask") read = now;
+      agreed = read;
     }
-    return decision.decision === "request" ? { ...read, shown: decision.proposal } : { stopped: "unusable" };
   }
 }
