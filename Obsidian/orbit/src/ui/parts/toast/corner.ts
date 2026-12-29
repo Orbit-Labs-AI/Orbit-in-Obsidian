@@ -57,16 +57,17 @@ export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   stack.dataset.corner = CORNERS[0];
   delete stack.dataset.fallback;
   lift(stack, ground, bars, feet);
-  const order = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : CORNERS;
+  const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
+  const order: string[] = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
+  if (!narrow && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
   const fits = !!card && order.some(corner => {
     stack.dataset.corner = corner;
     const { top, bottom } = card.getBoundingClientRect();
     return top >= room.top && bottom <= room.top + room.height && (!fronts.length || crowd(card, fronts, all) === 0);
   });
-  if (!fits && banner && card) {
-    const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
+  if (!fits && banner && card && narrow) {
     let pick: string | undefined, least = Infinity;
-    if (narrow) for (const corner of BANNERS) {
+    for (const corner of BANNERS) {
       stack.dataset.corner = corner;
       const { top, bottom } = card.getBoundingClientRect();
       if (top < room.top || bottom > room.top + room.height) continue;
