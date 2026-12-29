@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ export function mobileErrors(dir: string) {
   return found.filter(text => !text.startsWith(desktop)).join("\n");
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const errors = mobileErrors(resolve(import.meta.dirname, ".."));
   if (errors) {
     console.error(errors);

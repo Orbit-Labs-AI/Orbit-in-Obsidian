@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { mobileErrors } from "../../scripts/mobile.ts";
-import { fixture } from "./fixture.ts";
+import { fixture, linkDependencies } from "./fixture.ts";
 
 function phonePackage(t: TestContext, files: Record<string, string>) {
   const own = ["tsconfig.json", "tsconfig.mobile.json", "scripts/phone/node.d.ts"].map((name): [string, string] =>
     [name, readFileSync(new URL(`../../${name}`, import.meta.url), "utf8")]);
   const all = [...own, ["package.json", '{"type":"module"}'] as const, ...Object.entries(files)];
   const root = fixture(t, Object.fromEntries(all.map(([name, source]) => [`Obsidian/orbit/${name}`, source])));
-  symlinkSync(resolve(import.meta.dirname, "../../../../node_modules"), join(root, "node_modules"), "junction");
+  linkDependencies(root);
   return join(root, "Obsidian/orbit");
 }
 
