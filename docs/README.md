@@ -25,6 +25,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | Page | Question |
 | --- | --- |
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
+| [Ask an agent from a note](guide/ask-agent.md) | How do I let an agent do something where I am writing? |
 
 ## Begin and set up
 
@@ -32,6 +33,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | --- | --- |
 | [Start with Orbit](guide/start.md) | How do I install it, and what do I try first? |
 | [Make Orbit fit you](guide/settings.md) | How do I change how it behaves, and switch off what I don't need? |
+| [Come from an earlier Orbit](guide/earlier.md) | What becomes of my tasks, comments and settings? |
 
 ## Write
 
@@ -47,19 +49,34 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | Page | Question |
 | --- | --- |
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
+| [Arrange the board](guide/board.md) | How do I get the view that I need, and keep it? |
+| [See what holds up what](guide/plan.md) | What has to happen first, and when can all of it be finished? |
+| [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
+| [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
 
 ## Agents
 
 | Page | Question |
 | --- | --- |
+| [Ask an agent from a note](guide/ask-agent.md) | How do I let an agent do something where I am writing? |
+| [Talk with AlphainO](guide/chat.md) | How do I talk something through with my agent, with my notes at hand? |
 | [Review what an agent wrote](guide/agent-notes.md) | An agent has finished a note: how do I approve it or send it back? |
+| [Choose models and limit the cost](guide/models.md) | Which model works for me, what does it cost, and what is sent to it? |
+| [Decide what agents may do](guide/agents.md) | Which agents work here, with which tools, and what may they do without asking me? |
 
 ## Find and look back
 
 | Page | Question |
 | --- | --- |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
+| [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
+
+## GitHub
+
+| Page | Question |
+| --- | --- |
+| [Work with GitHub](guide/github.md) | How do I see and answer issues and pull requests beside my notes? |
 <!-- guide:end -->
 
 ## For contributors
