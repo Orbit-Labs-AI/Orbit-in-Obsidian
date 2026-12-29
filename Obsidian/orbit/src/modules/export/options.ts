@@ -40,8 +40,10 @@ export const paper: Group = { id: "paper", title: ["纸张", "Paper"], lines: [
   { key: "landscape", name: ["方向", "Orientation"], turns: [["纵向", "Portrait"], ["横向", "Landscape"]], when: now => now.pageSize !== "Custom" && now.pageSize !== "Single" },
 ] };
 
+const after = { key: "openAfterExport", name: ["保存后打开", "Open when saved"] } as const;
+
 export const more: readonly Group[] = [
-  { id: "layout", title: ["边距和大小", "Margins and size"], lines: [
+  { id: "layout", title: ["边距和缩放", "Margins and scale"], lines: [
     { key: "margin", name: ["页边距", "Margins"], choices: { normal: ["普通", "Normal"], narrow: ["窄", "Narrow"], wide: ["宽", "Wide"], none: ["无", "None"], custom: ["自定义", "Custom"] } },
     side("marginTop", ["上边距", "Top"]), side("marginRight", ["右边距", "Right"]), side("marginBottom", ["下边距", "Bottom"]), side("marginLeft", ["左边距", "Left"]),
     { key: "zoomMode", name: ["纸上的大小", "Size on paper"], choices: { manual: ["按比例缩放", "Set a scale"], match: ["与笔记逐行一致", "Same lines as the note"] } },
@@ -49,13 +51,13 @@ export const more: readonly Group[] = [
   ] },
   { id: "content", title: ["内容和配色", "Content and colours"], lines: [
     { key: "theme", name: ["配色", "Colours"], choices: { light: ["浅色", "Light"], dark: ["深色", "Dark"], app: ["与应用一致", "As in the app"] } },
-    { key: "pageBackground", name: ["使用主题的背景色", "Background colour of the theme"] },
+    { key: "pageBackground", name: ["使用主题的背景色", "Background colour of the theme"], note: ["不打开时，浅色页面是白纸；深色页面总有深色背景。", "Without it light pages are white paper; dark pages always have their dark ground."] },
     { key: "includeTitle", name: ["以文件名为标题", "File name as title"] },
     { key: "showProperties", name: ["显示笔记属性", "Properties of the note"] },
     { key: "expandCallouts", name: ["展开折叠的标注", "Open folded callouts"] },
     { key: "outline", name: ["用标题生成书签", "Bookmarks from headings"], note: ["PDF 阅读器在侧边栏显示它们。", "PDF readers show them in their sidebar."] },
   ] },
-  { id: "breaks", title: ["分页和适应", "Page breaks and fit"], lines: [
+  { id: "breaks", title: ["分页", "Page breaks"], lines: [
     { key: "breakBefore", name: ["另起一页", "Start a new page"], choices: { none: ["仅在写满时", "Only when full"], h1: ["每个一级标题前", "Before heading 1"], h2: ["每个一、二级标题前", "Before heading 1 and 2"], hr: ["每条分隔线处", "At horizontal lines"] } },
     { key: "avoidBreaks", name: ["图片、表格和代码不跨页", "Keep images, tables and code on one page"] },
     { key: "wrapCode", name: ["代码长行自动换行", "Wrap long lines of code"] },
@@ -73,12 +75,15 @@ export const more: readonly Group[] = [
     { key: "cjkFont", name: ["中日韩字体", "Chinese, Japanese, Korean"], choices: fonts(["自动选择", "Chosen for you"], true), own: true },
     { key: "fontSize", name: ["正文字号", "Text size"], choices: { 0: ["与笔记相同", "Same as the note"], ...Object.fromEntries([12, 13, 14, 15, 16, 17, 18, 20].map(size => [size, [`${size} 像素`, `${size} px`] as const])) } },
   ] },
-  { id: "links", title: ["链接和打印样式", "Links and print styles"], lines: [
+  { id: "links", title: ["链接和保存", "Links and saving"], lines: [
     { key: "internalLinks", name: ["指向其他笔记的链接", "Links to other notes"], choices: { obsidian: ["在 Obsidian 中打开", "Open in Obsidian"], plain: ["仅保留文字", "Text only"] } },
     { key: "usePrintStyles", name: ["主题的打印样式", "Print styles of the theme"], note: ["加上主题和 CSS 片段专为打印准备的样式。", "Adds what the theme and your snippets keep for printing."] },
+    after,
   ] },
 ];
-const folded: readonly Key[] = ["openAfterExport", ...more.flatMap(({ lines }) => lines.map(({ key }) => key))];
+/** What a Word file has to choose from: everything else follows the note. */
+export const saving: Group = { id: "saving", title: ["保存后", "After saving"], lines: [after] };
+const folded: readonly Key[] = more.flatMap(({ lines }) => lines.map(({ key }) => key));
 
 /** Every option as a value that a control writes. Numbers are kept as they are typed, and read within their limits. */
 export class Options {
