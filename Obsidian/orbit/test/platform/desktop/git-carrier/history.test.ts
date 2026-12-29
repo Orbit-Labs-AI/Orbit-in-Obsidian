@@ -161,14 +161,14 @@ test("a checkout after incoming bytes are prepared invalidates the landing", { t
   const s = await shared(t);
   let active = false;
   const a = await s.add("A", { async passed(step) {
-    if (active && step === "written") await a.git("switch", "-qc", "draft");
+    if (active && step === "written") await a.git("switch", "-qc", "draft", "--track", "origin/main");
   } });
   const b = await s.add("B");
   await Promise.all([a.now(), b.now()]);
   await b.write("Plan.md", "peer");
   await b.now();
   active = true;
-  assert.equal((await a.now()).phase, "stopped");
+  assert.equal((await a.now()).cause, "moved");
   assert.equal(await a.read("Plan.md"), "one\n");
 });
 
