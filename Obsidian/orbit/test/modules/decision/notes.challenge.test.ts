@@ -19,7 +19,6 @@ import { taskModules } from "../task/fixture.ts";
 const path = "Drafts/Print.md";
 const head = "\ufeff---\r\ntitle: 'Cover'\r\ntags: [proof]\r\n---\r\n\r\n";
 const question = "Which cover?";
-const tags = ["decision.place", "decision.places", "decision.quick"];
 const options = [{ words: "Linen" }, { words: "Paper" }];
 const clock = () => {
   const world = new World(24), run = world.run.bind(world);
@@ -127,7 +126,7 @@ test("a concurrent ballot, long Markdown background, priority and note relation 
   }
 });
 
-test("placement and one Undo leave a BOM, front matter, nested callout list, CRLF and the missing final newline intact", { tags }, async () => {
+test("placement and one Undo leave a BOM, front matter, nested callout list, CRLF and the missing final newline intact", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const before = head + "> [!note] Brief\r\n> > - Parent\r\n> >   - Choose **now**\r\n\r\nLast line";
   const book = await notebook(before);
   const decision = await book.create();
@@ -147,7 +146,7 @@ test("placement and one Undo leave a BOM, front matter, nested callout list, CRL
   assert.equal((await locations(book, decision)).places.length, 0);
 });
 
-test("properties, indented or fenced code, both kinds of comment and unfinished blocks refuse without edits", { tags }, async () => {
+test("properties, indented or fenced code, both kinds of comment and unfinished blocks refuse without edits", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const book = await notebook("Cover"), decision = await book.create();
   const changed: string[] = [];
   for (const text of forbidden) {
@@ -162,7 +161,7 @@ test("properties, indented or fenced code, both kinds of comment and unfinished 
   assert.deepEqual(changed, []);
 });
 
-test("a stale reading, a restricted caller or a note held back by sync is refused without a write", { tags }, async () => {
+test("a stale reading, a restricted caller or a note held back by sync is refused without a write", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const book = await notebook("Title\n\nHere"), decision = await book.create();
   const since = await book.read(), at = book.contents().length;
   const changed = "Title\n\nElsewhere\n\nHere";
@@ -195,7 +194,7 @@ test("a stale reading, a restricted caller or a note held back by sync is refuse
   assert.equal(result, null);
 });
 
-test("quick options keep raw links and marks, and unsupported entries never silently disappear", { tags }, async t => {
+test("quick options keep raw links and marks, and unsupported entries never silently disappear", { tags: ["decision.place", "decision.places", "decision.quick"] }, async t => {
   for (const words of [["Same", "Different", "Same"], ["Short", "长".repeat(2_000)]]) {
     const text = question + "\n- " + words.join("\n- ");
     const book = await notebook(text);
@@ -225,7 +224,7 @@ test("quick options keep raw links and marks, and unsupported entries never sile
   assert.deepEqual(row.options.map(option => option.words), words);
 });
 
-test("a Team list leaves no decision after one Undo or a failed conversion, even across restart", { tags }, async () => {
+test("a Team list leaves no decision after one Undo or a failed conversion, even across restart", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const failures = [];
   for (const suffix of ["", "## Delivery"]) {
     const initial = question + "\n- Linen\n- Paper" + (suffix ? "\n" + suffix : "");
@@ -248,7 +247,7 @@ test("a Team list leaves no decision after one Undo or a failed conversion, even
   assert.deepEqual(failures, []);
 });
 
-test("offline copies point to a single vote through rename, archive, removal, restart and restoration", { tags }, async () => {
+test("offline copies point to a single vote through rename, archive, removal, restart and restoration", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const { ada, bob, decision, cast, sync } = await pair();
   const other = "Proof.md", renamed = "Revised.md", archived = "Archive/Revised.md";
   bob.one.pages.files.set(other, "Bob");
@@ -281,7 +280,7 @@ test("offline copies point to a single vote through rename, archive, removal, re
   assert.deepEqual([...ada.one.orbit.me.all(decisions)].map(one => one.key), [decision]);
 });
 
-test("a private note with a block and #decision exposes neither its location nor the tagged paragraph", { tags }, async () => {
+test("a private note with a block and #decision exposes neither its location nor the tagged paragraph", { tags: ["decision.place", "decision.places", "decision.quick"] }, async () => {
   const { ada, bob, decision, sync, hub } = await pair();
   const privatePath = "Private/Costings.md", paragraph = "Reduce the bid by 8 percent? #decision";
   const before = await locations(bob, decision);
