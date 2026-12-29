@@ -4,11 +4,11 @@ import {
 } from "../../../contracts/comment.ts";
 import { Refusal, type Eye, type Key, type Of, type Stamp } from "../../../kernel/index.ts";
 import {
-  activityStampOf, authorToolsFor, commentPreviewText, compareThreadOrder, createPrivateGate,
-  matchesCheapFilter, matchesWordsFilter, participantIdsFor, passagePreview, resolveOnKeys,
-  resolveTarget, scopedLook, stampMsOf, stateOfThread, threadReadable, writerOf,
-  type ReadEnv, type ResolvedTarget,
+  activityStampOf, commentPreviewText, compareThreadOrder, matchesCheapFilter, matchesWordsFilter,
+  passagePreview, stampMsOf, stateOfThread, threadReadable,
 } from "./match.ts";
+import { authorToolsFor, participantIdsFor, PrivateGate, writerOf } from "./scope.ts";
+import { resolveOnKeys, resolveTarget, type ReadEnv, type ResolvedTarget } from "./targets.ts";
 
 export type ListThreadsInput = Of<typeof listThreads.input>;
 export type ListThreadsOutput = Of<typeof listThreads.output>;
@@ -34,7 +34,7 @@ function matchesOnSet(on: Key, wanted: ReadonlySet<string>, same: ReadEnv["same"
 
 export async function readThreadList(input: ListThreadsInput, eye: Eye, env: ReadEnv): Promise<ListThreadsOutput> {
   const [register, identityReads] = await Promise.all([env.register(), env.identity()]);
-  const baseGate = createPrivateGate(eye, env.context.me);
+  const baseGate = new PrivateGate(eye, env.context.me);
   const items = new Map<Key, ItemTalk>();
   const lookup = async (key: Key) => {
     const cached = items.get(key);
@@ -52,12 +52,12 @@ export async function readThreadList(input: ListThreadsInput, eye: Eye, env: Rea
     forceSharedList = resolved.allShared;
   }
 
-  const gate = forceSharedList ? createPrivateGate(eye, env.context.me, true) : baseGate;
+  const gate = forceSharedList ? new PrivateGate(eye, env.context.me, true) : baseGate;
   const tools = authorToolsFor(eye, env, identityReads);
   const matched: Candidate[] = [];
 
   if (onKeys === null || onKeys.size > 0) {
-    const look = scopedLook(eye, gate, false);
+    const look = gate.look(false);
     const viewOf = readThreads(look);
     const myIds = participantIdsFor(eye, env, identityReads);
     const needle = input.words ? input.words.toLowerCase() : "";

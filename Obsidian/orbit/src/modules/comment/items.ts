@@ -1,38 +1,8 @@
 import { localRights } from "../../contracts/access.ts";
-import { itemRefusals, itemRules, type ItemLook, type ItemRule, type ItemTalk } from "../../contracts/comment.ts";
+import { itemRefusals, itemRules, type ItemRule, type ItemTalk } from "../../contracts/comment.ts";
 import { Refusal, type By, type Context, type Item, type Key, type Look, type Stay } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
-
-export interface PrivateGate {
-  readonly listScope: "shared" | undefined;
-  readonly check: () => boolean;
-}
-
-export function createPrivateGate(eye: Look, me: string, forceSharedList = false): PrivateGate {
-  let allowed: boolean | undefined;
-  return {
-    listScope: forceSharedList || eye.by.person !== me ? "shared" : undefined,
-    check: () => allowed ??= eye.by.person === me && eye.readPrivate(),
-  };
-}
-
-export function scopedItemLook(eye: Look, gate: PrivateGate): ItemLook {
-  return {
-    by: eye.by,
-    get: (of, key) => {
-      const row = eye.get(of, key);
-      if (!row) return undefined;
-      return !row.$.private || gate.check() ? row : undefined;
-    },
-    all: function* (of, requested) {
-      for (const row of eye.all(of, requested ?? gate.listScope)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
-    fate: (of, key) => eye.fate(of, key),
-    wrote: (of, key, field, member) => eye.wrote(of, key, field, member),
-  };
-}
+import { PrivateGate } from "./read/scope.ts";
 
 type Owner = Item<{ readonly kind: string }, ItemRule>;
 export const isItem = (on: Key) => !on.startsWith("file:");
@@ -43,9 +13,9 @@ function owner(rules: readonly Owner[], kind: string) {
   return found.length === 1 ? found[0] : undefined;
 }
 
-function itemTalk(rule: ItemRule | undefined, on: Key, eye: Look, gate: PrivateGate): ItemTalk {
+function itemTalk(rule: ItemRule | undefined, on: Key, gate: PrivateGate): ItemTalk {
   if (!rule) return { is: "missing" };
-  const talk = rule.of(on, scopedItemLook(eye, gate));
+  const talk = rule.of(on, gate.itemLook());
   return "private" in talk && talk.private && !gate.check() ? { is: "missing" } : talk;
 }
 
@@ -73,11 +43,11 @@ export function discussions(context: Context) {
   }
 
   return {
-    async ask(on: Key, eye: Look, gate = createPrivateGate(eye, context.me)) {
-      return itemTalk(await load(itemKind(on)), on, eye, gate);
+    async ask(on: Key, eye: Look, gate = new PrivateGate(eye, context.me)) {
+      return itemTalk(await load(itemKind(on)), on, gate);
     },
     current(on: Key, eye: Look) {
-      return itemTalk(owner(rules, itemKind(on))?.code, on, eye, createPrivateGate(eye, context.me));
+      return itemTalk(owner(rules, itemKind(on))?.code, on, new PrivateGate(eye, context.me));
     },
   };
 }
@@ -85,7 +55,7 @@ export type Discussions = ReturnType<typeof discussions>;
 
 export function watchItem(stay: Stay, on: Key, show: (talk: ItemTalk) => void) {
   let active: Owner | undefined, stop: (() => void) | undefined;
-  const refresh = () => show(itemTalk(active?.code, on, stay, createPrivateGate(stay, stay.me)));
+  const refresh = () => show(itemTalk(active?.code, on, new PrivateGate(stay, stay.me)));
   const watch = stay.items(itemRules, rules => {
     stop?.();
     const item = active = owner(rules, itemKind(on));
