@@ -456,6 +456,7 @@ export const proposals = collection({
     steps: list(proposedStep, 50),
     state: one(proposalStates),
     appliedActs: maybe(list(text(200), 50)),
+    fromPrivate: maybe(flag()),
   },
 });
 export type ProposalRow = Rec<typeof proposals>;

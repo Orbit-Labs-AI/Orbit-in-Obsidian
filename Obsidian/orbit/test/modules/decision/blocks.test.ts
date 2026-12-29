@@ -95,7 +95,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
   const pages = new MemoryPages();
   for (const [k, v] of Object.entries(notes)) pages.files.set(k, v);
   const agent = hands();
-  let runningOrbit: Awaited<ReturnType<Desk["open"]>> | null = null;
 
   const uiScreens: Screens = {
     host: ui.host,
@@ -109,8 +108,8 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
       cursor: () => null,
       show: async () => "shown" as const,
     },
-    pressed: () => runningOrbit ? runningOrbit.press() : undefined,
-    stay: signal => runningOrbit!.stay(runningOrbit!.me, signal),
+    pressed: () => device.orbit.press(),
+    stay: signal => device.orbit.stay(device.orbit.me, signal),
     open: async () => {},
   };
 
@@ -135,7 +134,6 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
   }
   const device = new BenchDevice();
   const orbit = await device.open();
-  runningOrbit = orbit;
   await world.finish(orbit.part("access").start());
   await world.finish(orbit.part("document").start());
   await world.finish(orbit.part("docmodel").start());

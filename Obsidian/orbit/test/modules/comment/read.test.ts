@@ -7,7 +7,8 @@ import {
   listThreads, replyTo, resolveThread, threads,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
-import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, fileRegister, registeredFiles, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { identityModule, known } from "../../../src/contracts/identity.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
@@ -24,6 +25,7 @@ import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
+import { sharedRegister } from "../document/harness.ts";
 
 const NOTE: Key<"file"> = "file:k7m2q9xd4p";
 const NOTE_B: Key<"file"> = "file:m8n3r0ye5q";
@@ -84,6 +86,7 @@ async function startSimple(
     readonly workspace?: Setup["workspace"];
     readonly language?: "zh" | "en";
     readonly commentOptions?: CommentOptions;
+    readonly sharedNotes?: boolean;
     readonly extraModules?: readonly Module[];
     readonly carrier?: ReturnType<typeof carrier>;
     readonly teamPrivate?: boolean;
@@ -96,7 +99,7 @@ async function startSimple(
       of: commentModule,
       load: async () => ({ default: createCommentModule({ privacy: defaultPrivacy, ...options.commentOptions }) }),
     };
-    const mods = [commentMod, ...(options.extraModules ?? [])];
+    const mods = [commentMod, ...(options.sharedNotes ? [sharedRegister] : []), ...(options.extraModules ?? [])];
     const device = new ReadDevice(world, mods, person, {
       workspace: options.workspace,
       language: options.language,
@@ -104,6 +107,15 @@ async function startSimple(
       teamPrivate: options.teamPrivate,
     });
     await device.open();
+    if (options.sharedNotes) {
+      await world.finish(device.orbit.part("document").start());
+      await world.finish(device.orbit.store.commit({
+        by: device.orbit.me.by, via: "test", op: "document.register",
+        do: [NOTE, NOTE_B].map((id, index) => ({
+          in: registeredFiles.id, id, made: true, set: { path: `Notes/Shared-${index}.md`, gone: false, sameAs: null, sharedKeys: [] }, seen: [],
+        })),
+      }, device.orbit.me.signal));
+    }
     await world.finish(device.orbit.part("comment").start());
     const call = <I, O>(op: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
       world.finish(device.orbit.me.call(op, input, callOptions));
@@ -129,6 +141,8 @@ async function startWired(
     readonly workspace?: Setup["workspace"];
     readonly language?: "zh" | "en";
     readonly withTasks?: boolean;
+    readonly teamPrivate?: boolean;
+    readonly comment?: Module;
     readonly carrier?: ReturnType<typeof carrier>;
     readonly world?: World;
     readonly extraModules?: readonly Module[];
@@ -156,13 +170,14 @@ async function startWired(
       { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
       { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     ] : []),
-    { of: commentModule, load: async () => ({ default: wireCommentModule }) },
+    options.comment ?? { of: commentModule, load: async () => ({ default: wireCommentModule }) },
   ];
   const device = new ReadDevice(world, modules, options.person ?? "me", {
     workspace: options.workspace ?? { kind: "solo", name: "Harbour" },
     language: options.language ?? "en",
     services: services.entries,
     carrier: options.carrier,
+    teamPrivate: options.teamPrivate,
   });
   let opened = false;
   const open = async () => {
@@ -510,7 +525,7 @@ test("comment.list and comment.get examples, filters, ordering, former paths, lo
 test("Mine and person filters use the identity shown on each device, never a bare me stamp", { tags: ["comment.agent-read", "comment.find"] }, async t => {
   for (const withIdentity of [true, false]) {
     const { world, all, meet } = await startSimple(["me", "me"], {
-      carrier: carrier(() => true),
+      sharedNotes: true, carrier: carrier(() => true),
       extraModules: withIdentity ? [{ of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }] : [],
     });
     const here = all[0]!, there = all[1]!;
@@ -579,7 +594,7 @@ test("comment.list follows intermediate paths but a new file at the same path ow
 
 test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo/team authorship without IDs, and foreign caller bylines", { tags: ["comment.agent-read", "comment.authorship", "comment.unreadable"] }, async () => {
   const { all, meet, world } = await startSimple(["gh-ann", "gh-bo"], {
-    workspace: { kind: "team", name: "Harbour" },
+    sharedNotes: true, workspace: { kind: "team", name: "Harbour" },
     carrier: carrier(() => true),
     commentOptions: {
       identity: {
@@ -721,15 +736,100 @@ test("two devices: rival wordings, resolved-unseen, on-its-way, unreadable, solo
   }
 });
 
-test("protected isolation: private notes, move into Private/, private tasks, hidden items, two devices, and lazy readPrivate probe", { tags: ["comment.agent-read"] }, async () => {
-  const world = new World(41);
-  const hub = new Hub(world);
+function reader() {
   const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry] });
   let entry!: AgentEntry;
   const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
     entry = context.use(agentEntry);
     return {};
   }) }) };
+  return { client, open: (from: Parameters<AgentEntry["open"]>[0]["from"], at: Key) =>
+    entry.open({ from, agent: { id: "reader" }, signal: from.signal, bounds: () => ({ yes: true }), answer: { at } }), drew: (run: Parameters<AgentEntry["drew"]>[0]) => entry.drew(run) };
+}
+
+test("a shared answer cannot list or read a thread on an undecided path or a hidden file row", { tags: ["comment.agent-read", "comment.find"] }, async t => {
+  const agent = reader();
+  const { device, world, services, open, close } = await startWired(9103, {
+    person: "gh-alice", workspace: { kind: "team", name: "Harbour" }, teamPrivate: true,
+    comment: { of: commentModule, load: () => import("../../../src/modules/comment/index.ts") },
+    extraModules: [agent.client, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }],
+  });
+  t.after(close);
+  services.files.seed("SecretDept/layoffs.md", "Plan");
+  services.files.seed("Private/diary.md", "Diary");
+  await open();
+  const orbit = device.orbit;
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.part("agent").start());
+  const unknownFile = "file:unknownnote1" as FileKey;
+  const privFile = "file:privnote0001" as FileKey;
+  const tUnknown = "thread:unkthread001" as ThreadKey;
+  const cUnknown = "comment:unkcomm00001" as CommentKey;
+  const tPriv = "thread:privthread01" as ThreadKey;
+  const cPriv = "comment:privcomm0001" as CommentKey;
+  const tAnchor = "thread:sharedanchor" as ThreadKey;
+  const cAnchor = "comment:sharedanch01" as CommentKey;
+
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-alice" },
+    via: "test",
+    op: "document.register",
+    do: [
+      { in: registeredFiles.id, id: unknownFile, made: true, set: { path: "SecretDept/layoffs.md", gone: false, sameAs: null, sharedKeys: [] }, seen: [] },
+      { in: threads.id, id: tUnknown, made: true, set: { on: unknownFile, anchors: [], last: cUnknown }, seen: [] },
+      { in: comments.id, id: cUnknown, made: true, set: { thread: tUnknown, after: null, about: null, said: { text: "Discuss undecided folder note", names: [] } }, seen: [] },
+      { in: threads.id, id: tPriv, made: true, set: { on: privFile, anchors: [], last: cPriv }, seen: [] },
+      { in: comments.id, id: cPriv, made: true, set: { thread: tPriv, after: null, about: null, said: { text: "Shared thread pointing at private file row", names: [] } }, seen: [] },
+      { in: threads.id, id: tAnchor, made: true, set: { on: "task:anchor000001", anchors: [], last: cAnchor }, seen: [] },
+      { in: comments.id, id: cAnchor, made: true, set: { thread: tAnchor, after: null, about: null, said: { text: "Anchor", names: [] } }, seen: [] },
+    ],
+  }, orbit.me.signal));
+  await world.finish(orbit.store.commit({
+    by: orbit.me.by, via: "test", op: "document.register",
+    do: [{ in: registeredFiles.id, id: privFile, made: true, set: { path: "Private/diary.md", gone: false, sameAs: null, sharedKeys: [] }, seen: [] }],
+  }, orbit.me.signal, undefined, true));
+  assert.equal(orbit.me.get(registeredFiles, privFile)?.$.private, true);
+  await world.finish(orbit.still());
+
+  let reg!: FileRegister;
+  const stop = orbit.me.items(fileRegister, items => { reg = items[0]!.code!; });
+  await world.run();
+  stop();
+  assert.equal(reg.privacy("SecretDept/layoffs.md", orbit.me), "unknown");
+  const run = agent.open(orbit.me, tAnchor);
+  const listed = (await world.finish(run.call(listThreads, {}))).out;
+  assert.deepEqual(listed.threads.filter(row => row.thread === tUnknown || row.thread === tPriv).map(row => row.thread), []);
+  for (const [thread, file] of [[tUnknown, unknownFile], [tPriv, privFile]] as const) {
+    await assert.rejects(world.finish(run.call(getThread, { thread })), { code: "missing" });
+    assert.equal((await world.finish(run.call(listThreads, { on: [file] }))).out.all, 0);
+  }
+});
+
+test("a person still reads their own discussions after deletion and before the note arrives", { tags: ["comment.agent-read", "comment.all-threads"] }, async t => {
+  const { device, world, open, close } = await startWired(9105);
+  t.after(close);
+  await open();
+  const { orbit } = device;
+  const gone = "thread:deletednote1" as ThreadKey, missing = "thread:pendingnote1" as ThreadKey;
+  await world.finish(orbit.store.commit({
+    by: orbit.me.by, via: "test", op: "document.register", do: [
+      { in: registeredFiles.id, id: NOTE, made: true, set: { path: "Notes/Former.md", gone: true, sameAs: null, sharedKeys: [] }, seen: [] },
+      { in: threads.id, id: gone, made: true, set: { on: NOTE, anchors: [], last: "comment:deletednote1" }, seen: [] },
+      { in: comments.id, id: "comment:deletednote1", made: true, set: { thread: gone, after: null, about: null, said: { text: "Still here", names: [] } }, seen: [] },
+      { in: threads.id, id: missing, made: true, set: { on: NOTE_B, anchors: [], last: "comment:pendingnote1" }, seen: [] },
+      { in: comments.id, id: "comment:pendingnote1", made: true, set: { thread: missing, after: null, about: null, said: { text: "On the way", names: [] } }, seen: [] },
+    ],
+  }, orbit.me.signal));
+  await world.finish(orbit.still());
+  assert.equal((await world.finish(orbit.me.call(listThreads, {}))).out.all, 2);
+  for (const [thread, words] of [[gone, "Still here"], [missing, "On the way"]] as const)
+    assert.equal((await world.finish(orbit.me.call(getThread, { thread }))).out.comments[0]?.text, words);
+});
+
+test("protected isolation: private notes, move into Private/, private tasks, hidden items, two devices, and lazy readPrivate probe", { tags: ["comment.agent-read"] }, async () => {
+  const world = new World(41);
+  const hub = new Hub(world);
+  const entry = reader(), client = entry.client;
   const d1 = await startWired(41, { world, extraModules: [client], person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
   const d2 = await startWired(42, { world, person: "me", workspace: { kind: "solo", name: "Harbour" }, withTasks: true, carrier: carrier(() => true) });
 
@@ -838,7 +938,7 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
     assert.equal(ownerGetMoved.is, "here");
 
     await world.finish(d1.device.orbit.part("agent").start());
-    const run = (at: Key) => entry.open({ from: me1, agent: { id: "reader" }, signal: me1.signal, bounds: () => ({ yes: true }), answer: { at } });
+    const run = (at: Key) => entry.open(me1, at);
     const shared = run(tSharedBeforeMove.thread);
     const personal = run(tPrivDiary.thread);
     const visible = (await world.finish(personal.call(listThreads, { on: [sharedTask] }))).out;

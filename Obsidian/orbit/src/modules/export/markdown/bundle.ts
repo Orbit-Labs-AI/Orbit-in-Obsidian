@@ -26,6 +26,7 @@ export interface MarkdownSource {
   asset(path: string): Omit<BundleFile, "to"> | null;
   freeze?(path: string, block: string, info: string, version: string): Promise<string | null>;
   draw?(diagram: Diagram, from: string): Promise<Uint8Array | null>;
+  prepare?(path: string, text: string): Promise<string>;
   select?(text: string): readonly Span[];
 }
 
@@ -161,7 +162,8 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     const keep = new Set(choices.properties);
     for (const [index, path] of roots.entries()) {
       const note = loaded.get(path)!, to = names.notes.get(path)!;
-      const text = source.select ? selected(note.text, source.select(note.text), tools.outgo) : note.text;
+      const base = source.select ? selected(note.text, source.select(note.text), tools.outgo) : note.text;
+      const text = source.prepare ? await source.prepare(path, base) : base;
       const resolved = new Map<string, string | null>(), replies = new Map<string, string | null>();
       const tasks = new Map<string, () => Promise<string | null>>();
       const ask = (key: string, job: () => Promise<string | null>) => {
@@ -218,8 +220,9 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
           if (!target || choices.includeEmbeds === false || parents.includes(target) || !/\.md$/i.test(target)) return null;
           return ask(JSON.stringify([target, ref.heading, ref.block]), async () => {
             const part = excerpt((await read(target)).text, ref);
-            if (part !== null) included.add(target);
-            return part;
+            if (part === null) return null;
+            included.add(target);
+            return source.prepare ? source.prepare(target, part) : part;
           });
         },
         inside(ref) {

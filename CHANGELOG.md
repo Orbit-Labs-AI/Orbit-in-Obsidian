@@ -14,6 +14,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ## [Unreleased]
 
 - [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, including the whole vault at project creation, and opening a shared project no longer counts as reading private content.
+- PDF, Word and Markdown now share one toolbar above the preview. In narrow windows, switch between Preview and Options without leaving the export window.
 - PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
 - Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.
 
@@ -49,6 +50,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- GitHub publishing now stops when Orbit cannot verify that the note, its attachments, embeds and linked files are shared. Issues, comments and reviews also check vault links before sending.
 - The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
 - A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.

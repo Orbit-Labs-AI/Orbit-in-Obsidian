@@ -25,6 +25,8 @@ Declared in `Obsidian/orbit/src/contracts/embed.ts`:
 | `form.ts` | Implements `embed.update` and `embed.open-here` |
 | `titles.ts` | Implements `embed.update-titles` and the `embed.stale-title` lint rule |
 | `places.ts` | Implements `embed.list-places` and the `embed.where` detail part |
-| `insert.ts` | Implements `embed.open-picker` and pasted address conversion |
+| `insert.ts` | Implements `embed.open-picker`, managed cursor insertion and pasted address formatting |
+| `picker.ts` | Implements the `embed.picker` dialog over `search.items` |
+| `paste.ts` | Wires `ui.pasting` for item addresses (link, card, live block, plain) |
 | `marks.ts` | Live inline/card marks and click popover with next step and form switches |
 | `index.ts` | Wires operations and contributions |
