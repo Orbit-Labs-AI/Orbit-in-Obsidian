@@ -78,6 +78,7 @@ export function migration(context: Context) {
         device: context.has(oldDevice) ? context.use(oldDevice) : null,
         pause: () => context.work.breathe(turn), settled: async () => permitted(store),
         person(login) {
+          if (login === "me" && store === "personal") return context.me;
           const name = login.trim().replace(/^@/, "").toLowerCase();
           return GITHUB_LOGIN.test(name) ? personOfLogin(name) : null;
         },
