@@ -60,6 +60,7 @@ export class Exchange {
   readonly #sending = new Set<string>();
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
+  readonly #occupied = new Set<string>();
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
   #newLog = false;
@@ -262,7 +263,7 @@ export class Exchange {
   }
 
   #settle() {
-    for (const path of this.#open) if (!this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
+    for (const path of this.#open) if (!this.#occupied.has(path) && !this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
       if (this.#is.folder.doubtful(path) || this.held.get(path) === "uncertain") {
         const pick = this.#picks.get(path);
         if (!pick?.applied && pick?.version !== this.#version(path)) { this.held.set(path, "uncertain"); continue; }
@@ -283,7 +284,9 @@ export class Exchange {
     const folding = new Set<string>();
     if (this.#is.carriedMoves) {
       this.#moves = noteRenames(this.#apart, this.#there, this.#renames);
+      this.#occupied.clear();
       for (const { from, to, seen } of this.#moves) {
+        if (folder.files.has(from) && folder.files.get(to)?.oid === this.#there.get(to)) this.#occupied.add(to);
         if (!folder.files.has(from) && folder.files.get(to)?.oid === seen && !this.#there.has(from)) {
           this.#apart.set(to, seen);
           this.#dirty = true;
@@ -308,7 +311,7 @@ export class Exchange {
       if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
       let end = path.length;
       while (end > 0 && names.get(path.slice(0, end).normalize("NFC").toLowerCase()) !== null) end = path.lastIndexOf("/", end - 1);
-      if (end > 0 || folder.blocked.has(path)) { this.held.set(path, folder.blocked.get(path) ?? "name"); continue; }
+      if (end > 0 || this.#occupied.has(path) || folder.blocked.has(path)) { this.held.set(path, folder.blocked.get(path) ?? "name"); continue; }
       this.held.delete(path);
       let eligible;
       try { eligible = await folder.eligible(path); } catch (error) { this.held.set(path, fileIssue(error)); continue; }
