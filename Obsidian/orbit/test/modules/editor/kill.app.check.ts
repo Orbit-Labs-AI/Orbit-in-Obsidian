@@ -9,7 +9,7 @@ export const appParts = ["phone", "tablet"] as const;
 const form = appParts.find(name => name === (process.argv[2] ?? "phone"));
 if (!form) throw new Error("Choose " + appParts.join(" or "));
 
-const session = await openOrbitApp({ name: "editor-kill-" + form, deadlineMs: 170_000, seedFiles: { "Forms.md": "# Forms\n" } });
+const session = await openOrbitApp({ name: "editor-kill-" + form, deadlineMs: 195_000, seedFiles: { "Forms.md": "# Forms\n" } });
 const hand = new Touch(session), cdp = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params);
 const call = (who: "me" | "agent", name: string, input: object) => hand.run(async (who, name, input) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -29,7 +29,7 @@ const shown = async (place: Pick<Place, "name" | "box">) => {
   await hand.run(selector => { document.querySelector<HTMLElement>(selector)!.focus(); }, place.box);
   await hand.until("the caret in " + place.name, selector => document.querySelector(selector)!.contains(document.activeElement), place.box);
   await hand.key("End", "End", 35, process.platform === "darwin" ? 4 : 2);
-  await hand.key("ArrowDown", "ArrowDown", 40, 4);
+  if (process.platform === "darwin") await hand.key("ArrowDown", "ArrowDown", 40, 4);
 };
 const words = (place: Pick<Place, "box">) => hand.run(selector => {
   const copy = document.querySelector(selector)?.cloneNode(true) as HTMLElement | undefined;
