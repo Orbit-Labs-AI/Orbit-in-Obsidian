@@ -201,6 +201,13 @@ for (const [when, { last, asked, no, sent }] of Object.entries(lasts)) test(`the
   strictEqual(it.rows().filter(({ cost, counted }) => cost! > 0 || !counted).length, sent, "what didn't leave is given back");
 });
 
+test("Stop while the body is asked for keeps it here and gives the reservation back", { tags: ["agent.stop", "model.cost-limit"] }, async t => {
+  const it = await open(t), stop = new AbortController(), { answer, no } = await it.begun("request:one", stop.signal), body = bodyOf(answer.route.longest);
+  answer.take({ kind: "send", callId: "call", exchangeId: "one", handle: answer.route.handle, model: answer.route.model, api: NEON.api, headers: {}, bytes: sizeOf(body), body }, async () => { stop.abort(); return () => body; });
+  await it.settle();
+  deepStrictEqual([it.providers.answers.length, no(), it.rows().map(({ cost, counted }) => [cost, counted])], [0, ["stopped"], [[0, true]]]);
+});
+
 test("a request of another kind than the one that was opened isn't sent and costs nothing", { tags: ["model.disclosure", "model.longest-answer"] }, async t => {
   const it = await open(t), { send, no } = await it.begun();
   const text = { parts: [{ text: "Hello" }] };

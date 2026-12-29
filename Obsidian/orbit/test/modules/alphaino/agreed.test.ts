@@ -204,6 +204,22 @@ test("a reply that comes while the run waits, while the worker opens or while th
   doesNotMatch(await answers(lab, request, 3), /LATE/);
   deepStrictEqual(seen.map(({ state, unread }) => [state, unread]), [["answered", 3]]);
 });
+test("a newer reply that is deleted again before the answer is written isn't counted", { tags: ["agent.progress"] }, async () => {
+  const lab = await harbour(), { file, pane, handle } = await wholeNote(lab), { thread } = await discussed(lab, file);
+  await reply(lab, thread, WORDS, asking);
+  const request = asked(lab, about(thread), handle);
+  lab.door.play = out => { out.say("Blue."); };
+  await lab.send(request);
+  await lab.until("it is sent", () => lab.door.sent.length === 1);
+  const { comment } = (await lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50)).out, turns = lab.notes.origins.length;
+  pane.composing = true;
+  try {
+    lab.door.sent[0]!.end();
+    await lab.until("the note is read at the end", () => lab.notes.origins.length > turns);
+    await remove(lab, comment, 50);
+  } finally { pane.composing = false; }
+  await answers(lab, request, 0);
+});
 test("a line of the thread that is deleted while the worker opens isn't sent, and the question is", { tags: ["agent.offer", "agent.once"] }, async () => {
   const { lab, request, first } = await posted(new Rules());
   await opening(lab, request, () => remove(lab, first, 50));

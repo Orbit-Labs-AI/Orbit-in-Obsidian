@@ -71,7 +71,6 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const { out } = await call(recordPrivacy, { keys: [key] });
-    holds(() => recordOf(context, key)?.$.private ?? null, out[0]);
     if (out[0] == null) throw new Refusal("missing", "Not found");
     return out[0] || await classify(key, path);
   }
@@ -80,8 +79,6 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
     const cached = notes.get(file);
     if (cached) return cached.add(packet, pick);
     if (!context.isOn(documentModule)) throw denied();
-    const registered = () => recordOf(context, file)?.$.revision;
-    holds(registered, registered());
     const { out } = await call(getFile, { file });
     if (out.is !== "here") throw new Refusal("missing", "Not found");
     const privateNote = await privacy(out.key, out.path);
@@ -177,7 +174,6 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, si
     }
     const keys = [...new Set(rows.flatMap(r => r.key.startsWith("task:") ? [r.key as TaskKey] : []))];
     const flags = keys.length ? (await call(recordPrivacy, { keys })).out : [];
-    for (const [i, key] of keys.entries()) holds(() => recordOf(context, key)?.$.private ?? null, flags[i] ?? null);
     for (const part of ["related", "subtasks", "dependents"] as const) for (const { key, title } of profile[part].rows) if (key.startsWith("task:")) holds(() => context.get(tasks, key as TaskKey)?.title, title);
     const text: string[] = [];
     for (const { key, text: line } of rows) {

@@ -1,4 +1,4 @@
-import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { createComment, deleteComment, comments, replyTo } from "../../../src/contracts/comment.ts";
 import { packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier } from "../../../src/contracts/context.ts";
@@ -6,20 +6,20 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, projects, updateProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Guard, type Module } from "../../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, operation, shape, text, writes, type Module, type Tx } from "../../../src/kernel/index.ts";
 import { about, harbour, here, NOTE, type Harbour } from "../alphaino/harbour.ts";
 
 const REST = "The rest is typed later.";
 const packerOf = (lab: Harbour): Promise<Packer> => new Promise(done => { lab.orbit.me.items(packer, ([one]) => { if (one) void one.load().then(done); }); });
-class Rules {
-  seesAll = true;
-  version = 0;
-  readonly part: Module;
-  constructor() {
-    const of = contract({ id: "access", guards: true });
-    this.part = { of, load: async () => ({ default: implement(of, () => ({ guard: { may: () => ({ yes: true }), sees: () => this.seesAll } satisfies Guard })) }) };
-  }
-}
+const rows = collection({ id: "access.rules", feature: "access.rules", key: { rule: key("rule") }, fields: { text: text(80) } });
+const addRule = operation({
+  id: "access.add", feature: "access.rules", does: "write", agent: "asks", name: { zh: "加规则", en: "Add a rule" }, what: { zh: "加一条规则。", en: "Adds a rule." },
+  input: shape({}), writes: [writes(rows, { create: true })], says: () => "rule",
+});
+const rules = contract({ id: "access", guards: true, collections: [rows], operations: { addRule } });
+const access: Module = { of: rules, load: async () => ({ default: implement(rules, () => ({
+  guard: { may: () => ({ yes: true }), sees: () => true }, operations: { addRule(tx: Tx) { tx.create(rows, { text: "nobody" }); } },
+})) }) };
 
 async function packed(more: readonly Module[] = []) {
   const lab = await harbour(more), { me } = lab.orbit, pane = lab.notes.open(NOTE);
@@ -43,10 +43,11 @@ const changes: Record<string, (at: Packed) => unknown> = {
   "the task gets another name": ({ lab, me, task }) => lab.soon(me.call(updateTask, { tasks: [task], set: { title: "Paint the pier" } }, { expect: me.get(tasks, task)!.$.revision })),
   "a part of the task gets another name": ({ lab, me, part }) => lab.soon(me.call(updateTask, { tasks: [part], set: { title: "Borrow the brushes" } }, { expect: me.get(tasks, part)!.$.revision })),
   "a part of the task is deleted": ({ lab, me, part }) => lab.soon(me.call(deleteTask, { tasks: [part] } as never, { expect: me.get(tasks, part)!.$.revision })),
+  "a rule about who may see what is added": async ({ lab, me }) => { await lab.soon(me.call(addRule, {}, { press: lab.orbit.press() })); await lab.pass(50); },
   "the project gets another name": ({ lab, me, project }) => lab.soon(me.call(updateProject, { project, set: { name: "Pier" } } as never, { expect: me.get(projects, project)!.$.revision })),
 };
 for (const [what, change] of Object.entries(changes)) test(`a packet is no longer current as soon as ${what}`, { tags: ["context.freshness"] }, async () => {
-  const at = await packed(), packet = await at.pack();
+  const at = await packed([access]), packet = await at.pack();
   match(textOf(packet), /The old paint peels[^]*typed later[^]*Paint the quay[^]*Buy the brushes[^]*Project: Quay/);
   strictEqual(at.code.isCurrent(packet), true);
   await change(at);
