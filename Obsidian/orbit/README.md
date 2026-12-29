@@ -95,6 +95,10 @@ Open Settings, then Orbit in Obsidian and General. Select the underlined languag
 
 Press the page title for the places in Orbit and its settings. The current page has a check mark. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the title and the commands lead to the same places. On list pages, “More” holds search and the view switch when it does not fit. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
 
+## Local search by meaning
+
+On computers with `llama-embedding`, [Model and accounts](../../docs/guide/models.md) offers Google’s EmbeddingGemma 2 for text. Review the licence and space before downloading. Searches and permitted passages stay on the computer. Search by words needs no download.
+
 ## Send a request from a computer
 
 From this package in the source checkout, run `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`. Use the same Node version as the build. Obsidian’s CLI must be enabled. The [host](src/platform/host/README.md#requests-from-outside) checks both copies of the vault path. If Orbit asks you to decide, answer in that vault. A timeout does not mean a change failed. Use the returned ticket with `--became` instead of sending it again.

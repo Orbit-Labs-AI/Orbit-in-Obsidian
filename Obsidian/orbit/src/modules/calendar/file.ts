@@ -2,7 +2,7 @@ import {
   exportCalendar, exportDialog, exportScopes, listDated,
   type ExportPlace, type ExportScope, type Listed,
 } from "../../contracts/calendar.ts";
-import { listProjects, projectModule } from "../../contracts/project.ts";
+import { listProjects, projectModule, projects } from "../../contracts/project.ts";
 import type { StoredRepeat } from "../../contracts/repeat.ts";
 import { saveAs, surroundings } from "../../contracts/services.ts";
 import {
@@ -201,12 +201,13 @@ export function calendarExporter(context: Context, dates: Dates) {
         to,
         mine: input.scope === "mine",
         project: input.scope === "project" ? input.project : undefined,
-        visibility: turn.by.agent ? "shared" : undefined,
+        visibility: "shared",
       }, today);
 
       const { items, excluded } = calendarEntriesOf(entries);
-      const rawProjectName = input.scope === "project" && input.project ? turn.nameOf(input.project) : null;
-      const projectName = rawProjectName && rawProjectName !== input.project ? rawProjectName : null;
+      const projectName = input.scope === "project"
+        ? Array.from(turn.all(projects, "shared")).find(row => row.key === input.project)?.name
+        : null;
       const calendarName = input.scope === "mine"
         ? context.say({ zh: words.calMine[0], en: words.calMine[1] })
         : input.scope === "project" && projectName
