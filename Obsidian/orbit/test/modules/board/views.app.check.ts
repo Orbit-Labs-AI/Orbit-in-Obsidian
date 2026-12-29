@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { openOrbitApp } from "../../e2e/app.ts"
-import { Hand, walk } from "../../e2e/hand.ts"
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts"
 
 const [shots] = process.argv.slice(2), steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work])
 const session = await openOrbitApp({ name: "board-views", deadlineMs: 220_000, seedFiles: { "Alpha.md": "# Alpha\n" } })
@@ -138,12 +138,13 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
 })
 
 step("on a phone the last line of the board stands above Obsidian's floating bar", async () => {
-  await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true)) }).catch(() => {})
-  await new Promise(done => setTimeout(done, 1500))
   await cdp("Emulation.setDeviceMetricsOverride", { width: 360, height: 760, deviceScaleFactor: 1, mobile: true })
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 })
+  await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0) }).catch(() => {})
+  await new Promise(done => setTimeout(done, 2500))
+  await hand.until("the phone stands", () => Boolean((window as any).app?.isMobile) && Boolean((window as any).app?.workspace?.layoutReady))
   await ready()
-  await pressAny("the vault is a copy", "保留为副本", "Keep as copy")
-  await pressAny("the first page", "开始", "Start")
+  await pastFirstPage(hand)
   await hand.until("nothing lies over the board", () => !document.querySelector(".orbit-dialog, .notice button"))
   await open()
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-more button")!.click())

@@ -225,19 +225,8 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
     const name = one.querySelector(".orbit-disclosure-name")?.textContent?.trim()
     return name === "Comments" || name === "评论"
   }))
-  await hand.until("comment thread link visible", () => {
-    const els = [...document.querySelectorAll<HTMLElement>(".orbit-dialog a, .orbit-dialog [role=link], .orbit-dialog button")]
-    return els.some(el => el.getClientRects().length > 0 && (el.textContent ?? "").includes("Check paragraph 2"))
-  })
-  const threadPt = await hand.run(() => {
-    const els = [...document.querySelectorAll<HTMLElement>(".orbit-dialog a, .orbit-dialog [role=link], .orbit-dialog button")]
-    const hit = els.find(el => el.getClientRects().length > 0 && (el.textContent ?? "").includes("Check paragraph 2"))
-    if (!hit) throw new Error("missing comment thread link")
-    const r = hit.getBoundingClientRect()
-    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-  })
-  await hand.click(threadPt.x, threadPt.y)
-  await hand.until("comment shown", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Check paragraph 2"))
+  await hand.reach("open the comment thread", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-list-line[data-kind=row]")].find(row => row.innerText.includes("Check paragraph 2")))
+  await hand.until("comment thread open", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(row => row.innerText.includes("Check paragraph 2")))
   await pressOne("copy comment link", ["Copy link", "复制链接"])
   await hand.until("clipboard has comment link", async () => {
     const e = (window as any).require?.("electron")?.clipboard?.readText?.() ?? ""
@@ -250,7 +239,7 @@ step("Copy link on a comment opens that exact comment via obsidian://orbit, and 
   await hand.key("Escape", "Escape", 27)
   await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"))
   await openUri(commentLink)
-  await hand.until("comment link unfolded comments and opened thread", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Check paragraph 2"))
+  await hand.until("comment link unfolded comments and opened thread", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].some(row => row.innerText.includes("Check paragraph 2")))
   await hand.picture("comment-opened")
 
   await hand.key("Escape", "Escape", 27)
