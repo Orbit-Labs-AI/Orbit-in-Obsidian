@@ -3,7 +3,7 @@ import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { anonymous, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
-import { phone, type Disk } from "./disk.ts";
+import { phone, watched, type Disk } from "./disk.ts";
 import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
@@ -30,7 +30,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
   return (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
-    time.woke(() => { arrived(); changed(); }, signal);
+    time.woke(() => arrived(), signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
 }
@@ -64,7 +64,7 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   }).finally(() => signal.removeEventListener("abort", close));
 }
 
-async function location(app: App, tell: Tell, desktop?: boolean) {
+async function location(app: App, tell: Tell, signal: AbortSignal, desktop?: boolean) {
   const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
   const info = app as App & { appId?: string; isMobile?: boolean };
@@ -78,7 +78,7 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   }
   const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
-  return { folder, files: computer(folder, skip), mobile: false };
+  return { folder, files: computer(folder, skip, { signal }), mobile: false };
 }
 
 async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
@@ -143,7 +143,7 @@ export interface Running {
 
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
-  const place = await location(app, tell, options.desktop);
+  const place = await location(app, tell, signal, options.desktop);
   const memory = await owner(place, signal, tell, (app as App & { appId?: string }).appId);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
@@ -204,19 +204,19 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
-    const disk: Disk = {
-      ...files, watch: observe,
+    const disk = watched({
+      ...files,
       get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
       },
-      async list(folder, _, also) {
+      async list(folder, _, also, scan) {
         const before = cleanBefore;
-        cleanBefore = undefined;
-        return files.list(folder, before, also);
+        if (!place.mobile) cleanBefore = undefined;
+        return files.list(folder, before, also, scan);
       },
-    };
+    }, time, observe);
     const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
     const host: Running["host"] = {
       person: { ...who, id }, profile: account,

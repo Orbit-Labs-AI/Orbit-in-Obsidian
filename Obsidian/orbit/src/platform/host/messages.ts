@@ -3,21 +3,26 @@ import type { Name } from "../../kernel/index.ts";
 export type Tell = (words: Name) => void;
 
 export const unavailable = {
-  en: "Orbit cannot open device storage. Records in Orbit/ are read-only. Allow local storage or free space and reload Orbit.",
-  zh: "Orbit 无法打开本机存储，Orbit/ 中的记录仅供查看。请允许本机存储或腾出空间，然后重新加载 Orbit。",
+  en: "Orbit cannot open device storage. Records in Orbit/ are read-only. Copy any unsaved text, allow local storage or free space and reload Orbit.",
+  zh: "Orbit 无法打开本机存储，Orbit/ 中的记录仅供查看。请复制尚未保存的文字，允许本机存储或腾出空间，然后重新加载 Orbit。",
 };
 export const lost = {
-  en: "Orbit lost access to device storage. Your files are still in Orbit/. Check free space and reload Orbit to read them again.",
-  zh: "Orbit 无法继续访问本机存储。文件仍在 Orbit/ 中，请检查可用空间，重新加载 Orbit 以再次读取。",
+  en: "Orbit lost access to device storage. Your files are still in Orbit/. Copy any unsaved text, check free space and reload Orbit.",
+  zh: "Orbit 无法继续访问本机存储。文件仍在 Orbit/ 中，请复制尚未保存的文字，检查可用空间，然后重新加载 Orbit。",
 };
 export const rebuilt = {
-  en: "No local copy was found. Orbit will read the records again. Check this device before asking another device to act.",
-  zh: "找不到本机副本。Orbit 将重新读取记录。请先确认本机身份，再请求其他设备执行操作。",
+  en: "No local copy was found. Orbit will read the records again. Local drafts may be missing. Verify your identity before asking another device to act.",
+  zh: "找不到本机副本。Orbit 将重新读取记录。本机草稿可能已丢失。请先确认本机身份，再请求其他设备执行操作。",
 };
 export const busy = {
   en: "Orbit is waiting for the previous session to finish using this device’s records.",
   zh: "Orbit 正在等待上一次会话释放本机记录。",
 };
+export const occupied = {
+  en: "Another window is still using this vault. Orbit opened the records read-only. Copy any unsaved text, close the other window and reload Orbit.",
+  zh: "其他窗口仍在使用此仓库。Orbit 已以只读模式打开记录。请复制尚未保存的文字，关闭另一个窗口，然后重新加载 Orbit。",
+};
+
 export const blocked = {
   en: "Opening device storage is blocked. Close other windows using this vault.",
   zh: "本机存储的打开请求受阻。请关闭使用此仓库的其他窗口。",

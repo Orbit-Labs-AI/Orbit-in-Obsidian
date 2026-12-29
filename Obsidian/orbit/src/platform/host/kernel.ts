@@ -89,7 +89,7 @@ export function kernel(host: Host): KernelHost {
     disk: {
       ...whole({ ...disk,
         async list(folder) { return (await disk.list(folder)).map(file => file.path); },
-        async logs() { return (await disk.list("log", undefined, "private/log")).map(file => file.path); },
+        async logs(skipped) { return (await disk.list("log", undefined, "private/log", skipped && { retry: path => skipped(path ?? "") })).map(file => file.path); },
       }),
       get keeps() { return disk.keeps; },
     },

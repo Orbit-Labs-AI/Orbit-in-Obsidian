@@ -1,13 +1,27 @@
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
-import { anonymous, writeWhole, type Host } from "./host.ts";
+import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
-async function discard(disk: Host["disk"], name: string): Promise<void> {
-  if (await disk.read(name) !== undefined) await disk.remove(name);
+async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
+  try { await writeWhole(disk, name, text); }
+  catch (error) {
+    if (error instanceof Refusal || wasUnpublished(error)) throw error;
+    let saved;
+    try { saved = await disk.read(name); }
+    catch {
+      throw new Refusal("uncertain", {
+        en: "Orbit could not check whether the change was saved. Check the record before trying again.",
+        zh: "Orbit 无法确认更改是否已保存。请先核对记录，再决定是否重试。",
+      });
+    }
+    if (saved === text) return;
+    if (saved !== undefined && text.startsWith(saved)) await disk.remove(name);
+    throw error;
+  }
 }
 const HIDDEN = "not-allowed: another person’s private work";
 const MANY = 16;
@@ -150,10 +164,10 @@ export class Log {
             await local.remove(ORIGIN + sum);
             continue;
           }
-          await writeWhole(disk, name, text);
+          await publish(disk, name, text);
         } catch (error) {
-          if (disk) await discard(disk, name);
-          await local.remove(ORIGIN + sum);
+          if (error instanceof Refusal && error.code === "uncertain") this.#markers.add(sum);
+          else await local.remove(ORIGIN + sum);
           throw error;
         }
         const holds = new Seen();
@@ -168,7 +182,7 @@ export class Log {
         writer.queue.splice(0, batch.length).forEach((item, i) => item.done(batch[i]!));
         if (this.#carried(writer)) void Promise.resolve().then(this.#nudge);
       } catch (error) {
-        if (!(error instanceof Refusal)) { writer.name = this.#host.random(12); writer.stored = 0; }
+        if (!(error instanceof Refusal) || error.code === "uncertain") { writer.name = this.#host.random(12); writer.stored = 0; }
         for (const item of writer.queue.splice(0, Math.max(1, batch.length))) item.fail(error instanceof Refusal ? error : new Refusal("failed", writer === this.personal ? "the private change could not be saved" : String(error)));
       } finally { writer.staging = ""; }
     }
@@ -230,18 +244,24 @@ export class Log {
     this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
-  async #list(): Promise<string[]> {
+  async #list(skipped?: (path: string) => void): Promise<string[]> {
     const { disk, local } = this.#host;
-    const vault = disk.logs ? [disk.logs()] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
+    const vault = disk.logs ? [disk.logs(skipped)] : [disk.list(this.shared.folder), disk.list(this.personal.folder)];
     const [here, ...folders] = await Promise.all([local.list(this.personal.folder), ...vault]);
     this.#local = new Set(here);
     return [here, ...folders].flat();
   }
 
   async *look(changed?: Iterable<string>, audit = false): AsyncIterable<[string, Act[]]> {
-    const before = this.groups.size, names = new Set(changed ?? await this.#list());
+    const skipped: string[] = [];
+    const before = this.groups.size, names = new Set(changed ?? await this.#list(path => skipped.push(path)));
+    const omitted = (name: string) => skipped.some(prefix => !prefix || name === prefix || name.startsWith(prefix + "/"));
     if (!changed) {
       for (const name of this.files.keys()) if (!names.has(name)) {
+        if (omitted(name)) {
+          if (!this.unread.has(name)) this.unread.set(name, "cannot be read");
+          continue;
+        }
         if (name.startsWith(`${this.#writer(name).folder}/${this.#device}/`)) {
           const found = await this.#read(name);
           if (found !== "missing file") {
@@ -252,7 +272,7 @@ export class Log {
         this.files.delete(name);
         this.changed.add(name);
       }
-      for (const name of this.unread.keys()) if (!names.has(name)) this.unread.delete(name);
+      for (const name of this.unread.keys()) if (!names.has(name) && !this.files.has(name) && !omitted(name)) this.unread.delete(name);
     }
     const fresh: string[] = [];
     for (const name of names) {
@@ -378,8 +398,7 @@ export class Log {
       if (this.files.has(name) || this.unread.has(name)) continue;
       if (carrier.kind !== "none" && !carrier.carries(name, length).yes) continue;
       this.#joined.add(name);
-      try { await writeWhole(disk, name, text); }
-      catch (error) { await discard(disk, name); throw error; }
+      await publish(disk, name, text);
       this.#keep(name, await this.#read(name));
       if (!this.unread.has(name)) void Promise.resolve().then(this.#nudge);
     }
