@@ -128,6 +128,43 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
 });
 
+test("packing keeps a leading BOM distinct from empty text across repeated page reads and writes", { tags: ["runtime.staged-startup"] }, async t => {
+  const keys = Array.from({ length: 600 }, (_, i) => `x.sharedProperty${i}++;`).join("");
+  const files = {
+    "manifest.json": "{}",
+    "src/platform/pages/text.ts": readFileSync(new URL("../../src/platform/pages/text.ts", import.meta.url), "utf8"),
+    "src/shared/diff.ts": readFileSync(new URL("../../src/shared/diff.ts", import.meta.url), "utf8"),
+    "src/main.ts": `export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";
+      export function useKeys(x) { ${keys} }
+      export function read(x) {
+        return ["\\uFEFF", "\\u{000feff}abc", "\uFEFF", \`\\uFEFF\`, "\\\\uFEFF", "","\\uFEFF\\uFEFF",
+          { data: [{ "\\uFEFFa long name": "\\uFEFFa long string to pack" }] },
+          { x, title: "\\uFEFFabc", kind: "mixed", shown: true },
+          \`\\uFEFFa long template head\${x}\\uFEFFa long template tail\`];
+      }`,
+  };
+  async function load(packed: boolean) {
+    const root = fixture(t, packed ? {
+      ...files, ...workerFiles,
+      "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    } : files);
+    linkDependencies(root);
+    const code = (await compileBundle(root)).files.get("main.js")!.toString();
+    const module = { exports: {} as typeof import("../../src/platform/pages/text.ts") & { read(value: string): unknown[] } };
+    runInNewContext(code, { module, require: createRequire(import.meta.url), atob, TextDecoder, Uint8Array },
+      { contextCodeGeneration: { strings: false, wasm: false } });
+    return module.exports;
+  }
+  const plain = await load(false), packed = await load(true);
+  for (const original of ["# Untitled\n正文🌍", "甲", "\uFEFF", "\uFEFFabc", "\uFEFF\uFEFFabc", "\uFEFFline\r\nnext", ""]) {
+    assert.equal(packed.bare(original), plain.bare(original));
+    let raw = original;
+    for (let i = 0; i < 5; i++) raw = packed.inStyle(packed.plain(raw), packed.styleOf(raw));
+    assert.equal(raw, original);
+  }
+  assert.equal(JSON.stringify(packed.read("x")), JSON.stringify(plain.read("x")));
+});
+
 test("the injected table shares repeated field names after bootstrap without changing methods or receivers", { tags: ["runtime.staged-startup"] }, async t => {
   const keys = Array.from({ length: 600 }, (_, i) => "sharedRecordProperty" + i);
   const root = fixture(t, {
@@ -267,8 +304,12 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
   linkDependencies(root);
-  const files = await buildPlugin(root);
+  const { files, metafiles } = await compileBundle(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const graph = metafiles[0]!;
+  const payload = measureParts(graph).get("workers")!.files[0]!.file;
+  const consumers = Object.entries(graph.inputs).filter(([, input]) => input.imports.some(edge => edge.path === payload));
+  assert.deepEqual(consumers.map(([file]) => file), ["src/platform/worker.ts"]);
   let decodes = 0;
   const context = {
     atob(payload: string) {

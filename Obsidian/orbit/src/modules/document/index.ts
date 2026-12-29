@@ -1,3 +1,4 @@
+import { oldFiles } from "./old.ts";
 import {
   checkNote,
   documentModule,
@@ -7,7 +8,7 @@ import {
   getFile,
   pagePrivacy,
   registerChanged,
-  registeredFiles,
+  registeredFiles, oldFileWriter,
   saveSnapshot,
   updateRegister,
   vaultIgnores,
@@ -555,7 +556,7 @@ export default implement(documentModule, async context => {
     }
   };
 
-  const creation = newNotes(context, noteScope, register);
+  const creation = newNotes(context, noteScope, register, path => privacy(path) === "shared" && !guard?.excluded(path));
   return {
     guard: {
       may: () => ({ yes: true }),
@@ -563,6 +564,7 @@ export default implement(documentModule, async context => {
     },
     operations: {
       ...creation.operations,
+      importFiles: oldFileWriter.take, importSoloFiles: oldFileWriter.take,
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -864,7 +866,9 @@ export default implement(documentModule, async context => {
       },
     },
     gives: {
+      "document.old": oldFiles,
       "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.birth": creation.birth,
       "document.notes": creation.receive,
       "document.privacy": {
         classify(target, path) {

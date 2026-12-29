@@ -3,23 +3,28 @@ import {
   type Approval, type Plan,
 } from "../../../contracts/tool.ts";
 import {
-  agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Stay,
+  agree, type AnyOperation, type Context, type Draw, type Gesture, type ModuleState, type Screen, type Stay,
 } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, PlainField,
   screens, sentence, state, toast, UnfoldingAction,
-  type Child, type From, type KernelScreen, type Line, type Live, type Opened, type State, type Surface, type Words,
+  type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { drawAskSteps, drawPlanReportBody, drawTextEl, drawWorkingPlan, errorWords, labelRegion, operationsMap, type CardDrawerOptions, type StayedKey, type StayedReason } from "./list.ts";
+import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, textNode, type StayedKey, type StayedReason } from "./shared.ts";
 import {
   agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
   hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
   summarizeSteps, toggleSelection, words,
 } from "./words.ts";
 
-export type QuestionCardOptions = CardDrawerOptions;
+export interface QuestionCardOptions {
+  readonly plan: Live<Plan | undefined>;
+  readonly approvals: Live<readonly Approval[]>;
+  readonly operations: Live<ReadonlyMap<string, AnyOperation>>;
+  readonly inline?: boolean;
+}
 
-export function renderQuestionCard(surface: Surface<KernelScreen, Stay>, options: QuestionCardOptions): () => Child {
+export function renderQuestionCard(surface: Surface<Screen, Stay>, options: QuestionCardOptions): () => Child {
   const { stay, screen, life, ground } = surface;
   const { clock } = ground.host;
 
@@ -297,8 +302,8 @@ export function renderQuestionCard(surface: Surface<KernelScreen, Stay>, options
     const allowTone = hasDestructiveReason(activeSteps) ? "danger" : "main";
 
     return [
-      drawTextEl(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
-      reasonText.value && drawTextEl(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonText.value),
+      textNode(`headline-${plan.plan}`, "p", "orbit orbit-tool-headline", ground, () => headline.value),
+      reasonText.value && textNode(`reason-${plan.plan}`, "p", "orbit orbit-tool-reason", ground, () => reasonText.value),
       showWhy.value && Boolean(plan.why) && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
       trouble.value && h(AlertBar, {
         key: "question-trouble",

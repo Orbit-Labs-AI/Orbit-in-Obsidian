@@ -1,13 +1,13 @@
 import {
   accesses, connectDialog, createAccess, localDoor, viewAccess,
 } from "../../../contracts/tool.ts";
-import type { Context, Draw, Gesture, Key, ModuleState, Of, Stay } from "../../../kernel/index.ts";
+import type { Context, Draw, Gesture, Key, ModuleState, Of, Screen, Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, derived, EmptyState, fill, h, LoadingState, mount, Native,
   screens, Segmented, state, TextField, toast,
-  type Child, type From, type KernelScreen, type Live, type Option, type Surface, type Words,
+  type Child, type From, type Live, type Option, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { drawTextEl, errorWords, labelRegion } from "./list.ts";
+import { errorWords, labelRegion, textNode } from "./shared.ts";
 import { commandForProgram, type Access } from "./programs.ts";
 
 type AccessView = Of<typeof viewAccess.output>;
@@ -67,7 +67,7 @@ export interface ConnectDialogOptions {
 }
 
 export function renderConnectDialog(
-  surface: Surface<KernelScreen, Stay>,
+  surface: Surface<Screen, Stay>,
   options: ConnectDialogOptions,
 ): () => Child {
   const { stay, screen, life, ground } = surface;
@@ -293,17 +293,7 @@ export function renderConnectDialog(
         ];
       }
       return [
-        h(Native, {
-          key: "pick-headline",
-          mount: (element, own) => {
-            const heading = element.ownerDocument.createElement("h2");
-            heading.className = "orbit orbit-tool-headline";
-            element.append(heading);
-            own.effect(() => {
-              heading.textContent = ground.host.language.value === "zh" ? copy.pickHeadline[0] : copy.pickHeadline[1];
-            });
-          },
-        }),
+        textNode("pick-headline", "h2", "orbit orbit-tool-headline", ground, () => copy.pickHeadline),
         trouble.value && h(AlertBar, { key: "trouble", tone: "warn", text: trouble.value }),
         h(Segmented, {
           key: "program-picker",
@@ -362,8 +352,8 @@ export function renderConnectDialog(
     if (!shown) {
       if (needsReveal.value && canView.value) {
         return [
-          drawTextEl(`reveal-headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => revealHeadline.value),
-          drawTextEl(`reveal-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => copy.revealNote),
+          textNode(`reveal-headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => revealHeadline.value),
+          textNode(`reveal-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => copy.revealNote),
           trouble.value && h(AlertBar, { key: "reveal-error", tone: "warn", text: trouble.value }),
           h(ActionRow, { key: "reveal-actions", label: copy.actions }, [
             h(Button, { key: "reveal", tone: "main", icon: "terminal", label: copy.revealAction, onPress: onReveal }),
@@ -382,7 +372,7 @@ export function renderConnectDialog(
     }
 
     return [
-      drawTextEl(`headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => commandHeadline.value),
+      textNode(`headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => commandHeadline.value),
       h(Native, {
         key: `command-${key}`,
         mount: (element, own) => {
@@ -415,8 +405,8 @@ export function renderConnectDialog(
           onPress: () => screen.close(),
         }),
       ]),
-      drawTextEl(`key-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => keyNote.value),
-      sawFirstCall.value && drawTextEl(`first-call-${key}`, "p", "orbit orbit-tool-connected-note", ground, () => calledNote.value, { role: "status", "aria-live": "polite" }),
+      textNode(`key-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => keyNote.value),
+      sawFirstCall.value && textNode(`first-call-${key}`, "p", "orbit orbit-tool-connected-note", ground, () => calledNote.value, [["role", "status"], ["aria-live", "polite"]]),
     ];
   };
 }

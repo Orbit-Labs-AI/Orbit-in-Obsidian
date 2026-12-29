@@ -25,7 +25,7 @@ export default implement(alphainoModule, async context => {
       "alphaino.erase-turn-dependents": createAlphainoTurnDependents(context),
     },
     operations: {
-      ...chatHandlers(context.me),
+      ...chatHandlers(context.me, context.workspace.kind === "team"),
       ...page.operations,
       ...sourceHandlers(context),
       sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) },

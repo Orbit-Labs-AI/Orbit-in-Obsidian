@@ -7,7 +7,7 @@ import { documentModule } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { approveReview, reviewModule, submitReview } from "../../../src/contracts/review.ts"
 import { projects } from "../../../src/contracts/project.ts"
-import { createTask, tasks } from "../../../src/contracts/task.ts"
+import { createTask, finishTask, tasks } from "../../../src/contracts/task.ts"
 import { files, offer, Refusal, type FileInfo, type Files, type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { KindBoard, kindSwitchLines } from "../../../src/modules/board/kind.ts"
 import { decisionBoardCode } from "../../../src/modules/decision/board-kind.ts"
@@ -312,7 +312,7 @@ function mountHarness(orbit: Orbit, world: World, input: unknown, opts: { readon
     await flush()
   }
   const dispose = () => { mounted.end(); end.abort(); life.end(); dom.dispose?.() }
-  return { dom, win, el, titles, flush, switchTo, dispose }
+  return { dom, win, el, titles, clock, flush, switchTo, dispose }
 }
 
 test("mounted kind board matches board.list for saved numeric done, inline Columns default, and deleted start", { tags: ["board.kinds"] }, async () => {
@@ -452,4 +452,69 @@ test("switching off Tasks clears screen search fallback, tears down task/project
   h.dispose()
   strictEqual(activeTaskWatches, 0, "all task watches cleaned up on unmount")
   strictEqual(activeProjectWatches, 0, "all project watches cleaned up on unmount")
+})
+
+test("empty Today, filtered List, all-done List, and filtered KindBoard keep a single primary button", { tags: ["board.kinds"] }, async () => {
+  const world = new World(11)
+  const device = new Alone(world, [projectMod, taskMod, ...beside, decisionMod, boardMod], "ada")
+  const orbit: Orbit = await device.open()
+  const { me } = orbit
+  await world.finish(orbit.part("decision").start())
+  await world.finish(orbit.part("board").start())
+
+  const taskId = (await world.finish(me.call(createTask, { title: "Later item", status: "backlog" }))).out.tasks[0]!
+  await world.finish(me.call(createDecision, { question: "Live question?", options: [{ words: "A" }] }))
+
+  const checkOneMain = (el: HTMLElement, label: string) => {
+    const emptyBtn = el.querySelector<HTMLElement>(".orbit-empty-state button")
+    ok(emptyBtn, label + ": expected empty state exit button")
+    strictEqual(emptyBtn.dataset["tone"], "quiet", label + ": empty state exit must be quiet")
+    const mains = el.querySelectorAll("button[data-tone='main']")
+    strictEqual(mains.length, 1, label + ": at most one filled primary button on screen")
+  }
+
+  const hToday = mountHarness(orbit, world, { start: "today" })
+  await hToday.flush()
+  checkOneMain(hToday.el, "empty Today")
+  hToday.dispose()
+
+  const hFiltered = mountHarness(orbit, world, { view: { layout: "list", search: "NoSuchMatch" } })
+  await hFiltered.flush()
+  checkOneMain(hFiltered.el, "filtered List")
+  hFiltered.dispose()
+
+  await world.finish(me.call(finishTask, { tasks: [taskId] }, { expect: [me.get(tasks, taskId)!.$.revision], press: orbit.press() }))
+  const hClosed = mountHarness(orbit, world, { view: { layout: "list", done: 0 } })
+  await hClosed.flush()
+  checkOneMain(hClosed.el, "all-done List")
+  hClosed.dispose()
+
+  const hKindFiltered = mountHarness(orbit, world, { of: "decision", view: { layout: "list", search: "NoSuchDecision" } })
+  await hKindFiltered.flush()
+  checkOneMain(hKindFiltered.el, "filtered Decisions")
+  hKindFiltered.dispose()
+
+  let stalled = true
+  const hFailed = mountHarness(orbit, world, { view: { layout: "list" } }, {
+    wrapStay: raw => ({
+      ...raw,
+      live: ((table: unknown, filter: unknown, cb: unknown) => {
+        if (table === tasks && stalled) return () => {}
+        return (raw.live as (...a: unknown[]) => () => void)(table, filter, cb)
+      }) as typeof raw.live,
+    }),
+  })
+  await hFailed.flush()
+  hFailed.clock.pass(15_000)
+  await hFailed.flush()
+  const retryBtn = hFailed.el.querySelector<HTMLElement>(".orbit-failed-state button")
+  ok(retryBtn, "timed-out board renders FailedState Retry button")
+  strictEqual(retryBtn.dataset["tone"], "main", "Retry is the sole primary button while failed")
+  strictEqual(hFailed.el.querySelectorAll("button[data-tone='main']").length, 1, "page act is omitted while failed so only Retry is filled")
+  stalled = false
+  retryBtn.click()
+  await hFailed.flush()
+  strictEqual(hFailed.el.querySelector(".orbit-failed-state"), null, "Retry clears FailedState")
+  strictEqual(hFailed.el.querySelectorAll("button[data-tone='main']").length, 1, "New task returns as the sole primary button after recovery")
+  hFailed.dispose()
 })

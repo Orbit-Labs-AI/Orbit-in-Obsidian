@@ -12,7 +12,7 @@ import { drawApprovalsPart } from "./view/approvals.ts";
 import { drawConnectDialog } from "./view/connect.ts";
 import { drawBelowAnswer } from "./view/list.ts";
 import { drawProgramsPart, saveSkillHandler } from "./view/programs.ts";
-import { drawPlanDialog, renderQuestionCard } from "./view/question.ts";
+import { drawPlanDialog } from "./view/question.ts";
 import { waitingPlans } from "./view/waiting.ts";
 
 export default implement(toolModule, async context => {
@@ -49,7 +49,7 @@ export default implement(toolModule, async context => {
     },
     gives: {
       [approvalsPart.id]: drawApprovalsPart(() => operations),
-      "tool.changes": { draw: drawBelowAnswer(context, renderQuestionCard, () => operations) },
+      "tool.changes": { draw: drawBelowAnswer(context, () => operations) },
       [connectDialog.id]: drawConnectDialog(context, () => moduleStates),
       "tool.outside-here": outsideHub,
       [planDialog.id]: drawPlanDialog(context, () => operations),

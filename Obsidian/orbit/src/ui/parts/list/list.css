@@ -5,12 +5,6 @@
     overflow-anchor: none;
   }
 
-  @media (hover: hover) {
-    .orbit-list[data-dense]:not([data-slim]) {
-      --orbit-row: var(--orbit-bar);
-    }
-  }
-
   .orbit-list-top {
     position: sticky;
     z-index: 2;
@@ -47,11 +41,6 @@
   /* The ground of a row reaches 8 px past its words at both sides, without moving them or making the list wider. */
   .orbit-list-line:is(:hover, [data-chosen]):not([data-kind="group"], [data-landing]) {
     box-shadow: -8px 0 var(--orbit-bed), 8px 0 var(--orbit-bed);
-  }
-
-  .orbit-list[data-opens] .orbit-list-line,
-  .orbit-list-line:is([data-kind="group"], [data-kind="rest"]) {
-    cursor: pointer;
   }
 
   .orbit-list-name {
@@ -151,11 +140,6 @@
   }
 
   /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
-  .orbit-list-under > *,
-  .orbit-list-more > * {
-    font-size: var(--orbit-side);
-  }
-
   .orbit-list-under > .orbit-list-fact {
     flex: 0 99999 auto;
     min-inline-size: 0;
@@ -190,10 +174,6 @@
   }
 
   @media (hover: none) {
-    .orbit-list {
-      --orbit-row: 44px;
-    }
-
     .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
       padding-block: 10px;
     }

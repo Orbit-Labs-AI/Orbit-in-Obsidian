@@ -1,8 +1,8 @@
 import * as c from "../../contracts/cite.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import { undo, type Context, type Draw, type Key, type Of } from "../../kernel/index.ts";
-import { Advanced, AlertBar, asWritten, Button, EmptyState, FilterChip, h, list, mount, Page, pair, PlainField, PropertyList, screens, state, table, TextField, toast, Toolbar,
-  type Entries, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
+import { ActionRow, Advanced, AlertBar, asWritten, Button, Disclosure, EmptyState, fill, FilterChip, h, list, mount, Page, pair, PlainField, PropertyList, screens, sentence, SettingIntro, SettingSheet, state, table, TextField, toast, Toolbar,
+  type Entries, type Fact, type From, type Property, type State, type Tool, type Words } from "../../ui/index.ts";
 import { parseFile } from "./files.ts";
 import { insert } from "./interact.ts";
 import { find, info, live, status, type Ref } from "./records.ts";
@@ -50,31 +50,40 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
       return ()=>{
         const rows=cite&&path?[...new Set(writing.works(path,stay).values())]:all.value;
         const doubles=new Set<Ref>(), seen=new Map<string,Ref>();
-        if(dupes.value) for(const row of rows) {
+        for(const row of rows) {
           const key=row.title.toLowerCase()+":"+row.issued?.slice(0,4);
           if(seen.has(key)) {doubles.add(row);doubles.add(seen.get(key)!);}
           seen.set(key,row);
         }
         const local=find(rows.filter(r=>(!filter.value||!r.confirmed)&&(!dupes.value||doubles.has(r))),query.value);
+        const facts:Fact<Ref>[]=[{id:"author",name:["作者","Authors"],width:160,draw:r=>authors(r)},
+          {id:"year",name:["年份","Year"],width:72,end:true,draw:r=>r.issued?.slice(0,4)}];
         const entries:Entries<Ref>={
           label:title,place:"cite.references",rows:local,id:r=>r.key,name:r=>r.title,
-          facts:[{id:"author",name:["作者","Authors"],width:160,draw:r=>authors(r),beside:true},
-            {id:"year",name:["年份","Year"],width:72,draw:r=>r.issued?.slice(0,4)},
-            {id:"status",name:["核实情况","Status"],width:132,draw:r=>pair(c.states[status(r)])}],
+          facts:narrow.value?facts:[...facts,{id:"status",name:["核实状态","Verification"],width:132,draw:r=>pair(c.states[status(r)])}],
           onOpen:r=>choose(r.key),empty:h(EmptyState,{reason:empty})
         };
-        const tools:Tool[]=[{id:"lookup",label:pair(c.listCandidates.name!),icon:"search",onPress:lookup}];
+        const tools:Tool[]=[{id:"lookup",label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup}];
         if(!cite) tools.push({id:"export",label:pair(c.exportReferences.name!),icon:"file-output",onPress:()=>{exporting.value=!exporting.peek();}});
         const results=last.value===query.value.trim()?candidates.value:[];
         const addManual=()=>ui.open(c.referenceDialog,{...cite && path?{path}:{},title:query.peek()});
+        const unconfirmed=rows.filter(r=>!r.confirmed).length;
+        const counts=[unconfirmed>0||filter.value?h(FilterChip,{label:pair(c.states.unconfirmed),on:filter,count:unconfirmed}):null,
+          doubles.size>0||dupes.value?h(FilterChip,{label:["疑似重复","Possible duplicates"],on:dupes,count:doubles.size}):null].filter(Boolean);
         return h(Page,{title,find:{label:search,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},
-          ...!cite?{counts:[h(FilterChip,{label:pair(c.states.unconfirmed),on:filter,count:rows.filter(r=>!r.confirmed).length}),h(FilterChip,{label:["疑似重复","Possible duplicates"],on:dupes})]}:{}},
+          news:exporting.value?h(ActionRow,{
+            label:["导出到仓库中的文件","Export to a file in the vault"],
+            end:h(Button,{label:pair(c.exportReferences.name!),onPress:async()=>{
+              const {out}=await stay.call(c.exportReferences,{path:dest.peek()});
+              exporting.value=false;
+              toast(ui.here,{text:fill(["已导出到 {path}","Exported to {path}"],{path:out.path})});
+            }}),
+          },h(PlainField,{label:["导出到仓库中的文件","Export to a file in the vault"],kind:"path",value:dest})):null,
+          ...!cite&&counts.length?{counts}:{}},
           cite&&!path?h(AlertBar,{text:["请先打开笔记。","Open a note first."],tone:"warn"}):null,
-          exporting.value?[h(PlainField,{label:["导出到仓库中的文件","Export to a file in the vault"],kind:"path",value:dest}),
-            h(Button,{label:pair(c.exportReferences.name!),onPress:async()=>{await stay.call(c.exportReferences,{path:dest.peek()});exporting.value=false;}})]:null,
-          bib && h(Button,{label:asWritten(bib.title),onPress:async()=>choose((await stay.call(c.createReference,{...bib,...path?{note:path}:{}})).out.reference)}),
-          last.value===query.value.trim()&&report.value?h(AlertBar,{text:asWritten(report.value),tone:"warn"}):null,
+          bib && h(Button,{label:fill(["添加 BibTeX 条目：{title}","Add BibTeX entry: {title}"],{title:bib.title}),onPress:async()=>choose((await stay.call(c.createReference,{...bib,...path?{note:path}:{}})).out.reference)}),
+          last.value===query.value.trim()&&report.value.trim()?h(AlertBar,{text:asWritten(report.value),tone:"warn"}):null,
           results.length?list<c.Candidate>({label:pair(c.listCandidates.name!),place:"cite.found",rows:results,id:r=>r.id,name:r=>r.title,empty,
             facts:[{id:"source",name:["来源","Source"],width:120,draw:r=>r.register},{id:"author",name:["作者","Authors"],width:160,draw:r=>r.authors}],
             onOpen:async r=>choose(r.kept??(await stay.call(c.createReference,{id:r.id,...cite&&path?{note:path}:{}})).out.reference)}):null,
@@ -99,7 +108,7 @@ function form(context:Context):Draw {
       const name=pair(c.referenceFacts[key].says!),value=data.get(key)!;
       if(key==="kind") return {id:key,name,value:pair(c.referenceKinds[value.value as c.ReferenceKind]),change:{options:Object.entries(c.referenceKinds).map(([id,val])=>({id,label:pair(val)})),value}};
       const person=key==="authors"||key==="editors";
-      return {id:key,name,value:asWritten(value.value),missing:["未填写","Not set"],change:{slip:close=>h(PlainField,{label:name,value,kind:"literal",first:true,onCommit:close,
+      return {id:key,name,value:value.value.trim()?asWritten(value.value):undefined,missing:["未填写","Not set"],change:{slip:close=>h(PlainField,{label:name,value,kind:"literal",first:true,onCommit:close,
         ...person?{placeholder:["姓, 名; 机构名称","Family, Given; Organization"] as Words}:{}})}};
     }
     async function submit() {
@@ -146,28 +155,38 @@ function form(context:Context):Draw {
               const {out}=await stay.call(c.checkReferences,{references:[r.key]},{press:ui.pressed(event)});
               problem.value=out.silent[0]?.says??"";
             }});
+          acts.push({id:"delete",label:pair(c.deleteReference.name!),icon:"trash-2",onPress:()=>after(stay.call(c.deleteReference,{reference:r.key},{expect:r.$.revision}))});
         }
         const basic=["kind","authors","issued","container","doi"] as const;
         const advanced=c.factNames.filter(key=>key!=="title"&&!basic.some(k=>k===key));
+        const citation=r?(detail?.value.value?.entry??entry(r,stay.setting(c.styleSetting))):"";
         const notes=detail?.value.value?.notes??[];
-        return [
-          r && h(AlertBar,{text:asWritten(detail?.value.value?.entry??entry(r,stay.setting(c.styleSetting))),tone:r.notice?"warn":"ink"}),
-          r && h(Toolbar,{label:title,actions:acts}),
+        const duplicates=r?live(stay).filter(other=>other.key!==r.key&&other.$.private===r.$.private&&same(r,other)!=="no"):[];
+        return h(SettingSheet,{act:h(Button,{label:save,tone:"main",onPress:submit})},
+          r?.notice?h(AlertBar,{text:pair(c.states[r.notice]),tone:"warn"}):null,
           h(TextField,{label:pair(c.referenceFacts.title.says!),value:data.get("title")!,first:!r}),
+          citation.trim()?h(SettingIntro,{text:asWritten(citation)}):null,
+          r?h(Toolbar,{label:title,actions:acts}):null,
           h(PropertyList,{label:title,properties:basic.map(field)}),
           h(Advanced,{holds:["出版信息、其他编号和附件","Publication details, other identifiers and attachments"],place:"cite.fields"},
             h(PropertyList,{label:title,properties:advanced.map(field)}),
             h(PlainField,{label:["引用写法","Citation label"],value:label}),
             r && h(PlainField,{label:["仓库中 PDF 的路径","PDF path in the vault"],value:pdf,kind:"path"})),
-          !!problem.value && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
+          !!problem.value.trim() && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
           notes.length?list({place:"cite.where",label:["引用笔记","Cited in"],rows:notes,id:n=>n.path,name:n=>n.path,empty:null,
             facts:[{id:"count",name:["次数","Citations"],width:60,draw:n=>n.times}],
             onOpen:async n=>{const s=await ui.notes.text(n.path);const mark=s&&read(s).marks.find(m=>m.label===r?.label || r?.also?.includes(m.label));await ui.notes.show(n.path,mark||undefined);}}):null,
-          r && live(stay).filter(other=>other.key!==r.key&&other.$.private===r.$.private&&same(r,other)!=="no").map(other=>
-            h(Button,{key:other.key,label:["合并："+other.title,"Merge: "+other.title],onPress:()=>after(stay.call(c.mergeReferences,{keep:r.key,drop:other.key},{expect:[r.$.revision,other.$.revision]}))})),
-          h(Button,{label:save,tone:"main",onPress:submit}),
-          r && h(Button,{label:pair(c.deleteReference.name!),onPress:()=>after(stay.call(c.deleteReference,{reference:r.key},{expect:r.$.revision}))})
-        ];
+          r&&duplicates.length?h(Disclosure,{label:["可能重复","Possible duplicates"],place:"cite.same",
+            folds:[{id:"same",says:fill(["{n} 条可能重复","{n} possible duplicates"],{n:duplicates.length}),
+              draw:()=>duplicates.map(other=>{
+                const name=asWritten(other.title.trim()?other.title:other.label.trim()||other.key);
+                return h(ActionRow,{key:other.key,label:name,
+                  end:h(Button,{
+                    label:["合并到这条","Merge into this one"],
+                    onPress:()=>after(stay.call(c.mergeReferences,{keep:r.key,drop:other.key},{expect:[r.$.revision,other.$.revision]})),
+                  }),
+                },sentence(name,{}));
+              })}]}):null);
       };
     });
   };
