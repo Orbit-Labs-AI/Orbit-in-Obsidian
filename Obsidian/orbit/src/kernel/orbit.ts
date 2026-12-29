@@ -115,7 +115,7 @@ interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, for
 export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
-export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal }) => T };
+export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean }) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -238,6 +238,7 @@ export class Orbit {
       this.#gate.add(part, module.of);
       this.#follows.add(part);
     }
+    this.store.watchPrivateFiles([...collections.values()], id => this.#holds.has(id));
     const seen = new Map<Part, number>(), checking = new Set<Part>();
     const visit = (part: Part): number => {
       if (seen.has(part)) return seen.get(part)!;
@@ -359,7 +360,7 @@ export class Orbit {
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (service !== agentEntry && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
-    return service === agentEntry && !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
+    return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
 
   #notify(): void { for (const tell of this.#states) this.work.frame(tell, tell); }
@@ -826,8 +827,13 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
-        const given = (turn: Caller, life: AbortSignal): T => provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
-          ? provider.for(Object.freeze({ module: part.id, by: turn.by, signal: life })) : provider as T;
+        const given = (turn: Caller, life: AbortSignal): T => {
+          if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
+          const live = from ? undefined : this.#turns.get(signal);
+          const who = from ? turn : this.#handling.get(signal) ?? (live?.size === 1 ? live.values().next().value! : turn);
+          const readPrivate = this.#gate.look(who.by, life, from ? this.#gate.moduleReads(() => [who]).observe : reads.observe).readPrivate;
+          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate }));
+        };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
           const turn = from ? source(from) : caller, life = both(turn);
@@ -924,9 +930,9 @@ export class Orbit {
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
 
   async leaving(): Promise<void> {
-    const value = Object.freeze({ until: new Date(this.host.clock.now() + 2000).toISOString() });
+    const value = Object.freeze({ until: new Date(this.host.clock.now() + 3000).toISOString() });
     try {
-      await this.work.limit(2000, this.#stop.signal, async signal => {
+      await this.work.limit(3000, this.#stop.signal, async signal => {
         const from = { by: { person: this.person }, via: "automatic", signal };
         await Promise.all([...this.#hears.get(leaving) ?? []].map(hear => this.work.watch(leaving.id, () => hear(value, from))));
         await this.store.log.settle();

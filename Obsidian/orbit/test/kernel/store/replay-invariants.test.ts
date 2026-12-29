@@ -20,7 +20,7 @@ test("a missing last line of the previous writer is noticed without holding an i
   assert.deepEqual((await reader.status()).missing, []);
 });
 
-test("even a delivered joined file cannot replace an original unless it contains the exact original bytes", async () => {
+test("even a delivered joined file cannot replace an original unless it contains the exact original bytes", { tags: ["store.intentional-removals"] }, async () => {
   const d = await open(2, { sent: () => true }), made = await d.create("mine");
   const before = d.file(made.act!), original = (await d.act(made.act!))!;
   const other = encode([{ ...original, words: "different file sharing the same act ID" }], "log/" + d.id + "/joined");
@@ -55,7 +55,7 @@ test("a deletion by two writers of one request keeps the smaller stamp when an u
   assert.equal(c.task(id)?.$.open[0]?.is, "deleted-unseen");
 });
 
-test("a rebuilt image observes the new list limit, and removal is allowed while still above it", async () => {
+test("a rebuilt image observes the new list limit, and removal is allowed while still above it", { tags: ["store.capacity-limits"] }, async () => {
   const a = await open(21);
   const make = (limit: number) => collection({ id: "values.tags", key: { id: key("t") }, feature: "values.tags", fields: { tags: each(text(20), limit) } });
   const larger = make(4), smaller = make(2);
