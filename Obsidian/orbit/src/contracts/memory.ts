@@ -7,8 +7,8 @@ import type { Contract, Key, Language, Name, Of, Rec, Revision } from "../kernel
 
 export type MemoryKey = Key<"memory">;
 export type ProposalKey = Key<"proposal">;
-/** `along`: entries that go with one question; `waiting`: proposals that may wait at once. */
-export const memoryLimits = { words: 300, details: 4_000, about: 8, subject: 120, sources: 20, address: 2_000, title: 200, quote: 400, atOnce: 500, page: 200, waiting: 50, along: 12, near: 200, question: 20_000 } as const;
+/** `along`: entries that go with one question; `waiting`: proposals that may wait at once, `each` of them from one answer. */
+export const memoryLimits = { words: 300, details: 4_000, about: 8, subject: 120, sources: 20, address: 2_000, title: 200, quote: 400, atOnce: 500, page: 200, waiting: 50, each: 5, along: 12, near: 200, question: 20_000 } as const;
 const limits = memoryLimits;
 
 /**
@@ -108,6 +108,8 @@ export const memoryRefusals = {
   "not-there": { zh: "来源那里没有这些原话", en: "These words don't stand at that place" },
   forgotten: { zh: "本人已经让它被忘掉，或说过不用记", en: "The person let this be forgotten, or said that it needn't be remembered" },
   full: { zh: "已有 50 条建议在等本人处理", en: "Fifty proposals wait for the person already" },
+  enough: { zh: "这次回答已经提了 5 条建议", en: "This answer has brought five proposals already" },
+  "not-wanted": { zh: "本人关闭了 Agent 的建议", en: "The person has switched proposals off" },
   "not-moved": { zh: "另一份还没有写好，这一份先留着", en: "The other copy isn't written yet, so this one stays" },
 } as const satisfies Record<string, Name>;
 const refuses = <const K extends keyof typeof memoryRefusals>(...codes: K[]) => Object.fromEntries(codes.map(code => [code, memoryRefusals[code]])) as Pick<typeof memoryRefusals, K>;
@@ -260,7 +262,7 @@ export const proposeEntry = operation({
     is: one({ waiting: { zh: "等本人决定", en: "It waits for the person" }, known: { zh: "已经记着，或已经建议过", en: "It is remembered or proposed already" } }),
   }),
   writes: [writes(proposals, { create: true })],
-  refuses: refuses("empty", "backwards", "secret", "no-source", "not-there", "forgotten", "full"),
+  refuses: refuses("empty", "backwards", "secret", "no-source", "not-there", "forgotten", "full", "enough", "not-wanted"),
   says: ({ text }, language) => language === "zh" ? `建议记住${quoted(text, language)}` : `Propose to remember ${quoted(text, language)}`,
   example: {
     input: { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04", sources: [{ at: "comment:72a294ccff2e740bb22a", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] },
@@ -465,7 +467,8 @@ export const toBuild = {
     operations: { rememberThis },
     gives: [
       command(openBlank, { id: "memory.create", name: { zh: "新建记忆", en: "New memory" }, input: { by: createEntry.id }, icon: "brain" }),
-      give(items, { id: "memory.item", feature: "detail.item", data: memoryItem }), way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
+      give(items, { id: "memory.item", feature: "detail.item", data: memoryItem }), command(rememberThis, { needs: "note", icon: "brain" }),
+      way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
     ],
   },
   sources: { collections: [looks], operations: { confirmEntries, setLook } },
