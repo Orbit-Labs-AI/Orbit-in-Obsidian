@@ -355,7 +355,9 @@ test("a team registers only what the live guard has classified: undecided, one p
   await world.run();
   strictEqual(register.keyOf("Notes/Moved.md"), key);
   strictEqual(register.privacy(diary), "shared");
-  strictEqual(register.about(mine).is, "unknown");
+  strictEqual(expectState(register.about(mine), "here").path, diary);
+  strictEqual(register.keyOf(diary), undefined);
+  strictEqual(me.get(registeredFiles, mine)?.$.private, true);
   strictEqual(me.get(registeredFiles, (await ensure(reserved)).out.file)?.$.private, true);
   const shared = device.disk.names("log/").map(file => device.disk.peek(file)).join("");
   for (const word of [mine, diary, ignored, reserved]) ok(!shared.includes(word), word);
