@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ChangeSet, Transaction } from "@codemirror/state";
+import { isolateHistory } from "@codemirror/commands";
+import { ChangeSet, Transaction, type StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
 import { createObsidianPages, deviceClashes, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
-import { isolateHistory, MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
+import { MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 interface HarnessPane {
@@ -120,7 +122,7 @@ function createObsidianHarness(): PagesHarness {
     lastSavedData: string | null = null;
     dirty = false;
     containerEl = { isConnected: true, contains: () => true } as unknown as HTMLElement;
-    editor: { cm: MemoryPane & { hasFocus: boolean; contentDOM?: { closest: () => null } } };
+    editor: { cm: MemoryPane & { hasFocus: boolean; contentDOM?: { closest: () => null }; scrollSnapshot(): StateEffect<unknown> } };
     windowId: string;
     constructor(app: App, mp: MemoryPane, file: TFile, windowId: string) {
       this.app = app;
@@ -129,7 +131,7 @@ function createObsidianHarness(): PagesHarness {
       this.lastSavedData = files.get(file.path) ?? mp.text;
       this.windowId = windowId;
       this.editor = {
-        cm: Object.assign(mp, { hasFocus: false, contentDOM: { closest: () => null } }),
+        cm: Object.assign(mp, { hasFocus: false, contentDOM: { closest: () => null }, scrollSnapshot: () => EditorView.scrollIntoView(0) }),
       };
     }
     getViewType() { return "markdown"; }
@@ -322,7 +324,7 @@ function createObsidianHarness(): PagesHarness {
         text: () => mp.text,
         holds: () => true,
         isComposing: () => mp.composing,
-        apply: () => true,
+        apply: () => true, withdraw: () => false,
       }, diskRaw);
       return wrapView(view);
     },
@@ -986,7 +988,7 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
       text: () => p3.text,
       holds: () => true,
       isComposing: () => false,
-      apply: () => true,
+      apply: () => true, withdraw: () => false,
     }, "A\n");
     assert.equal(await kit.save("notes/rank.md"), true);
     assert.equal(kit.readRaw("notes/rank.md"), "A12\n");

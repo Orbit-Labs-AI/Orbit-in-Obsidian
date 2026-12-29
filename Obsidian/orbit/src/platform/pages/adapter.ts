@@ -247,6 +247,13 @@ export function createObsidianPages(options: {
         return false;
       }
     },
+    withdraw: written => {
+      const steps = cm.composing ? null : written.withdraw(cm.state, [cm.scrollSnapshot()]);
+      if (!steps) return false;
+      cm.dispatch(steps);
+      bring(cm.state.doc.toString());
+      return true;
+    },
     markSaved: (raw, plainText) => {
       owner.lastSavedData = bare(raw);
       owner.dirty = text() !== plainText;
@@ -386,6 +393,7 @@ export function createObsidianPages(options: {
     const at = pageOwner(view);
     if (!at) return;
     const { owner, file: { path } } = at;
+    engine.onPaneChanged(path, view, update);
     if (engine.isInTurn(path)) return;
     const docText = state.doc.toString();
     if (!pending && !update.startState.doc.length && typeof owner.data === "string" && docText === plain(owner.data)) {
