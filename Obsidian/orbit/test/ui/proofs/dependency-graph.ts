@@ -343,15 +343,16 @@ export const dependencyGraph: readonly Proof[] = [
     const looks = await layouts() - before;
     assert.ok(looks <= 2, `${looks} layouts`);
   } },
-  { name: "829 open tasks before one goal in 37 steps take fewer than 4,000 elements, open at once and scroll without a stop", async run({ screen }) {
+  { name: "829 open tasks before one goal in 37 steps take fewer than 4,000 elements, are drawn in one go and scroll without a stop", async run({ screen }) {
     await screen.size(1440, 900);
-    const took = await screen.run(async () => {
-      const held = orbit.causes.causes("crowd", orbit.causes.crowd(829)), start = performance.now();
+    const steps = await screen.countSteps();
+    await screen.run(async () => {
+      const held = orbit.causes.causes("crowd", orbit.causes.crowd(829));
       Object.assign(window, { stand: held });
       orbit.stand("graph", () => orbit.dependencyGraph(held.props()), "position:absolute;inset:0;overflow:auto");
       await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
-      return performance.now() - start;
     });
+    const opened = await steps();
     const frames = await screen.run(async root => {
       const scroller = document.querySelector<HTMLElement>(`${root}-scroller`)!, times: number[] = [];
       let most = 0;
@@ -359,9 +360,9 @@ export const dependencyGraph: readonly Proof[] = [
       times.sort((a, b) => a - b);
       return { worst: times.at(-1)!, median: times[20]!, most };
     }, root);
-    console.log(`829 open tasks before one goal: open after ${Math.round(took)} ms, a frame ${Math.round(frames.median)} ms and at most ${Math.round(frames.worst)} ms, at most ${frames.most} elements`);
+    console.log(`829 open tasks before one goal: opened in ${opened} steps, a frame ${Math.round(frames.median)} ms and at most ${Math.round(frames.worst)} ms, at most ${frames.most} elements`);
     assert.ok(frames.most < 4000, `${frames.most} elements`);
-    assert.ok(took < 500, `open after ${took} ms`);
+    assert.ok(opened < 180_000, `opened in ${opened} steps`);
   } },
   { name: "with no goal there are words and a way out, and neither title nor picture", async run({ screen }) {
     await open(screen, 900, { map: "none", rows: [] });

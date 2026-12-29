@@ -9,10 +9,20 @@ export type Stage = {
 };
 export type Proof = { readonly name: string; run(stage: Stage): Promise<void> };
 
+const LONGEST_MOVE = 320;
+
+/** Until no timer waits and nothing moves any more in the window or the second one. What never comes to rest is looked at after the longest move. */
+const settled = async (longest: number) => {
+  const end = performance.now() + longest, { other } = window as { other?: Partial<Window> };
+  const moves = () => [window, other].some(view => !view?.closed && view?.document?.getAnimations().length);
+  do await new Promise<void>(done => requestAnimationFrame(() => setTimeout(done)));
+  while (performance.now() < end && (orbit.waiting.size || moves()));
+};
+
 /** Runs one proof and looks afterwards whether it left anything: this is checked every time, not only once. */
 export async function prove(proof: Proof, stage: Stage) {
   await proof.run(stage);
-  await stage.screen.rest(320);
+  await stage.screen.run(settled, LONGEST_MOVE);
   const left = await stage.screen.run(() => {
     const parts = orbit.clear(), timers = orbit.waiting.size, errors = orbit.errors.splice(0);
     orbit.kept.clear();
