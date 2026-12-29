@@ -55,7 +55,7 @@ export default implement(lifecycleModule, async context => {
     const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
     const available = sources;
     const [evidence, providers] = await Promise.all([proof(vault, path), Promise.all(available.map(item => item.load()))]);
-    const keys = register.keysOf(path);
+    const keys = register.keysOf(path, eye);
     const unknown = expected.filter(name => !available.some(item => item.module === name));
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));

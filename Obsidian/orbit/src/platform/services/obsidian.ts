@@ -20,6 +20,7 @@ import {
   saveAs,
   secrets,
   surroundings,
+  themes,
   workers,
   type Clipboard,
   type Net,
@@ -29,6 +30,7 @@ import {
   type SaveAs,
   type Secrets,
   type Surroundings,
+  type Themes,
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
@@ -41,6 +43,7 @@ import { createObsidianProcesses, type ProcessesController } from "./processes.t
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
@@ -188,6 +191,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
+    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
     clock: time,
     borrowed,
     getLanguage,
@@ -253,6 +257,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer(keptVersions, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
+    offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),

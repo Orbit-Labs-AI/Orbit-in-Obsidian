@@ -29,37 +29,15 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of, Stop } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
+import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-const PRIVATE_SEGMENT = /^(?:private|私有|私人)$/i;
-const ORBIT_SEGMENT = /^orbit$/i;
-
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string): "private" | "shared" | "unknown" {
-  const clean = path.includes("\\") ? path.replaceAll("\\", "/") : path;
-  if (
-    !clean
-    || clean.charCodeAt(0) === 47
-    || clean.charCodeAt(0) === 46
-    || clean.charCodeAt(clean.length - 1) === 47
-    || clean.includes("//")
-    || clean.includes("/.")
-  ) return "unknown";
-  const firstSlash = clean.indexOf("/");
-  const first = firstSlash < 0 ? clean : clean.slice(0, firstSlash);
-  if (ORBIT_SEGMENT.test(first)) return "unknown";
-  if (firstSlash >= 0) {
-    if (PRIVATE_SEGMENT.test(first)) return "private";
-    let start = firstSlash + 1;
-    for (;;) {
-      const nextSlash = clean.indexOf("/", start);
-      if (nextSlash < 0) break;
-      if (PRIVATE_SEGMENT.test(clean.slice(start, nextSlash))) return "private";
-      start = nextSlash + 1;
-    }
-  }
-  return workspace?.kind === "solo" ? "shared" : "unknown";
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  const parts = path.replaceAll("\\", "/").split("/");
+  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 
 export const fileKey = key("file", {
@@ -90,11 +68,12 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
-  keyOf(path: string): FileKey | undefined;
-  about(key: FileKey): FileState;
-  canonical(key: FileKey): FileKey;
-  keysOf(target: FileKey | string): readonly FileKey[];
-  same(a: FileKey, b: FileKey): boolean;
+  privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
+  keyOf(path: string, eye: Look): FileKey | undefined;
+  about(key: FileKey, eye: Look): FileState;
+  canonical(key: FileKey, eye: Look): FileKey;
+  keysOf(target: FileKey | string, eye: Look): readonly FileKey[];
+  same(a: FileKey, b: FileKey, eye: Look): boolean;
   watch(listener: () => void): () => void;
 }
 
@@ -395,6 +374,7 @@ export const notesToBuild = {
 export const documentModule = contract({
   id: "document",
   fixed: true,
+  guards: "shared",
   name: { en: "Notes and files", zh: "笔记与文件" },
   what: {
     en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",

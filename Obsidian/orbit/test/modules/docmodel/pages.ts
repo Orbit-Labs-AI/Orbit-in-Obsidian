@@ -6,6 +6,7 @@ import type { By, Origin, PageNow, Pages } from "../../../src/kernel/index.ts"
 import { diffChanges } from "../../../src/modules/docmodel/diff.ts"
 import { Notes } from "../../../src/modules/docmodel/notes.ts"
 import type { Guard, Intent } from "../../../src/modules/docmodel/types.ts"
+import { Written } from "../../../src/platform/pages/withdraw.ts"
 import { FileText } from "../../../src/shared/markdown/text.ts"
 import type { Change } from "../../../src/shared/markdown/tree.ts"
 import { noteLayer } from "../../../src/ui/note-layer/index.ts"
@@ -21,6 +22,8 @@ export class TestPane {
   composing = false
   readonly #pages: MemoryPages
   readonly path: string
+  #written: Written | undefined
+  #isWriting = false
   constructor(pages: MemoryPages, path: string, text: string) {
     this.#pages = pages
     this.path = path
@@ -28,15 +31,30 @@ export class TestPane {
   }
   get text() { return this.state.doc.toString() }
   get steps() { return undoDepth(this.state) }
+  #take(tr: Transaction) {
+    this.state = tr.state
+    if (tr.docChanged) this.#written?.add(tr, this.#isWriting)
+  }
+  /** What a turn writes into it is known, until the next one. */
+  write<T>(work: () => T): T {
+    this.#written = new Written(this.state)
+    this.#isWriting = true
+    try { return work() } finally { this.#isWriting = false }
+  }
+  withdraw() {
+    const steps = this.#written!.withdraw(this.state)!
+    this.#written = undefined
+    for (const tr of steps) this.#take(tr)
+  }
   dispatch(spec: TransactionSpec) {
-    this.state = this.state.update(spec).state
+    this.#take(this.state.update(spec))
     if (spec.userEvent === "orbit.write") this.#pages.wrote(spec.changes as readonly Change[])
   }
   type(changes: Change | readonly Change[], more: TransactionSpec = {}) {
     this.dispatch({ changes, userEvent: "input.type", ...more })
     this.#pages.wasTyped(this)
   }
-  undo() { undo({ state: this.state, dispatch: (tr: Transaction) => { this.state = tr.state; if (tr.docChanged) this.#pages.wasTyped(this) } }) }
+  undo() { undo({ state: this.state, dispatch: (tr: Transaction) => { this.#take(tr); if (tr.docChanged) this.#pages.wasTyped(this) } }) }
 }
 
 /**
@@ -82,7 +100,9 @@ export class MemoryPages implements Pages {
   #join(path: string): boolean {
     const raw = this.files.get(path), panes = this.panes(path), base = this.#base.get(path)
     if (raw === undefined || !panes.length || raw === base) return true
-    const was = new FileText(base!).text, theirs = diffChanges(was, new FileText(raw).text), ours = diffChanges(was, panes[0]!.text)
+    const saved = new FileText(raw).text
+    if (saved === panes[0]!.text) { this.#base.set(path, raw); return true }
+    const was = new FileText(base!).text, theirs = diffChanges(was, saved), ours = diffChanges(was, panes[0]!.text)
     if (theirs.some(a => ours.some(b => !(a.to <= b.from || b.to <= a.from) || (a.from === a.to && b.from === b.to && a.from === b.from)))) return false
     const mine = ChangeSet.of(ours, was.length), joined = ChangeSet.of(theirs, was.length).map(mine).apply(panes[0]!.state.doc).toString()
     for (const pane of panes) this.#show(pane, joined)
@@ -116,15 +136,20 @@ export class MemoryPages implements Pages {
       if (this.panes(path).some(({ composing }) => composing)) { await new Promise(resolve => setTimeout(resolve, 1)); continue }
       this.meanwhile("read", path)
       await null
-      if (!this.files.has(path) || !this.#join(path)) return null
+      if (signal.aborted || !this.files.has(path) || !this.#join(path)) return null
       const raw = this.files.get(path)!, panes = this.panes(path), file = new FileText(raw)
-      const { write, then } = work({ raw: panes[0] ? file.with(diffChanges(file.text, panes[0].text)) : raw, panes })
+      const before = panes[0]?.text ?? "", now = { raw: panes[0] ? file.with(diffChanges(file.text, before)) : raw, panes }
+      const { write, then } = panes.reduceRight((work, pane) => () => pane.write(work), () => work(now))()
       if (write === null) return then(true)
       this.meanwhile("decided", path)
       await null
-      const now = this.files.get(path)
-      if (now === undefined) return null
-      if (now !== raw) { if (panes.length) return then(false); continue }
+      if (signal.aborted) {
+        for (const pane of panes) pane.withdraw()
+        return null
+      }
+      const found = this.files.get(path)
+      if (found === undefined) return null
+      if (found !== raw) { if (panes.length) return then(false); continue }
       this.files.set(path, write)
       if (panes.length) this.#base.set(path, write)
       this.meanwhile("replaced", path)
@@ -135,9 +160,9 @@ export class MemoryPages implements Pages {
 
 export function notesOn(pages: MemoryPages, { guards = [], stop = new AbortController() }: { guards?: readonly Guard[]; stop?: AbortController } = {}) {
   return new Notes({
-    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!, keyOf: () => null,
+    pages, signal: stop.signal, guards: () => guards, exists: path => pages.files.has(path), disk: async path => pages.files.get(path)!,
     lost: "It has no home.", soon: (_, run) => queueMicrotask(run), mount: () => { throw new Error("There is no window here.") },
-    intents: { get: key => pages.intents.get(key), async set(key, intent) { pages.meanwhile("kept", intent.path); await null; pages.intents.set(key, intent) } },
+    intents: { get: key => pages.intents.get(key), async set(key, intent) { pages.meanwhile("kept", intent.path); await null; pages.intents.set(key, intent) }, async drop(key) { await null; pages.intents.delete(key) } },
   })
 }
 export async function reading(notes: Notes, path = PATH) {

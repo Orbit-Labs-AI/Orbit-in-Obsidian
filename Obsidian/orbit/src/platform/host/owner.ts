@@ -23,9 +23,9 @@ async function claim(image: string, signal: AbortSignal, tell: Tell) {
 
 export interface Owner {
   local: Local;
-  versions?: Local;
   checkDevice?: boolean;
   area(name: string): Local;
+  versions?: Local;
   registration?: Awaited<ReturnType<typeof register>>;
   writable(): boolean;
   close(): void | Promise<void>;

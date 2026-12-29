@@ -18,6 +18,7 @@ import {
   whole as count,
   writes,
   give,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -252,11 +253,13 @@ export type LineWord =
   | {
       readonly now: string;
       readonly name: Name;
+      readonly offer?: string;
       readonly choose: readonly {
         readonly id: string;
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
+        readonly sample?: Sample;
       }[];
     };
 
@@ -274,7 +277,7 @@ export type Line =
       readonly opens?: Press;
       readonly acts?: readonly Press[];
     }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
