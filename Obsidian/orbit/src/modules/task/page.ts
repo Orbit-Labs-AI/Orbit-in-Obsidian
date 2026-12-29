@@ -9,7 +9,7 @@ import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
-import { closed, type TaskIndex } from "../../shared/tasks.ts";
+import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
@@ -44,6 +44,7 @@ const says = {
   delete: { zh: "删除", en: "Delete" }, restore: { zh: "恢复", en: "Restore" },
   giveBack: { zh: "退回分配", en: "Hand back" }, handedBack: { zh: "已退回分配", en: "Handed back" },
   goesOne: { zh: "这个还没完成的子任务会一起删除：", en: "This open subtask is deleted with it:" }, goes: { zh: "这 {n} 个还没完成的子任务会一起删除：", en: "These {n} open subtasks are deleted with it:" },
+  backOne: { zh: "这个子任务会一起恢复：", en: "This subtask is restored with it:" }, back: { zh: "这 {n} 个子任务会一起恢复：", en: "These {n} subtasks are restored with it:" },
   staysOne: { zh: "子任务“{name}”会留下，移到上一级。", en: "The subtask “{name}” stays and moves up a level." }, stays: { zh: "另有 {n} 个子任务会留下，移到上一级。", en: "{n} other subtasks stay and move up a level." },
   freesOne: { zh: "“{name}”在等它，删除后不再等。", en: "“{name}” waits for it and won’t wait any longer." }, frees: { zh: "“{name}”和另外 {n} 项在等它，删除后不再等。", en: "“{name}” and {n} more wait for it and won’t wait any longer." },
   kept: { zh: "它会从所有设备上消失，可以从回收站恢复。写过的内容留在历史里。", en: "It disappears from all devices and can be restored from the trash. Its words stay in the history." },
@@ -160,10 +161,19 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
 }
 
 function restoring(row: Task, trash: Trash): Step[] {
-  const along = trash.along(row), n = along.length;
-  return !trash.may(row) ? [] : [{
-    id: "restore", name: says.restore, icon: "archive-restore", item: seen(row), act: () => act(restoreTask, { tasks: [row.key, ...along.map(one => one.key)] }, [row, ...along].map(one => one.$.revision)),
-    after: n ? { zh: `已恢复，连同 ${n} 个子任务`, en: `Restored, with ${n} ${n === 1 ? "subtask" : "subtasks"}` } : { zh: "已恢复", en: "Restored" },
+  if (!trash.may(row)) return [];
+  const { along, stays } = trash.plan(row), n = along.length;
+  const base = n ? { zh: `已恢复，连同 ${n} 个子任务`, en: `Restored, with ${n} ${n === 1 ? "subtask" : "subtasks"}` } : { zh: "已恢复", en: "Restored" };
+  const left = stays.length ? stayedInTrash(stays) : null;
+  const after = left ? { zh: `${base.zh}；${left.names.zh}留在回收站`, en: `${base.en}; ${left.names.en} stayed in the trash` } : base;
+  return [{
+    id: "restore", name: says.restore, icon: "archive-restore", item: seen(row),
+    ...left && {
+      ...n && { along: { name: n === 1 ? says.backOne : { zh: says.back.zh.replace("{n}", String(n)), en: says.back.en.replace("{n}", String(n)) }, items: along.map(seen), whole: true as const } },
+      says: [left.ask],
+    },
+    act: () => act(restoreTask, { tasks: [row.key, ...along.map(one => one.key)] }, [row, ...along].map(one => one.$.revision)),
+    after,
   }];
 }
 

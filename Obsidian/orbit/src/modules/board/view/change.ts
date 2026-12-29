@@ -13,7 +13,7 @@ const words = {
   notYours: ["只有提出或创建它的人可以删除", "Only who asked for it or made it can delete it"],
 } as const satisfies Record<string, Words>
 
-const StepSlip = component({
+export const StepSlip = component({
   id: "board-steps", name: ["任务的下一步", "Steps of a task"], purpose: ["任务现在能进入的状态；还有未完成的子任务时，先写出它们的名称。", "The states that a task can go to now. Where open subtasks go along, they are named first."],
   props: { board: s.own<Board>(), item: s.own<Item>(), close: s.own<() => void>(), first: s.optional(s.text()) }, words, role: "group", keys: [], states: { rest: ["几个步骤", "Some steps"], asks: ["先确认", "Asks first"], changed: ["确认前被别处改过", "Changed elsewhere before it was confirmed"] },
 }, ui => {
@@ -28,7 +28,8 @@ const StepSlip = component({
   const go = async (step: Step, along: readonly Seen[], event: Event) => {
     if (sending) return
     sending = true
-    const came = await board.act(item, () => step.act({ words: typed.peek().trim(), along }), event, board.isNow(item), true)
+    const confirmed = { ...item, title: step.item.title }
+    const came = await board.act(confirmed, () => step.act({ words: typed.peek().trim(), along }), event, board.isNow(confirmed), true)
     sending = false
     if (came !== "changed") return close()
     question.value ??= asking(step)
