@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## What the person sees
 
-The [sync module](../../../modules/sync/index.ts) reads `sync.status` and pages through `sync.held` after each `sync.changed`. `sync.choose` applies **Send this version** or **Use the other version** only to the two contents shown. The [guard](../../../contracts/guard.ts) still decides privacy and group reviews. Before an ordinary file is displaced the guard must keep its old bytes. Pages owns retention for editor writes. In this build incoming notes and canvases wait for Pages.
+The [sync module](../../../modules/sync/index.ts) reads `sync.status` and pages through `sync.held` after each `sync.changed`. `sync.choose` applies **Send this version** or **Use the other version** only to the two contents shown. The [guard](../../../contracts/guard.ts) still decides privacy and group reviews. Before an ordinary file is displaced the guard must keep its old bytes. Incoming notes and canvases go through the [Pages](../../pages/README.md) queue. Before replacement or deletion, Pages keeps the original on this device for 30 days and checks the file and editor again. Composition, conflicting edits, an open canvas or insufficient storage hold only the affected file. Finishing input and saving or closing the page triggers another attempt.
 
 ## What Git sees
 

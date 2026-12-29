@@ -2,7 +2,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { App, FileSystemAdapter } from "obsidian";
 import type { Clock, Host } from "../../../kernel/index.ts";
-import { GitCarrier } from "./index.ts";
+import type { PagesRuntime } from "../../pages/obsidian.ts";
+import { blobId } from "../git/index.ts";
+import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
 interface Place {
@@ -10,6 +12,7 @@ interface Place {
   readonly clock: Clock;
   readonly obsidianSync: () => boolean;
   readonly signal: AbortSignal;
+  readonly pages: Pick<PagesRuntime, "note"> | undefined;
 }
 
 async function deviceDir(): Promise<string> {
@@ -20,19 +23,35 @@ async function deviceDir(): Promise<string> {
   return folder;
 }
 
-export function gitCarrier({ app, clock, obsidianSync, signal }: Place): GitCarrier {
+export function incomingNotes(pages: Place["pages"], blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
+  return {
+    waits: path => !pages && isNote(path) ? "later" : blocked(path) ? "open" : null,
+    async note(path, seen, bytes, install, guard) {
+      if (!pages || blocked(path)) return false;
+      const isSeen = (now: Uint8Array | null) => now === null ? seen === null :
+        seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
+      return pages.note(path, isSeen, bytes, { guard, install: ready => install(() => !blocked(path) && ready()) });
+    },
+  };
+}
+
+export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): GitCarrier {
   const { vault, workspace } = app;
-  function shown(path: string): boolean {
+  function blocked(path: string): boolean {
     let found = false;
-    workspace.iterateAllLeaves(({ view }) => { found ||= (view as { file?: { path?: string } | null }).file?.path === path; });
+    workspace.iterateAllLeaves(({ view }) => {
+      if ((view as { file?: { path?: string } | null }).file?.path !== path) return;
+      found ||= !/\.md$/i.test(path) || view.getViewType() !== "markdown";
+    });
     return found;
   }
   const carrier = new GitCarrier({
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
-    waits: path => isNote(path) ? "later" : shown(path) ? "open" : null,
+    ...incomingNotes(pages, blocked),
   });
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
+    win.addEventListener("compositionend", () => carrier.closed(), { signal, capture: true });
     for (const event of ["keydown", "pointerdown"]) win.addEventListener(event, () => carrier.attended(), { signal, passive: true });
   };
   attend(window);

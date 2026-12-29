@@ -1,6 +1,7 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { transport } from "../../contracts/sync.ts";
 import { offer as provide, Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import type { PagesRuntime } from "../pages/obsidian.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -39,6 +40,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly pages?: Pick<PagesRuntime, "note">;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
 }
@@ -115,10 +117,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
+    const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
+    const git = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
     const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, { folder }));
     const space = await status.open();
-    const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
-    const git = desktop?.gitCarrier({ app, clock: time, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const vault = app.vault as { getConfig?(key: string): unknown };
