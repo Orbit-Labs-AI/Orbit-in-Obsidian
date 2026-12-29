@@ -24,8 +24,11 @@ const open = async () => {
 }
 const more = async (title: string) => {
   const at = (title: string) => {
-    const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title)), box = line?.querySelector(".orbit-list-actions .orbit-unfolding-action, .orbit-unfolding-action:last-of-type")?.getBoundingClientRect()
-    return box ? { x: box.left + 10, y: box.top + box.height / 2 } : null
+    const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title))
+    if (!line) return null
+    line.focus()
+    const box = line.querySelector(".orbit-list-actions .orbit-unfolding-action, .orbit-unfolding-action:last-of-type")?.getBoundingClientRect()
+    return box && box.width > 0 ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null
   }
   await hand.until(`the row ${title}`, at, title)
   const { x, y } = (await hand.run(at, title))!
@@ -46,8 +49,11 @@ step("Delete stands by itself at the end of the menu and happens at once: one li
   await call("task.delete", { tasks: [plan] }, { expect: revision })
   await open()
   await hand.press("the list", say("列表", "List"))
-  await words("the task whose parent was deleted says so", say(`上级任务“${PLAN}”已删除`, `Its parent “${PLAN}” was deleted`), say("1 项已删除", "1 deleted"))
+  await words("the task whose parent was deleted says so", say(`上级任务“${PLAN}”已删除`, `Its parent “${PLAN}” was deleted`))
   await both("list")
+  await hand.press("more", say("更多", "More"))
+  await words("the trash count", say("1 项已删除", "1 deleted"))
+  await hand.key("Escape", "Escape", 27)
   await more(GUIDE)
   await hand.until("the menu", (last: string) => [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].at(-1)?.innerText.trim() === last, say("删除", "Delete"))
   await hand.picture("menu-1440")
@@ -88,6 +94,7 @@ step("on 360 px the line fits, and after a restart the trash is one click from t
   await ready()
   await size(1440, 900)
   await open()
+  await hand.press("more", say("更多", "More"))
   await hand.press("the trash", say("3 项已删除", "3 deleted"))
   await hand.until("the latest first", ([first, last]: string[]) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].map(one => one.innerText); return all[0]?.includes(first!) && all.at(-1)?.includes(last!) }, [GUIDE, PLAN])
   await both("trash")

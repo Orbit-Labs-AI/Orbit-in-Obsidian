@@ -15,10 +15,12 @@ import { Device, World } from "../../kit/world/world.ts";
 
 const folder = ".obsidian/themes/Orbit", css = folder + "/theme.css", manifest = folder + "/manifest.json";
 const signed = (version: string, body: string) => `/* Orbit ${version} ${digest(body)}: a look. */\n${body}`;
-type Setting = { readonly own?: string; readonly prepare?: (obsidian: ObsidianThemes) => void; readonly without?: true };
+type Setting = { readonly own?: string; readonly prepare?: (obsidian: ObsidianThemes) => void; readonly without?: true; readonly late?: true };
 
 /** Orbit with its module ui on a device, in an Obsidian that has this theme. */
-async function device({ own = "", prepare, without }: Setting = {}) {
+async function device({ own = "", prepare, without, late }: Setting = {}) {
+  let attached = !late, signal!: AbortSignal;
+  const waiting: ((session: AbortSignal) => void)[] = [];
   const world = new World(7), mac = new Device(world, [{ of: uiModule, load: () => import("../../../src/modules/ui/index.ts") }], "ada");
   let obsidian = new ObsidianThemes(mac.clock), dark = false;
   if (own) { obsidian.install(own); obsidian.config["cssTheme"] = own; obsidian.customCss.theme = own; }
@@ -26,10 +28,11 @@ async function device({ own = "", prepare, without }: Setting = {}) {
   const reported: unknown[] = [];
   const open = async () => {
     const life = new AbortController();
+    signal = life.signal;
     let orbit!: Orbit;
     if (without) delete obsidian.app.customCss;
     await world.finish(obsidian.start());
-    const home = { host: { life: { ended: true } } }, ui = { host: { home, report: (error: unknown) => { reported.push(error); } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal) };
+    const home = { host: { life: { ended: true } } }, ui = { host: { home, report: (error: unknown) => { reported.push(error); } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), ...(late && { whenAttached: (run: (session: AbortSignal) => void) => { if (attached) run(life.signal); else waiting.push(run); return () => {}; } }) };
     const service = createObsidianThemes({ app: obsidian.app, borrowed: probeBorrowed(obsidian.app, { desktop: false }), emit: (signal, theme) => { bridge.emit(signal, theme); }, signal: life.signal }), bridge = createSignalBridge();
     orbit = await world.finish(Orbit.open(mac.host(), [bridge.module, ...mac.modules], { ...mac.setup(), services: [offer(themes, service), offer(surroundings, { get dark() { return dark; } } as Surroundings), offer(screens, { for: () => ui as unknown as Screens })] }));
     await world.finish(orbit.part(bridge.module.of.id).start());
@@ -42,6 +45,8 @@ async function device({ own = "", prepare, without }: Setting = {}) {
   const set = async (look: "orbit" | "own") => (await world.finish(now.orbit.me.call(setLook, { look }))).out;
   return {
     world, reported, set,
+    /** The shell comes to its window; what waited for it starts now. */
+    attach: async () => { attached = true; for (const run of waiting.splice(0)) run(signal); await world.finish(now.orbit.still()); },
     get obsidian() { return obsidian; }, get orbit() { return now.orbit; }, get service() { return now.service; }, get turnDark() { return now.turnDark; },
     refused: (look: "orbit" | "own") => set(look).then(() => assert.fail("it was not refused"), (error: Refusal) => error),
     remembered: () => now.orbit.me.get(looks, "here")?.own,
@@ -286,4 +291,12 @@ test("an agent asks before it changes the look", { tags: ["ui.look"] }, async ()
   const { world, orbit, obsidian } = await device({ own: "Minimal" }), agent = orbit.as({ person: "ada", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
   await assert.rejects(world.finish(agent.call(setLook, { look: "orbit" })), { code: "ask-first" });
   assert.deepEqual(obsidian.done, []);
+});
+
+test("the first look notice waits until the shell is attached", { tags: ["ui.look"] }, async () => {
+  const { reported, remembered, attach } = await device({ late: true });
+  assert.equal(remembered(), undefined, "nothing is noted before the shell is attached");
+  await attach();
+  assert.notEqual(remembered(), undefined, "the person's own theme is noted once the shell is attached");
+  assert.deepEqual(reported, []);
 });

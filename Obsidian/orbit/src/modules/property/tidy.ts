@@ -1,10 +1,10 @@
 import { continueTidy, MOST, reasons, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
 import type { RunKey, SavedRun, Step, Tidied } from "../../contracts/property.ts";
 import { localRights } from "../../contracts/access.ts";
-import { startsWithOrbit } from "../../contracts/config.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
 import type { Rec } from "../../kernel/index.ts";
+import { screens } from "../../ui/index.ts";
 import { lookAgain, lookingAt, readVisibleFile, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
 import { oldRuns } from "./old-runs.ts";
 import type { TidyPart } from "./parts.ts";
@@ -142,14 +142,21 @@ export const tidy: TidyPart = (desk, finishedRun) => {
   }
 
   /** What the end of the app has broken off is finished at the next start, once. What a person has stopped waits for him. */
+  const ui = context.has(screens) ? context.use(screens) : undefined;
   let isStarted = false;
-  context.defer(context.items(startsWithOrbit, (_, caller) => {
-    if (isStarted) return;
+  const recover = (session?: AbortSignal) => {
+    if (isStarted || context.signal.aborted || session?.aborted) return;
     isStarted = true;
     context.work.once("broken off", "idle", async job => {
-      for (const { key, state, stopped } of [...context.own.all(runs)]) if (!stopped && (state === "writing" || state === "undoing")) await job.call(continueTidy, { run: key });
-    }, caller);
-  }));
+      if (session?.aborted) return;
+      for (const { key, state, stopped } of [...context.own.all(runs)]) {
+        if (session?.aborted) return;
+        if (!stopped && (state === "writing" || state === "undoing")) await job.call(continueTidy, { run: key });
+      }
+    });
+  };
+  if (ui?.whenAttached) context.defer(ui.whenAttached(recover));
+  else recover();
 
   return {
     ...oldRuns(desk, nameOf, keep, looks.forCaller),
