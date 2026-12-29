@@ -13,7 +13,7 @@ const W = {
   asLink: ["显示为链接", "Show as link"],
   asCard: ["显示为卡片", "Show as card"],
   asBlock: ["显示为实时块", "Show as live block"],
-  unknown: ["找不到，或无权查看。", "Not found, or not open to you."],
+  unknown: ["找不到，或无权查看。", "Not found, or you do not have permission to view it."],
   deleted: ["已删除", "Deleted"],
   done: ["已执行", "Done"],
 } as const satisfies Record<string, Words>;
