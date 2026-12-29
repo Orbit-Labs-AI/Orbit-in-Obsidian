@@ -57,7 +57,8 @@ test("nobody unknown is asked to vote, and a replaced vote offers no answer", { 
   await world.finish(me.call(startVote, { decision }, { press: press() }));
   const [entry] = (await read()).entries;
   assert.equal(entry!.private, false);
-  assert.deepEqual((await source.read(orbit.as({ person: "unknown" }, "window"))).entries, []);
+  const stranger = await world.finish(orbit.as({ person: "unknown" }, "window").call(listWaiting, {}));
+  assert.deepEqual(stranger.out.entries.filter(one => one.source === "decision.waiting"), []);
   const steps = async () => source.steps!({ ...entry!, revision: (await get()).revision, source: "decision.waiting", read: false, until: null }, me);
   assert.equal((await steps()).length, 2);
   await world.finish(me.call(createDecision, { question: "Which one instead?", replaces: [decision] }));

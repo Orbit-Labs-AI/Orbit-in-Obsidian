@@ -7,6 +7,8 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+[Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
+
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
 ## Comments on private notes
@@ -32,6 +34,14 @@ In a team, `decision.create` saves a draft. The owner can name voters and a tie-
 The Inbox offers a single choice directly. A person must confirm a vote, a tie-break or an outcome. An agent cannot act for them. For `decision.conclude`, pass the displayed revision as `review`. Ending early requires quorum. While people vote, the owner can set or move the deadline with `decision.update`, so a vote with too few voters ends as well. After the deadline the count waits two minutes for other devices. If there are too few votes, the deadline moves by three days, up to three times. A timely ballot that arrives later still counts and can change the result. Members can record objections with `decision.object`. The owner can use `decision.apply` to preview changes to related tasks, then confirm that exact plan.
 
 What a person or the ballots have decided keeps its question, options and rules until its owner reopens it. `decision.reopen` asks for a new `closes`, or `null` for no deadline, unless the present one still lies ahead. What was never voted on goes back to a draft. Undo keeps to the same rules: nobody takes a ballot back, only the owner clears a result, and whoever broke a tie can take that choice back until it has been carried out. Somebody who may not see a decision hears from every write that it isn’t there.
+
+## Repeating tasks
+
+Open a task, choose “Add” and “Repeat”, and check the next three dates before applying. “Mon–Fri” always means Monday to Friday. “Every working day” follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. “Custom” lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.
+
+“Done” and “Skip this occurrence” each create at most one successor, even when two devices act offline. It keeps the task’s text, people, permissions, project and parent. Its checklist starts unticked. Results, discussions and the old dates stay with the original. Undo takes the two changes back together. Reopening and finishing again respects edits to the successor and never restores a deleted one. Canceling ends the repeat. The Tasks plugin still owns note checkboxes marked 🔁.
+
+Agents create without a repeat and ask before setting or ending one. Call `task.set-repeat` with `tasks` and `repeat`, using the [structured rule](src/contracts/repeat.ts) or `null`. For example, `{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` means six occurrences including this one, on the last working day of each month. Use `task.cancel` with `skip: true` to skip one. No background timer creates tasks.
 
 ## Reviews in a solo workspace
 
