@@ -5,7 +5,7 @@
 > [!CAUTION]
 > 本开发指南由智能体编写，尚待人工审阅。
 
-服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
+服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在契约或操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
 
 ## 服务可用性与缺失提示
 
@@ -21,6 +21,7 @@
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
 | `printing` | 支持（隐藏 Electron 窗口渲染 PDF，仅桌面端） | 不支持 | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## 信号与保证
 
