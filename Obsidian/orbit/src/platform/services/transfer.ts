@@ -102,9 +102,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
       const activity = /^activity\/([0-9a-f-]{36})\/(?:log\.jsonl|stats\/days\.json)$/.exec(path);
       const personal = this.edition !== "team" && (path === "data.json" || !!activity && activity[1] === this.activityDevice);
-      const pin = this.edition !== "personal" && plugin === "orbit-sync" && path === "signers-pin.json";
-      if (!pin && (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!)))) throw new Refusal("forbidden", oldDevice.missing);
-      const name = pin ? ".git/orbit-sync/signers-pin.json" : vault.configDir + "/plugins/" + plugin + "/" + path;
+      if (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!))) throw new Refusal("forbidden", oldDevice.missing);
+      const name = vault.configDir + "/plugins/" + plugin + "/" + path;
       const stat = await adapter.stat(name);
       if (!stat) return null;
       if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldDevice.missing);
