@@ -14,6 +14,7 @@
     --orbit-crit: color-mix(in srgb, var(--text-error) 52%, var(--text-normal));
     --orbit-warn: color-mix(in srgb, var(--text-warning) 34%, var(--text-normal));
     --orbit-good: color-mix(in srgb, var(--text-success) 34%, var(--text-normal));
+    /* Cyan on purpose: Obsidian's own accent is purple, and an agent must not look like what is chosen. Only Orbit's own look, whose accent is ink, has it in purple. */
     --orbit-ai: color-mix(in srgb, var(--color-cyan) 28%, var(--text-normal));
     --orbit-edge: var(--background-modifier-border-hover);
     --orbit-focus: var(--orbit-here);

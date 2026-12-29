@@ -80,7 +80,7 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
     strictEqual(await screen.run(() => document.querySelector(".orbit-page-narrowed")), null)
     await press(screen, "h2 button")
     await until(screen, "the chosen note", (find: string) => document.querySelector(find)?.getAttribute("aria-current") === "page", line(`note.${rings}`))
-    const signed = (id: string) => screen.run((id: string) => !!document.querySelector(`[data-line="${id}"] .orbit-menu-sign svg`), id)
+    const signed = (id: string) => screen.run((id: string) => !!document.querySelector(`[data-line="${id}"] .orbit-menu-check svg`), id)
     deepStrictEqual([await signed("board.view.all"), await signed(`board.at.note.${rings}`)], [false, true], "All tasks gives way to what is chosen")
     await picture(screen, "belongs-chosen-1280-en")
     await press(screen, line(`note.${rings}`))

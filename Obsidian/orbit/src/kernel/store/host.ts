@@ -90,7 +90,7 @@ export interface Host {
   readonly keys?: Keys;
   readonly carrier?: Carrier;
   readonly privacy?: {
-    readonly git?: () => Promise<"excluded" | "tracked" | "history" | "missing">;
+    readonly git?: (() => Promise<"excluded" | "tracked" | "history" | "missing">) | undefined;
     readonly includeInBackup?: boolean;
     readonly sharedSync?: boolean;
     readonly tell?: (message: Words) => void;

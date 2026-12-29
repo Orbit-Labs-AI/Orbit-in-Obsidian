@@ -469,8 +469,8 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       const [task] = (await call("task.create", { title: zh ? "总任务" : "Parent task" }) as any).tasks;
       await call("detail.open", { item: task });
       await hand.until("the page stands", dialog);
-      await hand.press("add menu", w.add);
-      await hand.press("add subtasks", w.subtasks);
+      await hand.press("the tab of the subtasks", w.subtasks);
+      await hand.press("add a subtask", zh ? "添加子任务" : "Add a subtask");
       await hand.until("subtask combobox stands", () => document.querySelector<HTMLInputElement>('.orbit-popover input[role="combobox"]') !== null);
       await hand.run(() => { document.querySelector<HTMLInputElement>('.orbit-popover input[role="combobox"]')!.focus(); });
       await finger.keyboard(336);

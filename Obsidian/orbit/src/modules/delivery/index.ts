@@ -5,11 +5,14 @@ import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
   choices, deliveryModule, evidence, letters, publish, remember, setAside, type Aside, type Letter, type Route,
 } from "../../contracts/delivery.ts";
+import { dailyRemote } from "../../contracts/crew.ts";
 import { identityChanged, identityReads, thisDevice, type IdentityReads, type Signed } from "../../contracts/identity.ts";
 import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { implement, Refusal, type Context, type Speaker } from "../../kernel/index.ts";
+import { overDayLimit } from "../../shared/agent/day-limit.ts";
+import { localDay } from "../../shared/day.ts";
 import { showProblems, underComment } from "./view.ts";
-import { choiceOf, decided, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
+import { choiceOf, decided, fits, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
 
 type Reason = NonNullable<Letter["why"]>;
 const now = (context: Context) => new Date(context.now()).toISOString();
@@ -30,6 +33,10 @@ export default implement(deliveryModule, context => {
   const incoming = new Set<string>(), verified = new Map<string, Signed>();
   const grants = new Map<RequestKey, { permit: Permit; route: Route; abort: AbortController }>();
   const has = (route: Route, state: Letter["state"]) => !!context.get(evidence, idOf({ route, state }));
+  const onceOf = (route: Route, sent: Letter) => {
+    const once = context.get(choices, choiceOf(route, idOf(sent))), rule = context.get(choices, choiceOf(route));
+    return once && (!rule || rule.$.last.n < once.$.last.n) ? once : undefined;
+  };
   const permission = ({ ask, until }: NewRequest) => {
     const granted = grants.get(ask.request);
     return granted && granted.route.digest === ask.digest && granted.route.until === until && isWhole(ask) ? granted.permit : undefined;
@@ -40,12 +47,21 @@ export default implement(deliveryModule, context => {
     try { await caller.call(remember, { id }); } finally { pending.delete(id); }
   };
   const rememberHere = (caller: Speaker, message: Letter) => record(caller, idOf(message), message);
+  const unfit = new Set<string>();
   const post = async (caller: Speaker, message: Letter) => {
     const id = idOf(message);
     if (!host || !identity?.isHere(message) || message.by.person !== context.me) return;
     if (message.state === "sent") {
       const ask = restore(context, message.route);
       if (!ask || ask === "changed") return;
+    }
+    if (!fits(message)) {
+      outbox.delete(id);
+      if (!unfit.has(id)) {
+        unfit.add(id);
+        context.work.once("delivery:too-long", "now", () => { throw cannot("too-long"); });
+      }
+      return;
     }
     const proof = await host.sign("delivery", JSON.stringify(message));
     if (proof.key !== message.key || !identity.isHere(message)) return;
@@ -124,13 +140,15 @@ export default implement(deliveryModule, context => {
     if (ask === "changed") return receipt("refused", "changed");
     const decision = decided(context, route);
     if (decision === false) return receipt("refused", "declined");
-    if (!ask || !decision || grants.size || busy()) {
+    const once = onceOf(route, sent);
+    const capped = overDayLimit(context.all(requests), context.me, route.from.person, localDay(context.now()), context.setting(dailyRemote));
+    if (!ask || !decision || capped && !once || grants.size || busy()) {
       context.work.at(until, request, schedule);
       return;
     }
     context.work.forget(request);
     const abort = new AbortController(), signal = AbortSignal.any([abort.signal, context.signal]);
-    const permit: Permit = { from: { ...route.from, letter: idOf(sent) }, signal, valid: () => !signal.aborted && valid(route) === null };
+    const permit: Permit = { from: { ...route.from, letter: idOf(sent) }, signal, ...(once && { beyondDayLimit: true }), valid: () => !signal.aborted && valid(route) === null };
     grants.set(request, { route, abort, permit });
     context.work.once("accept:" + request, "now", async turn => {
       try {
@@ -204,6 +222,7 @@ export default implement(deliveryModule, context => {
     schedule();
   });
   const reconsider = () => { if (active.size || outbox.size) schedule(); };
+  context.settings([dailyRemote], reconsider);
   const discussionChanged = (_rows: unknown, _change: unknown, caller: Speaker) => {
     if (!caller.by.agent) reconsider();
   };
@@ -235,9 +254,13 @@ export default implement(deliveryModule, context => {
         const route: Route = {
           request: ask.request, digest: ask.digest, until, comment: source(ask), picked: !!ask.wish.at, from: me(),
           to: { ...to, person: place.person, agent: place.agent },
+          ...(ask.wish.model !== null && { model: ask.wish.model }),
+          ...(ask.wish.thinking !== null && { thinking: ask.wish.thinking }),
         };
         if (history(tx, ask.request, context.device).length) throw cannot("reused");
-        keep(tx, signAs(route, "sent", tx.now));
+        const sent = signAs(route, "sent", tx.now);
+        if (!fits(sent)) throw cannot("too-long");
+        keep(tx, sent);
         const payer = place.mine ? identity.here().called : identity.byline({ by: { person: place.person }, device: place.device }).name || place.on;
         return { device: place.device, key: to.key, payer, on: place.on, name: place.name, mine: place.mine };
       },

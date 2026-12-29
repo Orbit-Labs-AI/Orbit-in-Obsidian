@@ -10,7 +10,7 @@ import { named } from "../../named.ts";
 import { claimKeys, composing, openLayer } from "../../layers.ts";
 import { long, type Long } from "../../long.ts";
 import type { CheckedFacts } from "../../needs.ts";
-import { byKeys, type From } from "../../press.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
 import { walk } from "../../walk.ts";
@@ -118,7 +118,7 @@ const EntryView = component({
         how.sign && createElement("span", at("sign"), how.sign(row)),
         createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), how.title ? drawCell(say, how.title(row)) : how.name(row)),
         how.acts && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
-      cut.value && !whole.value && cell("full", createElement("span", { ...at("full-word"), role: "button", tabIndex: 0, onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, say(WORDS.whole))),
+      cut.value && !whole.value && cell("full", createElement("button", { ...at("full-word"), type: "button", onClick: () => { whole.value = true; } }, say(WORDS.whole))),
       (last.length > 0 || !isNothing(after)) && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
       lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1, line: true })),
       !isNothing(belongs) && cell("path", drawCell(say, belongs)),

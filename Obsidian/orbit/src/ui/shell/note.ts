@@ -23,7 +23,7 @@ function drawnIn(view: FileView): Range | null | undefined {
  * The note that the person came from: he may press in the sidebar, in a dialog or in another window and it stays, until something else
  * covers it or it is closed. Obsidian's activeEditor is no help, because a field of ours in a dialog sets it.
  */
-export function openNote(app: App, { life, tab }: { readonly life: Life; readonly clock?: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections, host: () => Host): { now(): Live<OpenNote | null>; readonly notes: Notes } {
+export function openNote(app: App, { life }: { readonly life: Life }, sections: Sections, host: () => Host): { now(): Live<OpenNote | null>; readonly notes: Notes } {
   const { workspace, vault } = app, now = state<OpenNote | null>(null);
   let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
   const readingStamp = new WeakMap<WorkspaceLeaf, number>();
@@ -72,11 +72,9 @@ export function openNote(app: App, { life, tab }: { readonly life: Life; readonl
     return found;
   };
   const showing = (path: string) => [...leaf ? [leaf] : [], ...workspace.getLeavesOfType("markdown")].find(({ view }) => view instanceof MarkdownView && view.file?.path === path) ?? null;
-  const tabFor = (path: string, wanted: ReturnType<typeof tab>): WorkspaceLeaf => {
-    const known = wanted === "known" ? showing(path) : null, last = workspace.getMostRecentLeaf();
-    if (known) return known;
-    const gives = last && !last.getViewState().pinned && !beside(last) && (wanted === "current" || last.view.getViewType() === "empty");
-    return gives ? last : workspace.getLeaf("tab");
+  const tabFor = (fresh: boolean): WorkspaceLeaf => {
+    const last = workspace.getMostRecentLeaf();
+    return !fresh && last && !last.getViewState().pinned && !beside(last) ? last : workspace.getLeaf("tab");
   };
   const frame = () => new Promise<void>(done => {
     if (life.ended) { done(); return; }
@@ -172,7 +170,7 @@ export function openNote(app: App, { life, tab }: { readonly life: Life; readonl
       if (!(file instanceof TFile)) return "none";
       const where = target?.beside;
       const at = where && where !== "here" ? workspace.getLeaf(where === "window" && Platform.isMobile ? "tab" : where)
-        : target ? showing(path) ?? workspace.getLeaf(false) : tabFor(path, fresh ? "new" : tab());
+        : target ? showing(path) ?? workspace.getLeaf(false) : tabFor(fresh);
       if (target?.page) await at.openFile(file, { active: !quiet, eState: { subpath: `#page=${target.page}` } });
       else if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file, { active: !quiet });
       await workspace.revealLeaf(at);

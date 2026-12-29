@@ -128,7 +128,8 @@
           "owns": [
             "system.getting-started-guide",
             "system.guide-reader",
-            "system.interface-tour"
+            "system.interface-tour",
+            "system.module-onboarding"
           ],
           "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },

@@ -193,7 +193,7 @@ const DenseTable = component({
     const props = outer.value, { label, empty, chosen, sort, actions } = props, list_ = set.lines.value, own = facts.value;
     const { before, body, after } = grid(chosen, props.moves), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const names = [{ id: TITLE, name: props.titleName ?? WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, picked: (chosen?.value.size ?? 0) > 0, signs: how.value.sign !== undefined, slim: false }, { "--orbit-gutter": `${GUTTER_PX}px` }), ref: dense },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       before,
       createElement("div", {

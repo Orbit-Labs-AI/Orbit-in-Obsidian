@@ -304,9 +304,8 @@
     cursor: pointer;
   }
 
-  .orbit-menu-note,
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"]) .orbit-page-seek,
-  .orbit-page-top:is([data-fold="3"], [data-fold="4"], [data-fold="5"], [data-turn="4"]) .orbit-page-more[data-folded],
+  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .orbit-page-seek,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-turn="4"]) .orbit-page-more[data-folded],
   .orbit-list-fill,
   .orbit-table-fill,
   .orbit-columns-fill,
@@ -875,6 +874,7 @@
     padding-block: 16px;
   }
 
+  .orbit-columns-fact .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]),
   :is(.orbit-step-rows-fact, .orbit-dependency-graph-fact) > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
     background-image: none;
   }
