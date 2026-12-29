@@ -101,73 +101,94 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
 .is-mobile .orbit-diagrams-tools { opacity: 1; }
 .cm-embed-block .orbit-diagrams-tools { right: 38px; }
 
-.orbit-dialog-body:has(> .orbit-dialog-text > .orbit-diagram-fullview) {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-}
+@layer orbit.parts {
+  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-diagram-fullview) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
 
-.orbit-dialog-text:has(> .orbit-diagram-fullview) {
-  flex: 1 1 auto;
-  min-block-size: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
+  .orbit-dialog-text:has(> .orbit-diagram-fullview) {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
 
-.orbit-diagram-fullview {
-  position: relative;
-  flex: 1 1 auto;
-  min-block-size: min(68vh, 580px);
-  inline-size: 100%;
-  overflow: hidden;
-  background: var(--orbit-diagram-bg, var(--orbit-ground));
-}
+  .orbit-diagram-fullview {
+    position: relative;
+    flex: 1 1 min(68vh, 580px);
+    min-block-size: 240px;
+    inline-size: 100%;
+    overflow: hidden;
+    background: var(--orbit-diagram-bg, var(--orbit-ground));
+  }
 
-.orbit-dialog[data-page] .orbit-diagram-fullview,
-.orbit-dialog[style*="height:"]:not([style*="height: auto"]) .orbit-diagram-fullview {
-  min-block-size: 0;
-}
+  .orbit-dialog[data-page] .orbit-diagram-fullview {
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
 
-.orbit-diagrams-stage {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  cursor: grab;
-  touch-action: none;
-  background: var(--orbit-diagram-bg, var(--orbit-ground));
-}
+  .orbit-diagrams-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    background: var(--orbit-diagram-bg, var(--orbit-ground));
+  }
 
-.orbit-diagrams-stage.is-dragging { cursor: grabbing; }
-.orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
+  .orbit-diagrams-stage:focus { outline: none; }
+  .orbit-diagrams-stage.is-dragging { cursor: grabbing; }
+  .orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
 
-.orbit-diagrams-zoombar {
-  position: absolute;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--orbit-round, 10px);
-  background: color-mix(in srgb, var(--orbit-ground, var(--background-primary)) 86%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-}
+  .orbit-diagrams-zoombar {
+    position: absolute;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    padding: 4px;
+    border-radius: var(--orbit-round, 10px);
+    background: color-mix(in srgb, var(--orbit-ground, var(--background-primary)) 86%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
 
-.orbit-diagrams-zoombar > .orbit-root { display: contents; }
-.orbit-diagrams-zoombar .orbit-unfolding-action:nth-of-type(5) { margin-inline-start: 6px; }
+  .orbit-diagrams-zoombar > .orbit-root {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    inline-size: auto;
+    block-size: auto;
+    container-type: normal;
+  }
 
-.orbit-diagram-fullview:is(:hover, :focus-within) > .orbit-diagrams-zoombar,
-.orbit-dialog[data-page] .orbit-diagrams-zoombar {
-  opacity: 1;
-  pointer-events: auto;
+  .orbit-diagrams-zoombar .orbit-unfolding-action:nth-of-type(5) {
+    margin-inline-start: 6px;
+  }
+
+  .orbit-diagram-fullview:hover > .orbit-diagrams-zoombar,
+  .orbit-diagrams-zoombar:focus-within,
+  .orbit-dialog[data-page] .orbit-diagrams-zoombar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: none) {
+    .orbit-diagrams-zoombar { opacity: 1; pointer-events: auto; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .orbit-diagrams-zoombar { transition: none; }
+  }
 }
 
 .orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
@@ -320,7 +341,6 @@ body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-e
 @media (hover: none) {
   body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools),
   .orbit-diagrams-frame > .orbit-diagrams-tools { opacity: .92; pointer-events: auto; }
-  .orbit-diagrams-zoombar { opacity: 1; pointer-events: auto; }
   body button.orbit-diagrams-icon-btn,
   body button.orbit-diagrams-icon-btn.mod-small,
   body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button { width: 44px; height: 44px; }
@@ -334,6 +354,5 @@ body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-e
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orbit-diagrams-tools,
-  .orbit-diagrams-zoombar { transition: none; }
+  .orbit-diagrams-tools { transition: none; }
 }

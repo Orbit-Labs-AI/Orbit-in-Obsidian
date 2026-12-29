@@ -13,7 +13,7 @@ describe("diagram full-view shared dialog", () => {
     assert.doesNotMatch(adapterSrc, /class\s+FullViewModal\s+extends\s+Modal/);
     assert.doesNotMatch(css, /\.modal\.orbit-diagrams-modal/);
     assert.match(css, /\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*0/);
-    assert.match(css, /\.orbit-diagram-fullview:is\(:hover,\s*:focus-within\)[\s\S]*?\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*1/);
+    assert.match(css, /\.orbit-diagram-fullview:hover\s*>\s*\.orbit-diagrams-zoombar,[\s\S]*?\.orbit-diagrams-zoombar:focus-within[\s\S]*?opacity:\s*1/);
     assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*?\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*1/);
   });
 

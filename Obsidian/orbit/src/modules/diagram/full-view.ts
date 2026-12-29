@@ -125,6 +125,8 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
           const win = (doc.defaultView ?? globalThis) as Window & typeof globalThis;
           const stage = doc.createElement("div");
           stage.className = "orbit-diagrams-stage";
+          stage.tabIndex = -1;
+          stage.setAttribute("data-first", "");
           el.appendChild(stage);
 
           const cloned = cloneSvgForStage(doc, svg);
