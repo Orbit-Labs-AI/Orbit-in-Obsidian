@@ -11,7 +11,10 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
-- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
+- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning `here` (including `archived` via `lifecycle.archive-folder`), `on-its-way`, `deleted` (including `at` and `by` from the register or `lifecycle.moves`/`lifecycle.outcomes`), or `unknown`.
+- `noteScope` (`document.scope`): eager contribution point exposing `NoteScope` (`why`, `watch`) as the single answer to whether Orbit reads a note, covering hidden folders, the configured archive folder, Orbit's excluded and watched folders, the `Orbit/` store folder, and Obsidian's own excluded files (`vaultIgnores`).
+- `checkNote` (`document.check`): read operation explaining whether Orbit reads a note and, if not, why and which setting decides it.
+- `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
