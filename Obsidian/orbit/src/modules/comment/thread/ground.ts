@@ -50,6 +50,7 @@ export const writeKey = (about: Around["about"], on: Key): Key => about(on)?.key
 export interface WhoNamed {
   readonly author: ThreadAuthor;
   readonly label: string;
+  readonly words: Words;
   readonly you: boolean;
 }
 
@@ -179,7 +180,8 @@ export function createCommentEnv(
     const author: ThreadAuthor = named.kind === "agent"
       ? { kind: "agent", name: displayName, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name: displayName };
-    return { author, label: say(authorLabel(named)), you: named.you };
+    const labelWords = authorLabel(named);
+    return { author, label: say(labelWords), words: labelWords, you: named.you };
   };
 
   let pressedFlag = false;

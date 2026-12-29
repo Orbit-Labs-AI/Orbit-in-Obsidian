@@ -39,6 +39,13 @@ export function due(at: string, nowMs: number, closed: boolean): Said {
 }
 
 /** Everything about it, for whoever looks closer. */
+export function atClock(at: string, nowMs: number): Words | null {
+  const date = dateOf(at);
+  if (!date) return null;
+  const days = daysTo(date, nowMs);
+  return days === 0 ? clock(date) : join(day(date, new Date(nowMs), days), clock(date));
+}
+
 export function whole(at: string): Words {
   const date = dateOf(at);
   return date ? both(date, { dateStyle: "full", ...at.length === 10 ? {} : { timeStyle: "long" } }) : asWritten(at);

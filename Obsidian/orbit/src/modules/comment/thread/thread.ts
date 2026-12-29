@@ -2,9 +2,9 @@ import {
   mostPassages, reopenThread, resolveThread,
   type Comment, type CommentKey, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
-import type { Key } from "../../../kernel/index.ts";
+import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, confirm, derived, EmptyState, fill, h, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
   type Child, type Line, type Live, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
@@ -119,12 +119,9 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const scope = privacy(target);
     const writable = canWrite(row);
     const canPoint = writable && scope === "shared";
-    const deleter = view.deletedBeforeReply ? whoOf(view.deletedBeforeReply as import("../../../kernel/index.ts").Stamp) : null;
-    const confirmTitle = visibleComments.length === 0
-      ? words.confirmDeleteEmptyThread
-      : visibleComments.length === 1
-        ? words.confirmDeleteOneThread
-        : fill(words.confirmDeleteThread, { n: visibleComments.length });
+    const deletedStamp = view.deletedBeforeReply as Stamp | null;
+    const deleter = deletedStamp ? whoOf(deletedStamp) : null;
+    const canDeleteThread = writable && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
 
     const moreLines: Line[] = [];
     if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
@@ -135,18 +132,13 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         onPress: () => env.away(() => choose({ on: row.on, thread })),
       });
     }
-    if (writable && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null) {
+    if (canDeleteThread) {
       moreLines.push({
         id: "delete-thread",
         icon: "trash-2",
         label: words.deleteThread,
         section: "danger",
-        onPress: confirm({
-          title: confirmTitle,
-          says: words.deleteSays,
-          act: { label: words.deleteThread, onPress: () => removal.remove("thread", row) },
-          tone: "danger",
-        }),
+        onPress: () => removal.remove("thread", row),
       });
     }
 
@@ -179,10 +171,11 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
 
     return [
       factLine(visibleComments.length, writable, resolved, Boolean(row.$.private)),
-      deleter && h(AlertBar, {
+      deleter && h(KeptAfterDelete, {
         key: "deleted-before-reply",
-        text: fill(words.deletedBeforeReply, { person: deleter.you ? words.you : deleter.label }),
-        ...(writable ? { exits: [{ label: words.keepThread, onPress: () => removal.restore("thread", row) }] } : {}),
+        who: deleter.words,
+        ...(deletedStamp?.at ? { at: deletedStamp.at } : {}),
+        ...(canDeleteThread ? { onDelete: () => removal.remove("thread", row) } : {}),
       }),
       !barrier.value && !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
