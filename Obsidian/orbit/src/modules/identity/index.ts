@@ -97,8 +97,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const provided = context.has(thisDevice) ? context.use(thisDevice) : null;
     const host: IdentityHost = provided ?? unsignedHost(context.device);
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
-    const language = () => context.has(screens) ? context.use(screens).host.language.peek()
-      : context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en";
+    const language = () => (context.has(screens) ? context.use(screens).host?.language?.peek() : undefined)
+      ?? (context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en");
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
     const team = context.workspace.kind === "team";
     const supplied = options.first?.called ?? provided?.called ?? seed?.called ?? "";
@@ -452,7 +452,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.members": roster,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
-        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
+        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host?.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,
         "identity.waiting": waitingForDevices(context, async eye => {
           await read(undefined, eye);
