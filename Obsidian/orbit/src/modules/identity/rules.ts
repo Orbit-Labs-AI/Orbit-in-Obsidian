@@ -119,12 +119,7 @@ function untilOf(cards: readonly Card[]): Pick<Card, "until"> {
   return all.size ? { until: Object.fromEntries([...all].sort(([a], [b]) => a < b ? -1 : 1).map(([key, seen]) => [key, common(seen)!])) } : {};
 }
 
-const runsOf = new WeakMap<SeenActs, Seen>();
-const covers = (seen: SeenActs, act: string): boolean => {
-  const held = runsOf.get(seen) ?? Seen.from(seen.acts);
-  runsOf.set(seen, held);
-  return held.has(act);
-};
+const covers = (seen: SeenActs, act: string): boolean => Seen.from(seen.acts).has(act);
 
 export class Proven {
   readonly card: Card;
