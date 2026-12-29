@@ -559,4 +559,113 @@ describe("fromNote(tree, ways)", () => {
     const text = allStillText(doc);
     assert.equal(text.split("Shared paragraph.").length - 1, 2);
   });
+
+  it("never leaks vault name from empty-label links to obsidian:// or file://", async () => {
+    const md = [
+      "Single file: [](obsidian://open?vault=TopSecretVaultName&file=SingleFile.md).",
+      "Vault only: [](obsidian://open?vault=AnotherSecretVault).",
+      "Subfolder: [](obsidian://open?vault=TopSecretVaultName&file=Private%2FSub%2FReport.md).",
+    ].join("\n\n");
+    const { doc, omissions } = await fromNote(parse(md));
+    const text = allStillText(doc);
+    assert.ok(!text.includes("TopSecretVaultName"), text);
+    assert.ok(!text.includes("AnotherSecretVault"), text);
+    assert.ok(!text.includes("open?vault="), text);
+    assert.ok(!text.includes("Private/Sub"), text);
+    assert.ok(text.includes("SingleFile"), text);
+    assert.ok(text.includes("Report"), text);
+    assert.equal(findOmission(omissions, "vault-link")?.count, 3);
+  });
+
+  it("embeds a heading and its section when the heading sits inside a blockquote or callout", async () => {
+    const quoted = [
+      "> ## Quoted Heading",
+      ">",
+      "> Quoted body paragraph.",
+      ">",
+      "> ### Nested Sub",
+      ">",
+      "> Nested body.",
+      ">",
+      "> ## Sibling Heading",
+      ">",
+      "> Must not appear.",
+    ].join("\n");
+    const callout = [
+      "> [!note] Outer",
+      "> ## Callout Heading",
+      ">",
+      "> Callout body.",
+    ].join("\n");
+    const { doc, omissions } = await fromNote(
+      parse("![[Quoted#Quoted Heading]]\n\n![[Callout#Callout Heading]]"),
+      {
+        note: ref => {
+          if (ref.target === "Quoted") return { key: "Quoted.md", title: "Quoted", tree: parse(quoted) };
+          if (ref.target === "Callout") return { key: "Callout.md", title: "Callout", tree: parse(callout) };
+          return null;
+        },
+      },
+    );
+    const text = allStillText(doc);
+    assert.ok(text.includes("Quoted Heading"), text);
+    assert.ok(text.includes("Quoted body paragraph."), text);
+    assert.ok(text.includes("Nested body."), text);
+    assert.ok(!text.includes("Sibling Heading"), text);
+    assert.ok(!text.includes("Must not appear."), text);
+    assert.ok(text.includes("Callout Heading"), text);
+    assert.ok(text.includes("Callout body."), text);
+    assert.equal(findOmission(omissions, "embed-missing"), undefined);
+  });
+
+  it("keeps footnotes in first-reference document order when named and inline footnotes are mixed", async () => {
+    const md = [
+      "First[^1], then inline^[Inline footnote body], then second[^2], and repeat[^1].",
+      "",
+      "[^2]: Second named body.",
+      "[^1]: First named body.",
+    ].join("\n");
+    const { doc } = await fromNote(parse(md));
+    assert.deepEqual(
+      (doc.footnotes ?? []).map(fn => fn.id),
+      ["1", "inline-1", "2"],
+    );
+    const exported = await exportWord(doc);
+    const validated = validateDocxPackage(exported.bytes);
+    assert.deepEqual(validated.errors, []);
+    const refIds: string[] = [];
+    walkXml(validated.xml.get("word/document.xml")!, node => {
+      if (node.tag === "w:footnoteReference" && node.attrs["w:id"]) refIds.push(node.attrs["w:id"]!);
+    });
+    assert.deepEqual(refIds, ["1", "2", "3", "1"]);
+    const fnBodies: string[] = [];
+    walkXml(validated.xml.get("word/footnotes.xml")!, node => {
+      if (node.tag === "w:footnote" && Number(node.attrs["w:id"]) >= 1) fnBodies.push(collectText(node).trim());
+    });
+    assert.deepEqual(fnBodies, ["First named body.", "Inline footnote body", "Second named body."]);
+  });
+
+  it("reads YAML frontmatter through the shared markdown YAML parser and stays safe on malformed YAML", async () => {
+    const md = [
+      "---",
+      "title: \"Quarter: 2026\"",
+      "author: [\"Lin, Qingyuan\", \"Chen, Zhiyuan\"]",
+      "summary: >",
+      "  Folded summary",
+      "  across lines.",
+      "language: en-US",
+      "---",
+      "",
+      "Body text.",
+    ].join("\n");
+    const res = await fromNote(parse(md));
+    assert.equal(res.doc.meta.title, "Quarter: 2026");
+    assert.equal(res.doc.meta.author, "Lin, Qingyuan, Chen, Zhiyuan");
+    assert.equal(res.doc.meta.summary, "Folded summary across lines.");
+
+    const broken = await fromNote(parse("---\ntitle: [unclosed\n---\n\nFallback body.\n"), { title: "Safe Title" });
+    assert.equal(broken.doc.meta.title, "Safe Title");
+    assert.ok(allStillText(broken.doc).includes("Fallback body."));
+    assert.ok(findOmission(broken.omissions, "properties"));
+  });
 });

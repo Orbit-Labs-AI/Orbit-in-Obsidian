@@ -1,0 +1,155 @@
+import { reminded } from "../../contracts/calendar.ts";
+import { showing } from "../../contracts/detail.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { inboxModule, inboxView, listWaiting, waiting, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
+import { groupMinutes, here, limits, notifyModule, quietHours, rememberTold, systemBanners, thisDevice, told, withdrawTold, type Matter } from "../../contracts/notify.ts";
+import { banners } from "../../contracts/services.ts";
+import { digest, implement, Refusal, type Item, type Key, type Speaker, type Stop } from "../../kernel/index.ts";
+import { screens } from "../../ui/index.ts";
+import { check } from "./check.ts";
+import { reminder, waitingMatter } from "./matters.ts";
+import { followNews } from "./news.ts";
+import { pace, restUntil } from "./pace.ts";
+import { messages, refusal, tell } from "./tell.ts";
+
+export default implement(notifyModule, context => {
+  const system = context.has(banners) ? context.use(banners) : undefined;
+  const ui = context.has(screens) ? context.use(screens) : undefined;
+  const open = new Set<Key>(), track = messages(context);
+  let sources: readonly Item<{}, WaitingSource>[] = [], entries: readonly Listed[] = [], missing = new Set<string>();
+  let identity: IdentityReads | undefined, daily: Matter | undefined;
+  let ready = false, blocked: string | undefined;
+  const schedule = () => context.work.once("tell", "soon", deliver, context.own);
+  const news = followNews(context, schedule), tests = check(context, system);
+  system?.changed?.(schedule, context.signal);
+  let resting: string | null = null;
+  context.settings([groupMinutes, quietHours, systemBanners], schedule);
+  context.items(identityReads, items => { identity = items[0]?.code; });
+  context.items(waiting, items => { sources = items; });
+  context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
+  context.hear(reminded, value => { daily = reminder(context, value); schedule(); });
+  context.live(here, {}, rows => {
+    if (blocked && !rows[0]?.refused) { blocked = undefined; schedule(); }
+  });
+  let stop: Stop | undefined;
+  context.modules(() => {
+    if (!context.isOn(inboxModule)) {
+      stop?.();
+      stop = undefined;
+      entries = [];
+      ready = false;
+    } else if (!stop) stop = context.answer(listWaiting, { limit: limits.remembered }, answer => {
+      entries = answer.entries;
+      missing = new Set(answer.missing.map(row => row.source));
+      ready = true;
+      schedule();
+    });
+  });
+
+  async function deliver(caller: Speaker) {
+    const state = context.own.get(here, thisDevice);
+    const known = new Set(state?.sources);
+    const fresh: Matter[] = [], quiet: Matter[] = [];
+    const mode = context.setting(systemBanners);
+    const front = !system || system.inFront;
+    const looking = front && ui?.visible?.(inboxView);
+    const byMatter = new Map<string, Listed>();
+    const consider = (one: Matter, skip: boolean, entry?: Listed) => {
+      if (context.own.get(told, one.matter)) return;
+      if (skip || looking || front && one.item && open.has(one.item) || !front && mode === "off" || one.kind !== "always" && !context.setting(one.kind)) quiet.push(one);
+      else {
+        fresh.push(one);
+        if (entry) byMatter.set(one.matter, entry);
+      }
+    };
+    for (const entry of entries) {
+      const one = waitingMatter(context, entry, identity);
+      if (one) consider(one, entry.read || !known.has(entry.source), entry);
+    }
+    if (daily) consider(daily, false);
+    if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
+    const activity = news(), now = context.now(), minutes = context.setting(groupMinutes);
+    const inInbox = new Set(entries.map(row => digest(row.item))), recent = new Map<string, string>();
+    if (fresh.length || activity.matters.length) {
+      const since = now - minutes * 60_000;
+      for (const receipt of context.own.all(told)) {
+        if (!receipt.at || Date.parse(receipt.at) > now) continue;
+        if (receipt.inboxItem && Date.parse(receipt.at) >= since) inInbox.add(receipt.inboxItem);
+        if ((recent.get(receipt.group) ?? "") < receipt.at) recent.set(receipt.group, receipt.at);
+      }
+    }
+    for (const one of activity.matters) consider(one, !known.has(one.source) || !!one.item && inInbox.has(digest(one.item)));
+    const rest = restUntil(context.setting(quietHours), new Date(now));
+    const plan = pace(fresh, key => recent.get(key), new Date(now).toISOString(), {
+      minutes, rest: rest ?? (resting && Date.parse(resting) <= now ? resting : null),
+    });
+    resting = rest;
+    if (plan.next) context.work.after(Date.parse(plan.next) - now, "next", schedule, context.own);
+    else context.work.forget("next");
+    quiet.push(...plan.quiet);
+    for (const source of activity.sources) known.add(source);
+    const added = known.size !== (state?.sources?.length ?? 0) || ready && !state?.sources;
+    for (let i = 0; i < quiet.length; i += limits.atOnce) await caller.call(rememberTold, {
+      told: quiet.slice(i, i + limits.atOnce).map(({ matter, group }) => ({ matter, group, quiet: true })),
+    });
+    if (added) await caller.call(rememberTold, { told: [], sources: [...known] });
+    if (!front && blocked && blocked === system?.state) return;
+    if (plan.banners.length && state?.refused && !front) {
+      blocked = undefined;
+      await caller.call(rememberTold, { told: [], refused: false });
+    }
+    for (const batch of plan.banners) {
+      const entry = batch.length === 1 ? byMatter.get(batch[0]!.matter) : undefined;
+      const receipts = batch.map(({ matter, group }) => {
+        const waiting = byMatter.get(matter);
+        return { matter, group, ...(waiting && { inboxItem: digest(waiting.item) }) };
+      });
+      await caller.call(rememberTold, { told: receipts });
+      if (context.signal.aborted) return;
+      const source = entry && sources.find(item => item.id === entry.source);
+      if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, async () => {
+        if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
+      })) continue;
+      if (context.signal.aborted) return;
+      blocked = system?.state;
+      const back = receipts.map(one => one.matter);
+      await caller.call(withdrawTold, { back }, { expect: back.map(key => context.own.get(told, key)!.$.revision) });
+      await caller.call(rememberTold, { told: [], refused: true });
+      refusal(track, ui, system);
+      break;
+    }
+  }
+
+  return {
+    alarms: schedule,
+    operations: {
+      ...tests.operations,
+      confirmTest(tx, { seen }) {
+        const test = seen ? "seen" : "missed";
+        if (!tx.get(here, thisDevice)?.test) throw new Refusal("not-allowed", notifyModule.name);
+        tx.change(here, thisDevice, { test });
+      },
+      rememberTold(tx, input) {
+        if (tx.by.agent) throw new Refusal("not-allowed", rememberTold.name);
+        for (const { matter, group, quiet, inboxItem } of input.told) {
+          if (tx.get(told, matter)) continue;
+          tx.create(told, { group, ...(inboxItem && { inboxItem }), ...(!quiet && { at: tx.now }) }, { key: matter });
+        }
+        if (input.sources || input.refused !== undefined || input.test) {
+          const data = { ...(input.sources && { sources: input.sources }), ...(input.test && { test: input.test }) };
+          const patch = { ...data, ...(input.refused !== undefined && { refused: input.refused ? tx.now : null }) };
+          if (tx.get(here, thisDevice)) tx.change(here, thisDevice, patch);
+          else tx.create(here, { ...data, ...(input.refused && { refused: tx.now }) }, { key: thisDevice });
+        }
+      },
+      withdrawTold(tx, { back }) {
+        if (tx.by.agent) throw new Refusal("not-allowed", withdrawTold.name);
+        for (const key of back) tx.delete(told, key);
+      },
+    },
+    gives: {
+      "notify.test": tests.lines,
+      "notify.mobile-banners": (_, show) => show([{ kind: "says", id: "notify.mobile", says: banners.missing, places: {} }]),
+    },
+  };
+});

@@ -28,7 +28,6 @@ function buildNoteWays(
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
-    parseProperties: yaml => adapter.parseFrontmatter("---\n" + yaml + "\n---\n"),
     note: async ref => {
       const targetPath = adapter.resolveLink(ref.target, note.path);
       if (!targetPath) return null;
