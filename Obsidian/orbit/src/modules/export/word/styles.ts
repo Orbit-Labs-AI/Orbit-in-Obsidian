@@ -1,3 +1,4 @@
+import { eastAsianFonts } from "./fonts.ts";
 import type { StillTheme } from "../../../shared/still-theme.ts";
 import { isCjkLanguage, paperDimensionsMm } from "./themes.ts";
 import { escapeXml, mmToTwip, normalizeHex, ptToHalfPt, ptToTwip } from "./sanitize.ts";
@@ -22,25 +23,25 @@ export function textHeightTwip(theme: StillTheme, orientationOverride?: "portrai
   return Math.max(2880, mmToTwip(contentMm));
 }
 
-export function buildStylesXml(theme: StillTheme, languageOverride?: string): string {
+export function buildStylesXml(theme: StillTheme, languageOverride?: string, east = eastAsianFonts(theme.fonts)): string {
   const effectiveLang = (languageOverride ?? theme.language).trim() || "en-US";
   const cjk = isCjkLanguage(effectiveLang);
   const bodyLang = cjk ? "en-US" : effectiveLang;
   const eastAsiaLang = cjk ? effectiveLang : "zh-CN";
 
   const latinBody = theme.fonts.latin.primary;
-  const eastBody = theme.fonts.eastAsia.primary;
+  const eastBody = east.body.primary;
   const latinHead = (theme.fonts.headingLatin ?? theme.fonts.latin).primary;
-  const eastHead = (theme.fonts.headingEastAsia ?? theme.fonts.eastAsia).primary;
+  const eastHead = east.heading.primary;
   const isOldStyleFont = (name: string) => /georgia|hoefler|palatino|constantia/i.test(name);
   const tableLatin =
     theme.fonts.tableLatin?.primary ??
     (isOldStyleFont(latinBody) ? (isOldStyleFont(latinHead) ? "Times New Roman" : latinHead) : latinBody);
-  const tableEast = theme.fonts.tableEastAsia?.primary ?? eastBody;
+  const tableEast = east.table.primary;
   const tableHeaderLatin =
     theme.fonts.tableLatin?.primary ?? (isOldStyleFont(latinHead) ? "Times New Roman" : latinHead);
   const monoFont = theme.fonts.mono.primary;
-  const quoteEast = cjk ? "Kaiti SC" : eastBody;
+  const quoteEast = cjk ? east.quote.primary : eastBody;
   const tableExactLine = Math.max(220, Math.round(theme.sizes.tablePt * 20 * 1.42));
   const coverTitleLine = Math.max(360, Math.round(theme.sizes.coverTitlePt * 20 * 1.24));
 
@@ -991,70 +992,4 @@ ${tocStyles}
   </w:rPr>
 </w:style>
 </w:styles>`;
-}
-
-type FontDecl = {
-  readonly name: string;
-  readonly altName: string;
-  readonly charset: string;
-  readonly family: "roman" | "swiss" | "modern" | "script";
-  readonly pitch: "variable" | "fixed";
-};
-
-function guessFontMeta(name: string): { charset: string; family: FontDecl["family"]; pitch: FontDecl["pitch"] } {
-  const low = name.toLowerCase();
-  if (/menlo|consolas|courier|mono|fira code|jetbrains/.test(low)) {
-    return { charset: "00", family: "modern", pitch: "fixed" };
-  }
-  if (/song|simsun|mincho|serif|georgia|times|cambria|garamond/.test(low)) {
-    const isCjk = /song|simsun|mincho|cjk/.test(low);
-    return { charset: isCjk ? "86" : "00", family: "roman", pitch: "variable" };
-  }
-  if (/kai/.test(low)) {
-    return { charset: "86", family: "script", pitch: "variable" };
-  }
-  const isCjk = /pingfang|yahei|heiti|dengxian|hiragino|noto.*cjk|source han/.test(low);
-  return { charset: isCjk ? "86" : "00", family: "swiss", pitch: "variable" };
-}
-
-export function buildFontTableXml(theme: StillTheme): string {
-  const seen = new Set<string>();
-  const decls: FontDecl[] = [];
-
-  const addPair = (primary: string, fallback: string) => {
-    const p = primary.trim();
-    const f = fallback.trim();
-    if (p && !seen.has(p)) {
-      seen.add(p);
-      decls.push({ name: p, altName: f || p, ...guessFontMeta(p) });
-    }
-    if (f && !seen.has(f)) {
-      seen.add(f);
-      decls.push({ name: f, altName: p || f, ...guessFontMeta(f) });
-    }
-  };
-
-  addPair(theme.fonts.latin.primary, theme.fonts.latin.fallback);
-  addPair(theme.fonts.eastAsia.primary, theme.fonts.eastAsia.fallback);
-  if (theme.fonts.headingLatin) addPair(theme.fonts.headingLatin.primary, theme.fonts.headingLatin.fallback);
-  if (theme.fonts.headingEastAsia) addPair(theme.fonts.headingEastAsia.primary, theme.fonts.headingEastAsia.fallback);
-  if (theme.fonts.tableLatin) addPair(theme.fonts.tableLatin.primary, theme.fonts.tableLatin.fallback);
-  else addPair("Helvetica Neue", "Arial");
-  if (theme.fonts.tableEastAsia) addPair(theme.fonts.tableEastAsia.primary, theme.fonts.tableEastAsia.fallback);
-  addPair(theme.fonts.mono.primary, theme.fonts.mono.fallback);
-  addPair("Kaiti SC", "KaiTi");
-  addPair("Cambria Math", "STIX Two Math");
-  addPair("Arial Unicode MS", "Segoe UI Symbol");
-
-  const entries = decls
-    .map(
-      (d) =>
-        `  <w:font w:name="${escapeXml(d.name)}"><w:altName w:val="${escapeXml(d.altName)}"/><w:charset w:val="${d.charset}"/><w:family w:val="${d.family}"/><w:pitch w:val="${d.pitch}"/></w:font>`,
-    )
-    .join("\n");
-
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-${entries}
-</w:fonts>`;
 }

@@ -23,4 +23,5 @@ export {
   type LocaleLabels,
   type StillThemePatch,
 } from "./themes.ts";
-export { buildFontTableXml, buildStylesXml } from "./styles.ts";
+export { buildFontTableXml } from "./fonts.ts";
+export { buildStylesXml } from "./styles.ts";

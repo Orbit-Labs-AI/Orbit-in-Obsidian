@@ -1,3 +1,4 @@
+import { pingFang, songti } from "./fonts.ts";
 import type { StillLanguage } from "../../../shared/still.ts";
 import type {
   StillColors,
@@ -110,11 +111,11 @@ export const zhReportTheme: StillTheme = {
   language: "zh-CN",
   fonts: {
     latin: { primary: "Times New Roman", fallback: "Georgia" },
-    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    eastAsia: songti,
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
-    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    headingEastAsia: pingFang,
     tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
-    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    tableEastAsia: songti,
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -206,11 +207,11 @@ export const enReportTheme: StillTheme = {
   language: "en-US",
   fonts: {
     latin: { primary: "Georgia", fallback: "Times New Roman" },
-    eastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    eastAsia: pingFang,
     headingLatin: { primary: "Helvetica Neue", fallback: "Calibri" },
-    headingEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    headingEastAsia: pingFang,
     tableLatin: { primary: "Helvetica Neue", fallback: "Arial" },
-    tableEastAsia: { primary: "PingFang SC", fallback: "Microsoft YaHei" },
+    tableEastAsia: pingFang,
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {
@@ -296,11 +297,11 @@ export const academicPaperTheme: StillTheme = {
   language: "en-US",
   fonts: {
     latin: { primary: "Times New Roman", fallback: "Georgia" },
-    eastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    eastAsia: songti,
     headingLatin: { primary: "Times New Roman", fallback: "Georgia" },
-    headingEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    headingEastAsia: songti,
     tableLatin: { primary: "Times New Roman", fallback: "Times New Roman" },
-    tableEastAsia: { primary: "Songti SC", fallback: "SimSun" },
+    tableEastAsia: songti,
     mono: { primary: "Menlo", fallback: "Consolas" },
   },
   sizes: {

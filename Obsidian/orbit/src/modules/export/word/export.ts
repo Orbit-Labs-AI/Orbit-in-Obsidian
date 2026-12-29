@@ -26,7 +26,8 @@ import {
   sanitizeXmlText,
   twipToPx,
 } from "./sanitize.ts";
-import { buildFontTableXml, buildStylesXml, textHeightTwip, textWidthTwip } from "./styles.ts";
+import { buildFontTableXml, eastAsianFonts } from "./fonts.ts";
+import { buildStylesXml, textHeightTwip, textWidthTwip } from "./styles.ts";
 import { buildTable, shouldUseLandscapeForTable } from "./tables.ts";
 import {
   isCjkLanguage,
@@ -238,11 +239,8 @@ function ensureOrderedStartRef(ctx: BuildContext, level: number, start: number):
   return key;
 }
 
-function createNumberingConfig(
-  docx: typeof DocxModule,
-  theme: StillTheme,
-  ctx: BuildContext,
-): DocxModule.INumberingOptions {
+function createNumberingConfig(ctx: BuildContext, eastFont: string): DocxModule.INumberingOptions {
+  const { docx, theme } = ctx;
   const bullets = ["•", "◦", "▪", "‣", "•", "◦", "▪", "‣", "•"];
   const orderedFormats = [
     docx.LevelFormat.DECIMAL,
@@ -255,7 +253,6 @@ function createNumberingConfig(
     docx.LevelFormat.LOWER_LETTER,
     docx.LevelFormat.LOWER_ROMAN,
   ];
-  const eastFont = theme.fonts.eastAsia.primary;
   const latinFont = theme.fonts.latin.primary;
 
   const makeOrderedLevels = (overrideLevel?: number, overrideStart?: number) =>
@@ -2186,8 +2183,9 @@ export async function exportWord(
     };
   });
 
-  const externalStyles = buildStylesXml(theme, effectiveLanguage);
-  const fontTableXml = buildFontTableXml(theme);
+  const east = eastAsianFonts(theme.fonts);
+  const externalStyles = buildStylesXml(theme, effectiveLanguage, east);
+  const fontTableXml = buildFontTableXml(theme, east);
 
   const wordDoc = new docx.Document({
     ...(doc.meta.title ? { title: collapseSingleLine(doc.meta.title) } : {}),
@@ -2198,7 +2196,7 @@ export async function exportWord(
     lastModifiedBy: doc.meta.author ? sanitizeXmlText(doc.meta.author) : "Orbit in Obsidian",
     compatibility: { doNotExpandShiftReturn: true },
     externalStyles,
-    numbering: createNumberingConfig(docx, theme, ctx),
+    numbering: createNumberingConfig(ctx, east.body.primary),
     ...(Object.keys(footnotesRecord).length > 0 ? { footnotes: footnotesRecord } : {}),
     sections: docxSections,
   });
