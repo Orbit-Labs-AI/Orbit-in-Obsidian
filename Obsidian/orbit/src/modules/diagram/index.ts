@@ -1,8 +1,9 @@
-import { diagramFitWidth, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
+import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramFolderSections, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
-import { files, implement, Refusal, type Context, type Item, type Look, type Point } from "../../kernel/index.ts";
+import { files, filesChanged, implement, Refusal, type Context, type Item, type Look, type Point } from "../../kernel/index.ts";
 import { createDiagramChecker } from "../../shared/diagram/check.ts";
+import { screens } from "../../ui/index.ts";
 
 const optionalHost = (context: Context): DiagramHost | null => { try { return context.use(diagramHost); } catch { return null; } };
 const readSettings = (eye: { setting<T>(of: { readonly normal: T }): T }): DiagramSettings => ({
@@ -25,7 +26,36 @@ function cleanTarget(raw: string): { readonly path: string; readonly invalid: bo
 }
 
 export default implement(diagramModule, context => {
-  context.hear(surroundingsChanged, () => { optionalHost(context)?.followLanguage(); });
+  const ui = context.has(screens) ? context.use(screens) : null;
+  if (ui) {
+    optionalHost(context)?.followLanguage(ui.host.language.peek());
+    context.defer(ui.host.language.subscribe(lang => { optionalHost(context)?.followLanguage(lang); }));
+  }
+  context.hear(surroundingsChanged, next => {
+    optionalHost(context)?.followLanguage(ui ? ui.host.language.peek() : next.language);
+  });
+  context.hear(filesChanged, ({ files: changed, moved }) => {
+    if (moved.some(item => item.folder) || changed.some(item => item.is === "created" || item.is === "deleted")) {
+      optionalHost(context)?.refreshFolderMaps?.();
+    }
+  });
+  let stopSectionsWatch: (() => void) | null = null;
+  let sectionGen = 0;
+  context.defer(() => { stopSectionsWatch?.(); stopSectionsWatch = null; optionalHost(context)?.setFolderSections?.(null); });
+  context.defer(context.items(diagramFolderSections, items => {
+    const gen = ++sectionGen;
+    stopSectionsWatch?.();
+    stopSectionsWatch = null;
+    const first = items[0];
+    if (!first) { optionalHost(context)?.setFolderSections?.(null); return; }
+    const apply = (provider: DiagramFolderSections) => {
+      if (gen !== sectionGen || context.signal.aborted) return;
+      optionalHost(context)?.setFolderSections?.(provider);
+      stopSectionsWatch = provider.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
+    };
+    if (first.code) apply(first.code);
+    else void first.load().then(apply, () => {});
+  }));
   const listed = <Data, Code>(point: Point<Data, Code>) => {
     let items: readonly Item<Data, Code>[] = [];
     const { promise, resolve } = Promise.withResolvers<void>();

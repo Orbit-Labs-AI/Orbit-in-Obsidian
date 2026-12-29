@@ -302,7 +302,16 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       const folderTree: any = { path: "", name: "", children: [{ path: "Product", name: "Product", children: [] }, { path: "Memory", name: "Memory", children: [] }] };
       const diagnostics: any[] = [];
       let lang: Language = "zh";
+      let retiredSplitReads = 0;
       const app: any = {
+        plugins: {
+          plugins: new Proxy({}, {
+            get(_target, prop) {
+              if (prop === "orbit-split-explorer") { retiredSplitReads += 1; return { api: { sectionOf: () => "agent" } }; }
+              return undefined;
+            },
+          }),
+        },
         orbitDiagnostics: { version: 1, push() { throw new Error("sink exploded"); } },
         vault: {
           getName: () => "Vault",
@@ -387,8 +396,12 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       assert.equal(copyBtn?.getAttribute("aria-label"), "复制图片");
       assert.equal(fullBtn?.getAttribute("aria-label"), "全尺寸查看");
 
+      assert.equal(wsHandlers.has("orbit-split-view:changed"), false, "must not listen to dead orbit-split-view:changed");
+      assert.equal(wsHandlers.has("orbit-language:changed"), false, "must not listen to dead orbit-language:changed");
+      assert.equal(wsHandlers.has("orbit-personal:loaded"), false, "must not listen to dead orbit-personal:loaded");
+
       lang = "en";
-      for (const fn of wsHandlers.get("orbit-language:changed") ?? []) fn();
+      assert.equal(runtime.host.followLanguage("en"), true);
       assert.equal(copyBtn?.getAttribute("aria-label"), "Copy image");
       assert.equal(fullBtn?.getAttribute("aria-label"), "Full size");
 
@@ -436,6 +449,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       await new Promise(r => setImmediate(r));
       assert.equal(updatedSources.length, 1);
       assert.match(updatedSources[0]!, /Design/);
+      assert.equal(retiredSplitReads, 0, "must never query retired orbit-split-explorer plugin");
 
       const origNow = performance.now;
       let tick = 1000;

@@ -1,4 +1,4 @@
-import { contract, fence, flag, list, maybe, operation, orNull, service, setting, shape, text, whole, type Json, type Of, type Service } from "../kernel/index.ts";
+import { contract, fence, flag, list, maybe, operation, orNull, point, service, setting, shape, text, whole, type Json, type Language, type Of, type Service } from "../kernel/index.ts";
 
 export interface DiagramSettings { readonly orbitTheme: boolean; readonly fitWidth: boolean; readonly fullSizeButton: boolean }
 
@@ -35,9 +35,24 @@ export function sanitizeLegacyDiagramSettings(raw: unknown): DiagramSettings {
 
 export type DiagramNoteRead = { readonly path: string; readonly text: string } | "folder" | "not-found" | null;
 
+export interface DiagramFolderSections {
+  paneFolders?(): { readonly upper?: readonly string[]; readonly middle?: readonly string[]; readonly agent?: readonly string[] } | null;
+  sectionOf?(path: string): "human" | "agent" | null;
+  kindOf?(path: string): string | null;
+  watch?(listener: () => void): () => void;
+}
+
+export const diagramFolderSections = point<Record<string, never>, DiagramFolderSections>({
+  id: "diagram.folder-sections",
+  feature: "diagram.folders",
+  name: { zh: "文件夹示意图分区来源", en: "Folder map section provider" },
+});
+
 export interface DiagramHost {
   applySettings(settings: DiagramSettings): void;
-  followLanguage(): boolean;
+  followLanguage(language?: Language): boolean;
+  setFolderSections?(sections: DiagramFolderSections | null): void;
+  refreshFolderMaps?(): void;
   redrawAll(all?: boolean): void;
   check(
     target: string,
@@ -148,6 +163,7 @@ export const diagramModule = contract({
   what: { zh: "用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。", en: "Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax." },
   settings: [diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme],
   operations: { checkDiagrams, redrawDiagrams },
+  points: [diagramFolderSections],
   gives: [foldersFence, heatmapFence],
   skill: {
     zh: "写热力图、文件夹示意图或检查笔记中的 Mermaid 示意图语法时，使用 diagram.check。",

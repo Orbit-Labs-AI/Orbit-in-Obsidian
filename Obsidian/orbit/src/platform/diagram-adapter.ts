@@ -8,7 +8,7 @@ const loadObsidianMermaid = async (): Promise<unknown> => {
   const fn = (obsidian as { loadMermaid?: () => Promise<unknown> }).loadMermaid;
   return typeof fn === "function" ? fn() : null;
 };
-import type { DiagramCheckReport, DiagramHost, DiagramNoteRead, DiagramSettings } from "../contracts/diagram.ts";
+import type { DiagramCheckReport, DiagramFolderSections, DiagramHost, DiagramNoteRead, DiagramSettings } from "../contracts/diagram.ts";
 import type { Clipboard } from "../contracts/services.ts";
 import type { Language } from "../kernel/index.ts";
 import { createDiagramChecker } from "../shared/diagram/check.ts";
@@ -26,7 +26,7 @@ const WORDS = {
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
-export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
+export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly getSplit?: () => SplitViewLike | null; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
 export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
@@ -126,8 +126,10 @@ class FullViewModal extends Modal {
 }
 
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
-  const { app, getLanguage, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
-  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = getLanguage() === "zh" ? "zh" : "en";
+  const { app, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
+  const readLanguage = (): Language => (options.getLanguage() === "zh" ? "zh" : "en");
+  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = readLanguage();
+  let folderSections: DiagramFolderSections | null = null;
   let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
   let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
@@ -137,7 +139,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>();
   const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
 
-  const words = () => WORDS[getLanguage() === "zh" ? "zh" : "en"];
+  const words = () => WORDS[shownLang];
   const diag = (level: "warn" | "perf", event: string, ms?: number, data?: Record<string, unknown>) => {
     const entry: DiagramDiagnostic = { level, event: `diagrams.${event}`, ...(ms !== undefined ? { ms } : {}), ...(data ? { data } : {}) };
     onDiagnostic?.(entry);
@@ -334,7 +336,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   }
 
   const vaultLookup = (): FolderVaultLike => { const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null; return { name: app.vault?.getName?.() ?? "Vault", root, get: p => { const n = normalizeVaultPath(p); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); } }; };
-  const splitApi = (): SplitViewLike | null => (app as unknown as { plugins?: { plugins?: Record<string, { api?: SplitViewLike }> } }).plugins?.plugins?.["orbit-split-explorer"]?.api ?? null;
+  const splitApi = (): SplitViewLike | null => folderSections ?? options.getSplit?.() ?? null;
   const mapLabels = (): FolderMapLabels => { const t = words(); return { upper: t.mapUpper, middle: t.mapMiddle, agent: t.mapAgent }; };
 
   class LiveFolderMap {
@@ -422,13 +424,20 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (fullChanged) refreshAllTools();
       if (themeChanged) { styleVersion += 1; this.redrawAll(false); }
     },
-    followLanguage() {
-      const next: Language = getLanguage() === "zh" ? "zh" : "en";
+    followLanguage(language?: Language) {
+      const next: Language = language ?? readLanguage();
       if (next === shownLang) return false;
       shownLang = next;
       refreshAllTools();
       for (const map of [...folderMaps]) map.changed();
       return true;
+    },
+    setFolderSections(sections) {
+      folderSections = sections;
+      redrawFolderMaps();
+    },
+    refreshFolderMaps() {
+      redrawFolderMaps();
     },
     redrawAll(all = false) {
       if (unloaded) return;
@@ -456,9 +465,6 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
         ws.on("css-change", () => { themeEpoch += 1; for (const hm of [...heatmaps]) hm.refresh(false); }),
         ws.on("window-open" as never, ((win: { doc?: Document }, opened?: Window) => { const d = win?.doc ?? opened?.document; if (d) markBody(d); }) as never),
         ws.on("window-close" as never, ((win: { win?: Window }, closed?: Window) => { const w = win?.win ?? closed; if (w) { lazyObservers.get(w)?.disconnect(); lazyObservers.delete(w); } }) as never),
-        ws.on("orbit-split-view:changed" as never, (() => redrawFolderMaps()) as never),
-        ws.on("orbit-language:changed" as never, (() => host.followLanguage()) as never),
-        ws.on("orbit-personal:loaded" as never, (() => host.followLanguage()) as never),
       );
     }
     ws?.onLayoutReady?.(() => {

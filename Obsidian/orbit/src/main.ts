@@ -205,7 +205,7 @@ export default class OrbitPlugin extends Plugin {
       });
       const diagrams = this.#diagrams = createObsidianDiagramAdapter({
         app: this.app,
-        getLanguage: () => services.surroundings.service.language,
+        getLanguage: () => shell.host.language.peek(),
         clipboard: services.clipboard,
       });
       diagrams.start();
