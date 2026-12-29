@@ -15,7 +15,7 @@ Says which model is used, through which account and within which limits.
 
 ### Maximum tokens per answer (`model.longest-answer`)
 
-Caps the number of tokens one answer may use, reasoning included; an answer that reaches the cap is cut there and marked. Lower caps of a model still apply; 0 lets the model decide. If a model can't keep to a cap, nothing is sent and Orbit says why.
+Caps the number of tokens one answer may use, reasoning included; an answer that reaches the cap is cut there and marked. Lower model-specific caps still apply; 0 lets the model decide. If a model can't keep to a cap, nothing is sent and Orbit says why.
 
 | Property | Value |
 | --- | --- |
