@@ -26,7 +26,8 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Changed
 
-- On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
+- Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
+- On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
 
 ### Fixed
 
