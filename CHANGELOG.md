@@ -30,6 +30,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Erase for good without Git**: In a personal workspace where Git sync is off and Obsidian Sync is not set up, erasing a record for good now removes the old log file as soon as its verified rewritten copy stands on disk instead of waiting forever for sync confirmation, while keeping the wait whenever Git sync is on (including offline, paused or not yet started), Obsidian Sync is active, or sync state cannot be confirmed.
 - **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
 - Permanent erasure now validates reviewed revisions atomically with committing the erase act so edits or incoming sync changes arriving in between stop the erase and survive, persists pending private attachment removals across crashes for next-start cleanup, sets aside a damaged local device record file once without blocking remaining cleanup, and reports every unreachable copy accurately in the preview (including Obsidian Sync with Git backup, other devices on shared records, and an explicit notice when Git history of private items cannot be checked).
 
