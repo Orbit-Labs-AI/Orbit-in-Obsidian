@@ -256,6 +256,10 @@ test("roomOf accounts for all four safe areas, window-inset-top, keyboard, visua
     bar.getBoundingClientRect = () => ({ left: 0, top: 464, right: 390, bottom: 508, width: 390, height: 44, x: 0, y: 464, toJSON() {} });
     body.append(bar);
     assert.deepEqual(roomOf(env.win), { left: 0, top: 59, width: 390, height: 405 });
+    // When keyboard closes while .mobile-toolbar still holds a mid-transition rect.top, roomOf restores immediately
+    docEl.style.removeProperty("--keyboard-height");
+    assert.deepEqual(roomOf(env.win), { left: 0, top: 59, width: 390, height: 741 });
+    docEl.style.setProperty("--keyboard-height", "336px");
     bar.style.display = "none";
     assert.deepEqual(roomOf(env.win), { left: 0, top: 59, width: 390, height: 449 });
     bar.remove();

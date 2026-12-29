@@ -133,18 +133,16 @@ function insetPx(
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function mobileToolbarTop(win: Win, viewBottom: number, winH: number, keyboard: number): number {
+function mobileToolbarTop(win: Win, baseBottom: number, vBottom: number, winH: number, keyboard: number): number {
   const bar = win.document.querySelector<HTMLElement>(".mobile-toolbar");
-  if (!bar) return viewBottom;
+  if (!bar) return baseBottom;
   let cs: CSSStyleDeclaration | null = null;
   try { cs = win.getComputedStyle(bar); } catch { cs = null; }
-  if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return viewBottom;
+  if (cs && (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0)) return baseBottom;
   const rect = bar.getBoundingClientRect();
   const height = rect.height > 0 ? rect.height : insetPx(win, "--mobile-toolbar-height", "marginLeft", false);
-  if (height <= 0) return viewBottom;
-  if (rect.height > 0 && rect.top < viewBottom && rect.bottom > 0) return Math.min(viewBottom, rect.top);
-  if (keyboard > 0 || rect.height > 0) return Math.min(viewBottom, winH - keyboard - height);
-  return viewBottom;
+  if (height <= 0) return baseBottom;
+  return Math.min(baseBottom, Math.min(vBottom, winH - keyboard) - height);
 }
 
 function keyboardPx(win: Win): number {
@@ -172,7 +170,7 @@ export function roomOf(win: Win): Box {
   const top = Math.max(vTop, safeTop);
   const right = Math.min(vRight, winW - safeRight);
   const baseBottom = Math.min(vBottom, winH - safeBottom, winH - keyboard);
-  const bottom = mobileToolbarTop(win, baseBottom, winH, keyboard);
+  const bottom = mobileToolbarTop(win, baseBottom, vBottom, winH, keyboard);
   return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
@@ -219,6 +217,7 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
       ro.observe(barEl);
       stops.push(() => ro.disconnect());
     }
+    stops.push(life.on(barEl, "transitionend", check));
     barEnd = () => { for (const stop of stops) stop(); };
   };
   if (typeof MO === "function") {
