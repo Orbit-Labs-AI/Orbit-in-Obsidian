@@ -8,12 +8,12 @@ import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/s
 import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { syncDevice, transport } from "../../contracts/sync.ts";
-import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { offer as offerService, Orbit, privatePath, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { deviceName } from "./form.ts";
-import { backupProof, device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
+import { backupProof, canResumeDevice, device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
 import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
@@ -27,6 +27,7 @@ import {
   loadRoster,
   othersOf,
   profileFor,
+  recoveryCandidates,
   touchPresent,
   type PersonChange,
   type Roster,
@@ -161,19 +162,27 @@ async function hasDeviceLog(files: Storage, deviceId: string): Promise<boolean> 
   return false;
 }
 
+async function chooseFirst(): Promise<never> {
+  throw new Refusal("read-only", {
+    en: "Choose who you are on this device before writing.",
+    zh: "请先选择这台设备的使用者，再写入内容。",
+  });
+}
+
 function unclaimedStorage(files: Storage): Storage {
-  const refuse = (): never => {
-    throw new Refusal("read-only", {
-      en: "Choose who you are on this device before writing.",
-      zh: "请先选择这台设备的使用者，再写入内容。",
-    });
-  };
   return {
-    ...files,
     get keeps() { return files.keeps; },
-    list: (folder, _, also) => files.list(folder, undefined, also),
-    write: async () => refuse(),
-    remove: async () => refuse(),
+    async list(folder, _, also, scan) {
+      if (privatePath(folder)) return [];
+      const seen = await files.list(folder, undefined, also && !privatePath(also) ? also : undefined, scan);
+      return seen.filter(file => !privatePath(file.path));
+    },
+    read: async path => privatePath(path) ? undefined : files.read(path),
+    ...(files.readBytes && { readBytes: async path => privatePath(path) ? undefined : files.readBytes!(path) }),
+    ...(files.stat && { stat: async path => privatePath(path) ? undefined : files.stat!(path) }),
+    write: chooseFirst,
+    ...(files.writeBytes && { writeBytes: chooseFirst }),
+    remove: chooseFirst,
   };
 }
 
@@ -323,18 +332,18 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     let roster: Roster | null = loaded?.roster ?? null;
     let pendingCandidates: readonly VaultPerson[] | undefined;
 
-    if (!roster && memory.writable()) {
+    if (roster) {
+      const { prefix, device } = currentOf(roster);
+      const record = prefix ? (await memory.local.read([prefix + "device"])).get(prefix + "device") : saved.get("device");
+      if (!canResumeDevice(record, !!device)) {
+        const discovered = space.kind === "solo" ? await abortable(discoverVaultPersons(place.files, true), signal) : [];
+        pendingCandidates = await recoveryCandidates(memory.local, roster, discovered);
+      }
+    } else if (memory.writable()) {
       const discovered = await abortable(discoverVaultPersons(place.files, space.kind === "solo"), signal);
       if (discovered.length === 0) {
         const init = await changePerson(memory.local, { kind: "fresh" }, { now: time.now() });
         roster = init.roster;
-      } else if (space.kind === "solo" && discovered.length === 1) {
-        const init = await changePerson(memory.local, { kind: "adopt", person: discovered[0]!, peers: discovered, mode: "solo" }, { now: time.now() });
-        roster = init.roster;
-        tell({
-          en: "Continued as the previous author with a new comparison code. You can change this in Identity.",
-          zh: "已接续原有作者并使用新的核对码，可在“身份与设备”中更改。",
-        });
       } else {
         pendingCandidates = discovered;
       }
@@ -366,6 +375,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       });
 
     const formBase = place.mobile ? "phone" as const : "computer" as const;
+    if (pendingCandidates || (!loaded && memory.checkDevice)) tell(rebuilt);
     if (pendingCandidates) {
       const storage = unclaimedStorage(place.files);
       const local = memoryLocal();
@@ -373,7 +383,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       const disk: Disk = {
         ...storage, watch: observe,
         get keeps() { return storage.keeps; },
-        list: (folder, _, also) => storage.list(folder, undefined, also),
       };
       const { carrier } = offline(disk, () => method === "git" ? "git" : "folder");
       const unclaimedProfile = {
@@ -401,8 +410,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         kind: space.kind,
         candidates: pendingCandidates,
         choose(choice) {
+          if (closed || signal.aborted || lifetime.signal.aborted) return chooseFirst();
           const target: PersonChange = choice === "new"
-            ? { kind: "fresh", ...(space.kind === "solo" ? { peers: pendingCandidates } : {}) }
+            ? { kind: "fresh", mode: space.kind, peers: pendingCandidates }
             : {
                 kind: "adopt",
                 person: pendingCandidates!.find(c => c.id === choice) ?? (() => { throw new Error("Unknown person choice"); })(),
@@ -415,7 +425,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       if (!signal.aborted && !lifetime.signal.aborted) options.askIdentity?.(pendingIdentity);
       const pictures = createLastPictures(local);
       if (!signal.aborted) options.onPictures?.(pictures);
-      return { host, orbit: opened, pictures, pendingIdentity, changePerson: performPersonChange, close };
+      return { host, orbit: opened, pictures, pendingIdentity, changePerson: chooseFirst, close };
     }
 
     const storage = guarded(place.files, memory.writable, tell, status.paused);
@@ -424,7 +434,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : (writable ? memory.local : projection());
     const pictures = createLastPictures(local);
     if (!signal.aborted) options.onPictures?.(pictures);
-    if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const current = roster ? currentOf(roster) : { id: random(32), prefix: "", lastDay: "", groups: [] as readonly string[] };
     const others = roster ? othersOf(roster) : [];
