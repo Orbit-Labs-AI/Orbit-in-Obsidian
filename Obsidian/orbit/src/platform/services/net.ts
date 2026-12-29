@@ -24,6 +24,7 @@ export interface NetController {
   readonly service: Net;
   readonly stats: Readonly<NetStats>;
   readonly enabled: boolean;
+  readonly switchedOff: AbortSignal;
   setEnabled(on: boolean): void;
   dispose(): void;
 }
@@ -255,6 +256,7 @@ export function createNetController(options: {
     service,
     stats,
     get enabled() { return !switchStop.signal.aborted; },
+    get switchedOff() { return switchStop.signal; },
     setEnabled,
     dispose,
   };

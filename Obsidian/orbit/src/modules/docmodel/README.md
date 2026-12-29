@@ -25,6 +25,7 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 - An `^id` is the block that carries it, as in Obsidian. If somebody copies a block with its `^id` and deletes the first one, the copy is meant.
 - A version names one moment of a note. A note that comes back to an old text gets a new version.
 - Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
+- What is given is written as it was given. Only line ends, the blank lines around a block, the spaces around a cell and the prefix of the quote or list may differ. No list is numbered anew, and an open code block, formula or comment isn't closed: what can't be written as given is refused.
 - With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
 - One key is one call: the note, the version, the places, the texts. Calls with the same key wait for each other. The same call again never writes twice; any other one is refused with `reused`.
 - `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if the note still reads exactly so, and is a `conflict` otherwise.

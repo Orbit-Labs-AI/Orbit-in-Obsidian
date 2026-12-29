@@ -26,15 +26,17 @@ export type Send = (method: string, params?: Record<string, unknown>) => Promise
 export class Hand {
   readonly #send: Send;
   readonly #shots: string | undefined;
-  /** `shots`: the folder for pictures and how their names begin; without it none are taken. */
-  constructor(send: Send, shots?: string) { this.#send = send; this.#shots = shots; }
-  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> {
-    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression: `(${work})(...${JSON.stringify(all)})`, awaitPromise: true, returnByValue: true });
+  readonly #patience: number;
+  /** `shots`: the folder for pictures and how their names begin; without it none are taken. `patience`: how many ms to wait for what should come. */
+  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots ?? (process.env.ORBIT_APP_PICTURES && join(process.env.ORBIT_APP_PICTURES, "step-")); this.#patience = patience; }
+  async #evaluate(expression: string) {
+    const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
+  async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> { return this.#evaluate(`(${work})(...${JSON.stringify(all)})`); }
   async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + 8000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
+    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
     throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
@@ -56,6 +58,28 @@ export class Hand {
     if (!at) throw new Error(`${label}: "${words}" went away`);
     const { x, y } = at;
     await this.click(x, y, button);
+  }
+  /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what lay over it until then. */
+  async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
+    const spot = (found: Element | null | undefined) => {
+      if (!found?.getClientRects().length) return null;
+      found.scrollIntoView({ block: "nearest" });
+      const { left, top, width, height } = found.getClientRects()[0]!, x = left + width / 2, y = top + height / 2, seen = document.elementFromPoint(x, y);
+      const off = seen && !found.contains(seen) && !seen.contains(found) ? `<${seen.tagName.toLowerCase()} class="${seen.getAttribute("class") ?? ""}"> "${(seen.closest<HTMLElement>("[class*=toast], .notice, [role=dialog], .modal") ?? seen as HTMLElement).innerText?.replace(/\s+/g, " ").slice(0, 120)}" lies over it` : !seen ? "it is outside the window" : found.closest(":disabled, [aria-disabled=true]") || !found.contains(seen) ? "it takes no press" : "";
+      return { x, y, off };
+    };
+    const look = (): Promise<{ x: number; y: number; off: string } | null> => this.#evaluate(`(${spot})((${find})(...${JSON.stringify(all)}))`);
+    let at = await look(), rests = 0, waited = "";
+    for (const end = Date.now() + this.#patience; Date.now() < end && !(rests >= 2 && at && !at.off);) {
+      await new Promise(done => setTimeout(done, 60));
+      const next = await look();
+      rests = next && at && next.x === at.x && next.y === at.y ? rests + 1 : 0;
+      at = next;
+      if (rests >= 2 && at?.off.endsWith("lies over it")) waited = at.off;
+    }
+    if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
+    await this.click(at.x, at.y);
+    return waited;
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });

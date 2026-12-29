@@ -27,7 +27,41 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
+  assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
   assert.throws(() => writePlugin(dir, first), /empty/);
+});
+
+test("bundling features.ts strips builder-only what and platforms fields from main.js", async t => {
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'export { features } from "./modules/shelf/features.ts";',
+    "src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url), "utf8"),
+    "src/modules/shelf/features.ts": `import type { Feature } from "../../shared/registry.ts";
+export const features = [
+  { id: "shelf.pin", zh: "置顶笔记", en: "Pin note", what: "BUILDER_ONLY_WHAT_PIN", platforms: "all" },
+  {
+    id: "shelf.run",
+    zh: "外部运行",
+    en: "Run external tool",
+    what: "BUILDER_ONLY_WHAT_RUN",
+    solo: "hidden",
+    level: "advanced",
+    platforms: { mobile: "no: BUILDER_ONLY_MOBILE_NO", linux: "another way: BUILDER_ONLY_LINUX_WAY" },
+  },
+] as const satisfies readonly Feature<"shelf">[];
+`,
+  });
+  const code = (await buildPlugin(root)).get("main.js")!.toString("utf8");
+  for (const secret of ["BUILDER_ONLY_WHAT_PIN", "BUILDER_ONLY_WHAT_RUN", "BUILDER_ONLY_MOBILE_NO", "BUILDER_ONLY_LINUX_WAY"]) {
+    assert.doesNotMatch(code, new RegExp(secret));
+  }
+  assert.doesNotMatch(code, /\bplatforms\b/);
+  const mod = { exports: {} as { features: readonly Record<string, unknown>[] } };
+  runInNewContext(code, { module: mod, exports: mod.exports });
+  assert.deepEqual(structuredClone(mod.exports.features), [
+    { id: "shelf.pin", zh: "置顶笔记", en: "Pin note" },
+    { id: "shelf.run", zh: "外部运行", en: "Run external tool", solo: "hidden", level: "advanced" },
+  ]);
 });
 
 test("bundling the shared matcher stays within budget and carries verbatim third-party licence notices", async t => {
