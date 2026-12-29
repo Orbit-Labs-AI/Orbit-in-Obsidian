@@ -271,7 +271,7 @@ export const maxMinutes = setting({
   order: 20,
   type: whole(1, crewLimits.maxTimeoutMinutes, { zh: "分钟", en: "minutes" }),
   normal: 60,
-  name: { zh: "一次最长运行多久", en: "Longest run" },
+  name: { zh: "单次运行时长上限", en: "Longest run" },
   short: { zh: "一次最长", en: "Longest run" },
   what: { zh: "设置 Agent 单次运行的最长时间。到时停止，已完成的内容保留，可以继续运行。", en: "Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued." },
   words: [

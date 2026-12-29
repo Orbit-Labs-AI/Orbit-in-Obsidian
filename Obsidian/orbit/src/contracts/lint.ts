@@ -156,7 +156,7 @@ export const putAside = operation({
 
 export const markInNotes = setting({
   id: "lint.mark-in-notes", feature: "lint.in-text", agent: "may", type: flag(), normal: true, for: "person", level: "main", at: "writing/everyday", order: 60,
-  name: { zh: "在笔记里标出问题", en: "Mark problems in notes" },
+  name: { zh: "笔记中的问题标记", en: "Mark problems in notes" },
   what: { zh: "在编辑器中为无法打开的链接、未结束的代码块等问题加下划线；一般性建议只显示在检查列表中。", en: "Underlines broken links, unclosed code blocks and similar problems in the note; mere suggestions appear only in the list." },
   says: {
     on: { zh: "编辑笔记时，Orbit {在原处标出问题}。", en: "While you edit a note, Orbit {marks problems where they stand}." },

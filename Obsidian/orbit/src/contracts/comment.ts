@@ -774,7 +774,7 @@ export const showInMargin = setting({
   for: "device",
   level: "main",
   agent: "may",
-  name: { zh: "在页边显示评论", en: "Show comments in the margin" },
+  name: { zh: "页边评论", en: "Show comments in the margin" },
   what: { zh: "在笔记正文右侧的空白区域直接显示关联评论；空间不足时折叠为小标记。停用后正文页边保持整洁，仍可在右侧评论栏查看全部讨论。", en: "Displays anchored comments directly in the margin beside note text, collapsing to compact markers when space is tight. When disabled, all threads remain available in the comment sidebar." },
   words: [{ zh: "页边 便签 批注 评论 显示", en: "margin sticky notes annotations comments show" }, { zh: "正文右边的评论太占地方", en: "comments on the right take too much room" }],
   replaces: wasFlag("team/orbit-comments/setting/margin", "personal/orbit-personal/setting/comments.margin"),
@@ -824,7 +824,7 @@ export const showResolved = setting({
   for: "device",
   level: "advanced",
   agent: "may",
-  name: { zh: "显示已解决的讨论", en: "Show resolved threads" },
+  name: { zh: "已解决的讨论", en: "Show resolved threads" },
   what: { zh: "启用后，笔记正文中的标记和页边区域都会同时显示已解决的讨论。停用后仅隐藏，不会删除历史讨论记录。", en: "Shows resolved threads in both note text markers and the comment margin. Disabling hides them without deleting past discussions." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
   says: {

@@ -45,6 +45,7 @@
 
   .orbit-split-head .orbit-action-row > .orbit-button {
     flex: 1 1 auto;
+    justify-content: flex-start;
     min-inline-size: 6em;
     gap: 2px;
     color: var(--orbit-soft);

@@ -2,14 +2,12 @@ import type { Words } from "../../kernel/index.ts";
 import { oldFolder } from "../../contracts/guard.ts";
 import {
   protectionLimits, validProtectionEntry,
-  type OldGuardSummary, type OldMaintainerVerdict, type PinMethod,
+  type OldGuardSummary, type OldMaintainerVerdict,
 } from "../../contracts/guard-team.ts";
 import type { TransferSupport, Turn } from "../../contracts/transfer.ts";
 
 const GITHUB_LOGIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,38})$/i;
-const OID_RE = /^[0-9a-f]{40,64}$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const KEY_RE = /^(?:sk-)?(?:ssh-[a-z0-9]+|ecdsa-sha2-[a-z0-9]+)(?:@openssh\.com)?$/;
 const B64_KEY_RE = /^AAAA[A-Za-z0-9+/]+={0,3}$/;
@@ -40,14 +38,6 @@ export interface ParsedLegacySigner {
   readonly line: number;
 }
 
-export interface ParsedLegacySignersPin {
-  readonly root: string | null;
-  readonly commit: string | null;
-  readonly fingerprints: readonly string[];
-  readonly how: PinMethod;
-  readonly at: string | null;
-}
-
 export interface ParsedLegacyPluginBuild {
   readonly pluginId: string;
   readonly assets: Readonly<Record<string, string>>;
@@ -57,8 +47,6 @@ export interface ParsedLegacyPluginBuild {
 export interface OldGuardReader {
   /** Reads a vault-relative file (e.g. "Tools/obsidian/sync.json"), returning null if absent. */
   read(path: string): Promise<string | null>;
-  /** Reads a .git/orbit-sync/... file (e.g. ".git/orbit-sync/signers-pin.json"), returning null if absent. */
-  readGit?(path: string): Promise<string | null>;
 }
 
 export interface OldTurnInput {
@@ -192,72 +180,6 @@ export async function parseLegacyAllowedSigners(text: string): Promise<ParseResu
     }
   }
   return { ok: true, value: Object.freeze(entries) };
-}
-
-function normalizePinMethod(value: unknown): PinMethod | null {
-  if (value === "pinned" || value === "confirmed") return "confirmed";
-  if (value === "first-use" || value === "activation" || value === "advance" || value === "advanced") return value;
-  return null;
-}
-
-function normalizeFingerprint(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  const body = trimmed.replace(/^sha256:/i, "");
-  const normalized = "SHA256:" + body;
-  return FP_RE.test(normalized) ? normalized : null;
-}
-
-export function parseLegacySignersPin(text: string): ParseResult<ParsedLegacySignersPin> {
-  let raw: unknown;
-  try { raw = JSON.parse(stripBom(text)); }
-  catch (err) { return { ok: false, kind: "damaged", detail: err instanceof Error ? err.message : "invalid JSON" }; }
-  if (!isRecord(raw)) return { ok: false, kind: "damaged", detail: "not an object" };
-  if (raw.schema !== undefined && raw.schema !== 1) {
-    if (typeof raw.schema === "number" && Number.isInteger(raw.schema) && raw.schema > 1) {
-      return { ok: false, kind: "newer", detail: `schema ${raw.schema}`, schema: raw.schema };
-    }
-    return { ok: false, kind: "damaged", detail: "schema" };
-  }
-  if (raw.unreadable === true) return { ok: false, kind: "damaged", detail: "unreadable pin" };
-
-  const commit = raw.commit == null || raw.commit === "" ? null : (typeof raw.commit === "string" && OID_RE.test(raw.commit) ? raw.commit.toLowerCase() : undefined);
-  const root = raw.root == null || raw.root === "" ? commit : (typeof raw.root === "string" && OID_RE.test(raw.root) ? raw.root.toLowerCase() : undefined);
-  if (commit === undefined || root === undefined) return { ok: false, kind: "damaged", detail: "commit/root" };
-
-  const rawFps = raw.fingerprints === undefined ? [] : raw.fingerprints;
-  if (!Array.isArray(rawFps) || rawFps.length > protectionLimits.maxSigners) return { ok: false, kind: "damaged", detail: "fingerprints" };
-  const fingerprints: string[] = [];
-  for (const fp of rawFps) {
-    const clean = normalizeFingerprint(fp);
-    if (!clean) return { ok: false, kind: "damaged", detail: "invalid fingerprint" };
-    fingerprints.push(clean);
-  }
-
-  const how = raw.how === undefined ? "confirmed" : normalizePinMethod(raw.how);
-  if (!how) return { ok: false, kind: "damaged", detail: "how" };
-
-  let at: string | null = null;
-  if (typeof raw.at === "number" && Number.isFinite(raw.at)) {
-    at = new Date(raw.at).toISOString();
-  } else if (typeof raw.at === "string" && raw.at.trim()) {
-    const parsedMs = Date.parse(raw.at);
-    if (!Number.isFinite(parsedMs)) return { ok: false, kind: "damaged", detail: "at" };
-    at = new Date(parsedMs).toISOString();
-  } else if (raw.at !== undefined && raw.at !== null) {
-    return { ok: false, kind: "damaged", detail: "at" };
-  }
-
-  return {
-    ok: true,
-    value: {
-      root,
-      commit,
-      fingerprints: Object.freeze([...new Set(fingerprints)].sort()),
-      how,
-      at,
-    },
-  };
 }
 
 export function parseLegacyPluginManifest(
@@ -394,14 +316,6 @@ export async function inspectOldGuard(input: OldTurnInput): Promise<OldGuardSumm
       const parsed = parseLegacyPluginManifest(manFile.text, source);
       if (!parsed.ok) unread.push(unreadMessage(manFile.path, parsed.kind));
     }
-  }
-
-  const pinText = input.files.readGit
-    ? (await input.files.readGit(".git/orbit-sync/signers-pin.json")) ?? (await input.files.readGit("signers-pin.json"))
-    : await input.files.read(".git/orbit-sync/signers-pin.json");
-  if (pinText !== null) {
-    const parsed = parseLegacySignersPin(pinText);
-    if (!parsed.ok) unread.push(unreadMessage(".git/orbit-sync/signers-pin.json", parsed.kind));
   }
 
   const confirmed = normalizeGitHubLogin(input.confirmedGitHubLogin);
