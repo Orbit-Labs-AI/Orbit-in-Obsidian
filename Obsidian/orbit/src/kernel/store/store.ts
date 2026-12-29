@@ -29,37 +29,21 @@ export const IMAGES = "kernel:images";
 const DELTA = 200;
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
 
-function collectMemberPrivateFiles(raw: Type<any>, member: string, value: unknown, out: Set<string>): void {
-  const type = raw.maybe && raw.of ? raw.of : raw;
+function collectFieldPath(fields: ReadonlyMap<string, Type<any>>, path: string, value: unknown, out: Set<string>): void {
+  if (value === null || value === undefined || path === GONE || path.startsWith(ORDER)) return;
+  const slash = path.indexOf("/"), raw = fields.get(slash < 0 ? path : path.slice(0, slash));
+  if (!raw) return;
+  if (slash < 0) return collectPrivateFiles(raw, value, out);
+  const type = raw.maybe && raw.of ? raw.of : raw, member = path.slice(slash + 1);
   if (type.names?.privateFile && PRIVATE_FILE.test(member)) out.add(member);
   if (type.plain && value === true) { if (type.of?.privateFile && PRIVATE_FILE.test(member)) out.add(member); }
   else if (type.of) collectPrivateFiles(type.of, value, out);
 }
 
-function collectSetPrivateFiles(fields: ReadonlyMap<string, Type<any>>, set: Readonly<Record<string, unknown>>, out: Set<string>): void {
-  for (const [path, value] of Object.entries(set)) {
-    if (value === null || value === undefined || path === GONE || path.startsWith(ORDER)) continue;
-    const slash = path.indexOf("/"), field = slash < 0 ? path : path.slice(0, slash), type = fields.get(field);
-    if (!type) continue;
-    if (slash < 0) collectPrivateFiles(type, value, out);
-    else collectMemberPrivateFiles(type, path.slice(slash + 1), value, out);
-  }
-}
-
 function collectRowPrivateFiles(table: Table, row: Row, fields: ReadonlyMap<string, Type<any>>, out: Set<string>): void {
   const shown = table.get(row.id) ?? table.deleted(row.id);
   if (shown) for (const [name, type] of fields) collectPrivateFiles(type, (shown as Record<string, unknown>)[name], out);
-  for (const [path, heads] of row.heads) {
-    if (path === GONE || path.startsWith(ORDER)) continue;
-    const slash = path.indexOf("/"), field = slash < 0 ? path : path.slice(0, slash), type = fields.get(field);
-    if (!type) continue;
-    const member = slash < 0 ? undefined : path.slice(slash + 1);
-    for (const head of heads) {
-      if (head.value === null || head.value === undefined) continue;
-      if (member === undefined) collectPrivateFiles(type, head.value, out);
-      else collectMemberPrivateFiles(type, member, head.value, out);
-    }
-  }
+  for (const [path, heads] of row.heads) for (const head of heads) collectFieldPath(fields, path, head.value, out);
 }
 
 export async function memory(host: Host): Promise<Head | undefined> {
@@ -260,53 +244,35 @@ export class Store {
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
   }
-
-  putPrivateFile(bytes: Uint8Array): Promise<string> {
-    return this.log.privacy.putBytes(bytes);
-  }
-
-  getPrivateFile(name: string): Promise<Uint8Array | undefined> {
-    return this.log.privacy.getBytes(name, hash => this.#ownsPrivateFileOnDisk(hash));
-  }
+  putPrivateFile(bytes: Uint8Array): Promise<string> { return this.log.privacy.putBytes(bytes); }
+  getPrivateFile(name: string): Promise<Uint8Array | undefined> { return this.log.privacy.getBytes(name, hash => this.#ownsPrivateFileOnDisk(hash)); }
 
   #rowKeepsFiles(table: Table, row: Row, now: number): boolean {
     if (table.fate(row.id) !== "deleted" || row.holes?.size) return true;
-    const gone = row.heads.get(GONE) ?? [];
-    const times = gone.map(h => h.stamp.at ? Date.parse(h.stamp.at) : NaN);
+    const times = (row.heads.get(GONE) ?? []).map(h => h.stamp.at ? Date.parse(h.stamp.at) : NaN);
     return !times.length || times.some(t => !Number.isFinite(t)) || now - Math.max(...times) < PRIVATE_FILE_RETENTION_MS;
   }
 
   async #ownsPrivateFileOnDisk(name: string): Promise<boolean> {
-    const now = this.#host.clock.now();
-    for (const { of, fields } of this.#privateFileCols.values()) {
-      const table = this.#tables.get(of.id);
-      if (!table) continue;
-      for (const row of table.rows.values()) {
-        if (!this.#rowKeepsFiles(table, row, now)) continue;
+    const now = this.#host.clock.now(), loaded: AnyCollection[] = [];
+    const has = (table: Table | undefined, fields: ReadonlyMap<string, Type<any>>) => {
+      if (!table) return false;
+      for (const row of table.rows.values()) if (this.#rowKeepsFiles(table, row, now)) {
         const found = new Set<string>();
         collectRowPrivateFiles(table, row, fields, found);
         if (found.has(name)) return true;
       }
-    }
-    const loaded: AnyCollection[] = [];
+      return false;
+    };
     try {
-      for (const { of, fields } of this.#privateFileCols.values()) {
-        if (this.has(of)) continue;
+      for (const { of, fields } of this.#privateFileCols.values()) if (this.has(of) && has(this.#tables.get(of.id), fields)) return true;
+      for (const { of, fields } of this.#privateFileCols.values()) if (!this.has(of)) {
         await this.load(of);
         loaded.push(of);
-        const table = this.#tables.get(of.id);
-        if (!table) continue;
-        for (const row of table.rows.values()) {
-          if (!this.#rowKeepsFiles(table, row, now)) continue;
-          const found = new Set<string>();
-          collectRowPrivateFiles(table, row, fields, found);
-          if (found.has(name)) return true;
-        }
+        if (has(this.#tables.get(of.id), fields)) return true;
       }
       return false;
-    } finally {
-      for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
-    }
+    } finally { for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id)); }
   }
 
   #base: File[] = [];
@@ -469,10 +435,8 @@ export class Store {
     } else if (!local) {
       if (refers(what, this.#personalN || this.#pendingIds.size || this.#privateIds.size ? id => this.privateRecord(id) || this.privateAct(id) : undefined)) separate();
       for (const c of what.do) {
-        const entry = this.#privateFileCols.get(c.in);
-        if (!entry) continue;
-        const found = new Set<string>();
-        collectSetPrivateFiles(entry.fields, c.set, found);
+        const entry = this.#privateFileCols.get(c.in), found = new Set<string>();
+        if (entry) for (const [path, value] of Object.entries(c.set)) collectFieldPath(entry.fields, path, value, found);
         if (found.size) separate();
       }
     }
@@ -866,22 +830,15 @@ export class Store {
   }
 
   #schedulePrivateFileSweep(): void {
-    if (!this.#privateFileCols.size || this.#stop.aborted) return;
-    void this.#work.once("kernel:private-files", "idle", () => this.#sweepPrivateFiles());
+    if (this.#privateFileCols.size && !this.#stop.aborted) void this.#work.once("kernel:private-files", "idle", () => this.#sweepPrivateFiles());
   }
 
   #hasUnloadedPrivateWork(): boolean {
-    if (this.#stop.aborted || !this.ready || this.#late || this.#pendingIds.size || this.log.personal.queue.length || this.log.personal.writing) return true;
-    if (this.log.reported.some(([path]) => path.startsWith("private/"))) return true;
-    if (this.#order.personal.gaps().length) return true;
+    if (this.#stop.aborted || !this.ready || this.#late || this.#pendingIds.size || this.log.personal.queue.length || this.log.personal.writing || this.#order.personal.gaps().length) return true;
+    if (this.log.reported.some(([path]) => path.startsWith("private/")) || [...this.#partial.keys()].some(key => this.privateRecord(key.slice(key.indexOf("/") + 1)))) return true;
     for (const act of new Set([...this.#missing, ...this.#order.waiting.keys()])) {
-      const waiting = this.#order.waiting.get(act);
-      const child = waiting && this.#order.blocked.get(waiting.values().next().value!)?.[0];
+      const waiting = this.#order.waiting.get(act), child = waiting && this.#order.blocked.get(waiting.values().next().value!)?.[0];
       if (this.#order.personal.hasWriter(act) || this.privateAct(child?.act)) return true;
-    }
-    for (const key of this.#partial.keys()) {
-      const id = key.slice(key.indexOf("/") + 1);
-      if (this.privateRecord(id)) return true;
     }
     return false;
   }
@@ -889,16 +846,12 @@ export class Store {
   async #sweepPrivateFiles(): Promise<void> {
     if (!this.#privateFileCols.size || this.#stop.aborted) return;
     await this.log.settle();
-    if (this.#hasUnloadedPrivateWork()) return;
     const now = this.#host.clock.now();
-    if (!await this.log.privacy.hasExpiredFiles(now)) return;
+    if (this.#hasUnloadedPrivateWork() || !await this.log.privacy.hasExpiredFiles(now)) return;
     const loaded: AnyCollection[] = [];
     try {
       for (const { of } of this.#privateFileCols.values()) {
-        if (!this.has(of)) {
-          await this.load(of);
-          loaded.push(of);
-        }
+        if (!this.has(of)) { await this.load(of); loaded.push(of); }
         if (!this.has(of) || this.#retry.has(of.id)) return;
       }
       if (this.#hasUnloadedPrivateWork()) return;
@@ -909,16 +862,12 @@ export class Store {
         for (const row of table.rows.values()) {
           const refs = new Set<string>();
           collectRowPrivateFiles(table, row, fields, refs);
-          if (!refs.size) continue;
           const target = this.#rowKeepsFiles(table, row, now) ? keep : ownedExpired;
           for (const name of refs) target.add(name);
         }
       }
-      const foreignPrivateLogs = [...this.log.unread.values()].some(why => why.startsWith("not-allowed:"));
-      await this.log.privacy.sweepFiles(keep, ownedExpired, now, foreignPrivateLogs);
-    } finally {
-      for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
-    }
+      await this.log.privacy.sweepFiles(keep, ownedExpired, now, [...this.log.unread.values()].some(why => why.startsWith("not-allowed:")));
+    } finally { for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id)); }
   }
 
   async check(): Promise<{ unread: [string, string][]; missing: string[]; unwritten: number }> {

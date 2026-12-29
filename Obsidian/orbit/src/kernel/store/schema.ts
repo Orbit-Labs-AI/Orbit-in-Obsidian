@@ -103,26 +103,14 @@ export function hasPrivateFile(type: Type<any>): boolean {
 }
 export function collectPrivateFiles(type: Type<any>, value: unknown, out: Set<string>): void {
   if (value === null || value === undefined) return;
-  if (type.maybe && type.of) { collectPrivateFiles(type.of, value, out); return; }
-  if (type.of && !type.privateFile && !type.either && !type.fields && !type.merges && type.json.type !== "array") {
-    collectPrivateFiles(type.of, value, out);
-    return;
-  }
-  if (type.privateFile) {
-    if (typeof value === "string" && PRIVATE_FILE.test(value)) out.add(value);
-    return;
-  }
+  if (type.of && (type.maybe || !type.privateFile && !type.either && !type.fields && !type.merges && type.json.type !== "array")) return collectPrivateFiles(type.of, value, out);
+  if (type.privateFile) { if (typeof value === "string" && PRIVATE_FILE.test(value)) out.add(value); return; }
   if (type.either) {
-    for (const branch of type.either) {
-      if (branch.check(value).ok) { collectPrivateFiles(branch, value, out); return; }
-    }
-    for (const branch of type.either) collectPrivateFiles(branch, value, out);
+    const matched = type.either.find(branch => branch.check(value).ok);
+    for (const branch of matched ? [matched] : type.either) collectPrivateFiles(branch, value, out);
     return;
   }
-  if (type.fields) {
-    if (plain(value)) for (const [k, field] of Object.entries(type.fields)) if (Object.hasOwn(value, k)) collectPrivateFiles(field, value[k], out);
-    return;
-  }
+  if (type.fields) { if (plain(value)) for (const [k, field] of Object.entries(type.fields)) if (Object.hasOwn(value, k)) collectPrivateFiles(field, value[k], out); return; }
   if (type.merges === "names" || type.merges === "persons") {
     if (plain(value)) for (const [k, item] of Object.entries(value)) {
       if (type.names?.privateFile && PRIVATE_FILE.test(k)) out.add(k);
@@ -130,10 +118,7 @@ export function collectPrivateFiles(type: Type<any>, value: unknown, out: Set<st
     }
     return;
   }
-  if (Array.isArray(value)) {
-    if (type.of) for (const item of value) collectPrivateFiles(type.of, item, out);
-    return;
-  }
+  if (Array.isArray(value)) { if (type.of) for (const item of value) collectPrivateFiles(type.of, item, out); return; }
   if (type.of) collectPrivateFiles(type.of, value, out);
 }
 export const key = <const K extends string>(kind: K | readonly K[], says?: Name): Type<Key<K>> => {

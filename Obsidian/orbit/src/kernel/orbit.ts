@@ -736,19 +736,12 @@ export class Orbit {
           },
         })) as T;
         const provider = this.#services.get(service) as Provider<T>;
-        const active = (turn: Caller): Caller => {
-          if (from) return turn;
-          const current = this.#handling.get(signal);
-          if (current) return current;
-          const live = this.#turns.get(signal);
-          return live?.size === 1 ? live.values().next().value! : turn;
-        };
-        const readPrivate = (turn: Caller, life: AbortSignal) =>
-          this.#gate.look(turn.by, life, from ? this.#gate.moduleReads(() => [turn]).observe : reads.observe).readPrivate;
         const given = (turn: Caller, life: AbortSignal): T => {
-          const who = active(turn);
-          return provider && typeof provider === "object" && "for" in provider && typeof provider.for === "function"
-            ? provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate: readPrivate(who, life) })) : provider as T;
+          if (!provider || typeof provider !== "object" || !("for" in provider) || typeof provider.for !== "function") return provider as T;
+          const live = from ? undefined : this.#turns.get(signal);
+          const who = from ? turn : this.#handling.get(signal) ?? (live?.size === 1 ? live.values().next().value! : turn);
+          const readPrivate = this.#gate.look(who.by, life, from ? this.#gate.moduleReads(() => [who]).observe : reads.observe).readPrivate;
+          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate }));
         };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
