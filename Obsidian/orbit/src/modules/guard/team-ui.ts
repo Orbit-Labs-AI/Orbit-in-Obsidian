@@ -82,13 +82,20 @@ const handOver: Draw = (screen, stay) => {
       const options = [...new Set([...s.maintainers, ...known])].map(id => ({ id, label: asWritten(id) }));
       const next = chosen.value, to = successor.value;
       const blocked = !next.length ? pair(handOverMaintainers.refuses.empty) : !next.includes(to) ? pair(handOverMaintainers.refuses.successor) : undefined;
+      const keepsSelf = !!s.hasAcceptedErases && to !== stay.me && !next.includes(stay.me);
+      const effective = keepsSelf ? [...next, stay.me] : next;
+      const keepNotice: Words = [
+        "团队里已有彻底抹除记录：本次只移交超级管理员，你仍会留在维护者名单中，直到接任者移除你。",
+        "Accepted erases exist in this team: this handover names the successor and keeps you as a maintainer until they remove you.",
+      ];
       const label: Words = to === stay.me ? ["更新名单", "Update maintainers"] : ["转交管理权", "Transfer authority"];
       return h(Page, { title },
         h(SettingIntro, { text: pair(handOverMaintainers.what) }),
         h(Picker, { label: pair(roster), multiple: true, selected: chosen, options, searchable: true }),
         h(Picker, { label: pair(owner), value: successor, options: options.filter(p => next.includes(p.id)) }),
+        keepsSelf && h(AlertBar, { tone: "warn", text: keepNotice }),
         h(ActionRow, { label: title }, h(Button, { label, tone: "main", blocked, onPress: confirm({
-          title: label, items: next, says: [`超级管理员：${to}。仅以下成员保留维护权限。`, `Super administrator: ${to}. Only these people will have maintainer access.`],
+          title: label, items: effective, says: keepsSelf ? keepNotice : [`超级管理员：${to}。仅以下成员保留维护权限。`, `Super administrator: ${to}. Only these people will have maintainer access.`],
           tone: "main", act: { label, onPress: save },
         }) })));
     };
