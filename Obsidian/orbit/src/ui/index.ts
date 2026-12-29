@@ -13,6 +13,7 @@ export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
+export { Answers, type Answer } from "./parts/answers/answers.ts";
 export type { ChartTone, ValueFormat } from "./charts.ts";
 export { BarChart, type BarItem, type BarPart } from "./parts/bar-chart/bar-chart.ts";
 export { Button } from "./parts/button/button.ts";
