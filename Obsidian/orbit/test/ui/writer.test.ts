@@ -10,11 +10,11 @@ const calm = () => new Promise<void>(done => { setImmediate(done); });
 
 /** A value with its owner, who hears what is stored, and a person who types into its field. */
 function world({ clears = false, after = 0, keep = true } = {}) {
-  const value = signal("s0"), clock = fakeClock(), device = keep ? fakeKeep() : undefined, log: string[] = [], pending: { value: string; done(): void; refuse(): void }[] = [], told: (Unsaved | null)[] = [];
-  let checked = (_: string) => {};
+  const value = signal("s0"), clock = fakeClock(), device = keep ? fakeKeep() : undefined, log: string[] = [], acts: (string | undefined)[] = [], pending: { value: string; done(): void; refuse(): void }[] = [], told: (Unsaved | null)[] = [], settled: string[] = [];
+  let checked = (_: string, __?: Event) => {};
   const way = {
-    clears, may: (text: string) => !text.startsWith("bad"), left: (why: Unsaved | null) => { told.push(why); },
-    save: (text: string) => new Promise<void>((done, fail) => { checked(text); log.push(text); pending.push({ value: text, done, refuse: () => { fail(new Error("refused")); } }); }),
+    clears, may: (text: string) => !text.startsWith("bad"), left: (why: Unsaved | null) => { told.push(why); }, done: (text: string) => { settled.push(text); },
+    save: (text: string, act?: Event) => new Promise<void>((done, fail) => { checked(text, act); log.push(text); acts.push(act?.type); pending.push({ value: text, done, refuse: () => { fail(new Error("refused")); } }); }),
   };
   const open = () => Writer.open(value, way, device, clock);
   const answer = async (how: "ok" | "no" | "unheard" = "ok") => {
@@ -22,7 +22,7 @@ function world({ clears = false, after = 0, keep = true } = {}) {
     if (how === "no") one.refuse(); else { if (how === "ok" && !clears) value.value = one.value; one.done(); }
     await calm();
   };
-  return { value, clock, log, pending, told, open, answer, type: (writer: Writer, text: string) => { writer.type(text, after); }, onSend: (check: typeof checked) => { checked = check; } };
+  return { value, clock, log, acts, pending, told, settled, open, answer, type: (writer: Writer, text: string, act?: Event) => { writer.type(text, after, undefined, act); }, onSend: (check: typeof checked) => { checked = check; } };
 }
 
 test("at most one save is on its way; what is typed meanwhile waits, and only its newest state goes out", async () => {
@@ -211,6 +211,82 @@ test("a refused save and one that does not answer leave the words with the reaso
   assert.deepEqual([writer.silent.peek(), value.peek(), log.length], [false, "one", 2]);
 });
 
+const act = (name: string) => new Event(name);
+
+test("a save brings the press that asked for it: one that waits keeps its own and never takes a later one, and none goes twice", async () => {
+  const { acts, open, answer, type } = world(), writer = open();
+  type(writer, "one", act("letters"));
+  writer.ask(false, act("leaves"));
+  type(writer, "two", act("letters"));
+  writer.ask(true, act("second Enter"));
+  type(writer, "three", act("letters"));
+  writer.ask(false, act("leaves later"));
+  await answer();
+  assert.deepEqual(acts, ["leaves", "second Enter"]);
+  writer.ask(true, act("Enter on words that are on their way"));
+  await answer();
+  assert.deepEqual(acts.length, 2, "nothing is left to store");
+  writer.ask(true, act("Enter without new words"));
+  await answer();
+  type(writer, "four", act("letters"));
+  writer.ask(true, act("Enter"));
+  await answer("no");
+  writer.ask(true, act("Enter again"));
+  await answer("no");
+  type(writer, "five", act("last letters"));
+  writer.close(field, act("last letters"));
+  assert.deepEqual(acts.slice(2), ["Enter without new words", "Enter", "Enter again", "last letters"]);
+});
+
+test("words that are stored by themselves after a time bring the last typing, also when a composition or a press has held them back", async () => {
+  for (const held of ["nothing", "letters", "press"] as const) {
+    const { clock, acts, open, answer, type } = world({ after: 400 }), writer = open();
+    type(writer, "one", act("typed"));
+    if (held === "letters") { writer.type("onezh", 400, field, act("composes")); clock.pass(400); writer.whole(field); }
+    if (held === "press") { writer.press(field); clock.pass(400); writer.release(field); }
+    clock.pass(400);
+    const first = held === "letters" ? "composes" : "typed";
+    assert.deepEqual(acts, [first], held);
+    await answer();
+    type(writer, "two", act("typed again"));
+    clock.pass(400);
+    assert.deepEqual(acts, [first, "typed again"], held);
+    await answer();
+    writer.close(field);
+  }
+});
+
+test("a field is done with words that are stored and stand in it, and says nothing under newer ones, after a refusal, over the words of others and once it has gone", async () => {
+  for (const clears of [false, true]) {
+    const { value, settled, open, answer, type } = world({ clears }), writer = open(), stand = (text: string) => { type(writer, text); writer.ask(true); };
+    if (clears) value.value = "";
+    stand("one");
+    assert.deepEqual(settled, []);
+    await answer();
+    assert.deepEqual(settled, ["one"]);
+    stand("two");
+    type(writer, "two and more");
+    await answer();
+    assert.deepEqual(settled, ["one"], "newer words stand there");
+    writer.ask(true);
+    await answer("no");
+    assert.deepEqual(settled, ["one"], "refused");
+    writer.ask(true);
+    await answer();
+    assert.deepEqual(settled, ["one", "two and more"]);
+    if (!clears) {
+      stand("three");
+      value.value = "theirs";
+      await answer("unheard");
+      assert.deepEqual(settled.length, 2, "what others wrote stands there");
+    }
+    stand("four");
+    writer.close(field);
+    await answer();
+    assert.deepEqual(settled.length, 2, "nobody shows it any more");
+  }
+});
+
 test("a place whose words go elsewhere is empty after each of them, also for what was typed meanwhile", async () => {
   const { value, log, open, answer, type } = world({ clears: true });
   value.value = "";
@@ -263,7 +339,7 @@ type Does = typeof DOES[number];
  * what the store tells, and never read from the writer.
  */
 async function live(seed: number, steps: number) {
-  const roll = dice(seed), after = roll() < 0.5 ? 0 : 400, { value, clock, log, pending, told, open, answer, type, onSend } = world({ after, keep: roll() < 0.5 }), done: string[] = [];
+  const roll = dice(seed), after = roll() < 0.5 ? 0 : 400, { value, clock, log, pending, told, settled, open, answer, onSend } = world({ after, keep: roll() < 0.5 }), done: string[] = [];
   let writer = open(), shown = true, pressed: object | null = null, entering = false, closing = false, serial = 0, sentAt = 0, landed = false, typed = false, news = false;
   /** A save of his was taken while others wrote, and nobody has told yet which came last: then also what he types back is an edit of his. */
   let loose = false;
@@ -275,23 +351,38 @@ async function live(seed: number, steps: number) {
   let half = false, finished: string | null = null;
   /** The fields that show the value, the one in which he is, and the one that composes. */
   let fields: object[] = [{}], at = fields[0]!, composer: object | null = null;
+  /** What he does now; what of it asked first for the words that wait; the letters that ask by themselves after a time; what a save has taken with it. */
+  let now = act("0"), asked: Event | null = null, timed: Event | null = null;
+  const spent = new Set<Event>();
+  const asks = () => { if (words !== null && (words !== value.peek() || pending.length && typed)) asked ??= now; timed = null; };
+  const passes = () => { if (!pressed && !half && !pending.length) asked = null; };
   const enter = () => { writer = open(); at = {}; fields.push(at); };
-  const whole = () => { if (composer === at) half = false; writer.whole(at); };
+  const whole = () => { const ends = half && composer === at; if (ends) half = false; writer.whole(at); if (ends) passes(); };
   const takes = () => { half = false; refused = false; };
+  const writes = (text: string, by?: object) => { if (after) { asked = null; timed = now; } writer.type(words = text, after, by, now); };
   const go = (field: object) => {
     fields = fields.filter(one => one !== field);
     shown = fields.length > 0;
     if (pressed === field) pressed = null;
     if (half && composer === field) { half = false; if (finished === null) none(); else words = finished; }
+    if (refused && words === lost) asked = timed = null; else if (!shown) asks();
     closing = true;
-    writer.close(field);
+    writer.close(field, now);
     closing = false;
+    passes();
     if (at === field && shown) at = fields[0]!;
   };
   const none = () => { words = null; unseen = chosen = refused = false; };
+  const drops = () => { none(); half = false; asked = timed = null; writer.giveUp(); };
+  const waits = (ms: number) => { const ends = timed !== null; asked ??= timed; timed = null; clock.pass(ms); if (ends) passes(); };
   const say = (rule: string) => `${rule}\nseed ${seed}: ${done.join(", ")}\nsent ${log.join(" ")}; stored ${value.peek()}; his words ${words}`;
-  const allowed = (text: string) => {
+  const allowed = (text: string, by?: Event) => {
     assert.equal(pending.length, 0, say("1: two saves on their way"));
+    const first = asked ?? (entering ? now : undefined);
+    assert.equal(by?.type, first?.type, say("7: brings another act than the one that asked first"));
+    assert.ok(by && !spent.has(by), say("7: an act goes out twice"));
+    spent.add(by);
+    asked = null;
     assert.ok(!half, say("letters of a composition were sent"));
     assert.ok(!pressed, say("3: sent between press and release"));
     assert.equal(text, words ?? (entering ? value.peek() : null), say("1 and 3: not his newest words, or given up"));
@@ -304,36 +395,45 @@ async function live(seed: number, steps: number) {
     sentAt = clock.now();
     typed = words !== null;
   };
-  onSend(text => { try { allowed(text); } catch (error) { broken ??= error; } });
+  onSend((text, by) => { try { allowed(text, by); } catch (error) { broken ??= error; } });
   const land = () => { const { value: text } = pending[0]!; landed = true; value.value = accepted = text; unseen = chosen = false; };
   const does: Record<Does, () => unknown> = {
-    type: () => { words ??= ""; takes(); type(writer, words = `w${++serial}`); },
-    compose: () => { if (!half) finished = words; half = true; composer = at; refused = false; writer.type(words = `half${++serial}`, after, at); },
-    confirm: () => { if (half && composer === at) { refused = false; writer.type(words = `w${++serial}`, after, at); whole(); } },
+    type: () => { takes(); writes(`w${++serial}`); },
+    compose: () => { if (!half) finished = words; half = true; composer = at; refused = false; writes(`half${++serial}`, at); },
+    confirm: () => { if (half && composer === at) { refused = false; writes(`w${++serial}`, at); whole(); } },
     "second field": () => { if (fields.length < 2) enter(); },
     swap: () => { if (fields.length > 1) return; const left = at; enter(); go(left); },
     "one goes": () => { if (fields.length > 1) go(fields[Math.floor(roll() * 2)]!); },
     "to the other window": () => { at = fields.find(one => one !== at) ?? at; },
-    "the other is passed": () => { const other = fields.find(one => one !== at); if (other && other !== composer) { writer.whole(other); writer.ask(); } },
-    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; words = value.peek(); takes(); type(writer, words); },
-    "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { words = pending[0].value; takes(); type(writer, words); } },
-    "type nonsense": () => { takes(); type(writer, words = `bad${++serial}`); },
-    Enter: () => { half = false; entering = true; writer.ask(true); entering = false; },
-    leave: () => { whole(); writer.ask(); },
-    Escape: () => { none(); half = false; writer.giveUp(); },
-    clear: () => { words = ""; takes(); type(writer, ""); writer.ask(); },
-    default: () => { none(); half = false; writer.giveUp(); accepted = null; news = true; value.value = `d${++serial}`; },
-    press: () => { pressed = at; writer.press(at); },
-    release: () => { if (pressed) { const by = pressed; pressed = null; writer.release(by); } },
-    decide: () => { if (pressed) { none(); half = false; writer.giveUp(); pressed = null; } },
-    "keep mine": () => { if (unseen) { unseen = false; chosen = true; if (pressed === at) pressed = null; writer.insist(at); } },
+    "the other is passed": () => { const other = fields.find(one => one !== at); if (other && other !== composer) { writer.whole(other); asks(); writer.ask(false, now); passes(); } },
+    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; takes(); writes(value.peek()); },
+    "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { takes(); writes(pending[0].value); } },
+    "type nonsense": () => { takes(); writes(`bad${++serial}`); },
+    Enter: () => { half = false; entering = true; asks(); writer.ask(true, now); entering = false; passes(); },
+    leave: () => { whole(); asks(); writer.ask(false, now); passes(); },
+    Escape: drops,
+    clear: () => { takes(); writes(""); asks(); writer.ask(false, now); passes(); },
+    default: () => { drops(); accepted = null; news = true; value.value = `d${++serial}`; },
+    press: () => { pressed = at; asked ??= timed; timed = null; writer.press(at); },
+    release: () => { if (pressed) { const by = pressed; pressed = null; writer.release(by); passes(); } },
+    decide: () => { if (pressed) { drops(); pressed = null; } },
+    "keep mine": () => { if (unseen) { unseen = false; chosen = true; const held = pressed === at; if (held) pressed = null; writer.insist(at); if (held) passes(); } },
     answer: async () => { if (!pending[0]) return; if (!landed) land(); await taken(); },
     "answer unheard": async () => { if (pending[0]) await taken(); },
     land: () => { if (pending[0] && !landed) land(); },
-    refuse: async () => { if (!pending[0] || landed) return; if (words !== null) refused = true; lost = pending[0].value; await answer("no"); },
+    refuse: async () => {
+      if (!pending[0] || landed) return;
+      const before = settled.length;
+      if (words !== null) refused = true;
+      lost = pending[0].value;
+      if (words === lost) asked = null;
+      await answer("no");
+      passes();
+      assert.equal(settled.length, before, say("8: done although it was refused"));
+    },
     foreign: () => { value.value = `f${++serial}`; accepted = null; news = true; if (words !== null) { unseen = true; chosen = false; } },
-    "a moment": () => { clock.pass(450); },
-    "long silence": () => { clock.pass(10_000); },
+    "a moment": () => { waits(450); },
+    "long silence": () => { waits(10_000); },
     close: () => { for (const field of [...fields]) go(field); },
     open: () => { enter(); shown = true; },
   };
@@ -343,7 +443,10 @@ async function live(seed: number, steps: number) {
     if (typed) loose = news && !landed;
     if (words === text && !chosen) none();
     refused = false;
+    const before = settled.length, stands = shown && (words === null || words === text);
     await answer("unheard");
+    passes();
+    assert.deepEqual(settled.slice(before), stands && value.peek() === text ? [text] : [], say("8: done must mean that what was stored stands in the field"));
   };
   const holds = () => {
     if (words !== null && words === value.peek() && !pending.length) none();
@@ -356,26 +459,27 @@ async function live(seed: number, steps: number) {
     if (!shown && !pending.length) assert.equal(why, words === null ? null : words.startsWith("bad") && !refused && !unseen ? "unfit" : why && why, say("4: dropped in silence"));
     if (!shown && words !== null && (!pending.length || writer.silent.peek())) assert.ok(why, say("4: dropped in silence"));
   };
-  const act = async (one: Does) => { done.push(one); await does[one](); await calm(); if (broken) throw broken; holds(); };
-  for (let step = 0; step < steps; step += 1) {
+  const step = async (one: Does) => { done.push(one); now = act(`${done.length} ${one}`); await does[one](); await calm(); if (broken) throw broken; holds(); };
+  for (let turn = 0; turn < steps; turn += 1) {
     const one = DOES[Math.floor(roll() * DOES.length)]!;
     /** What Enter sends again without a word of his own is nobody's edit, so what others write meanwhile is not told apart from it. */
     if (pending.length && !typed && (one === "foreign" || one === "default")) continue;
     if (one === "open" ? shown : ["answer", "answer unheard", "land", "refuse", "foreign", "a moment", "long silence"].includes(one) ? false : !shown || pressed && !["type", "type back", "type nonsense", "swap", "one goes", "release", "decide", "close"].includes(one)) continue;
-    await act(one);
+    await step(one);
   }
-  if (!shown) await act("open");
-  await act("release");
+  if (!shown) await step("open");
+  await step("release");
   if (half) at = composer!;
-  for (let turn = 0; turn < 4; turn += 1) { await act("answer"); await act("keep mine"); await act("leave"); }
+  for (let turn = 0; turn < 4; turn += 1) { await step("answer"); await step("keep mine"); await step("leave"); }
   assert.ok(words === null || String(words).startsWith("bad"), say("his words are not stored in the end"));
-  await act("close");
+  await step("close");
   assert.equal(clock.waiting(), 0, say("something still runs"));
   return done.length;
 }
 
-test("the six sentences hold for a person, a store and somebody else in any order", async () => {
+const ORDERS = 6_000, PARTS = 4, AT_ONCE = 100;
+for (let part = 0; part < PARTS; part += 1) test(`the eight sentences hold for a person, a store and somebody else in any order, part ${part + 1} of ${PARTS}`, async () => {
   let steps = 0;
-  for (let seed = 0; seed < 6_000; seed += 1) steps += await live(seed, 40);
-  assert.ok(steps > 100_000, `only ${steps} steps`);
+  for (let seed = part; seed < ORDERS; seed += PARTS * AT_ONCE) for (const lived of await Promise.all(Array.from({ length: AT_ONCE }, (_, at) => seed + at * PARTS).filter(one => one < ORDERS).map(one => live(one, 40)))) steps += lived;
+  assert.ok(steps > 100_000 / PARTS, `only ${steps} steps`);
 });
