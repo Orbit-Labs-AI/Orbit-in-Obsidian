@@ -17,6 +17,8 @@ import {
 import { dragHandlers } from "../../../src/modules/split/drag.ts";
 import { SplitEngine } from "../../../src/modules/split/engine.ts";
 import { drawMoveToDialog, folderChoices } from "../../../src/modules/split/move-to.ts";
+import { foldersOf } from "../../../src/modules/split/strip.ts";
+import { drawPaneManagerDialog } from "../../../src/modules/split/view.ts";
 import { stoppedMoveBanner, WaitingMoves } from "../../../src/modules/split/waiting.ts";
 import { dragPart } from "../../../src/platform/services/explorer-drag.ts";
 import type { OpenPane } from "../../../src/platform/services/explorer-parts.ts";
@@ -494,5 +496,62 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.ok(splitModule.gives.some(g => g.id === "split.move-to"));
     assert.ok(splitModule.gives.some(g => g.id === "split.menu-move-to"));
     assert.equal(continueMove.id, "split.continue-move");
+  });
+
+  it("chooses a folder's own icon in Manage panes, saves it with the pane and the row of folders shows it", async t => {
+    const { world, orbit, dom, engine } = await setupHand(t);
+    await world.finish(orbit.me.call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Desk", icon: "folder" }] }));
+
+    const doc = dom.dom.window.document;
+    doc.documentElement.lang = "en";
+    const hostEl = doc.createElement("div");
+    doc.body.append(hostEl);
+    const dialogAbort = new AbortController();
+    t.after(() => dialogAbort.abort());
+    const screen: Screen = {
+      el: hostEl,
+      signal: dialogAbort.signal,
+      input: {} as Json,
+      title() {},
+      close() { dialogAbort.abort(); },
+      pressed: () => undefined,
+      host: dom.host,
+    };
+    const surface = createSurface(screen, orbit.stay(orbit.me, dialogAbort.signal), dom.ground, dom.life);
+    const mounted = mount(dom.host, hostEl, () => drawPaneManagerDialog(surface, engine));
+    t.after(() => mounted.end());
+    dom.flushFrames();
+
+    const button = (text: string) => [...doc.querySelectorAll("button")].find(btn =>
+      [btn.textContent, btn.getAttribute("aria-label"), btn.title].some(value => value?.includes(text)));
+    const labelled = (text: string) => [...doc.querySelectorAll("button")].find(btn =>
+      (btn.getAttribute("aria-labelledby") ?? "").split(/\s+/).some(id => doc.getElementById(id)?.textContent?.includes(text)));
+
+    const settle = async () => { await new Promise(resolve => setTimeout(resolve, 0)); dom.flushFrames(); };
+
+    const edit = button("Folders and icons");
+    assert.ok(edit, "Manage panes must offer Folders and icons for a pane: " + hostEl.innerHTML.slice(0, 900));
+    edit.click();
+    await settle();
+
+    const trigger = labelled("Desk icon");
+    assert.ok(trigger, "the pane form must offer an icon picker for the folder Desk: " + JSON.stringify(dom.errors.map(error => error instanceof Error ? error.stack : String(error))) + hostEl.innerHTML.slice(0, 600));
+    trigger.click();
+    await settle();
+    const star = doc.querySelector<HTMLElement>("[data-opt='star']");
+    assert.ok(star, "the icon picker must list the icons to choose from");
+    star.click();
+    await settle();
+
+    const save = button("Save");
+    assert.ok(save, "the pane form must have a Save button");
+    save.click();
+    await world.finish(orbit.still());
+
+    const all = engine.resolve(engine.context).all;
+    const upper = all.find(pane => pane.id === "upper")!;
+    assert.deepEqual(upper.folders, [{ path: "Desk", icon: "star" }]);
+    const root = { path: "", children: [{ path: "Desk", children: [] }, { path: "Harbour", children: [] }] };
+    assert.deepEqual(foldersOf(upper, all, root, () => true).find(choice => choice.id === "Desk"), { id: "Desk", label: ["Desk", "Desk"], icon: "star" });
   });
 });

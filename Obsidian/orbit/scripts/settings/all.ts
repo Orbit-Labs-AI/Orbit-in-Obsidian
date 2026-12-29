@@ -25,7 +25,7 @@ function describe(schema: JsonSchema, option: Setting): RegisterSetting["type"] 
   if (schema.type === "boolean") return { kind: "flag" };
   if (Array.isArray(schema.enum)) return { kind: "one", options: option.type.options ?? {} };
   if (schema.type === "integer") return { kind: "whole", min: Number(schema.minimum), max: Number(schema.maximum) };
-  if (schema.type === "string") return { kind: "text", max: Number(schema.maxLength) };
+  if (schema.type === "string") return { kind: "text", max: Number(schema.maxLength), ...("multiline" in option.type && option.type.multiline === true ? { multiline: true } : {}) };
   if (schema.type === "array") return { kind: "list", of: describe(schema.items as JsonSchema, option), max: Number(schema.maxItems) };
   if (Array.isArray(schema.anyOf) && schema.anyOf.length === 2 && schema.anyOf[0]?.type === "string" && schema.anyOf[1]?.type === "null") {
     return { ...describe(schema.anyOf[0], option), nullable: true };

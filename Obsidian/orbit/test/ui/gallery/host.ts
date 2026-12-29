@@ -70,5 +70,5 @@ export function pageHost(language: Language = "zh"): Watched {
   };
   host.life.on(touch, "change", refresh);
   host.life.on(narrow, "change", refresh);
-  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, bumpCss: () => { css.value += 1; }, stage: view => view.body };
+  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, bumpCss: () => { css.value = css.peek() + 1; }, stage: view => view.body };
 }
