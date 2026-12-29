@@ -4,7 +4,9 @@ import { screens, toast } from "../../ui/index.ts";
 import { decisionKindCode, decisionsKindCode } from "./blocks.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
+import { decisionDraftOps, draftAlarms } from "./drafts.ts";
 import { finishedVotes } from "./happened.ts";
+import { readHistory } from "./history.ts";
 import { listView } from "./list.ts";
 import { ofProject } from "./of-project.ts";
 import { page } from "./page.ts";
@@ -21,11 +23,16 @@ import { slash } from "./quick.ts";
 
 export default implement(decisionModule, context => {
   const receipts = new ProposalReads(), notes = new DecisionNotes(context);
+  const pollAlarms = alarms(context);
+  const watchDrafts = draftAlarms(context);
   return {
-    alarms: alarms(context),
+    alarms() {
+      pollAlarms();
+      watchDrafts();
+    },
     operations: {
       ...writes(context, receipts), ...reads(context, receipts, notes),
-      ...noteActions(context, notes),
+      ...noteActions(context, notes), ...readHistory(context), ...decisionDraftOps(context),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -36,7 +43,7 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.block": decisionKindCode,
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts, notes), "decision.list": listView, "decision.list-block": decisionsKindCode,
+      "decision.item": page(context, receipts, notes), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
       "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context),
       "decision.progress": progressDecisions(context, notes), "decision.reference": decisionReferences(context), "decision.slash": slash(context, notes), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
