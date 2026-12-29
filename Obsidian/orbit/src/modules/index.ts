@@ -23,6 +23,7 @@ import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
@@ -71,6 +72,7 @@ export const modules: readonly Module[] = [
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
