@@ -4,7 +4,7 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../c
 import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
-import { classifyTarget } from "../../shared/privacy.ts";
+import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
@@ -100,9 +100,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!target.startsWith("file:")) return scope;
     const key = target as FileKey;
     const row = (eye ?? context).get(registeredFiles, key);
-    if (!row || row.gone && change !== "visibility") return "unknown";
-    if (change === "visibility" && register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
-    return change === "visibility" || row.$.private === (scope === "private") ? scope : "unknown";
+    if (change !== "visibility") return scopeOfKey(scope, row);
+    if (!row) return "unknown";
+    if (register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
+    return scope;
   };
   const privacy: PrivacyCheck = (target, eye, change) => register.known ? currentPrivacy(target, change, eye) : register.ready.then(() => currentPrivacy(target, change, eye));
 
@@ -111,6 +112,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", commentRefusals.private);
     const existing = register.now.keyOf(path, eye);
     if (existing) return existing;
+    if (eye.by.agent) throw new Refusal("needs-key", openNew.refuses["needs-key"]);
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
@@ -188,7 +190,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
       const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
-      if (!picked || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
+      if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();
       if (!engine || !picked.spans.length) return { on, selected: true };
       const { version } = engine.see(on, picked.text);

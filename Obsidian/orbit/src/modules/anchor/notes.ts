@@ -2,13 +2,13 @@ import {
   passages, seen,
   type AnchorKey, type EditStep, type FileKey, type PassageRow, type SeenRow, type Target, type Version,
 } from "../../contracts/anchor.ts";
-import { fileRegister, registerChanged, type FileRegister, type FileState } from "../../contracts/document.ts";
-import { files, filesChanged, type Context, type Files, type Point } from "../../kernel/index.ts";
+import { fileRegister, registerChanged, registeredFiles, type FileRegister, type FileState } from "../../contracts/document.ts";
+import { files, filesChanged, type Context, type Files, type Look, type Point } from "../../kernel/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
 import { follow, Moves, type Step as PlaceStep } from "../../shared/markdown/place.ts";
 import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { hash } from "../../shared/markdown/units.ts";
-import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
+import { classifyTarget, scopeOfKey, type TargetPrivacy } from "../../shared/privacy.ts";
 import { nameOf, normalizeText, shownOf, stepOf, toEngineStep, versionOf, type EngineStanding, type EngineStep } from "./rules.ts";
 
 const MAX_VERSIONS_PER_FILE = 16;
@@ -85,12 +85,12 @@ export function watchLatest<Code>(
 
 export interface AnchorNoteManager {
   readonly ready: Promise<void>;
-  same(a: FileKey, b: FileKey): boolean;
-  canonical(file: FileKey): FileKey;
+  same(a: FileKey, b: FileKey, eye?: Look): boolean;
+  canonical(file: FileKey, eye?: Look): FileKey;
   about(file: FileKey): Promise<FileState>;
-  privacy(file: FileKey): TargetPrivacy;
-  current(file: FileKey): Promise<NoteState>;
-  snapshotAt(file: FileKey, since: Version): Promise<NoteSnapshot | null>;
+  privacy(file: FileKey, eye: Look): TargetPrivacy;
+  current(file: FileKey, eye?: Look): Promise<NoteState>;
+  snapshotAt(file: FileKey, since: Version, eye?: Look): Promise<NoteSnapshot | null>;
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOfRaw(rawText: string): Version;
   followedStepOf(anchor: AnchorKey): EngineStep | null;
@@ -123,9 +123,10 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const notify = (affected: readonly FileKey[] | null) => {
     for (const listener of [...listeners]) { try { listener(affected); } catch {} }
   };
-  const canonical = (file: FileKey): FileKey => (register ? register.canonical(file) : file);
-  const same = (a: FileKey, b: FileKey): boolean => (register ? register.same(a, b) : a === b);
-  const privacy = (file: FileKey): TargetPrivacy => classifyTarget(context.workspace, register, file);
+  const canonical = (file: FileKey, eye?: Look): FileKey => (register ? register.canonical(file, eye) : file);
+  const same = (a: FileKey, b: FileKey, eye?: Look): boolean => (register ? register.same(a, b, eye) : a === b);
+  const privacy = (file: FileKey, eye: Look): TargetPrivacy =>
+    scopeOfKey(classifyTarget(context.workspace, register, file, undefined, eye), eye.get(registeredFiles, file));
   const vaultFiles = (): Files | undefined => (context.has(files) ? context.use(files) : undefined);
   const diskStampOf = (info: FileState): string | undefined =>
     info.is === "here" ? `${info.path}|${info.file.bytes}|${info.file.changed}` : undefined;
@@ -253,11 +254,11 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     if (touched.length > 0 || change.files.some(one => one.is === "deleted")) notify(touched.length > 0 ? touched : null);
   });
 
-  const current = async (file: FileKey): Promise<NoteState> => {
+  const current = async (file: FileKey, eye?: Look): Promise<NoteState> => {
     await regWatch.ready;
-    const canon = canonical(file);
-    const info = register ? register.about(canon) : ({ is: "unknown", key: canon } as const);
-    if (info.is !== "here") { clearDeletedFile(canon); return { is: info.is }; }
+    const canon = canonical(file, eye);
+    const info = register ? register.about(canon, eye) : ({ is: "unknown", key: canon } as const);
+    if (info.is !== "here") { if (!eye) clearDeletedFile(canon); return { is: info.is }; }
     const vault = vaultFiles(), live = liveSnapshots.get(canon);
     if (!vault) return live ? { is: "here", snapshot: live.snapshot } : { is: "unknown" };
     let raw: string;
@@ -304,11 +305,11 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     return { is: "here", snapshot };
   };
 
-  const snapshotAt = async (file: FileKey, since: Version): Promise<NoteSnapshot | null> => {
+  const snapshotAt = async (file: FileKey, since: Version, eye?: Look): Promise<NoteSnapshot | null> => {
     await regWatch.ready;
-    const canon = canonical(file), cached = snapshots.get(canon)?.get(since);
+    const canon = canonical(file, eye), cached = snapshots.get(canon)?.get(since);
     if (cached) return cached;
-    const state = await current(canon);
+    const state = await current(canon, eye);
     if (state.is === "here" && state.snapshot.version === since) return state.snapshot;
     return snapshots.get(canon)?.get(since) ?? null;
   };

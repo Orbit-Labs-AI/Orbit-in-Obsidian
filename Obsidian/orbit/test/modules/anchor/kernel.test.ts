@@ -1326,6 +1326,32 @@ test("gone passage reports last.text as the passage as it last stood rather than
   }
 });
 
+test("a key retired by a private move cannot reveal the current version through a stale anchor request", { tags: ["anchor.choose-again", "anchor.share-step"] }, async t => {
+  const world = new World(54), node = await startNode(world, "me");
+  t.after(() => node.close());
+  const { me } = node.orbit;
+  const key = async (path: string) => (await world.finish(me.call(ensureFile, { path }))).out.file;
+  const file = await key(NOTE_PATH), since = node.anchors.versionOf(INITIAL_TEXT);
+  const from = INITIAL_TEXT.indexOf("40 crowns");
+  const evidence = await node.anchors.read(file, since, { from, to: from + "40 crowns".length });
+  const { out: { anchor } } = await world.finish(me.call(createAnchor, evidence));
+  const move = async (old: string, path: string) => {
+    node.services.files.rename(old, path, { is: "other" });
+    node.services.files.flush();
+    await world.run();
+  };
+  await move(NOTE_PATH, "Private/Tariff.md");
+  const mine = await key("Private/Tariff.md");
+  await move("Private/Tariff.md", "Notes/Tariff.md");
+  const current = await key("Notes/Tariff.md");
+  assert.notEqual(file, current);
+  assert.equal(me.get(registeredFiles, mine)?.$.private, true);
+  for (const at of [file, mine]) {
+    await assert.rejects(world.finish(me.call(moveAnchor, { anchor, to: { at, since: "stale" } })), refused("private"));
+  }
+  await assert.rejects(world.finish(me.call(setStep, { anchor })), refused("private"));
+});
+
 test("anchor.create, anchor.move, and anchor.set-step refuse with private before any write unless the note is shared (talk-16)", async () => {
   const world = new World(53);
   let evidence: Awaited<ReturnType<Anchors["read"]>>["read"];

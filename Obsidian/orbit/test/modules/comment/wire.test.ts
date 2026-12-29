@@ -478,6 +478,15 @@ test("a shared agent cannot open or register a private page through the owner’
   await assert.rejects(h.world.finish(agentRun.call(createComment, { on: { item }, text: "Not here" })), { code: "private" });
   assert.equal(h.openedDialogs.length, 1);
   assert.equal([...orbit.me.all(comments)].length, 0);
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  h.activeNote.value = { path: NOTE_A, selected: false };
+  await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "needs-key" });
+  assert.equal(register.keyOf(NOTE_A), undefined);
+  await h.world.finish(orbit.me.call(openNew, {}));
+  assert.ok(register.keyOf(NOTE_A));
+  await h.world.finish(agentRun.call(openNew, {}));
+  assert.equal(h.openedDialogs.length, 3);
 });
 
 test("after moving a note into Private only deletion, restoration and their undo may touch the earlier shared discussion", { tags: ["comment.delete", "comment.follow-note"] }, async t => {

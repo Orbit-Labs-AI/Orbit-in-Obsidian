@@ -6,6 +6,10 @@ export interface TargetWorkspace {
   readonly kind: "solo" | "team";
 }
 
+export function scopeOfKey(scope: TargetPrivacy, row: { readonly gone: boolean; readonly $: { readonly private: boolean } } | undefined): TargetPrivacy {
+  return row && !row.gone && row.$.private === (scope === "private") ? scope : "unknown";
+}
+
 export function classifyTarget(
   workspace: TargetWorkspace | undefined,
   register: Pick<FileRegister, "about" | "privacy"> | undefined,

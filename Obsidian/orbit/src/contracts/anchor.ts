@@ -19,7 +19,7 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
-import type { FileKey } from "./document.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
 export type AnchorKey = Key<"anchor">;
@@ -432,6 +432,7 @@ export const anchorModule = contract({
     en: "Finds the passage of a comment again after the text has changed.",
   },
   collections: [passages, seen],
+  reads: [registeredFiles],
   operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
   events: [moved],
   points: [anchors, versionHistory],
