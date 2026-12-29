@@ -147,6 +147,46 @@ describe("judge of the one door into notes", () => {
     assert.equal(kit.readRaw(path), "another note\n");
   });
 
+  for (const [close, when] of [["closePane", "waits"], ["detachPane", "waits"], ["closePane", "is being written"], ["detachPane", "is being written"]] as const) {
+    it(`never writes the words of a deleted note into its successor when its save ${when}, with ${close}`, async () => {
+      const { world, kit } = open("one\n\ntwo\n");
+      const pane = kit.openPane(path);
+      pane.type(" typed", 8);
+      const replace = () => {
+        kit.beforeProcess = null;
+        kit.delete(path);
+        kit.seed(path, "another\n\ntwo\n");
+      };
+      if (when !== "waits") kit.beforeProcess = replace;
+      const closed = kit[close](pane);
+      if (when === "waits") replace();
+      await closed;
+      const next = kit.openPane(path);
+      assert.equal(await kit.service.turn(path, orbit, put("another", "another ORBIT"), never()), true);
+      await kit.engine.settled();
+      await world.run(world.now + 1000);
+      assert.equal(kit.readRaw(path), "another ORBIT\n\ntwo\n");
+      assert.equal(next.text, "another ORBIT\n\ntwo\n");
+      assert.deepEqual(records(kit).map(record => record.ours), ["one\n\ntwo typed\n"]);
+      assert.deepEqual(kit.outlived, [path]);
+      assert.deepEqual(kit.events.map(event => event.origin.is), ["orbit"]);
+    });
+  }
+
+  it("ends a turn on a note that is deleted and replaced while it writes", async () => {
+    for (const isOpen of [true, false]) {
+      const { kit } = open("one\n\ntwo\n");
+      if (isOpen) kit.openPane(path);
+      kit.beforeProcess = () => {
+        kit.beforeProcess = null;
+        kit.delete(path);
+        kit.seed(path, "one\n\ntwo\n");
+      };
+      assert.equal(await kit.service.turn(path, orbit, put("one", "one ORBIT"), never()), null);
+      assert.equal(kit.readRaw(path), "one\n\ntwo\n");
+    }
+  });
+
   it("keeps the unsaved words of a card that shows one section when the note is deleted", async () => {
     const { kit } = open("# A\n\none\n\n# B\n\ntwo\n");
     kit.openSection(path).type("two", "two typed");

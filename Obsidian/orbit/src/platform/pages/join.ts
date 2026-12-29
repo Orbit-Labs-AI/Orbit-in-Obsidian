@@ -355,10 +355,15 @@ function mergeListValue(base: string, ours: string, theirs: string): string | nu
   return head + "\n" + merged.map(item => o.indent + "- " + item + "\n").join("");
 }
 
+function isRealDay(day: string): boolean {
+  const time = Date.parse(day);
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day);
+}
+
 function laterDate(ours: string, theirs: string): string | null {
   const [mine, other] = [ours, theirs].map(block => {
     const value = block.slice(keyColon(block) + 1).trim();
-    return TIME.test(value) ? Date.parse(value.replace(" ", "T")) : NaN;
+    return TIME.test(value) && isRealDay(value.slice(0, 10)) ? Date.parse(value.replace(" ", "T")) : NaN;
   });
   return Number.isNaN(mine! + other!) ? null : other! > mine! ? theirs : ours;
 }

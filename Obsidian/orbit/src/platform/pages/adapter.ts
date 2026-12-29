@@ -81,6 +81,10 @@ function isVaultFile(file: TAbstractFile | null | undefined): file is TFile {
   return typeof file.path === "string";
 }
 
+function isGone(file: TFile): boolean {
+  return (file as { deleted?: boolean }).deleted === true;
+}
+
 function isMarkdownPath(path: string): boolean {
   return /\.(?:md|markdown)$/i.test(path);
 }
@@ -178,6 +182,8 @@ export function createObsidianPages(options: {
   const lastFocus = new WeakMap<object, number>();
   const pendingInputs = new WeakMap<EditorView, PendingTrustedInput>();
   const leaving = new WeakSet<Saves>();
+  const departing = new Set<InternalMarkdownView>();
+  let ending: TFile | undefined;
   const cards = new Set<Card>();
   let focusTick = 0;
   let active = true;
@@ -185,8 +191,9 @@ export function createObsidianPages(options: {
   const markFocused = (view: object | null | undefined) => {
     if (view) lastFocus.set(view, ++focusTick);
   };
-  const shows = (owner: Saves, cleanPath: string) => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === cleanPath
-    && typeof owner.lastSavedData === "string" && !leaving.has(owner);
+  const isOf = (owner: Saves, cleanPath: string) => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === cleanPath
+    && typeof owner.lastSavedData === "string" && (owner.file === ending || !isGone(owner.file));
+  const shows = (owner: Saves, cleanPath: string) => isOf(owner, cleanPath) && !leaving.has(owner);
   const editorOfCard = (card: Card): Editor | undefined => {
     const cm = card.editMode?.cm;
     return !card.subpath && isEditorIn(card, cm) && !isInsideDialog(card.containerEl) ? cm : undefined;
@@ -320,6 +327,7 @@ export function createObsidianPages(options: {
     },
     panesOf: path => collectOpen(path).map(({ owner, cm }) => "editMode" in owner ? cardPane(owner, cm) : viewPane(owner as InternalMarkdownView, cm)),
     looseOf,
+    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
     outlived: options.outlived,
@@ -367,7 +375,7 @@ export function createObsidianPages(options: {
     const owner = isPageMarkdownView(info, markdownViewClass)
       ? (isPageEditorOf(info, cm) && info.editor?.cm === cm ? info : undefined)
       : [...cards].find(card => editorOfCard(card) === cm);
-    return owner && isVaultFile(owner.file) && typeof owner.lastSavedData === "string" ? { owner, file: owner.file } : undefined;
+    return owner && isVaultFile(owner.file) && !isGone(owner.file) && typeof owner.lastSavedData === "string" ? { owner, file: owner.file } : undefined;
   };
 
   const edited = (update: ViewUpdate) => {
@@ -480,13 +488,14 @@ export function createObsidianPages(options: {
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
     owner.lastSavedData = before;
     const modify = async () => {
+      if (isGone(file)) return;
       const isCard = cards.has(owner as Card);
       if (isCard || (owner.file === file && shows(owner, normalizeVaultPath(file.path)))) {
         if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before) : engine.saveOpen(file.path))) saveLater(owner);
         return;
       }
       let base = before;
-      for (let text = plain(data); text !== plain(base); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
+      for (let text = plain(data); text !== plain(base) && !isGone(file); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
         await engine.onPaneClosing(file.path, text, base);
         base = text;
         if (typeof owner.lastSavedData === "string") owner.lastSavedData = text;
@@ -509,12 +518,14 @@ export function createObsidianPages(options: {
     wrap<InternalMarkdownView>(proto, "save", async (view, native, args) => {
       if (args[0] !== true) return await native.apply(view, args);
       leaving.add(view);
+      departing.add(view);
       try {
         return await native.apply(view, args);
       } catch (error) {
         leaving.delete(view);
         throw error;
       } finally {
+        departing.delete(view);
         if (view.file) engine.onPaneClosed(view.file.path);
       }
     });
@@ -582,7 +593,10 @@ export function createObsidianPages(options: {
       if (active && isVaultFile(file) && isMarkdownPath(file.path)) void noticed(file.path);
     }),
     app.vault.on("delete", file => {
-      if (active && isVaultFile(file)) void engine.onFileDeleted(file.path);
+      if (!active || !isVaultFile(file)) return;
+      ending = file;
+      void engine.onFileDeleted(file.path);
+      ending = undefined;
     }),
     app.vault.on("rename", (file, oldPath) => {
       if (active && isVaultFile(file)) void engine.onFileRenamed(oldPath, file.path);
