@@ -6,9 +6,7 @@ import { contract, implement, Refusal, type Setup } from "../../../src/kernel/in
 import { World } from "../../kit/world/world.ts";
 import { Desk, desk } from "../docmodel/desk.ts";
 
-const tags = ["document.agent-create-update"];
-
-test("checking and making a note share every filename rule, including Windows and Unicode collisions", { tags }, async () => {
+test("checking and making a note share every filename rule, including Windows and Unicode collisions", { tags: ["document.agent-create-update"] }, async () => {
   const one = await desk({ "Café.md": "still here", "Work/Here.md": "", "Templates/Sample.md": "" });
   const cases: [string, keyof typeof nameProblems, string?][] = [
     ["", "empty"], ["   ", "empty"], [".md", "empty"], ["Bad.", "ending"], ["Bad ", "ending"],
@@ -29,7 +27,7 @@ test("checking and making a note share every filename rule, including Windows an
   assert.equal(one.pages.files.size, 3);
 });
 
-test("two callers racing for one portable name leave one body and one refusal", { tags }, async () => {
+test("two callers racing for one portable name leave one body and one refusal", { tags: ["document.agent-create-update"] }, async () => {
   for (const other of ["Café", "CAFE\u0301"]) {
     const one = await desk({});
     const result = await one.world.finish(Promise.allSettled(["Café", other].map((title, n) =>
@@ -41,7 +39,7 @@ test("two callers racing for one portable name leave one body and one refusal", 
   }
 });
 
-test("one agent key creates once and returns a version for the next guarded edit", { tags }, async () => {
+test("one agent key creates once and returns a version for the next guarded edit", { tags: ["document.agent-create-update"] }, async () => {
   const one = await desk({});
   const input = { title: "Harbour", text: "Draft", key: "first" };
   const make = () => one.agent.call(createNote, input);
@@ -55,7 +53,7 @@ test("one agent key creates once and returns a version for the next guarded edit
   assert.deepEqual(await one.finish(make()), a.out);
 });
 
-test("co-authors are tried as the caller and only failed names return in missed", { tags }, async () => {
+test("co-authors are tried as the caller and only failed names return in missed", { tags: ["document.agent-create-update"] }, async () => {
   const added: string[] = [];
   const property = contract({ id: "property", name: updatePeople.name, what: updatePeople.what, operations: { updatePeople } });
   class Team extends Desk {

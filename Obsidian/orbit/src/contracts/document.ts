@@ -384,7 +384,7 @@ export const documentModule = contract({
   reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders, watchedFolders],
-  operations: { checkName, checkNote, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister, noteScope],
   gives: [
