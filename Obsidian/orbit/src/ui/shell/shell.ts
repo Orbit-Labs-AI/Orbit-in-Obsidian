@@ -22,7 +22,7 @@ import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
-import { isUnsaid, refusals } from "./refusal.ts";
+import { isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
@@ -57,17 +57,18 @@ export class Shell extends Component {
   });
   readonly #around: Around;
   readonly pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.pressed);
+  readonly #refused: ReturnType<typeof refusals>;
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
   readonly #noteTop: ReturnType<typeof noteTops>;
   #attached: AbortController | null = null;
 
-  constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
+  constructor(plugin: Plugin, modules: readonly Module[], language: Language, reload?: () => unknown) {
     super();
     this.#plugin = plugin;
     this.#language = language;
+    this.#refused = refusals(() => this.#running, this.pressed, { reload });
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
@@ -122,7 +123,7 @@ export class Shell extends Component {
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
-      () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
+      () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event), { what: pair(way.data.name ?? way.data.invokes.name), again: from => this.#press(way, undefined, from.event) }); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
@@ -271,9 +272,16 @@ export class Shell extends Component {
     if (go instanceof Refusal) throw go;
     await go(this.pressed(event));
   };
-  #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
+  #told(work: Promise<unknown>, context?: RefusalContext) {
+    const { here } = this;
+    work.catch(error => {
+      if (isUnsaid(error)) console.error(error);
+      this.#refused(error, here, context);
+    });
+  }
   readonly #choose = (line: Line, event: Event) => {
     const { here } = this;
-    this.#told((async () => { await line.onPress({ at: here.win.peek().document.body, ground: here, life: this.host.life, event }); })());
+    const run = (atEvent: Event) => line.onPress({ at: here.win.peek().document.body, ground: here, life: this.host.life, event: atEvent });
+    this.#told((async () => { await run(event); })(), { what: line.label, again: from => run(from.event) });
   };
 }

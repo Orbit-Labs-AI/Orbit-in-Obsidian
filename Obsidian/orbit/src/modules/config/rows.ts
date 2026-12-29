@@ -465,6 +465,7 @@ export const PartRowView = component({
     stay: s.own<SettingsStay>(),
     /** Given on the first page: there a choice stands in pictures, and what is marked beforehand waits here for the button. */
     offers: s.optional(s.own<Offers>()),
+    onEmpty: s.optional(s.own<(empty: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -478,6 +479,10 @@ export const PartRowView = component({
   /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
   const pictured = new Set<string>();
 
+  ui.life.effect(() => {
+    const empty = !failed.value && (lines.value === null ? !slow.value : lines.value.length === 0);
+    ui.props.peek().onEmpty?.(empty);
+  });
   const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
     try {
@@ -597,7 +602,20 @@ export function drawPartRow(
   part: SettingsPartItem,
 ): (into: unknown) => () => void {
   return into => {
-    const mounted = mount(host, into as Element, () => h(PartRowView, { part, stay }));
-    return () => mounted.end();
+    const el = into as HTMLElement;
+    const syncEmpty = (empty: boolean) => {
+      const row = el.closest?.(".setting-item") as HTMLElement | null;
+      if (!row) return;
+      row.toggleAttribute("data-empty", empty);
+      const group = row.closest?.(".setting-group") as HTMLElement | null;
+      if (!group) return;
+      const items = [...group.querySelectorAll(".setting-item")];
+      group.toggleAttribute("data-orbit-empty", items.length > 0 && items.every(item => item.hasAttribute("data-empty")));
+    };
+    const mounted = mount(host, el, () => h(PartRowView, { part, stay, onEmpty: syncEmpty }));
+    return () => {
+      mounted.end();
+      syncEmpty(false);
+    };
   };
 }

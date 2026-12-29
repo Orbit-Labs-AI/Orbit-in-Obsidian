@@ -3,7 +3,7 @@ import type { Finding, ModuleState, Name, Page, Setting, SettingsStay } from "..
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
 import { PAGES, pageById } from "./pages.ts";
-import { switchOn } from "./switches.ts";
+import { switchOn, switchable } from "./switches.ts";
 import { matchesWhen, splitSentence, type SettingEnv } from "./sentence.ts";
 
 export type Hit =
@@ -39,7 +39,7 @@ export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<
   return [
     ...PAGES.filter(({ id, when }) => pages.has(id) && matchesWhen(when, env)).map(of => entry(of.id, of.name, { kind: "page", of })),
     ...settings.map(of => entry(of.id, of.name, { kind: "setting", of }, { words: of.words ?? [] })),
-    ...modules.filter(({ fixed }) => !fixed).map(of => entry(of.id, of.name, { kind: "feature", of })),
+    ...switchable(modules).map(of => entry(of.id, of.name, { kind: "feature", of })),
     ...commands.map(of => entry(of.id, { zh: of.label[0], en: of.label[1] }, { kind: "command", of })),
     ...FINDS.flatMap(of => of.kind === "moved" ? here.has(homeOf(of)) ? [entry(of.id, of.name, { kind: "moved", of }, { words: [of.words] })] : []
       : here.has(of.module) && matchesWhen(of.when, env) ? [entry(of.id, of.says, { kind: "complaint", of }, { symptoms: [...spoken([of.words]), of.says.zh, of.says.en] })] : []),
@@ -48,13 +48,19 @@ export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<
 
 export function finder(scope: Scope): (words: string) => Answer {
   const entries = entriesOf(scope), index = createMatchIndex(entries);
+  const STOP = new Set(["about", "after", "been", "change", "does", "from", "have", "into", "more", "only", "other", "show", "some", "than", "that", "them", "then", "there", "they", "this", "what", "when", "where", "which", "will", "with", "your"]);
   const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
     [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const keywords = [...new Set(entries.flatMap(({ name, altName, oldNames = [] }) =>
+    [name, altName ?? "", ...oldNames].flatMap(text => foldText(text).match(/[a-z]{4,}/g) ?? []).filter(word => !STOP.has(word))))].sort((a, b) => b.length - a.length);
+  const compactHan = (text: string) => text.replace(/(?<=\p{Script=Han})\s+(?=[a-z0-9])|(?<=[a-z0-9])\s+(?=\p{Script=Han})/gu, "");
   const search = (words: string) => {
     const hits = index.search(words);
     if (hits.length) return hits;
     const sentence = " " + foldText(words).replace(/[?!.,:;]/g, " ") + " ";
-    const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
+    const compact = compactHan(sentence);
+    const phrase = phrases.find(text => /\p{Script=Han}/u.test(text) ? compact.includes(compactHan(text)) : sentence.includes(" " + text + " "))
+      ?? keywords.find(word => sentence.includes(" " + word + " "));
     return phrase ? index.search(phrase) : hits;
   };
   return words => {

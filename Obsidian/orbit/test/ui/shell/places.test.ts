@@ -38,7 +38,7 @@ function memory() {
   const all = new Map<string, unknown>();
   return { all, read: (key: string) => structuredClone(all.get(key) ?? null), write: (key: string, value: unknown) => { if (value === null) all.delete(key); else all.set(key, structuredClone(value)); return true; } };
 }
-test("two tabs never take each other's look, also when one is a copy of the other", { tags: ["ui.places"] }, () => {
+test("two tabs never take each other's look, also when one is a copy of the other", { tags: ["ui.places", "ui.move-window"] }, () => {
   const looks = new Looks(memory()), named: string[] = [], left = looks.open(undefined, () => named.push("left")), right = looks.open(undefined, () => named.push("right"));
   assert.deepEqual([left.key, left.value, named], [undefined, undefined, []]);
   left.keep({ search: "Tes" });
@@ -59,7 +59,7 @@ test("a look that this device does not know begins empty under its key, and the 
   assert.equal([...kept.all.keys()].filter(key => key.startsWith("look:")).length, 200);
   assert.deepEqual([kept.read("look:from-elsewhere"), (kept.read("looks") as string[]).length], [{ n: -1 }, 200]);
 });
-test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places", "store.view-snapshots"] }, () => {
+test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places", "ui.move-window", "store.view-snapshots"] }, () => {
   assert.deepEqual(restored(shape({}), { look: "k1", input: {} }), { kept: { input: {} }, input: {}, lost: false, look: "k1" });
   assert.deepEqual(restored(undefined, { look: 7 }), { kept: {}, input: undefined, lost: false, look: undefined });
 });

@@ -6,7 +6,11 @@ import { test } from "node:test";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
-import { keepOwnAppearance } from "../../../src/contracts/config.ts";
+import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
+import { drawPartRow } from "../../../src/modules/config/rows.ts";
+import { search } from "../../../src/modules/config/search.ts";
+import { firstStart } from "../../../src/modules/config/start.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import {
   canReset,
   equalValue,
@@ -414,4 +418,134 @@ test("connectSettingsTab refreshes open page list when a tells setting changes e
   } finally {
     stop();
   }
+});
+
+test("search result heading for an inlined single Advanced setting opens the parent page, never a nonexistent .advanced subpage (ui-101)", () => {
+  const env = domHost();
+  try {
+    (env.host.language as { value: "zh" | "en" }).value = "en";
+    const cssSetting = loadRegisterSettings(["export.pdf-custom-css"])[0]!;
+    const pdfSetting = loadRegisterSettings(["export.replace-builtin-pdf"])[0]!;
+    const exportMod: ModuleState = {
+      id: "export", name: { zh: "导出", en: "Export" }, what: { zh: "导出", en: "Export" },
+      state: "running", takes: [], settings: [pdfSetting, cssSetting],
+    };
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [exportMod] });
+    const opened: [readonly string[], string | undefined][] = [];
+    let lastGroups: readonly TabGroup[] = [];
+    const fakeTab: SettingsTab = {
+      device: { form: "computer", carrier: null },
+      fill(groups) { lastGroups = groups; },
+      refresh() {},
+      settle() {},
+      close() {},
+      async open(p, r) { opened.push([p, r]); },
+    };
+    const now = search();
+    now.query.value = "CSS";
+    const stop = connectSettingsTab({ host: env.host, stay: stand.stay, tab: fakeTab, finds: { now, commands: () => [] } });
+    try {
+      const findRow = lastGroups.find(g => g.id === "orbit.find")?.rows[0] as TabRow | undefined;
+      assert.ok(findRow, "search row present");
+      const container = env.dom.document.createElement("div");
+      env.dom.document.body.appendChild(container);
+      const cleanup = findRow.draw(container);
+      try {
+        env.flushFrames();
+        const headingBtn = container.querySelector(".orbit-setting-found-where button, .orbit-setting-found button") as HTMLButtonElement | null;
+        assert.ok(headingBtn, "search result heading button rendered");
+        assert.ok(!headingBtn.textContent?.includes("?"), `heading should use middle dot, not ?: ${headingBtn.textContent}`);
+        headingBtn.click();
+        assert.deepEqual(opened, [[["writing"], "export.pdf-custom-css"]]);
+      } finally {
+        cleanup();
+      }
+    } finally {
+      stop();
+    }
+  } finally {
+    env.dispose();
+  }
+});
+
+test("empty dynamic settings part hides its row and empty host group, and restores both on next non-empty emission (ui-98)", () => {
+  const env = domHost();
+  try {
+    let emit!: (lines: readonly any[]) => void;
+    const part: SettingsPartItem = {
+      id: "system.state",
+      module: "system",
+      data: { id: "system.state", at: "maintenance", order: 10 },
+      code: (_stay, tell) => { emit = tell; tell([{ kind: "todo", id: "w1", says: { zh: "发现问题", en: "Issue found" } }]); return () => {}; },
+      load: async () => (_stay, tell) => { emit = tell; tell([]); return () => {}; },
+    };
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts: [part] });
+    const groupEl = env.dom.document.createElement("div");
+    groupEl.className = "setting-group";
+    const itemsEl = env.dom.document.createElement("div");
+    itemsEl.className = "setting-items";
+    const rowEl = env.dom.document.createElement("div");
+    rowEl.className = "setting-item orbit-settings-row";
+    const ctrlEl = env.dom.document.createElement("div");
+    ctrlEl.className = "setting-item-control";
+    rowEl.appendChild(ctrlEl);
+    itemsEl.appendChild(rowEl);
+    groupEl.appendChild(itemsEl);
+    env.dom.document.body.appendChild(groupEl);
+    const cleanup = drawPartRow(env.host, stand.stay, part)(ctrlEl);
+    try {
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), false, "visible while warning exists");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), false);
+      emit([]);
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), true, "empty part hides its row");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), true, "host group hides when all rows are empty");
+      emit([{ kind: "todo", id: "w2", says: { zh: "新警告", en: "New warning" } }]);
+      env.flushFrames();
+      assert.equal(rowEl.hasAttribute("data-empty"), false, "row restored on next update");
+      assert.equal(groupEl.hasAttribute("data-orbit-empty"), false, "host group restored on next update");
+    } finally {
+      cleanup();
+    }
+  } finally {
+    env.dispose();
+  }
+});
+
+test("firstStart closes its dialog and does not invoke finishStart after stay.signal aborts (ui-78)", async () => {
+  const env = domHost();
+  try {
+    const lang = loadRegisterSettings(["ui.language"])[0]!;
+    const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
+    const ac = new AbortController();
+    const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [uiMod] });
+    const stay = { ...stand.stay, signal: ac.signal };
+    const calls: string[] = [];
+    const me = {
+      call: async (op: { id: string }) => {
+        calls.push(op.id);
+        if (op.id === "config.begin-start") return { out: { show: true, again: false, settings: ["ui.language"] } };
+        if (ac.signal.aborted) throw new Error("Refusal: the callback is over");
+        return { out: {} };
+      },
+    };
+    const ui = { host: env.host, lines: () => [] };
+    await firstStart(ui as any, me as any, stay);
+    env.flushFrames();
+    assert.ok(env.dom.document.querySelector(".orbit-dialog"), "first-start dialog opened");
+    ac.abort();
+    env.flushFrames();
+    assert.equal(env.dom.document.querySelector(".orbit-dialog"), null, "dialog closes when stay lifetime aborts");
+    assert.deepEqual(calls, ["config.begin-start"], "finishStart must not be called on stale lifetime");
+    assert.deepEqual(env.errors, [], "no uncaught callback error reported");
+  } finally {
+    env.dispose();
+  }
+});
+
+test("config module skill text names only declared operations (ui-90)", () => {
+  const text = `${configContract.skill?.zh ?? ""} ${configContract.skill?.en ?? ""}`;
+  assert.doesNotMatch(text, /\bconfig\.(list|explain)\b/);
+  assert.match(text, /\bconfig\.open\b/);
 });

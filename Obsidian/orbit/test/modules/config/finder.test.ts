@@ -96,11 +96,28 @@ test("known phrases still work inside a longer question", () => {
   }
 });
 
-test("Obsidian can look up an alias by full pinyin or initials", () => {
+test("Obsidian can look up an alias by full pinyin or initials, including common readings of polyphonic characters", () => {
   const aliases = (id: string) => aliasesOf(all.find(one => one.id === id)!);
   assert.ok(aliases("git.branch").includes("fenzhi"));
   assert.ok(aliases("card.show-in").includes("lianjiekapian"));
   assert.ok(aliases("card.show-in").includes("ljkp"));
+  assert.ok(aliases("document.watched-folders").some(a => a.includes("wenjianjia")), "夹 -> jia");
+  assert.ok(aliases("split.hidden-section").some(a => a.includes("fenqu")), "区 -> qu");
+  assert.ok(aliases("git.runner").some(a => a.includes("zhixing")), "行 -> xing");
+  assert.ok(aliases("card.fetch-online").some(a => a.includes("wangluo")), "络 -> luo");
+});
+
+test("English whole-sentence complaints match split phrases, Han/ASCII sentences match without spaces, and topic questions do not misfire on short words", () => {
+  const ask = finder(scope());
+  assert.equal(ask("why are comments missing from the margin?").trouble?.of.id, "comment.not-shown");
+  assert.equal(ask("my agent does not answer when I mention it").trouble?.of.id, "agent.no-answer");
+  assert.equal(ask("why are alphaino answers too long and verbose?").trouble?.of.id, "alphaino.answers-too-long");
+  assert.equal(ask("why is no banner showing when I get a notification?").trouble?.of.id, "notify.no-banner");
+  assert.equal(ask("my notes are not syncing to my phone").trouble?.of.id, "sync.not-arriving");
+  assert.equal(ask("为什么老是连不上GitHub").trouble?.of.id, "forge.not-connected");
+  const lang = ask("how do I change the language");
+  assert.notEqual(lang.trouble?.of.id, "sync.not-arriving", "short words do/i must not trigger sync complaint");
+  assert.ok(lang.hits.some(hit => idOf(hit) === "setting:ui.language"), "natural language question still finds ui.language");
 });
 
 test("a repair starts the first missing prerequisite, not a feature which cannot start yet", async () => {
