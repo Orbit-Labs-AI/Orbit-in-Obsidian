@@ -55,7 +55,7 @@ import { contract, give, implement } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { taskModules } from "../task/fixture.ts";
 import { readThread, taskBarrier } from "../../../src/modules/comment/rules.ts";
-import { agentNameFrom, wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
@@ -814,33 +814,6 @@ test("renamed solo file keeps its durable key on retry and headless operations r
   } finally {
     await h.dispose();
   }
-});
-
-test("agentNameFrom reads picker display name from @ trigger and never falls back to raw agent.id", () => {
-  const signal = new AbortController().signal;
-  const trigger = {
-    find: () => [
-      { name: "AlphainO", id: "alphaino-internal", owner: "me" },
-      { name: "Bo's AlphainO", id: "alphaino-internal", owner: "gh-bo" },
-      { id: "scout-internal" },
-    ],
-    text: (row: unknown) => (row as { id?: string }).id === "scout-internal" ? "@Scout" : "@AlphainO",
-    value: (row: unknown) => JSON.stringify({ target: { to: "agent", agent: (row as { id?: string }).id, ...((row as { owner?: string }).owner ? { owner: (row as { owner?: string }).owner } : {}) } }),
-  } as any;
-  const stampFor = (agentId?: string, person = "me") => ({
-    act: "w.1",
-    n: 1,
-    at: "2026-12-29T00:00:00.000Z",
-    device: "dev-1",
-    by: agentId ? { person, agent: { id: agentId } } : { person },
-  });
-
-  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "me"), signal), "AlphainO");
-  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "gh-bo"), signal), "Bo's AlphainO");
-  assert.equal(agentNameFrom(trigger, stampFor("scout-internal"), signal), "Scout");
-  assert.equal(agentNameFrom(trigger, stampFor("unknown-secret-agent-id"), signal), null);
-  assert.equal(agentNameFrom(trigger, stampFor(undefined), signal), null);
-  assert.equal(agentNameFrom(undefined, stampFor("alphaino-internal"), signal), null);
 });
 
 test("wired comment delete and restore respect solo trash, restart, team privacy and deleted notes", async () => {

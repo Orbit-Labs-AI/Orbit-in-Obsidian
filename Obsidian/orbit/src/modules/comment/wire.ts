@@ -1,7 +1,7 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, pagePrivacy, registeredFiles, type FileKey } from "../../contracts/document.ts";
-import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
+import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
@@ -24,28 +24,6 @@ const noteNameOf = (path: string): string => {
 
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;
-
-export function agentNameFrom(trigger: TriggerCode | undefined, wrote: Stamp, signal: AbortSignal): string | null {
-  const id = wrote.by?.agent?.id;
-  if (!id || !trigger) return null;
-  const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal };
-  try {
-    const found = trigger.find(asking);
-    if (!Array.isArray(found)) return null;
-    for (const row of found as readonly Record<string, unknown>[]) {
-      const raw = trigger.value?.(row);
-      if (!raw) continue;
-      try {
-        const target = (JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string; readonly owner?: string; readonly person?: string } }).target;
-        const owner = target?.owner ?? target?.person;
-        if (target?.to === "agent" && target.agent === id && (!owner || !wrote.by?.person || owner === wrote.by.person)) {
-          return (typeof row.name === "string" && row.name.trim()) || trigger.text(row, asking)?.replace(/^@/, "").trim() || null;
-        }
-      } catch {}
-    }
-  } catch {}
-  return null;
-}
 
 const nameOf = ([zh, en]: Words) => ({ zh, en });
 const alike = (one: Evidence, other: Evidence) => one.version === other.version && one.span?.from === other.span?.from && one.span?.to === other.span?.to && one.sum === other.sum;
@@ -74,11 +52,9 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
   const readers = new Set<() => void>();
   const registerTick = state(0);
-  const triggerTick = state(0);
   const identityTick = state(0);
   const asker = state<Asker | null>(null);
   latest(context, askingPoint, code => { asker.value = code ?? null; });
-  const mention = latest(context, triggers, () => { triggerTick.value += 1; }, data => data.opens === "@");
   const identityPoint = latest(context, identityReads, () => { identityTick.value += 1; });
   context.hear(identityChanged, () => { identityTick.value += 1; });
   const register = latest(context, fileRegister, code => {
@@ -118,8 +94,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
   const identity = (): CommentIdentity | undefined => {
     void identityTick.value;
-    const id = identityPoint.now;
-    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
+    return identityPoint.now;
   };
   const privacy = (target: Key) => register.known ? currentPrivacy(target) : register.ready.then(() => currentPrivacy(target));
 
@@ -219,11 +194,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     },
   });
 
-  const agentName = (wrote: Stamp): string | null => {
-    void triggerTick.value;
-    return agentNameFrom(mention.now, wrote, context.signal);
-  };
-
   const trash = {
     comments: () => [...context.deletedOf(comments)],
   };
@@ -260,7 +230,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       device: context.device,
       identity,
       trash,
-      agentName,
       passages,
       choose,
       show,

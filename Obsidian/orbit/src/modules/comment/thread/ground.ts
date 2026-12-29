@@ -42,7 +42,6 @@ export interface Around {
   readonly device?: string | null;
   readonly trash?: TrashReads;
   readonly identity?: IdentitySource;
-  readonly agentName?: (wrote: Stamp) => string | null;
 }
 
 export const both = ({ zh, en }: Name): Words => [zh, en];
@@ -98,7 +97,7 @@ export function createCommentEnv(
   on: { value: Key | null; peek(): Key | null },
   embedded: boolean,
 ): CommentEnv {
-  const { host, fields, about, device, privacy, identity, agentName, release, asker, fileOf, trash } = around;
+  const { host, fields, about, device, privacy, identity, release, asker, fileOf, trash } = around;
   const { stay, life, ground, screen } = surface;
   const problem = state<Words | null>(null);
   const trashTick = state(0);
@@ -154,6 +153,7 @@ export function createCommentEnv(
   const whoOf = (made: Stamp): WhoNamed => {
     void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
+    const fullIdentity = resolvedIdentity as (typeof resolvedIdentity & Partial<AuthorIdentity>) | undefined;
     const reads: AuthorIdentity | undefined = resolvedIdentity?.byline ? {
       byline: wrote => {
         const found = resolvedIdentity.byline!(wrote);
@@ -163,6 +163,9 @@ export function createCommentEnv(
         return { ...found, sure };
       },
       ...(resolvedIdentity.mine ? { mine: () => resolvedIdentity.mine!() } : {}),
+      ...(fullIdentity?.here ? { here: () => fullIdentity.here!() } : {}),
+      ...(fullIdentity?.localAgents ? { localAgents: () => fullIdentity.localAgents!() } : {}),
+      ...(fullIdentity?.places ? { places: () => fullIdentity.places!() } : {}),
     } : identityNow.value;
     const named = nameAuthor(made, {
       me: stay.me,
@@ -170,7 +173,6 @@ export function createCommentEnv(
       device,
       identity: reads,
       nameOf: id => stay.nameOf(id),
-      agentName: agentName ? () => agentName(made) : undefined,
     });
     const displayName = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
