@@ -12,5 +12,5 @@ test("an edit that fills all mandatory fields is not the creation", async () => 
   assert.equal(row, undefined);
   assert.ok(state.missing.length);
   await phone.receive(a.files());
-  assert.equal(phone.task(id)?.$.made.by.person, a.person);
+  assert.equal(phone.task(id)?.$.made.by?.person, a.person);
 });

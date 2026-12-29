@@ -20,7 +20,7 @@ export function keepPage<C extends Collection<any>>(context: Context, page: Page
   const later = (): void => context.work.after(QUIET, page.path, () => write());
   const write = (): Promise<void> => context.work.run({ keys: [`note:${page.path}`], lane: "idle" }, async () => {
     const newest = context.newest(page.of);
-    if (!newest || (newest.device !== context.device && Math.abs(context.now() - Date.parse(newest.at)) < DAY)) return;
+    if (!newest || (newest.device !== context.device && newest.at && Math.abs(context.now() - Date.parse(newest.at)) < DAY)) return;
     const own = region(await page.write(rows)), had = await files.read(page.path), mark = had && REGION.exec(had);
     const text = mark ? had!.slice(0, mark.index) + own + had!.slice(mark.index + mark[0].length) : own + "\n";
     if (text === had) return;
