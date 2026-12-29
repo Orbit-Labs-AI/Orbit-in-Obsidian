@@ -109,10 +109,11 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
       span && canChoose ? () => point(anchor, { span, version }) : null, span ? () => env.away(() => around.show(on.peek() as Key, span, version)) : undefined);
   });
   const rivals = (anchor: AnchorKey, { choices }: Shown, canChoose: boolean): Child => choices.map(({ take, text, at, by, original }, nth) => {
+    const seen = row(anchor)?.$.revision;
     const wrote = nth === 0 ? stay.wrote(passages, anchor, "chosen") : row(anchor)?.$.open.flatMap(one => one.is === "other-value" && one.field === "chosen" && one.wrote.act === take ? [one.wrote] : [])[0];
     const person = original ? words.original : wrote ? whoOf(wrote).words : asWritten(stay.nameOf(by));
     return possible(take, text, at ? sentence(words.took, { person, time: h(Time, { at }) }, "side") : sentence(person as Words, {}, "side"),
-      canChoose ? () => attempt(() => stay.call(resolveConflict, { of: passages.id, key: anchor, field: "chosen", take })) : null);
+      canChoose && seen ? () => attempt(() => stay.call(resolveConflict, { of: passages.id, key: anchor, field: "chosen", take }, { expect: seen })) : null);
   });
   const compare = (key: string, read: Evidence, text: string, after: Words): Child => {
     const before = quoteOf(read), now = cutAs(read, text);
