@@ -29,6 +29,7 @@ const termEntry = shape({
   at: moment(),
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
+  frontier: maybe(named(count, 1_000, text(120, { zh: "记录写入方编号", en: "Record writer ID" }))),
 });
 
 /**

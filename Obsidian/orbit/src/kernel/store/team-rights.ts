@@ -1,4 +1,4 @@
-import { parents, type Act, type ActId, type Change } from "./act.ts";
+import { parents, splitId, type Act, type ActId, type Change } from "./act.ts";
 import type { AnyCollection } from "./record.ts";
 import { stampOf, type Order } from "./seen.ts";
 import { Table } from "./table.ts";
@@ -7,7 +7,6 @@ import type { Stamp } from "../declare.ts";
 export interface TeamWrite {
   readonly role: NonNullable<AnyCollection["teamRight"]>;
   readonly wrote: Stamp;
-  readonly after?: string;
   readonly signedBy: string | null;
   readonly local: boolean;
   readonly operation: string;
@@ -15,6 +14,7 @@ export interface TeamWrite {
   readonly teamApproval: boolean;
   readonly change: Change;
   readonly previous?: unknown;
+  readonly concurrent?: readonly TeamWrite[];
 }
 
 interface Entry {
@@ -32,7 +32,10 @@ export interface Review {
 
 export const personalRow = ({ role, change }: Pick<TeamWrite, "role" | "change">) => role === "setting" && change.id.includes("@");
 
-const later = (a: string, b: string) => Date.parse(a) > Date.parse(b);
+export const knew = (frontier: Readonly<Record<string, number>>, act: ActId): boolean => {
+  const [writer, number] = splitId(act);
+  return Number.isSafeInteger(number) && number <= (frontier[writer] ?? 0);
+};
 
 const ownRow = (id: string, person: string) => [person, "me"].includes(id.slice(id.indexOf("@") + 1));
 
@@ -40,8 +43,8 @@ type Proof = Pick<TeamWrite, "local" | "signedBy"> & { readonly here: boolean };
 
 export class TeamRights {
   readonly #rows = new Map<string, Map<string, Entry>>();
-  readonly #latest = new Map<ActId, string>();
   #judge: ((write: TeamWrite) => boolean) | undefined;
+  #reconsider: (() => void) | undefined;
   readonly #restore: (of: string, id: string, acts: Act[]) => void;
   readonly #order: () => Order;
   readonly #proof: (act: Act) => Proof;
@@ -56,13 +59,24 @@ export class TeamRights {
     return this.#judge ? this.#judge(write) : write.local && (!write.wrote.by?.agent || personalRow(write));
   }
 
-  #after(act: Act): string | undefined {
-    let latest: string | undefined;
-    for (const id of act.do.flatMap(parents)) {
-      const known = this.#latest.get(this.#order().name(id));
-      if (known !== undefined && (latest === undefined || later(known, latest))) latest = known;
-    }
-    return latest;
+  #concurrent(entries: ReadonlyMap<ActId, Entry>, act: Act): TeamWrite[] {
+    const name = this.#order().name, past = new Map<ActId, Set<ActId>>();
+    const ancestors = (id: ActId): Set<ActId> => {
+      let found = past.get(id);
+      if (found) return found;
+      past.set(id, found = new Set());
+      const entry = entries.get(id);
+      for (const change of entry?.act.do ?? []) {
+        if (change.in !== entry!.write.change.in || change.id !== entry!.write.change.id) continue;
+        for (const parent of parents(change).map(name)) {
+          found.add(parent);
+          for (const older of ancestors(parent)) found.add(older);
+        }
+      }
+      return found;
+    };
+    const mine = ancestors(act.act);
+    return [...entries.values()].filter(other => other.act.act !== act.act && !mine.has(other.act.act) && !ancestors(other.act.act).has(act.act)).map(other => other.write);
   }
 
   refusedSetting(of: string, id: string, name: string) {
@@ -77,15 +91,15 @@ export class TeamRights {
   admit(act: Act, change: Change, role: TeamWrite["role"], table: Table): boolean {
     const { here, ...proof } = this.#proof(act);
     if (personalRow({ role, change }) && (this.#order().personal.has(act.act) || here && ownRow(change.id, act.by.person))) return true;
-    const after = this.#after(act);
-    this.#latest.set(act.act, after !== undefined && later(after, act.at) ? after : act.at);
     const key = change.in + "/" + change.id;
     let entries = this.#rows.get(key);
     if (!entries) this.#rows.set(key, entries = new Map());
-    const write: TeamWrite = { role, wrote: stampOf(act), ...after !== undefined && { after }, ...proof, operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
-    const accepted = this.#allowed(role === "roster" ? { ...write, previous: table.get(change.id) } : write);
-    entries.set(act.act, { act, of: table.of, write, accepted });
-    return accepted;
+    const write: TeamWrite = { role, wrote: stampOf(act), ...proof, operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
+    const entry: Entry = { act, of: table.of, write, accepted: false };
+    entries.set(act.act, entry);
+    entry.accepted = this.#allowed(role === "roster" ? { ...write, previous: table.get(change.id), concurrent: this.#concurrent(entries, act) } : write);
+    if (!entry.accepted && role === "roster" && this.#reconsider) queueMicrotask(() => this.#reconsider?.());
+    return entry.accepted;
   }
 
   review(judge: (write: TeamWrite) => boolean, signal: AbortSignal): Review {
@@ -100,7 +114,7 @@ export class TeamRights {
         let changed: Change | undefined;
         for (const entry of ordered) {
           const write = entry.write;
-          const allowed = this.#allowed(history ? { ...write, previous: history.get(write.change.id) } : write);
+          const allowed = this.#allowed(history ? { ...write, previous: history.get(write.change.id), concurrent: this.#concurrent(entries, entry.act) } : write);
           if (allowed) history?.fold(write.wrote, write.change);
           if (entry.accepted === allowed) continue;
           entry.accepted = allowed;
@@ -109,7 +123,8 @@ export class TeamRights {
         if (changed) this.#restore(changed.in, changed.id, [...entries.values()].filter(item => item.accepted).map(item => item.act));
       }
     };
-    signal.addEventListener("abort", () => { this.#judge = undefined; reconsider(); }, { once: true });
+    this.#reconsider = reconsider;
+    signal.addEventListener("abort", () => { this.#judge = undefined; this.#reconsider = undefined; reconsider(); }, { once: true });
     reconsider();
     return {
       reconsider,

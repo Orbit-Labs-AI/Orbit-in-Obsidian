@@ -34,6 +34,7 @@ export interface RosterTerm {
   readonly atMs: number;
   readonly before: readonly string[];
   readonly after: readonly string[];
+  readonly frontier?: Readonly<Record<string, number>>;
 }
 
 export interface ResolvedRoster {
@@ -72,12 +73,14 @@ function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
   const out: RosterTerm[] = [], seen = new Set<string>();
   const push = (id: string, value: unknown): void => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const { at, before: b, after: a } = value as Record<string, unknown>;
+    const { at, before: b, after: a, frontier: f } = value as Record<string, unknown>;
     const atMs = typeof at === "string" ? Date.parse(at) : NaN;
     const before = parseWrittenList(b), after = parseWrittenList(a);
     if (!Number.isFinite(atMs) || (!before.length && !after.length)) return;
-    const dedup = `${atMs}|${before}=>${after}`;
-    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after }); }
+    const frontier = f && typeof f === "object" && !Array.isArray(f) && Object.values(f).every(n => Number.isSafeInteger(n) && (n as number) >= 0)
+      ? f as Readonly<Record<string, number>> : undefined;
+    const dedup = `${atMs}|${before}=>${after}|${JSON.stringify(frontier ?? null)}`;
+    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after, ...frontier && { frontier } }); }
   };
   for (const [id, entry] of Object.entries(record.terms ?? {})) push(id, entry);
   for (const open of record.$.open) if (open.is === "other-value" && open.field.startsWith("terms/")) push(open.field.slice(6), open.value);
@@ -188,7 +191,7 @@ function continuesGit(record: MaintainerRoster | undefined, git: GitMaintainerSn
 export function appointsOnly(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
   const { set } = change, paths = Object.keys(set);
   if (!appointsFirst(before, actor, set.administrator)) return false;
-  if (!change.made) return paths.every(path => path === "administrator");
+  if (!change.made) return paths.every(path => path === "administrator" || path === "source" && set.source === "store");
   const members = paths.filter(path => path.startsWith("members/")).map(path => path.slice("members/".length));
   return paths.every(path => ["administrator", "written", "genesis", "source", "$order/members"].includes(path) || path.startsWith("members/") && set[path] === true
       || (path === "founding" || path === "terms" || path === "logins") && (set[path] == null || typeof set[path] === "object" && !Object.keys(set[path] as object).length))
@@ -196,9 +199,12 @@ export function appointsOnly(change: { readonly made?: true; readonly set: Reado
     && Array.isArray(set.written) && samePeople(set.written as string[], before.maintainers);
 }
 
+function mayAppoint(roster: ResolvedRoster, actor: string): boolean {
+  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor);
+}
+
 function appointsFirst(roster: ResolvedRoster, actor: string, successor: unknown): successor is string {
-  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor)
-    && typeof successor === "string" && roster.maintainers.includes(successor);
+  return mayAppoint(roster, actor) && typeof successor === "string" && roster.maintainers.includes(successor);
 }
 
 export function applyHandover(
@@ -310,7 +316,8 @@ export function checkMaintainerRecord(change: MaintainerRecordChange, by: Mainta
   const initial = roster && (change.is === "create"
     ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])
       && samePeople(roster.maintainers, change.set.written ?? [])
-    : change.is === "change" && change.field === "administrator" && appointsFirst(roster, by.person, change.new));
+    : change.is === "change" && (change.field === "administrator" ? appointsFirst(roster, by.person, change.new)
+      : change.field === "source" && change.new === "store" && mayAppoint(roster, by.person)));
   const legacy = change.is === "create" && importsLegacyRoster(change.set, by.person, founding);
   if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial && !legacy || change.key !== TEAM_ROSTER_KEY) {
     return { yes: false, code: "maintainers", says: handOverMaintainers.refuses.denied };

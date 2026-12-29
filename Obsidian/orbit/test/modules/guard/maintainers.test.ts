@@ -653,7 +653,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     );
     strictEqual(api.maintains("alice"), true);
 
-    // Valid handover to dave succeeds and revokes alice's role
+    const read = orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!.$.last;
     const res = await world.finish(orbit.me.call(handOverMaintainers, { add: ["dave"], remove: ["alice"] }, { press: orbit.press() }));
     deepStrictEqual(res.out, { maintainers: ["dave"], diverged: false });
     await world.finish(orbit.still());
@@ -664,15 +664,13 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     // Historical maintained(wrote): alice's earlier act still counts as maintained, later act does not
     const firstAct = orbit.store.table(maintainerRoster).get(TEAM_ROSTER_KEY)!;
     ok(firstAct.members.includes("dave"));
-    const earlierStamp: Stamp = { act: "early.1", n: 1, at: "2026-12-28T00:00:00.000Z", device: "d1", by: { person: "alice" } };
+    const earlierStamp: Stamp = { act: read.act, n: read.n, device: "d1", by: { person: "alice" } };
     const laterStamp: Stamp = { act: "later.99", n: 99, at: "2026-12-30T00:00:00.000Z", device: "d1", by: { person: "alice" } };
-    // Persisted roster transition proves alice was a maintainer before handover, false after, and null when undated
     strictEqual(api.maintained(laterStamp), false);
     strictEqual(api.maintained(earlierStamp), true, "persisted transition proves former maintainer rule written before handover");
-    strictEqual(api.maintained({ act: "alice.undated", n: 1, device: "d1", by: { person: "alice" } }), null, "undated act across role change fails closed");
+    strictEqual(api.maintained({ act: "early.1", n: 1, at: "2026-12-28T00:00:00.000Z", device: "d1", by: { person: "alice" } }), false, "an act the handover never read counts as written after it, whatever its clock says");
 
-    // Dave became a maintainer at handover: undated stamp cannot be assumed post-handover, while post-handover stamp is true
-    strictEqual(api.maintained({ act: "dave.undated", n: 1, device: "d2", by: { person: "dave" } }), null);
+    strictEqual(api.maintained({ act: "dave.undated", n: 1, device: "d2", by: { person: "dave" } }), true, "an act the appointment never read counts as written after it");
     strictEqual(api.maintained({ act: "dave.after", n: 2, at: "2026-12-30T00:00:00.000Z", device: "d2", by: { person: "dave" } }), true);
 
     unwatch();
@@ -966,7 +964,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     );
 
     world.now += 60_000;
-    const tHandover = new Date(world.now).toISOString();
+    const read = oa.me.get(maintainerRoster, TEAM_ROSTER_KEY)!.$.last;
     await world.finish(oa.me.call(handOverMaintainers, { remove: ["bob"] }, { press: oa.press() }));
     await world.finish(hub.meet(alice.dev, "sync"));
     await world.finish(oa.still());
@@ -985,24 +983,19 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     strictEqual(api.maintains("alice"), true);
     strictEqual(api.maintains("bob"), false);
     strictEqual(
-      api.maintained({ act: "act.before", n: 1, at: tBefore, device: "d-bob", by: { person: "bob" } }),
+      api.maintained({ act: read.act, n: read.n, at: tBefore, device: "d-bob", by: { person: "bob" } }),
       true,
       "rule Bob wrote while maintainer still holds after handover and cold restart",
     );
     strictEqual(
-      api.maintained({ act: "act.tie", n: 1, at: tHandover, device: "d-bob", by: { person: "bob" } }),
-      null,
-      "exact handover timestamp tie fails closed",
+      api.maintained({ act: "act.backdated", n: 1, at: tBefore, device: "d-bob", by: { person: "bob" } }),
+      false,
+      "an act the handover never read counts as written after it, whatever its clock says",
     );
     strictEqual(
       api.maintained({ act: "act.after", n: 1, at: tAfter, device: "d-bob", by: { person: "bob" } }),
       false,
       "act Bob wrote after leaving is refused",
-    );
-    strictEqual(
-      api.maintained({ act: "act.notime", n: 1, device: "d-bob", by: { person: "bob" } }),
-      null,
-      "act without timestamp across a role change fails closed",
     );
     strictEqual(
       api.maintained({ act: "act.never", n: 1, device: "d-dave", by: { person: "dave" } }),

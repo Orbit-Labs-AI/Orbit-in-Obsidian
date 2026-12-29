@@ -143,6 +143,7 @@ export interface Context extends Watch {
   receiveLog(paths: readonly string[]): Promise<void>;
   reviewTeamWrites(judge: (write: TeamWrite) => boolean): Review;
   readyToFoundTeam(): Promise<boolean>;
+  frontier(): Readonly<Record<string, number>>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
@@ -1014,6 +1015,7 @@ export class Orbit {
         return this.store.teamRights.review(judge, alive.signal);
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      frontier: () => this.store.frontier(),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named, "job");
         return turn => this.#speaker(this.#voices.bind(signal, { ...from, via: from.own ? "module" : "automatic", signal: turn }, true));
