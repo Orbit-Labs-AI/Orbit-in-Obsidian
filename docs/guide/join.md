@@ -1,0 +1,37 @@
+# Join a team
+
+English | [简体中文](join.zh-CN.md)
+
+This page covers what a team workspace adds to [Start with Orbit](start.md) and [Make Orbit fit you](settings.md).
+
+## Enter the vault
+
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title and closes when you press **Start**. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
+
+## Have your device confirmed
+
+For renaming this device, trusting your own devices, and removing a lost one, see [Your name and your devices](settings.md#your-name-and-your-devices). Each device keeps its list of confirmed and removed devices outside the vault and signs a record inside it. Until a device is confirmed, writing goes on as usual and what you wrote stays, while requests to agents wait.
+
+Open **Open identity and devices** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the prompt in the status bar on a computer. A phone has no status bar, so open **Identity and devices** from Orbit's settings or **Places** (see [What opens at the start, and what stands around](settings.md#what-opens-at-the-start-and-what-stands-around)).
+
+1. Check the comparison code shown on both devices under **My devices**.
+2. On a waiting device that belongs to you, press **It’s mine**. When **Confirm as their device** is offered for another person's device, press it; otherwise press **Not mine**. A device can ask agents on another device only after both sides confirm each other.
+3. To let confirmed devices ask an agent listed under **Agents here**, press **Allow requests** on its row. Press **Stop answering** to pause it again.
+
+If this device was removed elsewhere, or if a restored backup leaves older device records, it accepts no requests from other devices and agents show **Paused for other devices**. Press **Confirm this device** to clear the pause; removed devices stay removed, and an agent that was switched off stays off until you allow it again. Under **Removed**, Orbit lists each confirmed device that still lets a removed device in until it syncs; if a peer device has not confirmed this one, it will not stop the removed device by itself, so remove it there too. **Start this device anew** under **Advanced** (**Start anew…**, then **Start anew**) gives this device a new code while keeping what you wrote and your device list, and other devices must confirm it again.
+
+## What the others see of you
+
+Other confirmed devices see this device's name (changed with **Rename**), its comparison code, and the agents under **Agents here** that accept requests. Once another confirmed device allows an agent, that agent appears under **Agents on your other devices**.
+
+For earlier records or records written before this device got a new code, **I wrote that**, **Not me**, and **Take it back** change only the displayed name on those records and give no rights.
+
+Every device that syncs the vault holds a copy of the vault's files, so removing a device in Orbit stops agent requests without removing its files. To stop that device from reading or syncing new files, revoke its access in your Obsidian account or GitHub.
+
+## What the team sets, and what stays yours
+
+Settings work as described in [Change a setting](settings.md#change-a-setting). When you press an underlined word in a setting sentence, the card shows where a change counts: **For the whole team**, **On all your devices**, or **On this device only**.
+
+- Team settings show a lock sign to members who are not maintainers and display **This setting counts for the whole team; only a maintainer can change it**.
+- When the team sets a suggested value for a personal or device setting that differs from yours, the card displays the suggested value. Press **Remove my choice** to follow the team's value again.
+- When another member changes an open setting, or when you change it on another device, opening the word shows the new value and who changed it.
