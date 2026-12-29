@@ -196,7 +196,7 @@ export class ShareGate {
   }
 
   key(path: string): string {
-    return this.team ? sharedKey(path) : path;
+    return sharedKey(path);
   }
 
   #paneHasPrivate(value: unknown): boolean {
@@ -453,7 +453,7 @@ export class ShareGate {
         const path = rawKey;
         if (this.isShared(path)) {
           const id = this.key(path);
-          if (this.team && path !== id && tx.get(places, path)) retireRows.add(path);
+          if (path !== id && tx.get(places, path)) retireRows.add(path);
           const old = tx.get(places, id);
           const nextSection = write.section === undefined ? (plan.replacePlaces ? undefined : old?.section) : (write.section ?? undefined);
           const nextKind = write.kind === undefined ? (plan.replacePlaces ? undefined : old?.kind) : (write.kind ?? undefined);
@@ -490,7 +490,7 @@ export class ShareGate {
 
           if (!old) {
             const payload = {
-              ...(this.team ? { file: path } : {}),
+              file: path,
               ...(nextSection ? { section: nextSection } : {}),
               ...(nextKind ? { kind: nextKind } : {}),
               ...(prior ? { prior } : {}),
@@ -512,7 +512,7 @@ export class ShareGate {
             for (const rival of old.$.open) {
               if (rival.is === "other-value" && resolveFields.has(rival.field)) rivalsToResolve.add(rival.field);
             }
-            const changed = (this.team && old.file !== path)
+            const changed = old.file !== path
               || old.section !== nextSection
               || old.kind !== nextKind
               || !sameJson(old.prior ?? null, prior)
@@ -522,7 +522,7 @@ export class ShareGate {
               sharedWrites.push(() => {
                 tx.expect(old.$.revision);
                 for (const field of rivalsToResolve) {
-                  const val = field === "file" ? (this.team ? path : null)
+                  const val = field === "file" ? path
                     : field === "section" ? (nextSection ?? null)
                     : field === "kind" ? (nextKind ?? null)
                     : field === "prior" ? prior
@@ -530,7 +530,7 @@ export class ShareGate {
                   tx.resolve(places, id, field as never, val as never, old.$.revision);
                 }
                 const patch: Record<string, unknown> = {};
-                if (this.team && old.file !== path) patch.file = path;
+                if (old.file !== path) patch.file = path;
                 if (old.section !== nextSection) patch.section = nextSection ?? null;
                 if (old.kind !== nextKind) patch.kind = nextKind ?? null;
                 if (!sameJson(old.prior ?? null, prior)) patch.prior = prior;

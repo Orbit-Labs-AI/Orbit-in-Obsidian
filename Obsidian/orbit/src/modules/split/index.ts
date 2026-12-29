@@ -65,7 +65,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       if (reason === "rules" || reason === "place") engine.markDirty();
       if (reason === "rules") syncDots();
       const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
-      const paths = reason === "place" && gate.team
+      const paths = reason === "place"
         ? changedKeys.map(id => context.get(places, id)?.file).filter((path): path is string => !!path)
         : changedKeys;
       engine.notify(reason, paths.length && paths.length === changedKeys.length ? paths : "all");
@@ -89,7 +89,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     }
   };
 
-  let ready = false;
+  let retryOnGrant = false;
   let policyRun = false;
   const observed = new Set<string>();
   const batch = (moves: readonly { from: string; to: string }[]) => JSON.stringify(moves.map(m => [m.from, m.to]));
@@ -122,7 +122,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
-    if (ready && canManage(caller)) context.work.once("legacy", "soon", resume);
+    if (retryOnGrant && canManage(caller)) context.work.once("legacy", "soon", resume);
   }));
 
   type Moves = Of<typeof followPaths.input>["moves"];
@@ -271,7 +271,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         else if (canManage(caller)) await caller.call(restoreSnapshot, { snapshot });
       }
     } finally {
-      ready = true;
+      retryOnGrant = !canManage(caller);
       await takeoverLegacy(caller);
       if (team && canManage(caller) && !context.get(deviceState, context.device)?.teamMigrated && gate.needsReconcile(context)) {
         await followChanges(caller, [], [], true);

@@ -174,7 +174,7 @@ test("moveDeviceRulesToVault and restoreSnapshot cross space+device cleanly via 
   const moved = (await world.finish(orbit.me.call(moveDeviceRulesToVault, {}))).out;
   assert.equal(moved.patterns, 1);
   assert.equal(moved.places, 1);
-  assert.equal(orbit.me.get(places, "Drafts/idea.md")?.section, "agent");
+  assert.equal(orbit.me.get(places, sharedKey("Drafts/idea.md"))?.section, "agent");
   assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Notes/temp.scratch.md" }))).out.section, "agent");
 
   await world.finish(orbit.me.call(switchSection, { paths: ["Drafts/idea.md"], section: "human", scope: "vault" }));
@@ -393,8 +393,8 @@ test("a folder rename carries both scopes, pane folders, kind marks and anchored
   assert.equal(state.scope["upper"], "Papers/More");
   assert.deepEqual(state.reveals, ["record:upper:Papers/More"]);
   assert.deepEqual(Object.keys([...orbit.me.all(deviceRules)][0]!.places), ["Papers/plan.md"]);
-  const act = orbit.me.get(places, "Papers/log.md")!.$.last.act;
-  assert.equal(orbit.me.get(places, "Sketches/idea.md")!.$.last.act, act);
+  const act = orbit.me.get(places, sharedKey("Papers/log.md"))!.$.last.act;
+  assert.equal(orbit.me.get(places, sharedKey("Sketches/idea.md"))!.$.last.act, act);
   assert.equal(orbit.me.get(vaultRules, "default")!.$.last.act, act);
   assert.equal(orbit.me.get(panes, "default")!.$.last.act, act);
   emitFilesChanged({ files: [], moved: [moved("Papers/log.md", "Papers/journal.md", false)] });
@@ -622,7 +622,7 @@ test("clearing a device mark from the menu never publishes a vault override", { 
   await world.finish(orbit.me.call(markKind, { paths: [path], kind: "record", scope: "device" }));
   await world.finish(orbit.me.call(markKind, { paths: [path], kind: "ordinary", marked: true }));
   assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.kind, null);
-  assert.equal(orbit.me.get(places, path), undefined);
+  assert.equal(orbit.me.get(places, sharedKey(path)), undefined);
 });
 
 test("the undo command keeps a concurrent identical assignment made offline by another person", { tags: ["split.section-history"] }, async () => {
@@ -633,7 +633,7 @@ test("the undo command keeps a concurrent identical assignment made offline by a
   for (const orbit of [da, db]) await world.finish(orbit.me.call(switchSection, { paths: [path], section: "agent" }));
   for (const d of [a, b, a, b]) await world.finish(hub.meet(d, "git"));
   for (const orbit of [da, db]) {
-    if (orbit.me.get(places, path)!.$.last.by?.person !== orbit.me.me) continue;
+    if (orbit.me.get(places, sharedKey(path))!.$.last.by?.person !== orbit.me.me) continue;
     await assert.rejects(world.finish(orbit.me.call(undoLastChange, {})), { code: "conflict" });
     assert.equal((await world.finish(orbit.me.call(inspectPath, { path }))).out.section, "agent");
   }
