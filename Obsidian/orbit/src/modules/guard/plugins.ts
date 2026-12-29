@@ -6,7 +6,7 @@ export type PluginBuildAsset = (typeof PLUGIN_BUILD_ASSETS)[number];
 
 export interface ApprovedBuildSpec {
   readonly pluginId: string;
-  readonly version: string;
+  readonly version?: string;
   readonly assets: Readonly<Record<string, string>>;
   readonly source: "team-plugins" | "collaboration-plugins" | "orbit";
 }
@@ -49,11 +49,11 @@ export function classifyConfigPath(vaultPath: string, configDir = ".obsidian"): 
 
 export function validateApprovedBuildInput(input: {
   readonly pluginId: string;
-  readonly version: string;
+  readonly version?: string;
   readonly assets: Readonly<Record<string, string>>;
 }): { readonly ok: true; readonly normalized: Readonly<Record<string, string>> } | { readonly ok: false; readonly reason: string } {
   if (!PLUGIN_ID_RE.test(input.pluginId)) return { ok: false, reason: "invalid-plugin-id" };
-  if (!input.version || input.version.length > 60) return { ok: false, reason: "invalid-version" };
+  if (input.version !== undefined && (!input.version || input.version.length > 60)) return { ok: false, reason: "invalid-version" };
   const normalized: Record<string, string> = {};
   const entries = Object.entries(input.assets);
   if (entries.length === 0) return { ok: false, reason: "empty-assets" };
