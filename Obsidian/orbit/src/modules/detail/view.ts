@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -611,12 +612,7 @@ export class PageView extends View {
     });
     life.effect(() => { if (reveal.value) this.#unfolded.value = reveal.value; });
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, items => {
-        const item = items[0];
-        if (!item) { this.#identity.value = undefined; return; }
-        if (item.code) { this.#identity.value = item.code; return; }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
-      }));
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1; });
