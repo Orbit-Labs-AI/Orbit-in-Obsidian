@@ -54,10 +54,10 @@ const begin = async () => {
   await session.relaunch();
   await ready();
 };
-const into = async (selector: string, words: string, replace?: string) => {
+const into = async (selector: string, words: string, replace: string | null = null) => {
   await pane.until("the field " + selector, (selector, replace) => {
     const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1];
-    return !!field && (replace === undefined || field.value === replace);
+    return !!field && (replace === null || field.value === replace);
   }, selector, replace);
   await pane.run(selector => { const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1]!; field.focus(); field.select(); }, selector);
   await pane.type(words);
