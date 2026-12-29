@@ -309,6 +309,23 @@ test("K-way merge across four sources pages cleanly with immutable cursors and b
   assert.equal(onlyGit.sources.length, 1);
 });
 
+test("a partial Git source shows wording that allows a failed backup alongside a shallow clone", { tags: ["history.note-timeline"] }, async t => {
+  const path = "Notes/Partial.md";
+  const git = fakeSource("git", {
+    state: "partial",
+    entries: [{ id: "git:head", at: "2026-12-29T10:00:00.000Z", path, text: "current" }],
+  });
+  const h = await startHistory({ sources: [git], noteFiles: { [path]: "current" } });
+  t.after(() => h.close());
+  const page = (await h.world.finish(h.device.orbit.me.call(listVersions, { path }))).out;
+  assert.deepEqual(page.versions.map(v => v.id), ["git:head"]);
+  assert.deepEqual(page.sources, [{ source: "git", state: "partial", says: sourceSays.git.partial }]);
+  assert.match(sourceSays.git.partial.zh, /只有 Git 的部分历史/);
+  assert.match(sourceSays.git.partial.zh, /备份读取失败/);
+  assert.match(sourceSays.git.partial.en, /Only part of Git’s history/);
+  assert.match(sourceSays.git.partial.en, /backup couldn’t be read/);
+});
+
 test("pre-rename getVersion tracks historical path and TextCache enforces byte budget", { tags: ["history.note-timeline"] }, async t => {
   const seenReads: { readonly id: string; readonly path: string }[] = [];
   const git = fakeSource("git", {

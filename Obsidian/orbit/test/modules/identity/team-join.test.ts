@@ -1,0 +1,94 @@
+import { strict as assert } from "node:assert";
+import { test, type TestContext } from "node:test";
+import { devices, join, linkRecords, members, people, trustDevice, update, type Members } from "../../../src/contracts/identity.ts";
+import { undo } from "../../../src/kernel/index.ts";
+import { meet, Seat } from "./seats.ts";
+
+async function open(t: TestContext, name: string) {
+  const seat = await Seat.at(name, { team: true });
+  t.after(async () => {
+    assert.deepEqual(seat.orbit.problems.map(p => p.where), []);
+    await seat.orbit.close();
+  });
+  let roster: Members | undefined;
+  const off = seat.orbit.me.items(members, items => { roster = items[0]?.code; });
+  await seat.rest();
+  off();
+  assert.ok(roster);
+  return Object.assign(seat, { roster });
+}
+
+test("a joined name takes precedence, and undo restores the saved pre-join name", { tags: ["identity.alias", "identity.join"] }, async t => {
+  const a = await open(t, "Mac");
+  await a.press(update, { called: "Before" });
+  assert.equal(a.identity.here().called, "Before");
+  const { act } = await a.orbit.me.call(join, { name: "Member" }, { press: a.orbit.press() });
+  await a.rest();
+  await a.press(update, { called: "Override" });
+  assert.equal(a.identity.here().called, "Member");
+  await a.press(undo, { act: act! });
+  assert.equal(a.identity.here().called, "Before");
+});
+
+test("joining is a hand press, adds my own name to the shared list and repeats it on my signed card", { tags: ["identity.join", "identity.alias"] }, async t => {
+  const a = await open(t, "Mac"), me = a.orbit.me;
+  await assert.rejects(Promise.resolve(me.call(join, { name: "Ada" })), { code: "person-only" });
+  await assert.rejects(Promise.resolve(a.orbit.as({ person: a.person, agent: { id: "bot" } }, "agent").call(join, { name: "Ada" })), { code: "person-only" });
+  for (const name of [" Alice", "A.", "@A", "A/B", "A\nB"]) await assert.rejects(a.press(join, { name }), { code: "shape" });
+  for (const name of ["所有人", "ALL", "ｅｖｅｒｙｏｎｅ"]) await assert.rejects(a.press(join, { name }), { code: "everyone" });
+  const { person } = await a.press(join, { name: "Ada" });
+  assert.equal(person, a.person);
+  assert.equal(a.roster.of(person)?.me, true);
+  assert.equal(a.identity.here().called, "Ada");
+  assert.equal(JSON.parse(me.get(devices, a.host.key!)!.line).called, "Ada");
+  await a.press(join, { name: "艾达" });
+  assert.deepEqual(me.get(people, person)?.was, ["Ada"]);
+  assert.equal(a.roster.list().length, 1);
+  assert.equal(a.identity.here().called, "艾达");
+});
+
+test("a name and every earlier spelling stay taken; joining somebody else's entry requires one of their devices to be mine here, and undo drops the key", { tags: ["identity.join", "identity.alias"] }, async t => {
+  const a = await open(t, "Mac"), b = await open(t, "Pad");
+  const { person } = await a.press(join, { name: "Ada" });
+  await a.press(join, { name: "Lin" });
+  await meet(a, b);
+  for (const name of ["ada", "LIN"]) await assert.rejects(b.press(join, { name }), { code: "taken" });
+  await assert.rejects(b.press(join, { name: "Lin", as: person }), { code: "joined-elsewhere" });
+  assert.ok(!b.identity.mine().includes(person));
+  await b.press(trustDevice, { key: a.host.key!, person });
+  await assert.rejects(b.press(join, { name: "Lin", as: person }), { code: "joined-elsewhere" });
+  await b.press(trustDevice, { key: a.host.key! });
+  const { act } = await b.orbit.me.call(join, { name: "Lin", as: person }, { press: b.orbit.press() });
+  await b.rest();
+  assert.ok(b.roster.of(b.person)?.me);
+  assert.equal(b.identity.here().called, "Lin");
+  assert.ok(b.identity.mine().includes(person));
+  await b.press(undo, { act: act! });
+  assert.ok(!b.roster.list().some(member => member.me));
+  assert.equal(b.identity.here().called, "");
+});
+
+test("recognising my earlier writing lets me join under its key once; undo removes that key without trusting the device", { tags: ["identity.join"] }, async t => {
+  const a = await open(t, "Mac"), b = await open(t, "Tablet");
+  const { person } = await a.press(join, { name: "Rin" });
+  await meet(a, b);
+  await b.press(linkRecords, { source: a.host.key! });
+  assert.ok(!b.identity.mine().includes(person));
+  const { act } = await b.orbit.me.call(join, { name: "Rin", as: person }, { press: b.orbit.press() });
+  await b.rest();
+  assert.ok(b.identity.mine().includes(person));
+  assert.equal(b.identity.here().called, "Rin");
+  assert.notEqual(await b.is(a), "mine");
+  await b.press(undo, { act: act! });
+  assert.ok(!b.identity.mine().includes(person));
+});
+
+test("two people who chose the same name apart both stay and neither gains the other’s devices", { tags: ["identity.join", "identity.alias"] }, async t => {
+  const a = await open(t, "Mac"), b = await open(t, "Pad");
+  for (const seat of [a, b]) await seat.press(join, { name: "Bob" });
+  await meet(a, b);
+  for (const seat of [a, b]) {
+    assert.deepEqual(seat.roster.list().map(row => row.key).sort(), [a.person, b.person].sort());
+    assert.deepEqual(seat.identity.mine(), [seat.person]);
+  }
+});

@@ -693,6 +693,49 @@ for (const choice of ["ada", "new"]) {
   });
 }
 
+test("team key loss with two local members: choosing bob quarantines bob and ada and links their history only", { tags: ["identity.devices", "identity.trust"] }, async t => {
+  const vault = memoryVault(), profile = memoryProfile(t);
+  await makeTeamed(vault);
+  const first = await openSeat(t, vault);
+  await first.change({ kind: "signIn", name: "bob" });
+  await first.writeNote("Bob shared", false);
+  await first.writeNote("Bob hidden", true);
+  await first.setDraft("bob", "bob draft");
+  await first.change({ kind: "signIn", name: "ada" });
+  await first.writeNote("Ada shared", false);
+  await first.writeNote("Ada hidden", true);
+  await first.setDraft("ada", "ada draft");
+  const { id, key } = first.running.host.device;
+  await first.close();
+  const personsKey = [...profile.rows.keys()].find(k => k.endsWith("/persons"))!;
+  const rosterBefore = profile.rows.get(personsKey) as Roster;
+  const bobDevice = rosterBefore.list.find(p => p.id === "bob")!.device!;
+  const row = [...profile.rows.keys()].find(k => k.endsWith("device") && (profile.rows.get(k) as { key?: string } | undefined)?.key === key)!;
+  profile.rows.set(row, { id, key });
+  const recovered = await openSeat(t, vault);
+  assert.deepEqual(recovered.pending?.candidates.map(c => c.id).sort(), ["ada", "bob"]);
+  await recovered.pending!.choose("bob");
+  await recovered.restartDone;
+  const replacement = recovered.orbit.person;
+  assert.notEqual(replacement, "bob");
+  assert.notEqual(replacement, "ada");
+  assert.deepEqual(recovered.identity.here().others, [], "no earlier local member stays one-click switchable");
+  await assert.rejects(recovered.renew({ before: "other", person: "bob" }), { code: "unknown" });
+  await assert.rejects(recovered.renew({ before: "other", person: "ada" }), { code: "unknown" });
+  assert.equal(recovered.orbit.person, replacement);
+  assert.equal(await recovered.getDraft("bob"), undefined);
+  assert.equal(await recovered.getDraft("ada"), undefined);
+  assert.equal(await recovered.listNotes(), "Ada shared | Bob shared");
+  assert.equal(recovered.identity.byline({ by: { person: "bob" }, device: bobDevice.id }).you, true, "choosing bob links his history");
+  assert.equal(recovered.identity.byline({ by: { person: "ada" }, device: id }).you, false, "unchosen ada is not linked");
+  assert.equal(recovered.identity.vouches(bobDevice.key, bobDevice.id, "bob"), false);
+  assert.equal(recovered.identity.vouches(key!, id, "ada"), false);
+  const roster = profile.rows.get(personsKey) as Roster;
+  assert.equal(roster.list.filter(p => p.id !== roster.present).every(p => p.quarantined === true), true);
+  assert.equal(currentOf(roster).former?.some(d => d.key === bobDevice.key) ?? false, true);
+  await recovered.close();
+});
+
 test("solo key loss: a synced author stays private before choosing and after somebody new starts", { tags: ["identity.devices"] }, async t => {
   const vault = memoryVault(), profile = memoryProfile(t);
   const first = await openSeat(t, vault);

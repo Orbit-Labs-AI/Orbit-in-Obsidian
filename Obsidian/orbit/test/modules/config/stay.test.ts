@@ -28,7 +28,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo", files?: Obs
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(kind === "team" && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
@@ -116,8 +116,9 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "sync", "features", "notify", "files", "writing", "agents", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "sync", "features", "notify", "files", "writing", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
+  assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
   assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);

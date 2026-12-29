@@ -84,7 +84,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     here: { toast(spec: unknown) { toasts.push(spec); } },
     async open(view: { id: string }) { opened.push(view.id); },
   };
-  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "obsidian-sync", "guard", "identity", "config", "docmodel"].includes(of.id)));
+  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "obsidian-sync", "guard", "identity", "access", "config", "docmodel"].includes(of.id)));
   device.setup = () => ({
     person: "me",
     workspace: { kind: "solo", name: "Vault" },

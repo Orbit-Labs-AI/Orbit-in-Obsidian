@@ -7,7 +7,7 @@ import {
   type TableSource, type TableTarget,
 } from "../../../src/contracts/component.ts";
 import type { FieldHandle, FieldOptions, FieldsService } from "../../../src/contracts/editor.ts";
-import { genuiModule } from "../../../src/contracts/genui.ts";
+import { buttonKind, formKind, genuiModule } from "../../../src/contracts/genui.ts";
 import { contract, give, implement, list, maybe, operation, shape, text } from "../../../src/kernel/index.ts";
 import { fill } from "../../../src/shared/block/bind.ts";
 import { place } from "../../../src/shared/block/place.ts";
@@ -52,8 +52,8 @@ const taskCreateAct: NoteAct = noteAct({
   },
 });
 
-const buttonKindFull = { ...genuiModule.gives[0]!.data, ...buttonCode };
-const formKindFull = { ...genuiModule.gives[1]!.data, ...formCode };
+const buttonKindFull = { ...buttonKind.data, ...buttonCode };
+const formKindFull = { ...formKind.data, ...formCode };
 const allKinds = [buttonKindFull, formKindFull];
 
 function makeHere(overrides: Partial<Here> = {}): Here {

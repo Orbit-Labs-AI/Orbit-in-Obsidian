@@ -26,7 +26,7 @@ Open Features in Orbit's settings and turn the feature off. The notice names the
 
 Use **Open identity and devices** to see **My devices** and **Agents here**, and to rename this device or a local agent. Press **Rename**, enter 1 to 40 characters, then press Enter or click outside to save (Escape cancels).
 
-When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: it is out for good, and what it wrote stays. Press it on your other devices too if they haven't synced since. **Start this device anew** under **Advanced** gives this device a new code.
+When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: Orbit permanently removes that device but keeps what it wrote. Repeat this step on any other devices that have not yet synced. **Start this device anew** under **Advanced** gives this device a new code.
 
 If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. Compare the new code before trusting the device again.
 
@@ -38,6 +38,6 @@ On a computer, the icons in the ribbon and the entries in the status bar belong 
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. The row **Workspace** on the same page says whom this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. On the same page, the **Workspace** row shows who this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
 
 For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.

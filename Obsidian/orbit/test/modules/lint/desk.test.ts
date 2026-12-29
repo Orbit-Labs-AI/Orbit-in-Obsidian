@@ -4,17 +4,21 @@ import { docmodelModule, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
 import { noteLinks } from "../../../src/contracts/lifecycle.ts";
-import { checkNotes, lintModule, lintRules, markInNotes, openChecks, putAside, quietRules, setAside } from "../../../src/contracts/lint.ts";
+import { checkNotes, findingsView, lintModule, lintRules, markInNotes, openChecks, putAside, quietRules, setAside } from "../../../src/contracts/lint.ts";
 import { contract, files, filesChanged, give, implement, offer, pages, Refusal, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileChange, FileInfo, Files, Module, Setup } from "../../../src/kernel/index.ts";
 import { createSignalBridge } from "../../../src/platform/services/index.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class LintDevice extends Device {
   readonly pages = new MemoryPages();
   readonly #bridge = createSignalBridge();
   readonly linkWatchers = new Set<() => void>();
+  screensService?: Screens;
 
   constructor(world: World, more: readonly Module[] = []) {
     const bridge = createSignalBridge();
@@ -71,7 +75,7 @@ class LintDevice extends Device {
     const base = super.setup();
     return {
       ...base,
-      services: [...base.services!, offer(files, { for: () => vault }), offer(pages, this.pages), offer(noteLinks, links)],
+      services: [...base.services!, offer(files, { for: () => vault }), offer(pages, this.pages), offer(noteLinks, links), ...(this.screensService ? [offer(screens, this.screensService)] : [])],
     };
   }
 
@@ -260,4 +264,37 @@ test("in-text marks underline only wrong findings and remove listeners on stop",
 
   stopWatch();
   assert.equal(dev.linkWatchers.size, 0);
+});
+
+test("the note-checks page names both finding groups clearly in both languages", { tags: ["lint.list", "lint.rules"] }, async () => {
+  const ui = domHost();
+  const dev = new LintDevice(new World());
+  dev.pages.files.set("Harbour.md", "# Harbour\n\n### Jump\n\n![[Missing.png]]\n");
+  dev.screensService = {
+    host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
+    open: async () => {}, lines: () => [], again() {}, pressed: () => undefined,
+    stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
+  } as unknown as Screens;
+  await dev.open();
+  await dev.world.finish(dev.orbit.part("lint").start());
+  const pages = new Pages(dev.orbit, ui.host);
+  const el = ui.win.document.createElement("div");
+  pages.open(el, lintModule, findingsView, { input: { path: "Harbour.md" } });
+  const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(el.textContent ?? "", /Note checks/);
+  assert.match(el.textContent ?? "", /Broken/);
+  assert.match(el.textContent ?? "", /Suggestions/);
+  assert.match(el.textContent ?? "", /Line 3/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(el.textContent ?? "", /笔记检查/);
+  assert.match(el.textContent ?? "", /需要处理/);
+  assert.match(el.textContent ?? "", /建议改进/);
+  assert.match(el.textContent ?? "", /第 3 行/);
+  pages.end();
+  ui.dispose();
+  await dev.close();
 });

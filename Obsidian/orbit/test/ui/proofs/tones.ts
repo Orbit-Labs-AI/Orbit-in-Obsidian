@@ -123,6 +123,25 @@ const blockedContrast = async (screen: Screen, state: "rest" | "hover" | "active
 };
 
 export const tones: readonly Proof[] = [
+  { name: "picker names and quoted passages use their own text direction inside a left-to-right view", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state(""), query = orbit.state("");
+      orbit.stand("bidi", () => [
+        orbit.h(orbit.Picker, {
+          label: ["负责人", "Assignee"], kind: "people", workspace: "team", value, inline: true, inlineQuery: query, onPick() {},
+          options: [{ id: "one", label: ["أمل", "أمل"], person: { name: "أمل", kind: "person" } }],
+        }),
+        orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"],
+          entries: [{ id: "one", anchor: { passage: "مرحبا!" }, body: { key: "one", draw(el: HTMLElement) { el.textContent = "Reply"; } } }],
+        }),
+      ], "width:420px;height:480px;overflow:auto");
+    });
+    await screen.rest();
+    for (const selector of [".orbit-picker-list-title .orbit-person-mark-name", ".orbit-thread-quote-text"]) {
+      assert.equal(await screen.run((s: string) => getComputedStyle(document.querySelector(`#bidi ${s}`)!).unicodeBidi, selector), "plaintext", selector);
+    }
+  } },
   { name: "every tone can be read on every ground of all recorded themes, also below a pointer", async run({ screen }) {
     const { low, themes } = await measure(screen, false);
     assert.deepEqual(low, []);
@@ -227,7 +246,7 @@ export const tones: readonly Proof[] = [
       return out;
     }), []);
   } },
-  { name: "a rich field stands on one soft ground with a line below it that takes the accent while one writes, never in a frame", async run({ screen }) {
+  { name: "a rich field has one underline that takes the accent while writing; a composer has no frame or fill", async run({ screen }) {
     const problems = await screen.run(async () => {
       const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
       const before = [document.body.className, document.body.style.cssText];
@@ -254,11 +273,22 @@ export const tones: readonly Proof[] = [
           const field = stage.querySelector<HTMLElement>(sel)!;
           const inner = field.querySelector<HTMLElement>(innerSel)!;
           (document.activeElement as HTMLElement | null)?.blur();
-          const fs = getComputedStyle(field), rest = fs.backgroundImage;
-          if (!rest.startsWith("linear-gradient")) out.push(`${theme} ${label}: no line below at rest`);
+          const fs = getComputedStyle(field), clear = "rgba(0, 0, 0, 0)";
+          const underline = (focused: boolean) => {
+            if (fs.boxShadow !== "none") out.push(`${theme} ${label}: outer shadow ${fs.boxShadow}`);
+            if (field.matches(".orbit-composer > .orbit-field")) {
+              if (fs.backgroundColor !== clear || fs.backgroundImage !== "none") out.push(`${theme} ${label}: composer fill`);
+              if ([fs.borderBlockStartWidth, fs.borderInlineStartWidth, fs.borderInlineEndWidth].some(w => w !== "0px")) out.push(`${theme} ${label}: composer frame`);
+              if (fs.borderBlockEndWidth !== "1px" || fs.borderBlockEndColor === clear) out.push(`${theme} ${label}: missing composer underline`);
+              return fs.borderBlockEndColor;
+            }
+            if (fs.borderTopColor !== clear) out.push(`${theme} ${label}: frame ${fs.borderTopColor}`);
+            if (!fs.backgroundImage.startsWith("linear-gradient") || !fs.backgroundSize.includes(focused ? "2px" : "1px")) out.push(`${theme} ${label}: missing field underline`);
+            return fs.backgroundImage;
+          };
+          const rest = underline(false);
           inner.focus();
-          if (fs.backgroundImage === rest || !fs.backgroundSize.includes("2px")) out.push(`${theme} ${label}: the line does not show where one writes`);
-          if (fs.borderTopColor !== "rgba(0, 0, 0, 0)" || fs.boxShadow !== "none") out.push(`${theme} ${label}: a frame ${fs.borderTopColor} ${fs.boxShadow}`);
+          if (underline(true) === rest) out.push(`${theme} ${label}: the line does not show where one writes`);
           for (const child of [field.querySelector<HTMLElement>(".cm-editor"), inner].filter(Boolean) as HTMLElement[]) {
             const cs = getComputedStyle(child);
             if (parseFloat(cs.borderTopWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner border ${cs.borderTopWidth}`);
