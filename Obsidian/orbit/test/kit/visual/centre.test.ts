@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { openChrome, type Screen } from "../../ui/kit/chrome.ts";
+import { openChrome } from "../../ui/kit/chrome.ts";
+import type { Screen } from "../../ui/kit/screen.ts";
 import {
   CENTRE_LIMITS,
   CENTRE_METRICS,
@@ -59,7 +60,7 @@ function fakeMeasure(counts: Record<(typeof CENTRE_METRICS)[number], number>, ki
         items: Array.from({ length: counts[m] }, (_, i) => ({ words: m + "-" + String(i + 1) })),
       },
     ]),
-  ) as CentreMeasure["metrics"];
+  ) as unknown as CentreMeasure["metrics"];
   const excesses = CENTRE_METRICS
     .filter(m => metrics[m].count > metrics[m].limit)
     .map(m => ({ metric: m, count: metrics[m].count, limit: metrics[m].limit, items: metrics[m].items }));
@@ -92,6 +93,7 @@ describe("one-centre baseline ratchet and formatting", () => {
       { page: "board/list", size: "1100x800", owner: "work", metric: "accent", count: 14, limit: 2 },
       { page: "decisions", size: "1100x800", owner: "work", metric: "bars", count: 4, limit: 1 },
       { page: "inbox", size: "1100x800", owner: "talk", metric: "bars", count: 3, limit: 1 },
+      { page: "gallery/removed#0", size: "1100x800", owner: "ui", metric: "bars", count: 2, limit: 1 },
     ];
     const diff = checkBaseline(measured, baseline);
     assert.equal(diff.regressions.length, 2);
@@ -99,7 +101,7 @@ describe("one-centre baseline ratchet and formatting", () => {
     assert.equal(diff.regressions[0]!.baseline, 2);
     assert.equal(diff.regressions[1]!.metric, "actions");
     assert.equal(diff.regressions[1]!.baseline, null);
-    assert.equal(diff.improvements.length, 3);
+    assert.equal(diff.improvements.length, 4);
     const formatted = formatBaselineDiff(diff);
     assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) bars: 3 > limit 1 (was 2)"));
     assert.ok(formatted.includes("REGRESSION [work] board/list (1100x800) actions: 6 > limit 5 (new excess)"));
@@ -279,6 +281,36 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         { kind: "page" },
       );
       assert.equal(twoSiblingNotList.metrics.actions.count, 2);
+
+      const clickableRowsPage = await evalCentre(
+        screen,
+        `<main id="root">
+          <div class="search"><input type="search" placeholder="Find" /></div>
+          <div class="nav-list">
+            <div class="nav-row" tabindex="0"><div>General</div><div>Language and look</div></div>
+            <div class="nav-row" tabindex="0"><div>Features</div><div>Switch features on or off</div></div>
+            <div class="nav-row" tabindex="0"><div>Sync</div><div>Stay in step</div></div>
+            <div class="nav-row" tabindex="0"><div>Writing</div><div>Comments and export</div></div>
+          </div>
+        </main>`,
+        `#root{padding:16px}.search input{width:300px;height:32px;margin-bottom:12px}.nav-row{width:500px;min-height:48px;padding:8px 0;cursor:pointer}`,
+        "#root",
+        { kind: "page" },
+      );
+      assert.equal(clickableRowsPage.metrics.bars.count, 1);
+      assert.equal(clickableRowsPage.metrics.actions.count, 0);
+
+      const cardContentDialog = await evalCentre(
+        screen,
+        `<div id="root" role="dialog" aria-modal="true">
+          <header class="head"><h2>Export to Word</h2><button aria-label="Close">×</button></header>
+          <div class="card"><div>Guide</div><div><span>1 headings</span></div></div>
+        </div>`,
+        `#root{width:460px;padding:16px;background:#fff}.head{display:flex;justify-content:space-between}.head h2{margin:0 0 12px;font-size:20px}.card{border:1px solid #d0d7de;background:#f6f8fa;padding:16px;min-height:80px}`,
+        "#root",
+        { kind: "dialog" },
+      );
+      assert.equal(cardContentDialog.metrics.bars.count, 1);
 
       const labelAndInputBar = await evalCentre(
         screen,

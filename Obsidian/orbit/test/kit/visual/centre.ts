@@ -546,19 +546,28 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       const box = visibleBox(child);
       if (!box) continue;
       const tag = child.tagName.toUpperCase();
-      const eligible = !isSvgOrDescendant(child)
+      const noNestedStruct = !child.querySelector("ul, ol, table, textarea, h1, h2, h3, h4, h5, h6, [role=list], [role=table], [role=grid], [role=tree], [role=heading], [role=radiogroup], [role=tablist], [role=toolbar], [contenteditable=\"true\"], [contenteditable=\"\"]");
+      const baseEligible = !isSvgOrDescendant(child)
         && !isNativeRowElement(child)
         && !isBarRegion(child)
         && !isHeadingEl(child)
-        && !isNativePressable(child)
         && !isEditableField(child)
         && !isCheckboxOrSwitch(child)
-        && box.width >= 120
-        && box.height >= 20
         && box.height <= 260
-        && !child.querySelector("ul, ol, table, textarea, h1, h2, h3, h4, h5, h6, [role=list], [role=table], [role=grid], [role=tree], [role=heading], [role=radiogroup], [role=tablist], [role=toolbar], [contenteditable=\"true\"], [contenteditable=\"\"]");
-      const ctrl = eligible ? rowControlKind(child) : null;
-      const valid = eligible && ctrl !== null && hasRowTextOutsideControls(child);
+        && noNestedStruct;
+      const clickableRow = baseEligible
+        && isNativePressable(child)
+        && tag !== "BUTTON"
+        && box.width >= 200
+        && box.height >= 36
+        && child.children.length >= 2
+        && (child.textContent ?? "").trim().length >= 4;
+      const childCtrlEligible = baseEligible
+        && !isNativePressable(child)
+        && box.width >= 120
+        && box.height >= 20;
+      const ctrl = clickableRow ? "row-press" : (childCtrlEligible ? rowControlKind(child) : null);
+      const valid = ctrl !== null && (clickableRow || hasRowTextOutsideControls(child));
       if (!valid) {
         flushRun();
         continue;
@@ -753,10 +762,16 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
 
   const isDialogCloseButton = (el: Element, box: Box): boolean => {
     if (detectedKind !== "dialog") return false;
-    const inTopBand = box.top - rootRect.top <= 56 && rootRect.right - box.right <= 64;
-    if (!inTopBand) return false;
+    const inTopRight = box.top - rootRect.top <= 56 && rootRect.right - box.right <= 120;
+    if (!inTopRight) return false;
     const name = wordsOf(el).toLowerCase();
-    return name === "close" || name === "关闭" || name === "×" || name === "✕";
+    return name === "close"
+      || name === "关闭"
+      || name === "×"
+      || name === "✕"
+      || name.startsWith("move:")
+      || name.startsWith("移动：")
+      || name.startsWith("移动:");
   };
 
   const findContentTop = (): number => {
@@ -810,6 +825,17 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
           if (!hasChildHeadingOrBar && hasDirectVisibleText(el) && (el.textContent ?? "").trim().length >= 20) {
             consider(box.top);
             return;
+          }
+          if (!hasChildHeadingOrBar && box.width >= 200 && box.height >= 64 && (el.textContent ?? "").trim().length >= 4) {
+            const cs = styleOf(el);
+            const bg = parseRgba(cs.backgroundColor);
+            const ownPanel = (bg[3] > 0.04 && rgbDist(blend(bg, rootGround), rootGround) >= 7) || isEnclosingBorder(cs, rootGround);
+            const hasInteractive = Boolean(el.querySelector("input, select, [role=radiogroup], [role=tablist], [role=toolbar]"))
+              || [...el.querySelectorAll("button, [role=button], a[href]")].some(b => visibleBox(b) !== null && !isInlineEditableWord(b));
+            if (ownPanel && !hasInteractive) {
+              consider(box.top);
+              return;
+            }
           }
         }
         if (isRowElement(el) && box.height >= 20) {
@@ -1355,7 +1381,45 @@ export function checkBaseline(
     }
   }
 
+  const measuredSurfaces = new Set(measured.map(s => s.page + "@@" + s.size));
+  for (const entry of baseline) {
+    if (!measuredSurfaces.has(entry.page + "@@" + entry.size)) {
+      improvements.push({
+        page: entry.page,
+        size: entry.size,
+        owner: entry.owner,
+        metric: entry.metric,
+        count: 0,
+        limit: entry.limit,
+        baseline: entry.count,
+      });
+    }
+  }
+
   return { regressions, improvements };
+}
+
+export function buildBaselineEntries(measured: readonly MeasuredSurface[]): BaselineEntry[] {
+  const entries: BaselineEntry[] = [];
+  for (const surface of measured) {
+    for (const ex of surface.measure.excesses) {
+      entries.push({
+        page: surface.page,
+        size: surface.size,
+        owner: surface.owner,
+        metric: ex.metric,
+        count: ex.count,
+        limit: ex.limit,
+      });
+    }
+  }
+  const metricOrder = (m: CentreMetric) => CENTRE_METRICS.indexOf(m);
+  entries.sort((a, b) =>
+    a.page.localeCompare(b.page)
+    || a.size.localeCompare(b.size)
+    || metricOrder(a.metric) - metricOrder(b.metric),
+  );
+  return entries;
 }
 
 export function formatExcesses(page: string, size: string, measure: CentreMeasure): string {
