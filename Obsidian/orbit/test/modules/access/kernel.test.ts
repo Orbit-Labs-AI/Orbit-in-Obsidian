@@ -245,7 +245,7 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.comments", "comment.selections", "comment.threads",
+    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.selections",
     "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot", "editor.drafts",
     "identity.devices", "identity.known", "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "ops.questions", "project.projects", "review.reviews", "review.texts",

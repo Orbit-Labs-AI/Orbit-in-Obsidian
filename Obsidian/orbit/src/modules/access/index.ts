@@ -1,10 +1,21 @@
 import { accessModule, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
-import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type May, type ModuleState } from "../../kernel/index.ts";
+import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
 const ambiguous: May = { yes: false, code: "no-rule", says: { en: "More than one rule applies to this record.", zh: "这条记录有多项修改规则，无法确定权限。" } };
+
+function ownerRule(context: Context, owner: string, id: string): RecordRule["may"] {
+  let item: Item<unknown, RecordRule["may"]> | undefined;
+  return (change, by) => {
+    if (!item) {
+      const stop = context.items(recordRules, items => { item = items.find(one => one.module === owner && one.id === id); });
+      stop();
+    }
+    return item?.code?.(change, by) ?? waiting;
+  };
+}
 
 function guard(context: Context): Guard {
   const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
@@ -13,7 +24,8 @@ function guard(context: Context): Guard {
   const stop = context.modules(parts => {
     for (const owner of parts) for (const gift of owner.of.gives ?? []) {
       if (gift.to !== recordRules || !("data" in gift)) continue;
-      const rule = gift.data as RecordRule;
+      const data = gift.data as NonNullable<typeof recordRules.data>;
+      const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
       if (!owner.of.collections?.includes(rule.of)) {
         report(new Error(`${owner.of.id} cannot give a rule for ${rule.of.id}`));
         continue;

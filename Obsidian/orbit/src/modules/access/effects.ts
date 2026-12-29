@@ -43,20 +43,21 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
 }
 
 export function effects(look: Look, changes: readonly Change[], actor: Actor) {
-  const created = new Map<string, Set<string>>();
-  for (const change of changes) if (change.made) {
-    let keys = created.get(change.in);
-    if (!keys) created.set(change.in, keys = new Set());
-    keys.add(change.id);
+  const entering = new Map<string, Map<string, "new" | "restoring">>();
+  for (const change of changes) if (change.made || change.set.$gone === null) {
+    let keys = entering.get(change.in);
+    if (!keys) entering.set(change.in, keys = new Map());
+    keys.set(change.id, change.made ? "new" : "restoring");
   }
   const known = (of: AnyCollection, key: string, deleted = false): Known<AnyCollection> | null => {
     const before = look.get(of, key) ?? (deleted ? look.deleted(of, key) : undefined);
     return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
   };
   return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
-    const other = (collection: AnyCollection, id: string) => {
+    const other = (collection: AnyCollection, id: string, include?: "restoring") => {
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
-      return created.get(collection.id)?.has(id) ? "new" as const : known(collection, id);
+      const state = entering.get(collection.id)?.get(id);
+      return state === "new" ? state : known(collection, id, include === "restoring" && state === include);
     };
     const base = { key, other };
     if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {

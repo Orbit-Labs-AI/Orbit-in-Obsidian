@@ -86,7 +86,7 @@ export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
 export type Wrote = { readonly by?: By | undefined; readonly device: string | null; readonly old?: unknown };
 export type CommentByline = { readonly you: boolean; readonly name: string; readonly person: string | null; readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null };
 export interface CommentIdentity { author(wrote: Wrote): string | null; byline?(wrote: Wrote): CommentByline; mine?(): readonly string[]; }
-export interface AuthorCredit { readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
+export interface AuthorCredit { readonly maintains?: boolean; readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
 
 export const isKnownPerson = (person: string | undefined | null): person is string =>
   Boolean(person && person.trim() && person !== "unknown");
@@ -98,7 +98,8 @@ export function myIdsFor(by: By, extra?: Iterable<string>): ReadonlySet<string> 
   return ids;
 }
 
-export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, extra?: (by: By) => Iterable<string>): AuthorCredit => ({
+export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, extra?: (by: By) => Iterable<string>, maintains = false): AuthorCredit => ({
+  maintains: maintains && !by.agent,
   device: device ?? null,
   ...(identity ? { author: wrote => identity.author(wrote) } : {}),
   mine: identity?.mine ? identity.mine() : extra?.(by),
@@ -115,7 +116,7 @@ export function authorPerson(made: Wrote, credit?: AuthorCredit): string | null 
   return raw.person === "me" ? (credit?.device && made.device === credit.device ? "me" : null) : raw.person;
 }
 
-export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
+export function checkAuthorRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
   const { made } = record.$;
   if (isOld(made)) return "old-record";
   const raw = authorOf(made);
@@ -124,6 +125,10 @@ export function checkDeleteRight(record: { readonly $: { readonly made: MadeStam
   if (!person || !myIdsFor(by, credit?.mine).has(person)) return "not-yours";
   if (by.agent && raw.agent?.id !== by.agent.id) return "not-yours";
   return null;
+}
+
+export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
+  return credit?.maintains && !by.agent ? null : checkAuthorRight(record, by, credit);
 }
 
 export function checkDeleteThreadRight(
@@ -148,11 +153,11 @@ export function mayChange(
   device?: string,
 ): boolean {
   const { made } = comment.$, raw = authorOf(made);
-  if (!raw || made.device === null) return false;
-  if (isOld(made) || (raw.person === "me" && (device === undefined || made.device !== device))) {
+  if (!raw || made.device === null || isOld(made)) return false;
+  if (raw.person === "me" && (device === undefined || made.device !== device)) {
     return !by.agent && known(raw, made.device);
   }
-  return checkDeleteRight(comment, by, { device: device ?? null }) === null;
+  return checkAuthorRight(comment, by, { device: device ?? null }) === null;
 }
 
 export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): boolean {

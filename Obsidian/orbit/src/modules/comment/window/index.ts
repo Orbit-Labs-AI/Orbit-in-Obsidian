@@ -125,7 +125,7 @@ function windowOf(
   stay.on(identityChanged, () => { identityTick.value += 1; });
   const credit = derived(() => {
     void identityTick.value;
-    return creditFor(stay.by, device, identity, extraIds);
+    return creditFor(stay.by, device, identity ?? identityNow.value, extraIds, stay.workspace.kind === "solo" && stay.by.person === stay.me);
   });
   const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {
