@@ -122,6 +122,11 @@
     font-weight: 400;
   }
 
+  .orbit-step-rows-item .orbit-state-mark,
+  .orbit-step-rows-item .orbit-state-mark[data-short] {
+    white-space: normal;
+  }
+
   .orbit-step-rows-belongs,
   .orbit-step-rows-more-text {
     font-size: max(13px, var(--orbit-side));

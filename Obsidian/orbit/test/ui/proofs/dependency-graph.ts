@@ -87,9 +87,9 @@ export const dependencyGraph: readonly Proof[] = [
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
-    assert.match(says!, /^9 步，18 个工作日。现在能做2 项。3 处日期互相矛盾$/);
+    assert.match(says!, /^能开始 2日期矛盾 39 步$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
-    assert.deepEqual(levels, { frames: 0, acts: 4 }, "no card in a card, and at most five things to press beside the cards");
+    assert.deepEqual(levels, { frames: 0, acts: 5 }, "no card in a card, and at most five things to press beside the cards");
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
@@ -169,7 +169,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 1440);
     await screen.run(() => { const after = document.createElement("button"); after.id = "after"; after.className = "bench"; document.body.append(after); });
     const go = async (key: string) => { await screen.key(key); await screen.rest(50); return focus(screen); };
-    for (let at = 0; at < 3; at += 1) assert.equal(await go("Tab"), null, "the title, the contradictions and what has ended");
+    for (let at = 0; at < 4; at += 1) assert.equal(await go("Tab"), null, "the title, ready count, contradictions and what has ended");
     assert.equal(await go("Tab"), "U-006");
     assert.equal(await go("ArrowRight"), "U-007", "the line that decides comes first");
     assert.equal(await go("ArrowDown"), "U-015");

@@ -21,6 +21,7 @@ export interface MapGoal {
   readonly steps: number;
   /** What can be done now on its way. */
   readonly now: number;
+  readonly asks?: number;
   readonly parts: { readonly done: number; readonly all: number };
   readonly days: number | null;
   /** Something on its way contradicts a day, its own included. */
