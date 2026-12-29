@@ -40,6 +40,7 @@ export class Meaning {
   #asked: Extract<ToIndex, { do: "lacking" }> | undefined;
   #changed = false;
   #unkept = false;
+  #isUnlike = false;
 
   constructor(home: Home) { this.#home = home; }
 
@@ -48,7 +49,7 @@ export class Meaning {
   get isLookingUp() { return this.#busy > 0 || this.#unknown.size > 0; }
   get ready() {
     let ready = 0;
-    for (const doc of this.#docs.values()) if (doc.kind === "notes" && !doc.left) ready++;
+    if (!this.#isUnlike) for (const doc of this.#docs.values()) if (doc.kind === "notes" && !doc.left) ready++;
     return ready;
   }
 
@@ -62,16 +63,17 @@ export class Meaning {
         const value = await work();
         if (round === this.#round) then(value);
       } catch {
-        if (round === this.#round) this.#stopKeeping();
+        if (round === this.#round) this.#stop("disk");
       } finally {
         this.#busy--;
         this.#home.wake();
       }
     });
   }
-  #stopKeeping() {
+  #stop(why: "disk" | "unlike") {
     this.#asked = undefined;
-    if (!this.#unkept) this.#home.send({ is: "unkept" });
+    if (why === "unlike") this.#isUnlike = true;
+    if (!this.#unkept) this.#home.send({ is: "unkept", why });
     this.#unkept = true;
   }
 
@@ -81,7 +83,7 @@ export class Meaning {
     this.#by = by;
     this.#index = undefined;
     this.#asked = undefined;
-    this.#unkept = false;
+    this.#unkept = this.#isUnlike = false;
     for (const all of [this.#docs, this.#holders, this.#fresh, this.#unknown, this.#hungry, this.#known, this.#underWay, this.#refused]) all.clear();
     if (by) {
       this.#soon(() => this.#home.store.open(home, by.fingerprint), () => undefined);
@@ -175,7 +177,8 @@ export class Meaning {
       this.#index = new PassageIndex({ fingerprint, format: "int8", dimensions: values.length });
       for (const [id, doc] of this.#docs) this.#register(id, doc);
     }
-    if (values.length !== this.#size) return;
+    // Another model answers under the same name. Its vectors can't be compared with those before, and asking once more would bring the same.
+    if (values.length !== this.#size) return this.#stop("unlike");
     this.#known.add(digest);
     for (const id of this.#holders.get(digest) ?? []) {
       const doc = this.#docs.get(id)!;
@@ -236,7 +239,8 @@ export class Meaning {
   /** What is nearest to a question among those that `fits` lets through. */
   *near(sense: Int8Array, fits: (id: string) => boolean): Generator<void, ReadonlyMap<string, Near>> {
     const near = new Map<string, { nearness: number; spans: Span[] }>();
-    if (!this.#index || !this.#by || sense.length !== this.#size) return near;
+    if (!this.#index || !this.#by) return near;
+    if (sense.length !== this.#size) { this.#stop("unlike"); return near; }
     const { fingerprint } = this.#by, asked = new Map<string, boolean>();
     const include = (id: string) => { let fit = asked.get(id); if (fit === undefined) asked.set(id, fit = fits(id)); return fit; };
     let page: Exclude<PassagePage, { state: "stale" }> | undefined;

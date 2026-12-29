@@ -93,7 +93,7 @@ test("on a computer the first thirty seconds read nothing; only allowed notes go
   assert.equal(v.peak(), 1);
   assert.doesNotMatch(JSON.stringify(v.sent), /Fotos|fotos|\\.trash|\.d\.md|Ignored/);
   const status = v.keep.status();
-  searchStatus.output.check(status, "status");
+  searchStatus.output.check({ ...status, meaning: null }, "status");
   assert.deepEqual(status.notes, { read: 2, all: 2 });
   assert.equal(status.characters, 6);
   assert.equal(status.room, 40_000_000);

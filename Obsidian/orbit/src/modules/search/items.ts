@@ -188,7 +188,8 @@ export class SearchItems {
       upload.failure = { error };
     }).finally(() => {
       this.#home.work.forget(set);
-      if (!all && !upload.failure && !upload.off.size && !upload.stop.signal.aborted && sources.length === this.#sources.length && upload.packets && this.#to.isMeant()) {
+      // An agent may see less than the person, so only his own set can say which items there are.
+      if (tag && !all && !upload.failure && !upload.off.size && !upload.stop.signal.aborted && sources.length === this.#sources.length && upload.packets && this.#to.isMeant()) {
         this.#to.sendItems({ do: "items", set, begins: false, items: [], shared: true, whole: true });
       }
       upload.complete = true;

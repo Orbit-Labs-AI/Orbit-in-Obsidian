@@ -17,9 +17,16 @@ interface Index {
 
 const LONGEST = 1_200, AT_ONCE = 64, CHARACTERS = 48_000, PATIENCE = 120_000, QUESTION = 15_000, PAUSE = 400;
 const again = "search:meaning:again", FIRST_WAIT = 30_000, LAST_WAIT = 1_800_000;
-/** Such an answer may be about one of the texts alone. */
+/** Such an answer may be about one of the texts alone; if it comes for every text, the model is unsuitable. */
 const ofOneText = new Set(["refused", "too-large", "broken"]);
-const passing = new Set(["unreachable", "offline", "net-off", "service", "rate-limit", "stream-cut", "broken", "stopped"]);
+const passing = new Set(["unreachable", "offline", "net-off", "service", "rate-limit", "stream-cut", "stopped"]);
+const unkept: Readonly<Record<Extract<FromIndex, { is: "unkept" }>["why"], (name: string, server: string) => Words>> = {
+  disk: () => ({ zh: "这台设备保存不了向量，所以没有继续生成。", en: "This device can't keep the vectors, so Orbit doesn't make any more." }),
+  unlike: (name, server) => ({
+    zh: `“${server}”现在用另一个模型回应 ${name} 的请求，新旧向量不能一起比较。先改为不用模型，再重新选择，就会全部重新生成。`,
+    en: `“${server}” now answers with another model under the name ${name}, and its vectors can't be compared with the earlier ones. Choose no model and then this one again to make them all anew.`,
+  }),
+};
 const nothing: Made = { made: [], refused: [] };
 
 export class Meaning {
@@ -68,12 +75,14 @@ export class Meaning {
   more() { if (this.#on && !this.#waits) this.#index.tell({ do: "lacking", most: AT_ONCE, characters: CHARACTERS }); }
 
   hear(message: Extract<FromIndex, { is: "passages" | "unkept" }>) {
-    if (message.is === "unkept") return this.#stop({ zh: "这台设备保存不了向量，所以没有继续生成。", en: "This device can't keep the vectors, so Orbit doesn't make any more." });
-    const on = this.#on, turn = ++this.#turn, { work } = this.#context, began = this.#context.now();
+    const on = this.#on;
     if (!on) return;
+    if (message.is === "unkept") return this.#stop(unkept[message.why](on.terms.name, on.terms.providerName));
+    const turn = ++this.#turn, { work } = this.#context, began = this.#context.now();
     void this.#make(on, message.passages).then(made => {
       if (turn !== this.#turn || this.#context.signal.aborted) return;
       this.#failures = 0;
+      if (!made.made.length && made.refused.length > 1) this.#works = false;
       this.#index.tell({ do: "vectors", ...made });
       // As long a rest as the work took, so that the computer stays free for whoever sits at it.
       work.after(Math.min(3_000, this.#context.now() - began), again, () => this.more());
@@ -90,8 +99,11 @@ export class Meaning {
     this.#index.changed();
   }
   #fail({ terms: { name, providerName } }: Choice<VectorMaker>, why: string) {
-    if (!passing.has(why) || ofOneText.has(why) && !this.#works) {
+    if (ofOneText.has(why) || why === "gone") {
       return this.#stop({ zh: `“${providerName}”的 ${name} 不能用来按意思查找，请换一个模型。`, en: `${name} of “${providerName}” can't be used to find by meaning. Choose another model.` });
+    }
+    if (!passing.has(why)) {
+      return this.#stop({ zh: `“${providerName}”没有接受请求，请检查它的地址和密钥。`, en: `“${providerName}” turned the request away. Check its address and key.` });
     }
     this.#stop({ zh: `“${providerName}”现在没有回应，稍后会自动再试。`, en: `“${providerName}” doesn't answer now. Orbit tries again later by itself.` });
     this.#context.work.after(Math.min(LAST_WAIT, FIRST_WAIT * 2 ** this.#failures++), again, () => this.#resume());

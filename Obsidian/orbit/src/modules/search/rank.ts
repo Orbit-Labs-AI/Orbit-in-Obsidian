@@ -4,7 +4,8 @@ import { readQuestion } from "../../shared/search/words.ts";
 import { Chosen, Remembered } from "./chosen.ts";
 
 type Pages = AsyncGenerator<Answer, Answer>;
-const BEST = 20, PATIENCE = 3_000, PAUSE = 400;
+/** The order comes within three seconds after the finds are shown, or not at all. */
+const BEST = 20, PAUSE = 400, PATIENCE = 3_000 - PAUSE;
 
 const spoken = ({ title, places }: Found) => [title, ...places.slice(0, 3).map(({ under, excerpt }) => [under.join(" › "), excerpt].filter(Boolean).join("\n"))].join("\n");
 

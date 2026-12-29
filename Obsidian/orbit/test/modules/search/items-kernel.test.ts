@@ -17,7 +17,7 @@ import { createTestServices } from "../../kit/services/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
-import { noVectors } from "../../kit/vectors.ts";
+import { noVectors, VectorDisk } from "../../kit/vectors.ts";
 
 const name = { en: "Search", zh: "搜索" };
 const search = contract({ id: "search", name, operations: { find }, points: [itemSources] });
@@ -37,13 +37,13 @@ function extra(id: string, entries?: ItemSource["entries"]): Module {
   } };
 }
 
-async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { cold?: boolean; missing?: string; privateLeft?: boolean } = {}) {
+async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { cold?: boolean; disk?: VectorDisk; missing?: string; privateLeft?: boolean } = {}) {
   const world = new World();
   const packets: Extract<ToIndex, { do: "items" }>[] = [];
   const answers = new Map<number, (answer: Answer) => void>();
   const queried: number[] = [];
   let ask = 0, changes = 0, items!: SearchItems, agents!: Context;
-  const post = createIndex({ store: noVectors(),
+  const wanted: string[] = [], post = createIndex({ store: options.disk?.store() ?? noVectors(),
     readQuestion, nameFit: () => null, scoreOf: () => 0, placesOf: () => ({ version: "first", places: [] }),
     sheetOf: (path, text) => ({
       path, text, title: path, aliases: [], properties: {}, links: [], tags: [],
@@ -51,12 +51,18 @@ async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { 
     }),
     now: () => world.now, later: (ms, run) => world.later(ms, run),
     send(event) {
+      if (event.is === "passages") {
+        wanted.push(...event.passages.map(({ words }) => words));
+        post({ do: "vectors", made: event.passages.map(({ digest }) => [digest, Int8Array.of(127, 1)] as const), refused: [] });
+        post({ do: "lacking", most: 64, characters: 48_000 });
+      }
       if (event.is === "found" && event.last) {
         answers.get(event.ask)!(event.answer);
         answers.delete(event.ask);
       }
     },
   });
+  if (options.disk) { post({ do: "meaning", home: "home", by: { fingerprint: "one", most: 400 } }); post({ do: "lacking", most: 64, characters: 48_000 }); }
   post({ do: "hold", room: 40000, ahead: false });
   const note = { path: "Field.md", bytes: 5, changed: 1, created: null };
   post({ do: "files", files: [note], gone: [] });
@@ -76,7 +82,7 @@ async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { 
           packets.push(message);
           post(message);
         },
-        closed: () => false, isMeant: () => false, changed() { changes++; },
+        closed: () => false, isMeant: () => !!options.disk, changed() { changes++; },
       });
       return { operations: { find: (input, eye) => items.find(input, options.missing ? {
         ...eye, texts: (of, keys, field) => field === options.missing ? Promise.resolve(new Map()) : eye.texts(of, keys, field),
@@ -107,7 +113,7 @@ async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { 
     return view;
   };
   const query = async (words: string) => (await world.finish(me.call(find, { words }))).out;
-  return { world, device, orbit, me, own, open, query, packets, queried, files: device.kit.files, get changes() { return changes; } };
+  return { world, device, orbit, me, own, open, query, packets, queried, wanted, files: device.kit.files, get changes() { return changes; } };
 }
 
 for (const mode of ["load", "iterate", "timeout"]) {
@@ -346,3 +352,30 @@ for (const missing of ["description", "about", "background", "reason"]) {
     assert.equal(result.found.length, 0);
   });
 }
+
+test("while a person searches, vectors are made of shared items only, go with the item, and no view of an agent takes any away", { tags: ["search.meaning", "search.items"] }, async t => {
+  const disk = new VectorDisk(), v = await setup(t, [], 1, { disk }), kept = () => disk.size("items");
+  const create = async (title: string, isPrivate = false) => (await v.world.finish(v.me.call(createTask, { title, ...(isPrivate && { private: true }) }))).out.tasks[0]!;
+  const first = await create("Delta task");
+  await create("Second task");
+  await create("Delta secret", true);
+  const view = v.open(), rest = () => v.world.run(v.world.now + 500);
+  for (let turn = 0; turn < 3; turn++) { await v.query("Delta"); await rest(); }
+  await v.world.finish(v.me.call(find, { words: "Delta", private: true }));
+  await rest();
+  assert.deepEqual(v.wanted.filter(words => /task|secret/.test(words)).toSorted(), ["Delta task", "Second task"]);
+  assert.equal(kept(), 2);
+  await v.world.finish(v.own().call(find, { words: "Delta", kinds: ["task"] }));
+  await rest();
+  assert.equal(kept(), 2);
+  await v.world.finish(v.me.call(deleteTask, { tasks: [first] }, { press: v.orbit.press(), expect: v.me.get(tasks, first)!.$.revision }));
+  await v.query("Delta");
+  await rest();
+  assert.equal(kept(), 1);
+  const asked = v.wanted.length;
+  view.abort();
+  v.open();
+  await v.query("Delta");
+  await rest();
+  assert.deepEqual([kept(), v.wanted.length], [1, asked]);
+});

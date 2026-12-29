@@ -107,5 +107,5 @@ export type FromIndex =
   | { readonly is: "wants"; readonly paths: readonly string[] }
   | { readonly is: "passages"; readonly passages: readonly Wanted[] }
   /** The vectors can't be kept on this device, so none are made any more: each start would pay for them again. */
-  | { readonly is: "unkept" }
+  | { readonly is: "unkept"; readonly why: "disk" | "unlike" }
   | { readonly is: "holds"; /** Notes that can be found by meaning. */ readonly meant?: number; readonly readingAhead: boolean; readonly notes: { readonly read: number; readonly all: number }; readonly characters: number };
