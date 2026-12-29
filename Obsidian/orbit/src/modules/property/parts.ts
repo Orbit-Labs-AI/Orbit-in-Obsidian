@@ -36,6 +36,9 @@ export interface Rules {
   isSaid(tag: string, note: { readonly path: string; readonly types: readonly string[]; readonly agents: readonly string[] }): boolean;
 }
 
+/** Somebody who can be named in a property: `key` is what stands there. Whoever has left may stay in a note, and can't be added. */
+export interface Member { readonly key: string; readonly name: string; readonly left: boolean }
+
 /** What every part gets from index.ts. */
 export interface Desk {
   readonly context: Context;
@@ -43,6 +46,8 @@ export interface Desk {
   readonly host: PropertyHost;
   /** This module's own way into notes; index.ts gets it through `property.notes`, soon after docmodel has started. */
   readonly notes: Promise<ManagedNotes>;
+  /** The members of the team as they are now; none alone. */
+  members(): readonly Member[];
   schemeOf(path: string): Scheme;
   /** Orbit writes nothing here, whatever the scheme: the archive, a template, an excluded or hidden folder. */
   isLeftAlone(path: string): boolean;

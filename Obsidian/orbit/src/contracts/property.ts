@@ -25,6 +25,8 @@ export const updated = property({ id: "updated", ...dates, name: { zh: "更新�
 export const agents = property({ id: "Agent", feature: "property.model", type: list(agentName, MOST), name: { zh: "参与的 Agent", en: "Agents that worked on it" }, replaces: ["team/orbit-identity/property/Agent", "personal/orbit-personal/property/Agent"] });
 export const types = property({ id: "Types", feature: "property.model", type: list(pageType, 12), name: { zh: "笔记类型", en: "Kinds of note" }, replaces: ["team/orbit-identity/property/Types", "personal/orbit-personal/property/Types"] });
 const inTeam = { when: { workspace: "team" } } as const;
+/** How agents stand among the authors of a note, as in dev.23: one word for all of them. Which ones they were says `Agent`. */
+export const agentAuthor = "agent";
 export const authors = property({ id: "Author", feature: "property.change-authors", ...inTeam, type: list(person, MOST), name: { zh: "作者", en: "Authors" }, replaces: ["team/orbit-identity/property/Author"] });
 export const owner = property({ id: "Owner", feature: "property.transfer-owner", ...inTeam, type: maybe(person), name: { zh: "所有者", en: "Owner" }, replaces: ["team/orbit-identity/property/Owner"] });
 export const reviewers = property({ id: "Reviewer", feature: "property.change-reviewers", ...inTeam, type: list(person, MOST), name: { zh: "审阅人", en: "Reviewers" }, replaces: ["team/orbit-identity/property/Reviewer"] });
@@ -112,7 +114,7 @@ export const updateProperties = operation({
 export const updatePeople = operation({
   id: "property.update-people", feature: "property.change-reviewers", ...inNote, ...inTeam, agent: "may", properties: [authors, reviewers, updated],
   name: { zh: "修改作者和审阅人", en: "Change authors and reviewers" },
-  what: { zh: "加入或去掉作者、审阅人，或改成指定的名单。Agent 可以是作者，不能是审阅人。", en: "Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, never a reviewer." },
+  what: { zh: "加入或去掉作者、审阅人，或改成指定的名单。Agent 可以是作者，写作 agent；不能是审阅人。", en: "Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, written as agent, never a reviewer." },
   input: shape({ path: notePath, authors: maybe(listChange(person)), reviewers: maybe(listChange(person)) }),
   refuses: peopleRefusals,
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的作者或审阅人` : `Change the authors or reviewers of "${path}"`,
