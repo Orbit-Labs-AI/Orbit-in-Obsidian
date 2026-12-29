@@ -8,6 +8,7 @@ import type {
   NoteParagraph,
   NoteViewMode,
 } from "../../contracts/editor.ts";
+import { seatOf } from "../note-layer/index.ts";
 import { isComposingKey } from "./core.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setAccessibleLabel } from "./frame.ts";
@@ -242,8 +243,7 @@ function buildPanelDecorations(
         if (pick) anchorPos = clamp(pick.to, doc.length);
       }
       const paragraph = paragraphAt(doc, anchorPos);
-      const line = doc.lineAt(paragraph.to);
-      const { at, side } = line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
+      const { at, side } = seatOf(state, { ...paragraph, where: "after" });
       ranges.push(
         Decoration.widget({ block: true, side, widget: new NotePanelWidget(tracked.owner, tracked.spec, note, paragraph) }).range(at),
       );

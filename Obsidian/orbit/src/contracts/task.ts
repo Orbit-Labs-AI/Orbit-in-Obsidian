@@ -1,5 +1,6 @@
 import { dated } from "./calendar.ts";
 import { createProject, noPerson, projects } from "./project.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
@@ -91,6 +92,7 @@ export const tasks = collection({
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
   countsFor: { accepted: ["title", "description", "due"] },
+  oldRights: { askedBy: [], acceptor: [], accepted: [], editing: [null, "participants", "asker"], editors: "remove", assignees: "remove" },
   quiet: ["rank"],
   replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
 });
@@ -180,11 +182,30 @@ const written = shape({ stillRelated: maybe(list(task, limits.atOnce, { zh: "这
 export type Written = Of<typeof written>;
 
 type Said = { readonly tasks: readonly string[]; readonly reason?: string | undefined };
-const words = (value: unknown, language: Language, nameOf: (key: string) => string): string =>
-  value === null ? "–" : typeof value === "string" ? ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value) : Array.isArray(value) ? value.map(one => words(one, language, nameOf)).join(", ")
-  : typeof value === "object" ? Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf)}`).join("; ") : String(value);
+const personText = (id: string, language: Language, nameOf: (key: string) => string): string => {
+  const who = nameOf(id);
+  return who !== id ? who : (language === "zh" ? "一位成员" : "a person");
+};
+const words = (value: unknown, language: Language, nameOf: (key: string) => string, field?: string): string => {
+  if (value === null) return "–";
+  if (typeof value === "string") {
+    if (field === "acceptor" || field === "editors" || field === "person") return personText(value, language, nameOf);
+    return ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value);
+  }
+  if (Array.isArray(value)) return value.map(one => words(one, language, nameOf, field)).join(", ");
+  if (typeof value === "object") {
+    if ("to" in value && (value as { to?: unknown }).to === "agent" && "agent" in value && typeof (value as { agent?: unknown }).agent === "string") {
+      return (value as { agent: string }).agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent";
+    }
+    if ("to" in value && (value as { to?: unknown }).to === "person" && "person" in value && typeof (value as { person?: unknown }).person === "string") {
+      return personText((value as { person: string }).person, language, nameOf);
+    }
+    return Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf, name === "add" || name === "remove" ? field : name)}`).join("; ");
+  }
+  return String(value);
+};
 const says = (verb: Name) => <I extends Said>({ tasks: which, ...more }: I, language: Language, nameOf: (key: string) => string): string => {
-  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf)}`);
+  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf, name)}`);
   return [`${verb[language]}${language === "zh" ? "：" : ": "}${which.map(nameOf).join(language === "zh" ? "、" : ", ")}`, ...rest].join(language === "zh" ? "；" : "; ");
 };
 const other: Record<string, Name> = {
@@ -687,13 +708,15 @@ const metrics: readonly Metric[] = [
 
 export const toBuild = { "detail-parts": { settings: [defaultDue] } } as const;
 
+export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask,
-    updateTask,
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
+    importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
+    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask, updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [
@@ -705,6 +728,7 @@ export const taskModule = contract({
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
   labels: {

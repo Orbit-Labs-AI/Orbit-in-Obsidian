@@ -286,6 +286,10 @@
   .orbit-composer-strip:empty {
     display: none;
   }
+  .orbit-composer-strip > * {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
   .orbit-pick-chip {
     border-radius: var(--radius-s);
     background: var(--background-modifier-hover);
