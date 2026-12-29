@@ -1,0 +1,243 @@
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { answerAskBack, applyProposal, askBacks, dismissProposal, proposals, type Handoff } from "../../../src/contracts/agent.ts";
+import { undoRun } from "../../../src/contracts/alphaino.ts";
+import { docmodelModule, getBlocks, keepIntent, patchNote } from "../../../src/contracts/docmodel.ts";
+import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { plans, toolModule } from "../../../src/contracts/tool.ts";
+import { collection, contract, implement, key, operation, Refusal, shape, text, undo, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
+import { truncateToolOutput } from "../../../src/modules/alphaino/talk.ts";
+import { MemoryPages } from "../docmodel/pages.ts";
+import { MODEL, piece } from "./door.ts";
+import { Lab } from "./lab.ts";
+
+const NOTE = "Notes/Harbour.md";
+const NOTE_TEXT = "# Harbour\n\nOpen question: count the buoys.\n";
+
+const toolPart: Module = { of: toolModule, load: () => import("../../../src/modules/tool/index.ts") };
+const docPart: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
+const dmPart: Module = { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") };
+
+const items = collection({ id: "sampletool.items", feature: "sampletool.item", key: { item: key("sample-item") }, fields: { title: text(200) } });
+const createItem = operation({
+  id: "sampletool.create-item", feature: "sampletool.item", does: "write", agent: "may",
+  name: { zh: "新建条目", en: "Create item" }, what: { zh: "新建一条记录。", en: "Creates an item." },
+  input: shape({ title: text(200) }), output: shape({ item: key("sample-item") }),
+  writes: [writes(items, { create: true })],
+  says: ({ title }, lang) => lang === "zh" ? `新建“${title}”` : `Create "${title}"`,
+  example: { input: { title: "Check buoys" } },
+});
+const personOnlySign = operation({
+  id: "sampletool.sign", feature: "sampletool.item", does: "write", agent: "never",
+  name: { zh: "本人签署", en: "Sign personally" }, what: { zh: "仅本人可执行。", en: "Person only." },
+  input: shape({ title: text(200) }), output: shape({ item: key("sample-item") }),
+  writes: [writes(items, { create: true })],
+  says: ({ title }, lang) => lang === "zh" ? `签署“${title}”` : `Sign "${title}"`,
+  example: { input: { title: "Approve" } },
+});
+const readHuge = operation({
+  id: "sampletool.read-huge", feature: "sampletool.item", does: "read", agent: "may",
+  name: { zh: "读取长文本", en: "Read long text" }, what: { zh: "返回超长文本。", en: "Returns long text." },
+  input: shape({}), output: shape({ body: text(40_000) }),
+  example: { input: {} },
+});
+const sampleToolContract = contract({
+  id: "sampletool", collections: [items], operations: { createItem, personOnlySign, readHuge },
+});
+const sampleToolPart: Module = {
+  of: sampleToolContract,
+  load: async () => ({
+    default: implement(sampleToolContract, () => ({
+      operations: {
+        createItem: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
+        personOnlySign: (tx: Tx, { title }: { title: string }) => ({ item: tx.create(items, { title }) }),
+        readHuge: () => ({ body: "x".repeat(28_000) }),
+      },
+    })),
+  }),
+};
+
+test("truncateToolOutput caps tool results at 20,000 chars with an explicit truncation notice", { tags: ["alphaino.program"] }, () => {
+  const short = "hello";
+  strictEqual(truncateToolOutput(short), short);
+  const clipped = truncateToolOutput("a".repeat(25_000));
+  ok(clipped.length <= 20_000);
+  match(clipped, /Output truncated at 20000 characters/);
+});
+
+test("AlphainO uses help, read, and change (including docmodel.patch with internal set-intent), ignores own edit on turn 2, truncates >20k tool output, and supports alphaino.undo-run", { tags: ["alphaino.program", "alphaino.undo-run", "agent.approval"] }, async t => {
+  const notes = new MemoryPages({ [NOTE]: NOTE_TEXT });
+  const lab = new Lab({ notes, more: [toolPart, docPart, dmPart, sampleToolPart] });
+  await lab.open();
+  t.after(() => lab.device.close());
+  lab.orbit.me.live(plans, {}, () => undefined);
+  lab.orbit.me.live(items, {}, () => undefined);
+  const { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: NOTE }))).out;
+  const blocks = (await lab.soon(lab.orbit.me.call(getBlocks, { file }))).out;
+  const para = blocks.blocks.find(b => b.text.includes("count the buoys"))!;
+
+  let turn = 0;
+  lab.door.play = sent => {
+    turn++;
+    if (turn === 1) {
+      match(sent.event.body, /"help"/);
+      match(sent.event.body, /"read"/);
+      match(sent.event.body, /"change"/);
+      match(sent.event.body, /"ask"/);
+      doesNotMatch(sent.event.body, /docmodel\.set-intent|sk-orbit-host-injected/);
+      sent.bytes(piece([{ functionCall: { name: "read", args: { operation: readHuge.id, input: {} } } }]));
+      return sent.end();
+    }
+    if (turn === 2) {
+      match(sent.event.body, /Output truncated at 20000 characters/);
+      sent.bytes(piece([{
+        functionCall: {
+          name: "change",
+          args: {
+            why: "Collect open question and update the note",
+            steps: [
+              { operation: createItem.id, input: { title: "Count the buoys" } },
+              { operation: patchNote.id, input: { file, since: blocks.version, edits: [{ do: "replace", at: para.at, text: "Open question: count the buoys (tracked)." }] } },
+            ],
+          },
+        },
+      }]));
+      return sent.end();
+    }
+    sent.say("Created the item and updated Harbour.md.");
+    sent.end();
+  };
+
+  const req = lab.request({
+    key: "note-tools-1",
+    words: "@{AlphainO} Collect open question and update the note",
+    about: [{ on: { to: "file", file }, seen: blocks.version, words: null, why: "here" }],
+    answer: "reply",
+  });
+  await lab.send(req);
+  await lab.ends(req, 15_000);
+  deepStrictEqual(lab.state(req), ["answered", null]);
+  strictEqual(turn, 3);
+  strictEqual([...lab.orbit.me.all(items)].map(one => one.title).join(","), "Count the buoys");
+  match(notes.files.get(NOTE)!, /count the buoys \(tracked\)/);
+
+  const undone = await lab.soon(lab.orbit.me.call(undoRun, { request: req.ask.request }, { press: lab.orbit.press() }));
+  strictEqual(undone.out.back, 2);
+  strictEqual([...lab.orbit.me.all(items)].length, 0);
+  strictEqual(notes.files.get(NOTE), NOTE_TEXT);
+
+  const redone = await lab.soon(lab.orbit.me.call(undoRun, { request: req.ask.request, again: true }, { press: lab.orbit.press() }));
+  strictEqual(redone.out.back, 2);
+  strictEqual([...lab.orbit.me.all(items)].length, 1);
+  match(notes.files.get(NOTE)!, /count the buoys \(tracked\)/);
+});
+
+test("agent.ask-back suspends the run with resting clock until owner answers, then continues", { tags: ["agent.ask-back", "alphaino.program"] }, async t => {
+  const lab = new Lab({ more: [toolPart] });
+  await lab.open();
+  t.after(() => lab.device.close());
+  lab.orbit.me.live(askBacks, {}, () => undefined);
+
+  let turn = 0;
+  lab.door.play = sent => {
+    turn++;
+    if (turn === 1) {
+      sent.bytes(piece([{
+        functionCall: {
+          name: "ask",
+          args: { question: "Which quarter?", defaultAnswer: "Q4", options: ["Q3", "Q4"] },
+        },
+      }]));
+      return sent.end();
+    }
+    match(sent.event.body, /Q4-custom/);
+    sent.say("Using Q4-custom.");
+    sent.end();
+  };
+
+  const req = await lab.ask();
+  await lab.until("ask-back row appears", () => [...lab.orbit.me.all(askBacks)].some(row => row.state === "waiting"));
+  const [waiting] = [...lab.orbit.me.all(askBacks)];
+  strictEqual(waiting!.question, "Which quarter?");
+  strictEqual(waiting!.defaultAnswer, "Q4");
+
+  await lab.pass(90 * 60_000);
+  strictEqual(lab.state(req)[0], "working", "clock rests while waiting for ask-back past 60m maxMinutes");
+
+  await lab.soon(lab.orbit.me.call(answerAskBack, { askBack: waiting!.askBack, answer: "Q4-custom" }, { press: lab.orbit.press() }));
+  await lab.ends(req, 15_000);
+  deepStrictEqual(lab.state(req), ["answered", null]);
+  strictEqual(lab.said()[0]?.text, "Using Q4-custom.");
+});
+
+test("agent.proposals returns owner-only changes as proposals that recipient applies once with current rights and Undo, or dismisses", { tags: ["agent.proposals", "alphaino.program"] }, async t => {
+  const lab = new Lab({ more: [toolPart, sampleToolPart] });
+  await lab.open();
+  t.after(() => lab.device.close());
+  lab.orbit.me.live(proposals, {}, () => undefined);
+  lab.orbit.me.live(items, {}, () => undefined);
+
+  let turn = 0;
+  lab.door.play = sent => {
+    turn++;
+    if (turn === 1) {
+      sent.bytes(piece([{
+        functionCall: {
+          name: "change",
+          args: {
+            why: "Prepare personal signature",
+            steps: [{ operation: personOnlySign.id, input: { title: "Signed Q4" } }],
+          },
+        },
+      }]));
+      return sent.end();
+    }
+    match(sent.event.body, /"state":"proposed"/);
+    sent.say("Prepared proposal for you to apply.");
+    sent.end();
+  };
+
+  const req = await lab.ask();
+  await lab.ends(req, 15_000);
+  deepStrictEqual(lab.state(req), ["answered", null]);
+  strictEqual([...lab.orbit.me.all(items)].length, 0, "person-only change was not applied by agent");
+  const [proposal] = [...lab.orbit.me.all(proposals)];
+  ok(proposal && proposal.state === "open");
+
+  const applied = await lab.soon(lab.orbit.me.call(applyProposal, { proposal: proposal.proposal }, { press: lab.orbit.press() }));
+  strictEqual(applied.out.applied, 1);
+  strictEqual(applied.out.acts.length, 1);
+  strictEqual([...lab.orbit.me.all(items)][0]?.title, "Signed Q4");
+  strictEqual(lab.orbit.me.get(proposals, proposal.proposal)?.state, "applied");
+
+  await rejects(
+    lab.soon(lab.orbit.me.call(applyProposal, { proposal: proposal.proposal }, { press: lab.orbit.press() })),
+    (error: unknown) => error instanceof Refusal && error.code === "already-applied",
+  );
+
+  await lab.soon(lab.orbit.me.call(undo, { act: applied.out.acts[0]! }, { key: `back/${applied.out.acts[0]!}`, press: lab.orbit.press() }));
+  strictEqual([...lab.orbit.me.all(items)].length, 0, "ordinary Undo reverses applied proposal");
+  await rejects(
+    lab.soon(lab.orbit.me.call(dismissProposal, { proposal: proposal.proposal })),
+    (error: unknown) => error instanceof Refusal && error.code === "already-applied",
+  );
+});
+
+for (const model of [MODEL, "anthropic/claude-opus-5-6", "openai/gpt-5.4"]) {
+  test(`${model}: tool-enabled request carries tools and never leaks keys`, { tags: ["alphaino.program"] }, async t => {
+    const lab = new Lab({ more: [toolPart] });
+    await lab.open();
+    t.after(() => lab.device.close());
+    const terms = lab.door.terms;
+    lab.door.terms = async (...args) => ({ ...await terms(...args), model });
+    lab.door.play = sent => sent.no("changed");
+    const req = await lab.ask();
+    await lab.ends(req);
+    strictEqual(lab.door.sent.length, 1);
+    const { body } = lab.door.sent[0]!.event;
+    match(body, /"help"/);
+    match(body, /"read"/);
+    match(body, /"change"/);
+    doesNotMatch(body, /sk-orbit-host-injected|orbit-host-injected|sk-ant-api03/);
+  });
+}

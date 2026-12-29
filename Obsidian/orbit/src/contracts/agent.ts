@@ -1,6 +1,6 @@
 import {
-  agentEntry, collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
-  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  agentEntry, collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Json, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
 import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
@@ -121,6 +121,7 @@ export const requests = collection({
     answer: maybe(item),
     unread: maybe(replies),
     cost: maybe(costRecord),
+    hadStep: maybe(flag()),
   },
 });
 export type RequestRow = Rec<typeof requests>;
@@ -185,8 +186,8 @@ export const moveRequest = operation({
   agent: "never",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["working", "publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies, cost: maybe(costRecord) }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost"] })],
+  input: shape({ request: key("request"), run: key("run"), to: one(["working", "publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies, cost: maybe(costRecord), hadStep: maybe(flag()) }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost", "hadStep"] })],
   refuses: { over: refusals.over },
 });
 
@@ -204,6 +205,180 @@ export const settleRequest = operation({
 });
 
 /** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. `used`: what a program outside Orbit says that it used; Orbit itself counts what AlphainO uses. */
+export interface AgentStepChange {
+  readonly operation: string;
+  readonly input: Json;
+  readonly expect?: readonly string[] | undefined;
+}
+export interface AgentChangeRequest {
+  readonly key: string;
+  readonly steps: readonly AgentStepChange[];
+  readonly why?: string | undefined;
+  readonly conversation?: string | undefined;
+}
+export interface AgentChangeOutcome {
+  readonly plan: string;
+  readonly state: string;
+  readonly steps: readonly { readonly state: string; readonly out: Json | null; readonly why: string | null }[];
+  readonly said: string | null;
+  readonly proposal?: Key<"proposal"> | undefined;
+}
+export interface AskBackInput {
+  readonly question: string;
+  readonly defaultAnswer: string;
+  readonly options?: readonly string[] | undefined;
+}
+
+export const askBackStates = {
+  waiting: { zh: "等你回答", en: "Waiting for your answer" },
+  answered: { zh: "已回答", en: "Answered" },
+  cancelled: { zh: "已取消", en: "Cancelled" },
+} as const satisfies Record<string, Words>;
+
+export const askBacks = collection({
+  id: "agent.ask-backs",
+  feature: "agent.ask-back",
+  name: { zh: "Agent 的追问", en: "Questions from an agent" },
+  place: "device",
+  key: { askBack: key("ask-back") },
+  fields: {
+    request: key("request"),
+    run: key("run"),
+    question: text(2_000),
+    defaultAnswer: text(2_000),
+    options: list(text(400), 10),
+    state: one(askBackStates),
+    answer: maybe(text(4_000)),
+  },
+});
+export type AskBackRow = Rec<typeof askBacks>;
+
+export const askBack = operation({
+  id: "agent.ask-back",
+  feature: "agent.ask-back",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "记下 Agent 的追问", en: "Record a question from an agent" },
+  what: { zh: "只由处理请求的运行记录：每个请求同时只能有一个待回答的问题，等待期间不计时。", en: "Recorded only by the active run: at most one live question per request at a time, while the run clock rests." },
+  input: shape({ askBack: key("ask-back"), request: key("request"), run: key("run"), question: text(2_000), defaultAnswer: text(2_000), options: list(text(400), 10) }),
+  writes: [writes(askBacks, { create: true })],
+  refuses: {
+    over: refusals.over,
+    "already-asking": { zh: "这个请求已经有一个问题在等待回答", en: "This request already has a question waiting for an answer" },
+  },
+});
+
+export const answerAskBack = operation({
+  id: "agent.answer-ask-back",
+  feature: "agent.ask-back",
+  does: "write",
+  agent: "never",
+  name: { zh: "回答 Agent 的追问", en: "Answer an agent’s question" },
+  what: { zh: "由本人回答 Agent 的追问后继续运行；留空时采用 Agent 预选的默认回答。", en: "Answers the waiting question so the run continues; uses the pre-filled default answer when left blank." },
+  input: shape({ askBack: key("ask-back"), answer: maybe(text(4_000)) }),
+  writes: [writes(askBacks, { fields: ["state", "answer"] })],
+  refuses: {
+    "not-trusted": { zh: "只有这台设备的本人可以回答", en: "Only the person on this device can answer" },
+    over: refusals.over,
+  },
+  says: (_, language) => language === "zh" ? "回答 Agent 的追问" : "Answer the agent’s question",
+  example: { input: { askBack: "ask-back:k7m2q9xd4p", answer: "Use the Q4 template" } },
+});
+
+export const cancelAskBack = operation({
+  id: "agent.cancel-ask-back",
+  feature: "agent.ask-back",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "结束等待中的追问", en: "End a waiting question" },
+  what: { zh: "只由 Orbit 在请求停止或结束时取消尚未回答的追问。", en: "Orbit alone cancels an unanswered question when its run stops or ends." },
+  input: shape({ askBack: key("ask-back") }),
+  writes: [writes(askBacks, { fields: ["state"] })],
+  refuses: { over: refusals.over },
+});
+
+export const proposalStates = {
+  open: { zh: "待采纳", en: "Ready to apply" },
+  applied: { zh: "已采纳", en: "Applied" },
+  dismissed: { zh: "已忽略", en: "Dismissed" },
+} as const satisfies Record<string, Words>;
+
+const proposedStep = shape({
+  operation: text(200),
+  input: json(1_000_000),
+  expect: maybe(list(text(1_600), 50)),
+  says: shape({ zh: text(2_000), en: text(2_000) }),
+});
+export type ProposedStep = Of<typeof proposedStep>;
+
+export const proposals = collection({
+  id: "agent.proposals",
+  feature: "agent.proposals",
+  name: { zh: "Agent 的修改建议", en: "Changes proposed by an agent" },
+  place: "device",
+  key: { proposal: key("proposal") },
+  fields: {
+    request: key("request"),
+    run: maybe(key("run")),
+    agent: text(40),
+    why: maybe(text(1_000)),
+    steps: list(proposedStep, 50),
+    state: one(proposalStates),
+    appliedActs: maybe(list(text(200), 50)),
+  },
+});
+export type ProposalRow = Rec<typeof proposals>;
+
+export const recordProposal = operation({
+  id: "agent.record-proposal",
+  feature: "agent.proposals",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "记录 Agent 的修改建议", en: "Record changes proposed by an agent" },
+  what: { zh: "当 Agent 不能直接执行修改时，由 Orbit 记录建议的修改供接收者一键采纳。", en: "Recorded only by Orbit when an agent cannot apply changes directly, so the recipient can apply them with one click." },
+  input: shape({ proposal: key("proposal"), request: maybe(key("request")), run: maybe(key("run")), agent: maybe(text(40)), why: maybe(text(1_000)), steps: maybe(list(proposedStep, 50)), appliedActs: maybe(list(text(200), 50)) }),
+  writes: [writes(proposals, { create: true, fields: ["state", "appliedActs"] })],
+  refuses: { over: refusals.over },
+});
+
+export const applyProposal = operation({
+  id: "agent.apply-proposal",
+  feature: "agent.proposals",
+  does: "reach",
+  agent: "never",
+  name: { zh: "采纳建议的修改", en: "Apply proposed changes" },
+  what: { zh: "由本人按当前权限和版本一次性执行 Agent 带回的修改建议，支持常规撤销。", en: "Applies the agent’s proposed changes once under your current rights and revisions, with ordinary Undo." },
+  input: shape({ proposal: key("proposal") }),
+  output: shape({ proposal: key("proposal"), applied: whole(0, 50), acts: list(text(200), 50) }),
+  refuses: {
+    "not-trusted": { zh: "只有本人可以采纳修改建议", en: "Only the person can apply a proposed change" },
+    "not-found": { zh: "找不到这条修改建议", en: "This proposed change wasn’t found" },
+    "already-applied": { zh: "这条修改建议已经处理过", en: "This proposed change was already handled" },
+  },
+  says: (_, language) => language === "zh" ? "采纳建议的修改" : "Apply proposed changes",
+  example: { input: { proposal: "proposal:k7m2q9xd4p" } },
+});
+
+export const dismissProposal = operation({
+  id: "agent.dismiss-proposal",
+  feature: "agent.proposals",
+  does: "write",
+  agent: "never",
+  name: { zh: "忽略建议的修改", en: "Dismiss proposed changes" },
+  what: { zh: "不再采纳这条修改建议。", en: "Dismisses this proposed change without applying it." },
+  input: shape({ proposal: key("proposal") }),
+  writes: [writes(proposals, { fields: ["state"] })],
+  refuses: {
+    "not-trusted": { zh: "只有本人可以忽略修改建议", en: "Only the person can dismiss a proposed change" },
+    "already-applied": { zh: "这条修改建议已经处理过", en: "This proposed change was already handled" },
+  },
+  says: (_, language) => language === "zh" ? "忽略建议的修改" : "Dismiss proposed changes",
+  example: { input: { proposal: "proposal:k7m2q9xd4p" } },
+});
+
 export interface Handoff {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -214,6 +389,9 @@ export interface Handoff {
   readonly signal: AbortSignal;
   readonly as: Reader;
   readonly crew?: Crew;
+  rests(is: boolean): void;
+  change(input: AgentChangeRequest): Promise<AgentChangeOutcome>;
+  askBack(input: AskBackInput): Promise<{ readonly answer: string }>;
   unread(replies: number): void;
   used(cost: CostRecord): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
@@ -346,18 +524,19 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, swarmParts, programs, requests],
+  collections: [answers, askBacks, proposals, swarmParts, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths],
   operations: {
-    askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, recordProposal, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
   signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
+    give(belowAnswer, { id: "agent.proposals-below", feature: "agent.proposals", data: { order: 6 } }),
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),

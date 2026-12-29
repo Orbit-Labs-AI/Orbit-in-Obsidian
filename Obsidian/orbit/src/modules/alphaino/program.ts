@@ -1,18 +1,24 @@
-import { BUILT_IN, cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import {
+  BUILT_IN, cannot, drivers, requests,
+  type AgentChangeOutcome, type AgentStepChange, type Driver, type DriverData, type Handoff, type RunKey, type Terms, type Why,
+} from "../../contracts/agent.ts";
 import { answerLength, instructions, sendQuestion, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
-import { Refusal, type Context, type Item, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
+import { getHelp, steps as toolStepsPoint, tools as toolDefs } from "../../contracts/tool.ts";
+import { Refusal, type AnyOperation, type Context, type Item, type Json, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
+import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
+import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
+import type { ToolSpec } from "../../shared/model/session.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
 import { pictures, type Attached } from "./pictures.ts";
-import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { questionFor, withQuestion, type Reading } from "./question.ts";
-import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
+import { talk, whyOf, type Ended, type Errand, type Talk, type ToolInvoke } from "./talk.ts";
 
 const MOST_READ = 60_000;
 /** Bytes by which the question may still grow, while the door waits, through what somebody types beside it. */
@@ -20,6 +26,63 @@ const ROOM = 4_000;
 const PATIENCE = 5_000;
 const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
 const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
+
+const MODEL_TOOLS: readonly ToolSpec[] = [
+  { name: "help", description: toolDefs.help.what.en, parameters: toolDefs.help.input.json },
+  { name: "read", description: toolDefs.read.what.en, parameters: toolDefs.read.input.json },
+  { name: "change", description: toolDefs.change.what.en, parameters: toolDefs.change.input.json },
+  {
+    name: "ask",
+    description: "Ask the person one clarifying question when only they know the answer. The run pauses without charge until they answer. Always provide your recommended defaultAnswer.",
+    parameters: {
+      type: "object",
+      properties: {
+        question: { type: "string", description: "One concise question for the person" },
+        defaultAnswer: { type: "string", description: "The answer you recommend if they just confirm" },
+        options: { type: "array", items: { type: "string" }, description: "Optional short answer choices" },
+      },
+      required: ["question", "defaultAnswer"],
+      additionalProperties: false,
+    },
+  },
+];
+
+const KEY_PREFIX = /^[a-z][a-z0-9-]*:/;
+
+function collectTargets(value: Json | null | undefined, out: Set<string>): void {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectTargets(item, out);
+    return;
+  }
+  for (const field of Object.values(value)) {
+    if (typeof field === "string" && KEY_PREFIX.test(field)) {
+      out.add(field);
+      if (field.startsWith("place:")) {
+        const parsed = readPlace(field as Place);
+        if (parsed?.file) out.add(parsed.file);
+      }
+    }
+  }
+}
+
+function isOwnTouched(address: string, ownChanged: ReadonlySet<string>): boolean {
+  if (ownChanged.size === 0) return false;
+  if (ownChanged.has(address)) return true;
+  if (address.startsWith("place:")) {
+    const parsed = readPlace(address as Place);
+    if (parsed?.file && ownChanged.has(parsed.file)) return true;
+  }
+  return false;
+}
+
+function recordOwnChanges(stepsInput: readonly AgentStepChange[], outcome: AgentChangeOutcome, ownChanged: Set<string>): void {
+  for (let i = 0; i < stepsInput.length; i++) {
+    if (outcome.steps[i]?.state !== "done") continue;
+    collectTargets(stepsInput[i]!.input, ownChanged);
+    collectTargets(outcome.steps[i]!.out, ownChanged);
+  }
+}
 
 /** `leaves`: asked at once before the text goes out, whether it may go as it is. */
 interface Question { readonly text: string; readonly leaves: () => boolean }
@@ -46,8 +109,10 @@ export class Program implements Driver {
   readonly #packer: Only<Packer>;
   readonly #starts = new Map<RunKey, { by: Speaker["by"]; request: Handoff["request"]; begin(): Promise<unknown> }>();
   /** The lines that stood in the discussions when the terms of this ask were looked at. */
-  readonly #confirmed = new WeakMap<Ask, string>();
+  readonly #confirmed = new WeakMap<Ask, { readonly base: string; readonly sources: ReadonlyMap<string, string> }>();
   readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
+  readonly #operations = new Map<string, AnyOperation>();
+  #hasTools = false;
   #last: Promise<void> = Promise.resolve();
 
   private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
@@ -55,6 +120,17 @@ export class Program implements Driver {
     this.#door = door;
     this.#answers = answers;
     this.#packer = packer;
+    context.defer(context.items(toolStepsPoint, items => { this.#hasTools = items.length > 0; }));
+    context.defer(context.modules(parts => {
+      this.#operations.clear();
+      const sends = new Set(parts.flatMap(({ of }) => (of.gives ?? []).flatMap(gift =>
+        gift.to === drivers && "data" in gift ? [(gift.data as DriverData).sends] : [])));
+      for (const { of } of parts) {
+        for (const op of Object.values(of.operations ?? {})) {
+          if (!sends.has(op)) this.#operations.set(op.id, op);
+        }
+      }
+    }));
   }
   static async open(context: Context): Promise<Program> {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
@@ -78,8 +154,9 @@ export class Program implements Driver {
   }
 
   async run(handoff: Handoff): Promise<Why | null> {
-    const { ask, as, signal } = handoff, there = this.#there.get(handoff.terms), newer = new Set<Key>();
-    const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); });
+    const { ask, as, signal } = handoff, there = this.#there.get(handoff.terms), newer = new Set<Key>(), ownChanged = new Set<string>();
+    const hasTools = this.#hasTools;
+    const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); }, ownChanged);
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
@@ -89,15 +166,20 @@ export class Program implements Driver {
     if (turn && !current) return "changed";
     const attached = await pictures(this.#context, handoff.run, current?.files ?? []);
     let draft: Draft | undefined, sources: Source[] = [], earlier = 0, left = 0;
-    const ended = await this.#ask(handoff, attached, async me => {
+    const invoke = hasTools ? (call: ToolInvoke, toolSignal: AbortSignal) => this.#invoke(handoff, current?.chat, ownChanged, call, toolSignal) : undefined;
+    const ended = await this.#ask(handoff, attached, hasTools, invoke, async me => {
       const reading = await read();
-      if (!isConfirmed(ask, reading)) return { why: "changed" };
+      const ownEditedTarget = ownChanged.size > 0 && !askingIn(ask) && ask.about.some(({ on }) =>
+        (on.to === "file" && ownChanged.has(on.file))
+        || (on.to === "item" && ownChanged.has(on.item))
+        || (on.to === "place" && isOwnTouched(on.place, ownChanged)));
+      if (!isConfirmed(ask, reading) && !ownEditedTarget) return { why: "changed" };
       if (!this.#may(me, handoff)) return { why: "rule" };
       const { packet, chat } = reading;
-      if (turn && (!chat || this.#stamp(reading) !== this.#confirmed.get(ask))) return { why: "changed" };
+      if (turn && (!chat || !this.#matchesConfirmed(ask, reading, ownChanged))) return { why: "changed" };
       const sent = sentOf(packet, chat);
       return {
-        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }, chat),
+        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }, chat, hasTools),
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
           if (!remote && sent.hasPrivate) shared = undefined;
@@ -135,21 +217,92 @@ export class Program implements Driver {
     return this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(sendQuestion, { request, run }).yes);
   }
 
-  #stamp({ packet, chat }: Reading): string {
-    return JSON.stringify([chat?.files, chat?.prefix, packet.sources.map(s => [s.address, s.revision, s.private])]);
+  #stamp({ packet, chat }: Reading): { readonly base: string; readonly sources: ReadonlyMap<string, string> } {
+    return {
+      base: JSON.stringify([chat?.files, chat?.prefix]),
+      sources: new Map(packet.sources.map(s => [s.address, JSON.stringify([s.revision, s.private])])),
+    };
   }
 
-  async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
+  #matchesConfirmed(ask: Ask, reading: Reading, ownChanged: ReadonlySet<string>): boolean {
+    const expected = this.#confirmed.get(ask);
+    if (!expected) return false;
+    const current = this.#stamp(reading);
+    if (current.base !== expected.base || current.sources.size !== expected.sources.size) return false;
+    for (const [address, rev] of expected.sources) {
+      if (isOwnTouched(address, ownChanged)) continue;
+      if (current.sources.get(address) !== rev) return false;
+    }
+    return true;
+  }
+
+  async #invoke(handoff: Handoff, chatId: string | undefined, ownChanged: Set<string>, call: ToolInvoke, toolSignal: AbortSignal): Promise<{ readonly text: string; readonly isError: boolean }> {
+    const signal = AbortSignal.any([handoff.signal, toolSignal]);
+    try {
+      switch (call.operation) {
+        case "help": {
+          const parsed = toolDefs.help.input.check(call.input, "input");
+          const { out } = await handoff.as.call(getHelp, parsed, { signal });
+          const text = out.parts > 1 ? `${out.text}\n\n[Part ${parsed.part ?? 1}/${out.parts}]` : out.text;
+          return { text, isError: false };
+        }
+        case "read": {
+          const parsed = toolDefs.read.input.check(call.input, "input");
+          const op = this.#operations.get(parsed.operation);
+          if (!op || op.does !== "read" || op.silent || op.agent === "never") {
+            return { text: JSON.stringify({ error: "not-allowed", message: "Operation is not a readable agent operation." }), isError: true };
+          }
+          const { out } = await handoff.as.call(op, parsed.input, { signal });
+          return { text: JSON.stringify(out ?? null), isError: false };
+        }
+        case "change": {
+          const parsed = toolDefs.change.input.check(call.input, "input");
+          const outcome = await handoff.change({
+            key: `change:${handoff.run}/${call.taskId}`,
+            steps: parsed.steps,
+            ...(parsed.why !== undefined && { why: parsed.why }),
+            ...(chatId !== undefined && { conversation: chatId }),
+          });
+          recordOwnChanges(parsed.steps, outcome, ownChanged);
+          return { text: JSON.stringify(outcome), isError: outcome.state === "failed" || outcome.state === "declined" };
+        }
+        case "ask": {
+          const raw = call.input;
+          const question = typeof raw["question"] === "string" ? raw["question"].trim() : "";
+          const defaultAnswer = typeof raw["defaultAnswer"] === "string" ? raw["defaultAnswer"].trim() : "";
+          const rawOptions = raw["options"];
+          const options = Array.isArray(rawOptions) ? rawOptions.filter((one): one is string => typeof one === "string") : undefined;
+          if (!question || !defaultAnswer) {
+            return { text: JSON.stringify({ error: "invalid", message: "Both question and defaultAnswer are required." }), isError: true };
+          }
+          const reply = await handoff.askBack({ question, defaultAnswer, ...(options && { options }) });
+          return { text: JSON.stringify(reply), isError: false };
+        }
+        default:
+          return { text: JSON.stringify({ error: "unknown-tool", message: `Unknown tool: ${call.operation}` }), isError: true };
+      }
+    } catch (error) {
+      if (error instanceof Refusal) {
+        return { text: JSON.stringify({ error: error.code, message: error.says.en }), isError: true };
+      }
+      throw error;
+    }
+  }
+
+  async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean, ownChanged: ReadonlySet<string> = new Set()): Promise<Reading> {
     const reading = await readQuestion(await this.#packer(), as, ask, MOST_READ, takes), { packet } = reading;
     const turn = turnIn(ask), chat = turn && await history(this.#context, as, ask, turn);
     if (!chat) return reading;
     const omitted = packet.omitted.filter(one => one.address !== turn && one.address !== chat.from);
-    if (packet.sources.some(one => one.changed) || omitted.some(one => ["changed", "gone", "not-allowed", "not-here"].includes(one.why))) throw cannot("unavailable", NOT_THERE);
+    if (packet.sources.some(one => one.changed && !isOwnTouched(one.address, ownChanged))
+      || omitted.some(one => ["changed", "gone", "not-allowed", "not-here"].includes(one.why) && !isOwnTouched(one.address, ownChanged))) {
+      throw cannot("unavailable", NOT_THERE);
+    }
     return { packet: { ...packet, omitted }, said: ask.words, chat, isCurrent: phase => chat.current() && reading.isCurrent(phase) };
   }
 
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
-  async #ask(handoff: Handoff, attached: readonly Attached[], question: (me: Speaker) => Promise<Question | { readonly why: Why }>, say: (whole: string) => void): Promise<Ended> {
+  async #ask(handoff: Handoff, attached: readonly Attached[], hasTools: boolean, invoke: Errand["invoke"], question: (me: Speaker) => Promise<Question | { readonly why: Why }>, say: (whole: string) => void): Promise<Ended> {
     const { request, run, terms: { seal, model, thinking }, ask: { digest: revision }, signal } = handoff, { work } = this.#context;
     let now: Talk | undefined, leaving = "";
     const door = await this.#door();
@@ -188,7 +341,7 @@ export class Program implements Driver {
       const begins = await work.run({ lane: "now", signal }, async me => {
         if (!this.#may(me, handoff)) return false;
         this.#starts.set(run, { by: me.by, request, begin: () => {
-          now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, answerOnly: true, pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, say });
+          now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, ...(hasTools ? { tools: MODEL_TOOLS } : { answerOnly: true }), pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, ...(invoke && { invoke }), say });
           return now.begun;
         } });
         await me.call(sendQuestion, { request, run }, { key: run, signal });

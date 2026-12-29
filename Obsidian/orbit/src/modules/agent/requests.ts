@@ -1,12 +1,16 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal, type RecordedRun, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal,
+  type AgentChangeRequest, type AskBackInput, type Driver, type DriverData, type Handoff, type Permit, type RecordedRun, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
 import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { steps as toolStepsPoint, type Steps } from "../../contracts/tool.ts";
 import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
-import { Swarm } from "./swarm.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
+import { AskBackManager } from "./ask-back.ts";
+import { ProposalManager } from "./proposals.ts";
+import { Swarm } from "./swarm.ts";
 
 const PREVIEWS = 128, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
@@ -24,7 +28,10 @@ interface Run {
   readonly run: RunKey;
   readonly driver: string | undefined;
   readonly stop: AbortController;
-  readonly deadline: number;
+  deadline: number;
+  restCount: number;
+  restStarted: number | null;
+  hadStep: boolean;
   why: Why | null;
   ended: boolean;
   unread: number;
@@ -46,11 +53,20 @@ export class Runs {
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
   #drivers: readonly Item<DriverData, Driver>[] = [];
+  #stepsItem: Item<Record<never, never>, Steps> | undefined;
   #journal: ((event: RecordedRun) => void) | undefined;
   #live: Run | undefined;
 
   readonly swarm: Swarm;
-  constructor(context: Context, session: string) { this.#context = context; this.session = session; this.swarm = new Swarm(context); }
+  readonly askBacks: AskBackManager;
+  readonly proposals: ProposalManager;
+  constructor(context: Context, session: string) {
+    this.#context = context;
+    this.session = session;
+    this.swarm = new Swarm(context);
+    this.askBacks = new AskBackManager(context);
+    this.proposals = new ProposalManager(context);
+  }
 
   async open(): Promise<void> {
     this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
@@ -59,6 +75,7 @@ export class Runs {
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
+    this.#context.defer(this.#context.items(toolStepsPoint, items => { this.#stepsItem = items[0]; }));
     this.#context.defer(this.#context.items(runJournal, items => { this.#journal = items.find(one => one.module === "logs")?.code; }));
     this.#context.defer(this.#context.live(requests, {}, rows => this.#follow(rows)));
   }
@@ -114,22 +131,35 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer, unread, cost }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread, cost, hadStep }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
-    if (to !== "failed" && row.state !== (to === "working" ? "waiting" : to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, { ...cost && { cost }, ...to === "working" || to === "publishing" ? { state: to, unread } : { state: to, why, answer } });
+    const markStep = to === "working" && row.state === "working" && hadStep === true;
+    if (to !== "failed" && !markStep && row.state !== (to === "working" ? "waiting" : to === "publishing" ? "working" : "publishing")) throw cannot("over");
+    tx.change(requests, request, {
+      ...cost && { cost },
+      ...hadStep !== undefined && { hadStep },
+      ...to === "working" || to === "publishing" ? { state: to, unread } : { state: to, why, answer },
+    });
     return isActive(to) ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0, cost }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0, cost, hadStep }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null, markStep?: true): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost } }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost }, ...(markStep || hadStep ? { hadStep: true } : {}) }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
+  }
+
+  async #markStep(live: Run): Promise<void> {
+    if (live.hadStep) return;
+    live.hadStep = true;
+    if (live.ended || live.stop.signal.aborted || this.#context.signal.aborted) return;
+    try { await this.#move(live, "working", null, null, true); }
+    catch (error) { if (!(error instanceof Refusal && error.code === "over")) throw error; }
   }
 
   #follow(rows: readonly RequestRow[]): void {
@@ -149,8 +179,31 @@ export class Runs {
   }
 
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
+  #schedule(run: Run): void {
+    if (run.ended || run.stop.signal.aborted || this.#context.signal.aborted) return;
+    const left = Math.max(0, run.deadline - this.#context.now());
+    if (left === 0) return this.#break(run, "time");
+    this.#context.work.after(left, "limit", () => this.#break(run, "time"));
+    this.#context.work.at(new Date(run.deadline).toISOString(), "wake-limit", () => this.#break(run, "time"));
+  }
+  #rests(run: Run, is: boolean): void {
+    if (run.ended || run.stop.signal.aborted || this.#context.signal.aborted) return;
+    if (is) {
+      if (run.restCount++ === 0) {
+        run.restStarted = this.#context.now();
+        this.#clear();
+      }
+      return;
+    }
+    if (run.restCount === 0) return;
+    if (--run.restCount === 0 && run.restStarted !== null) {
+      run.deadline += Math.max(0, this.#context.now() - run.restStarted);
+      run.restStarted = null;
+      this.#schedule(run);
+    }
+  }
   #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
-  #late(run: Run, now = this.#context.now()): boolean { if (now < run.deadline) return false; this.#break(run, "time"); return true; }
+  #late(run: Run, now = this.#context.now()): boolean { if (run.restStarted !== null || now < run.deadline) return false; this.#break(run, "time"); return true; }
   #report(error: unknown): void { this.#context.work.once("failed", "now", () => { throw error; }); }
   #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
 
@@ -167,10 +220,9 @@ export class Runs {
     const { work, signal: open } = this.#context, longest = this.#context.setting(maxMinutes) * 60_000, deadline = this.#context.now() + longest;
     const targetAgent = asked?.ask.to.agent ?? BUILT_IN;
     const matchedDriver = this.#drivers.filter(({ data }) => data.agent === targetAgent);
-    const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me && !asked.permit, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me && !asked.permit, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, restCount: 0, restStarted: null, hadStep: false, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
-    work.after(longest, "limit", () => this.#break(live, "time"));
-    work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    this.#schedule(live);
     const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
     this.#journal?.(record);
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
@@ -205,6 +257,36 @@ export class Runs {
       const handoff: Handoff = Object.freeze({
         ...participants?.size && { crew: this.swarm.open(request, run, outer, signal, participants) },
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, item, permit),
+        rests: (is: boolean) => this.#rests(live, is),
+        change: async (input: AgentChangeRequest) => {
+          await this.#markStep(live);
+          if (permit) {
+            if (!permit.valid()) throw cannot("rule");
+            return this.proposals.propose({ request, run, agent: ask.to.agent, outer, permit, signal }, input);
+          }
+          const toolSteps = this.#stepsItem ? await this.#stepsItem.load() : undefined;
+          if (!toolSteps) return this.proposals.propose({ request, run, agent: ask.to.agent, outer, signal }, input);
+          try {
+            return await toolSteps.run({
+              run: outer,
+              on: request,
+              key: input.key,
+              steps: input.steps,
+              ...(input.why !== undefined && { why: input.why }),
+              ...(input.conversation !== undefined && { conversation: input.conversation }),
+              rests: is => this.#rests(live, is),
+            }, signal);
+          } catch (error) {
+            if (error instanceof Refusal && (error.code === "not-allowed" || error.code === "person-only" || error.code === "not-a-change")) {
+              return this.proposals.propose({ request, run, agent: ask.to.agent, outer, signal }, input);
+            }
+            throw error;
+          }
+        },
+        askBack: async (input: AskBackInput) => {
+          await this.#markStep(live);
+          return this.askBacks.ask({ request, run, signal, rests: is => this.#rests(live, is) }, input);
+        },
         unread: (replies: number) => { live.unread = replies; },
         used: (cost: CostRecord) => { live.cost = cost; },
         publish: (write: Write) => permit && !permit.valid() ? Promise.reject(cannot("rule")) : this.#publish(live, signal, write),

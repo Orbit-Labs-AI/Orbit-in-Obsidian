@@ -15,6 +15,7 @@ import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
 import { once } from "./once.ts";
+import { drawProposals } from "./proposals.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
 import { Programs } from "./programs.ts";
 import { Runs } from "./requests.ts";
@@ -75,6 +76,7 @@ export default implement(agentModule, async context => {
       "agent.here": { session: runs.session, askedByOwner: by => runs.askedByOwner(by) },
       "agent.answers-here": answers,
       "agent.below-comment": { draw, acts: undoBeside(answers) },
+      "agent.proposals-below": { draw: drawProposals(() => ({ host: context.use(screens).host })) },
       "agent.requests-here": { draw },
       "agent.programs-now": known,
       "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
@@ -84,6 +86,8 @@ export default implement(agentModule, async context => {
     },
     operations: {
       ...answers.operations,
+      ...runs.askBacks.operations,
+      ...runs.proposals.operations,
       ...runs.swarm.operations,
       creditActivity: creditActivityHandler(context),
       describeAttribution: describeAttributionHandler(context, readIdentity),

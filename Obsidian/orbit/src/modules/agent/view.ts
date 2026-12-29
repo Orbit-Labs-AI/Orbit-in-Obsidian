@@ -1,4 +1,4 @@
-import { belowAnswer, BUILT_IN, isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { answerAskBack, askBacks, belowAnswer, BUILT_IN, isActive, reasons, requestsBy, requestsOn, states, type AskBackRow, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { programKinds, stopPart, swarmParts, type ProgramKind, type SwarmPartRow } from "../../contracts/crew.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
@@ -6,7 +6,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Item, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Contribution, Disclosure, Native, StateMark, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Screens, type Surface, type Words,
+  ActionRow, Button, Contribution, Disclosure, Native, StateMark, TextField, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Screens, type State, type Surface, type Words,
 } from "../../ui/index.ts";
 import { totalCost } from "./cost.ts";
 import { partRows } from "./swarm-view.ts";
@@ -36,6 +36,8 @@ const words = {
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
+  askBackLabel: ["你的回答", "Your answer"],
+  askBackSend: ["回答并继续", "Answer and continue"],
   unreadOne: ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"],
   unread: ["有 {n} 条更新的回复没有读到", "{n} newer replies weren’t read"],
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
@@ -124,6 +126,19 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
     const roots = new Set(found.value.map(row => row.request));
     return { where: (row: SwarmPartRow) => roots.has(row.root) && !!row.title };
   });
+  const waitingQuestions = live<AskBackRow>(askBacks, () => {
+    const mine = new Set(found.value.map(row => row.request));
+    return { where: (row: AskBackRow) => mine.has(row.request) && row.state === "waiting" };
+  });
+  const askDrafts = new Map<string, State<string>>();
+  const askDraftFor = (row: AskBackRow): State<string> => {
+    let draft = askDrafts.get(row.askBack);
+    if (!draft) {
+      draft = state(row.defaultAnswer);
+      askDrafts.set(row.askBack, draft);
+    }
+    return draft;
+  };
   const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
   const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
@@ -267,6 +282,17 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
       ),
       progress,
+      ...waitingQuestions.value.filter(q => q.request === request).flatMap(q => {
+        const draft = askDraftFor(q);
+        return [
+          sentence(["{question}", "{question}"], { question: [q.question, q.question] }),
+          h(TextField, { key: `ask-field ${q.askBack}`, label: words.askBackLabel, value: draft, placeholder: [q.defaultAnswer, q.defaultAnswer] }),
+          h(ActionRow, { key: `ask-act ${q.askBack}`, label: words.askBackLabel },
+            ...q.options.map(option => h(Button, { key: `opt-${option}`, label: [option, option], onPress: () => { draft.value = option; } })),
+            h(Button, { key: "answer", tone: "main", label: words.askBackSend, onPress: act(request, press => stay.call(answerAskBack, { askBack: q.askBack, answer: draft.peek() }, { press })) }),
+          ),
+        ];
+      }),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer, about) : [],
       ...done && answer?.state === "placed" && !row.answer?.startsWith("turn:") && !row.answer?.startsWith("comment:") ? below(request) : [],
