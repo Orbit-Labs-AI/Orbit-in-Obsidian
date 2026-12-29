@@ -68,7 +68,7 @@ export const unsupportedIn = ({ layout, swimlane }: BoardView, guests: readonly 
   ...swimlane ? [MISSING["swimlane"]!] : [],
 ]
 
-const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)
+const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device, { old: true })(row.$.made.by.person, row.$.made)
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
 export const mayChangeView: MayChange<typeof views> = (change, by) => recordAccess(

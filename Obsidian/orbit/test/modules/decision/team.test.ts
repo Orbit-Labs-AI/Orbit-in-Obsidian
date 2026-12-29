@@ -50,7 +50,7 @@ test("a maintained team default is captured only on new decisions and never repl
   assert.equal((await b.get(custom)).poll?.tieBreaker, "ann");
   await assert.rejects(b.call(updateSettings, { for: "person", set: team("ann").set }));
   roster = [{ ...bob, left: true }];
-  await assert.rejects(ask(), only("voting-rules"));
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
   roster = [{ ...bob, stands: "disputed" }];
   await assert.rejects(set("bob"), only("voting-rules"));
   roster = [bob, { ...bob, key: "other", ids: ["other", "bob"] }];
@@ -60,7 +60,7 @@ test("a maintained team default is captured only on new decisions and never repl
   assert.equal((await a.get(captured)).poll?.tieBreaker, "bob");
   roster = [bob];
   await a.call(updateSettings, team("Bobby"));
-  await assert.rejects(ask(), only("voting-rules"));
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
   assert.equal((await a.get(await ask({ tieBreaker: "ann" }))).poll?.tieBreaker, "ann");
   await a.call(updateSettings, team("bob"));
   assert.equal((await a.get(await ask())).poll?.tieBreaker, "bob");

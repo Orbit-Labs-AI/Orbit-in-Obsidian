@@ -36,7 +36,7 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<EntryLayout>) {
   const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
     title(
-      [...entryName(row, how, say), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
+      [...entryName(row, how, say, doing.host), !isNothing(after) && createElement("span", at("after"), drawCell(say, after as Cell))],
       !isNothing(belongs) && createElement("span", at("belongs"), drawCell(say, belongs)),
     ),
     how.facts.map(fact => factCell(at, fact, drawCell(say, fact.draw(row)))),
@@ -87,7 +87,7 @@ const DenseTable = component({
     guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { steps } = set;
-  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
+  const how = steady<EntryLayout>(() => { const { name, title, sign, after, belongs, unread, actions, chosen, formatted } = outer.value; return { name, title, sign, after, belongs, unread, actions, formatted, facts: facts.value, picks: chosen !== undefined }; });
   const grid = entryGrid(set, at, host.language, how, Cells, false);
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });
