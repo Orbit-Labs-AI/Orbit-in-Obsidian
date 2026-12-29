@@ -195,9 +195,11 @@ describe("config settings pages in Chrome", () => {
       await screen.click(await screen.at(".orbit-setting-todo button"));
       await screen.rest(40);
       assert.equal(await screen.run(() => (window as any).cfg.standin.stats.invokeCalls.length), 1);
-
+      const summary = () => screen.run(() => document.querySelector<HTMLElement>('[data-row-id="sync.advanced"] .orbit-setting-fold-says')!.offsetHeight);
+      assert.ok(await summary() > 0);
       await screen.click(await screen.at('[data-row-id="sync.advanced"] .orbit-setting-fold'));
       await screen.rest(60);
+      assert.equal(await summary(), 0);
       await screen.run(() => {
         const input = document.querySelector<HTMLInputElement>('[data-row-id="git.branch"] .orbit-plain-field-input')!;
         input.focus();

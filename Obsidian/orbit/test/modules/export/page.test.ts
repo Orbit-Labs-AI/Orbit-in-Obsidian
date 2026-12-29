@@ -152,6 +152,23 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => bench.printed.at(-1)?.margin === "normal");
   }));
 
+  test("narrow Options warns about vault links after switching from Word and exports only the requested PDF page", { tags: ["export.pdf-dialog"] }, t => use(t, "&links&format=docx", async ({ screen, until, press }) => {
+    await press("Options");
+    await press("Word");
+    await press("PDF");
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
+    strictEqual(await screen.run(() => document.querySelector(".orbit-export-look") === null), true);
+    await press("Keep the text only");
+    await until(() => bench.printed.at(-1)?.internalLinks === "plain");
+    await press("All 5 pages");
+    await press("Some pages");
+    await screen.click(await screen.at(".orbit-setting-row input[data-first]"));
+    await screen.type("2");
+    await press("Export");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    strictEqual(await screen.run(() => bench.printed.at(-1)?.pageRange), "2");
+  }, [620, 900, false]));
+
   test("one line says what links carry out of the vault, and its button keeps the text only", { tags: ["export.pdf-dialog"] }, t => use(t, "&links", async ({ screen, until, press }) => {
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("the paths of notes"));
     await press("Keep the text only");

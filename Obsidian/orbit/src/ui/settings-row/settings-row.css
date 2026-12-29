@@ -30,6 +30,16 @@
     .orbit-settings .orbit-root {
       --orbit-target: max(44px, var(--orbit-control));
     }
+
+    .orbit-setting-row-head > .orbit-unfolding-action {
+      min-inline-size: 0;
+      max-inline-size: 100%;
+    }
+
+    .orbit-setting-row-head > .orbit-unfolding-action > .orbit-unfolding-action-words {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
   }
 
   .orbit-settings > .setting-items,
@@ -131,15 +141,22 @@
     from { opacity: 1; }
   }
 
-  /* The page says its name itself; above it stays the way back. A phone has the name in its bar. */
-  body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-title {
-    visibility: hidden;
-  }
-
   body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar {
     margin-inline-start: -10px;
   }
 
+  body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-back-button {
+    inline-size: 26px;
+  }
+
+  body:not(.is-phone) .setting-page:has(.orbit-setting-head) > .setting-page-titlebar > .setting-page-title {
+    font-size: calc(var(--font-text-size, 16px) * 1.375) !important;
+    font-weight: 600 !important;
+    line-height: 1.3636;
+    letter-spacing: -0.01em;
+  }
+
+  body:not(.is-phone) .setting-page:has(> .setting-page-titlebar > .setting-page-title) .orbit-setting-head-title,
   .is-phone .orbit-setting-head-title,
   .orbit-setting-row-control :is(.orbit-switch-head, .orbit-switch-meta, .orbit-field-frame-head, .orbit-field-frame-locked),
   .orbit-setting-row-control .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble,
@@ -338,6 +355,7 @@
   /* The word stands on the line of all others, its sign beside it. */
   .orbit-setting-fold {
     display: grid;
+    min-block-size: var(--orbit-target);
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 4px;
@@ -362,6 +380,10 @@
 
   .orbit-setting-fold[aria-expanded="true"] > .orbit-icon {
     rotate: 90deg;
+  }
+
+  .orbit-setting-fold[aria-expanded="true"] .orbit-setting-fold-says {
+    display: none;
   }
 
   .orbit-setting-fold-says {
@@ -466,6 +488,26 @@
     .orbit-setting-row:not([data-small]) {
       grid-template-columns: minmax(0, 1fr);
       row-gap: 12px;
+    }
+
+    .orbit-setting-row:not([data-small]) .orbit-segmented[data-along="well"] {
+      justify-content: stretch;
+      margin-inline: 0;
+    }
+
+    .orbit-setting-row:not([data-small]) .orbit-segmented[data-along="well"] > .orbit-segmented-option {
+      flex: 1 1 0;
+      justify-content: center;
+    }
+
+    .orbit-setting-row:not([data-small]) .orbit-plain-field-row[data-steps] {
+      justify-content: flex-start;
+    }
+
+    .orbit-setting-row:not([data-small]) .orbit-setting-select {
+      justify-self: start;
+      margin-inline: -10px 0;
+      text-align: start;
     }
 
     .orbit-setting-row[data-small] {

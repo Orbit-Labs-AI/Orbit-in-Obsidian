@@ -357,6 +357,11 @@ export const windows: readonly Proof[] = [
     await screen.rest(60);
     for (let turn = 0; turn < 2; turn += 1) {
       assert.deepEqual(await stretch(), [55, 40], `turn ${turn}`);
+      if (turn) {
+        await screen.size(820, 780, true);
+        await screen.rest(60);
+        assert.ok(await count(screen, ".orbit-dialog[data-tablet]"));
+      }
       await screen.size(360, 780, true);
       await screen.rest(60);
       const phone = await frame(screen);

@@ -28,6 +28,25 @@ const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
 
 export const dialog: readonly Proof[] = [
+  { name: "a rich dialog title shows the accent underline only while focus is inside it", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e } = orbit;
+      orbit.stand("title", () => null);
+      orbit.openDialog(orbit.grounds.get("title")!, orbit.lives.get("title")!, {
+        key: "task:title", title: ["任务", "Task"], start: {},
+        heading: () => e("div", { class: "orbit-field" }, e("span", { tabIndex: 0 }, "定稿第三章")),
+        draw: () => e(orbit.Button, { label: ["完成", "Done"], onPress: () => {} }),
+      });
+    });
+    await screen.rest(60);
+    const background = (focus: string) => screen.run(selector => {
+      document.querySelector<HTMLElement>(selector)!.focus();
+      return getComputedStyle(document.querySelector(".orbit-dialog-title .orbit-field")!).backgroundImage;
+    }, focus);
+    assert.match(await background(".orbit-dialog-title .orbit-field span"), /linear-gradient/);
+    assert.equal(await background(".orbit-dialog-body button"), "none");
+    await screen.key("Escape");
+  } },
   { name: "a restored draft warns of a conflict before Save is pressed", async run({ screen }) {
     await screen.run(() => {
       orbit.speak("en");

@@ -12,9 +12,9 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Each one has its name and a full explanation at the left and its control at the right: a switch, a choice, a number or a field. Orbit saves a change at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
+Settings are grouped by topic so you only look at the area you want to change. Each one has its name and a full explanation at the left and its control at the right: a switch, a choice, a number or a field. On a narrow screen, controls sit below the explanation, except for switches. Orbit saves a change at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-The explanation says when a setting counts for this device only; the others follow you to all your devices when your vault is synced. Less common settings are behind Advanced settings at the end of the same page. A setting that you have changed shows a small arrow beside its name, which brings back the default value.
+The explanation says when a setting counts for this device only; the others follow you to all your devices when your vault is synced. At the end of the page, **Advanced settings** summarizes the less common settings. Open it to see the controls instead. A setting that you have changed shows a small arrow beside its name, which brings back the default value.
 
 ## Switch a feature off
 

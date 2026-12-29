@@ -79,7 +79,8 @@ export const sheets: readonly Proof[] = [
     await screen.rest(90);
     assert.deepEqual(await drawn(dialog, "::before"), { sign: true, painted: true, corners: ["14px", "0px"] });
     await size(screen, 820, 1180, "tablet");
-    assert.deepEqual([(await drawn(dialog, "::before")).sign, (await drawn(`${dialog}-edge[data-edge=se]`, "::after")).sign], [false, true]);
+    assert.equal((await drawn(dialog, "::before")).sign, false);
+    for (const edge of ["se", "sw"]) assert.ok((await drawn(`${dialog}-edge[data-edge=${edge}]`, "::after")).sign, edge);
     await screen.key("Escape");
     await screen.run(() => { document.body.style.removeProperty("--modal-radius"); });
   } },

@@ -53,7 +53,7 @@ export const SettingRow = component({
     createElement("div", ui.at("head"),
       createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
       back && createElement(UnfoldingAction, { icon: "undo-2", label: back.label, toward: "end", onPress: back.onPress }),
-      lock && createElement(UnfoldingAction, { icon: "lock", label: lock.label, toward: "end", onPress: lock.onPress })),
+      lock && createElement(UnfoldingAction, { icon: "lock-open", label: lock.label, toward: "end", onPress: lock.onPress })),
     what && createElement("p", { ...ui.at("what"), id: ui.id("what") }, ui.say(what)),
     notes.map(({ icon, text, tone, act }, index) => createElement("div", { ...ui.at("note", { tone }), key: index },
       createElement(Icon, { name: icon }), createElement("span", ui.at("said"), ui.say(text)),

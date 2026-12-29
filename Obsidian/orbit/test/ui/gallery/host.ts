@@ -29,8 +29,8 @@ export function pageHost(language: Language = "zh"): Watched {
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
-  const frame = fakeFrame(), touch = window.matchMedia("(hover: none)");
-  const refresh = () => { frame.hands.value = touch.matches ? { form: window.innerWidth > 640 ? "tablet" : "phone", keyboard: "screen" } : { form: "computer", keyboard: "keys" }; };
+  const frame = fakeFrame(), touch = window.matchMedia("(hover: none)"), narrow = window.matchMedia("(max-width: 640px)");
+  const refresh = () => { frame.hands.value = touch.matches ? { form: narrow.matches ? "phone" : "tablet", keyboard: "screen" } : { form: "computer", keyboard: "keys" }; };
   refresh();
   const host: Host = {
     ...frame,
@@ -62,5 +62,6 @@ export function pageHost(language: Language = "zh"): Watched {
     report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
   host.life.on(touch, "change", refresh);
+  host.life.on(narrow, "change", refresh);
   return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
 }
