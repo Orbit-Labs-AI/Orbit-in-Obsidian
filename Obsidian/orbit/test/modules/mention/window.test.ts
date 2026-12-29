@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { identityModule, update, updateAgent } from "../../../src/contracts/identity.ts";
+import { identityModule, join, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, asks, storeSending, linkTo, mentionLink, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
 import { offer, questions, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -11,6 +11,9 @@ import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window
 import { unaskedIn } from "../../../src/modules/comment/window/unasked.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { runsOf, termsKey } from "../../../src/modules/mention/offers.ts";
+import { device as signedDevice } from "../../../src/platform/host/device.ts";
+import { deviceServices } from "../../../src/platform/host/kernel.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { mount } from "../../../src/ui/mount.ts";
@@ -68,6 +71,17 @@ class Window extends Bench {
   stored(): number { return [...this.orbit.me.all(sendings)].length; }
   said(): readonly string[] { return [...this.orbit.me.all(comments)].map(row => row.said.text); }
 }
+async function teamWindow(host?: Screens["host"]) {
+  const bench = new Window(1, host, "team"), signed = await signedDevice(projection());
+  const { device } = bench, setup = device.setup.bind(device), base = device.host.bind(device);
+  device.host = () => ({ ...base(), device: { id: signed.id } });
+  device.setup = () => {
+    const given = setup();
+    return { ...given, services: [...given.services ?? [], ...deviceServices(signed, { name: "Studio", form: "computer", called: "" })] };
+  };
+  return bench.open();
+}
+
 const failed = (sent: Sent): string => { assert.ok("failed" in sent, JSON.stringify(sent)); return sent.failed; };
 
 test("AlphainO is in the list from the first day, and can be asked once something on this device runs it", { tags: ["mention.choose"] }, async () => {
@@ -78,12 +92,12 @@ test("AlphainO is in the list from the first day, and can be asked once somethin
 });
 
 test("the picked agent uses the team owner in the note and distinguishes two local agents on the Send line", { tags: ["mention.choose", "mention.recipients"] }, async () => {
-  const { host, win, dispose } = domHost(), bench = await new Window(1, host, "team").open();
+  const { host, win, dispose } = domHost(), bench = await teamWindow(host);
   try {
     const asking = { query: "", note: "", where: "short" as const, sends: true, inside: [], signal: new AbortController().signal };
     const { orbit, list } = bench;
     assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@AlphainO ");
-    await bench.soon(orbit.me.call(update, { called: "Ada", device: "Studio" }, { press: orbit.press() }));
+    await bench.soon(orbit.me.call(join, { name: "Ada" }, { press: orbit.press() }));
     await bench.pass();
     assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@{Ada@AlphainO} ");
     await bench.soon(orbit.me.call(updateAgent, { agent: "agent:second", name: "AlphainO" }, { press: orbit.press() }));
@@ -140,11 +154,11 @@ test("a stale reply box does not offer a hidden discussion or its task to an age
 });
 
 test("a generated name link opens Identity and devices through the read-only shell and never sends", { tags: ["mention.names", "mention.name-button"] }, async () => {
-  const bench = await new Window(1, undefined, "team").open(), { orbit, list } = bench;
+  const bench = await teamWindow(), { orbit, list } = bench;
   const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>(), refused: unknown[] = [];
   registerLinks({ registerObsidianProtocolHandler(action, handler) { handlers.set(action, params => handler({ action, ...params })); } }, [mentionModule], () => orbit, message => refused.push(message));
   try {
-    await bench.soon(orbit.me.call(update, { called: "Ada [lab]" }, { press: orbit.press() }));
+    await bench.soon(orbit.me.call(join, { name: "Ada _lab" }, { press: orbit.press() }));
     await bench.pass();
     const row = (await bench.rowsFor())[0]!, text = list.text(row, { query: "", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal })!;
     const address = /\]\((obsidian:\/\/orbit\?[^()]+)\)/.exec(text)?.[1];
