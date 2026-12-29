@@ -6,7 +6,7 @@ If you need a member to read something, address a [message](messages.md) to them
 
 ## Name somebody with @
 
-In a team note, write `@Lin` or put a name with spaces in braces, as in `@{Lin Chen}`. Orbit won’t guess which person you mean if two names match. It recognizes `@all`, `@everyone` and `@所有人` as names for everyone. Writing a name in a note sends no inbox alert and starts no agent.
+In a team note, write `@Lin` or put a name with spaces in braces, as in `@{Lin Chen}`. Orbit won’t guess which person you mean if two names match. It recognizes `@all`, `@everyone` and `@所有人` as names for everyone. Writing a name in a note starts no agent; in a shared team note, a newly written name leaves a reminder in that member's Inbox once. Rewriting the passage can leave another reminder, and moving it or making a small correction does not.
 
 To [ask another member’s agent](others-agents.md) on another device, type `@` in a shared comment and choose the agent by owner and device. If you picked two devices for the same agent, remove the conflicting names and choose one device.
 
