@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This guide was written by an agent and awaits human review.
-
 ## What stays here
 
 Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit-Ob/private/` and the older `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.

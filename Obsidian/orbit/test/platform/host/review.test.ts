@@ -745,7 +745,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { approvedBuilds, handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
-  const { SigningWorld } = await import("../../kit/world/platform/keys.ts");
+  const { SigningWorld } = await import("../../kit/world/signing-world.ts");
   const { verifiedGit } = await import("../../modules/guard/team-fixtures.ts");
   const world = await SigningWorld.withPeople(243, ["alice", "bob"]), hub = new Hub(world), owners = new Map<string, string>();
   const idContract = contract({

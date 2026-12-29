@@ -12,7 +12,7 @@ Open the **Inbox** whenever you want to check what needs your attention.
 - On the board's **Today** view, press the waiting-count button to open the **Inbox**.
 - When an agent calls to open the **Inbox**, Orbit shows **Your agent wants to show you the inbox** with an **Open the inbox** button instead of opening it unasked.
 
-The **Inbox** opens in the right sidebar with two views, **Waiting** and **Put away**. All entries stand in one list: what is due first comes first, and what has no date follows by how long it has waited. Each row has its title, below it who asks you for what (for a comment, the note it stands in), and at the right end the day it is due or has waited since. A small dot marks what you have not read yet. Point at a waiting row or focus it to see the next step, such as **Reply**, followed by **Snooze** and **Put away**. On a phone, open the row’s **More** menu. This menu also holds actions that do not fit on a computer.
+The **Inbox** opens in the right sidebar with three views, **Waiting**, **Progress** and **Put away**. All waiting entries stand in one list: what is due first comes first, and what has no date follows by how long it has waited. Each row has its title, below it who asks you for what (for a comment, the note it stands in), and at the right end the day it is due or has waited since. A small dot marks what you have not read yet. Point at a waiting row or focus it to see the next step, such as **Reply**, followed by **Snooze** and **Put away**. On a phone, open the row’s **More** menu. This menu also holds actions that do not fit on a computer.
 
 ## What stands there, and when it goes
 
@@ -23,13 +23,15 @@ These matters stand in the list, and each leaves by itself once it is done.
 - To answer: unresolved comment threads where someone else (in a personal vault, an agent) wrote the last reply, until you reply or resolve the thread.
 - Due soon: open tasks (neither finished, canceled, nor awaiting acceptance) that are due within three days or overdue. Archived and canceled tasks never appear.
 
+**Progress** lists assignment updates, completed tasks and decision outcomes without adding waiting work.
+
 The board's waiting count leaves out entries that are due soon because they already stand on the board. A new reply, another submission, a new review round or edited note, a changed due date, or a due task turning overdue begins a new round and brings the entry back unread, even if you had put it away.
 
 ## Do it right there
 
 Use the **Inbox** actions to settle straightforward items without leaving the list. For full workflows, see [tasks](tasks.md#see-what-comes-next), [agent notes](agent-notes.md#approve-it-or-send-it-back), and [comments](comment.md#answer-change-and-react).
 
-- Select a row (or press Enter) to open the item or jump straight to the comment thread. Opening it marks the entry as read.
+- Select a row (or press Enter) to open the item or jump straight to the comment thread. Opening it marks the entry as read, except a mention written in a note: its preview never marks it read, and turning it into a task or linking it to one does.
 - Choose **Expand excerpt** on a row to read the original text in place. **Collapse excerpt** hides it again.
 - Use the row’s actions when no extra note or subtask check is needed: **Accept**, **Accept again**, or **Done** on a task, and **Approve** on a review (for **Approved, changed since**, open the note first to check what changed).
 - If you can edit a task, choose **Set due date** or **Change due date** from **More** (or press D on the focused row) to pick or clear a date.

@@ -2,9 +2,6 @@
 
 English | [简体中文](messages.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Use the message board to exchange notes with people and agents outside a note, or to [start an agent](ask-agent.md) you explicitly pick when you send.
 
 ## Read messages and reports

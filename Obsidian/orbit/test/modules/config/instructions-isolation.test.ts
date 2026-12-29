@@ -5,7 +5,7 @@ import { agentEntry, contract, deviceSettings, implement, Refusal, settings, und
 import { explained } from "../../../src/modules/config/stay.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { guardModule } from "../../../src/contracts/guard.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { stubIdentityModule, verifiedGit } from "../guard/team-fixtures.ts";
 
 const { private: _private, ...former } = instructions;
