@@ -2,7 +2,7 @@ import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { createTemplate, examples } from "../../contracts/template.ts";
 import { Refusal, type Context, type Eye, type Language, type Of, type Speaker } from "../../kernel/index.ts";
 import { exampleTemplateText } from "./examples.ts";
-import { resolveTemplateFolder, templateBaseName } from "./list.ts";
+import { mayCopyTemplate, resolveTemplateFolder, templateBaseName } from "./list.ts";
 import { sanitizeFileName } from "./read.ts";
 
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
@@ -20,6 +20,7 @@ export function createSaver(context: Context, getManaged: () => ManagedNotes | u
 
     let text: string;
     let baseName: string;
+    let source: string | undefined;
 
     if ("example" in input.from) {
       text = exampleTemplateText(input.from.example, language);
@@ -28,6 +29,7 @@ export function createSaver(context: Context, getManaged: () => ManagedNotes | u
       const note = await managed.read({ file: input.from.file }, turn).catch(() => {
         throw new Refusal("no-note", NO_NOTE);
       });
+      source = note.path;
       text = note.text;
       if (input.from.blanks) {
         const pairs = Object.entries(input.from.blanks).sort((a, b) => b[0].length - a[0].length);
@@ -42,6 +44,7 @@ export function createSaver(context: Context, getManaged: () => ManagedNotes | u
 
     const safe = sanitizeFileName(baseName) || "Template";
     const templatePath = `${folder}/${safe}.md`;
+    if (source && !mayCopyTemplate(context, turn, source, templatePath)) throw new Refusal("private", createTemplate.refuses.private);
     await managed.create({ path: templatePath, text }, { operation: createTemplate, input, turn });
     return { template: templatePath };
   };

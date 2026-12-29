@@ -3,7 +3,7 @@ import { openItem, sends, type Act } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { limits, listWaiting, progress, settledReasons, waiting, type Kind, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
+import { one, Refusal, shape, text, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
   AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
@@ -48,19 +48,22 @@ const asks: Record<Exclude<Kind, "due">, readonly [alone: Words, by: Words, at?:
 
 const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 const why = (error: unknown): Words => fill(words.failed, { why: error instanceof Refusal ? pair(error.says) : String(error) });
+const look = shape({ of: one("waiting", "progress", "away"), search: text(200) });
+
 export const page = (context: Context, issues = new MentionProblems(context)): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen;
     surface.title(words.title);
     const view = mentionView(stay.workspace.kind === "team", issues), { of, mentions } = view;
-    const search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
+    const kept = surface.keeps(look, { of: "waiting", search: "" });
+    of.value = kept.peek().of;
+    const search = state(kept.peek().search), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
     const dismissedMissing = state<string | null>(null);
     const expanded = state<ReadonlySet<string>>(new Set());
     const newArrivals = state(0);
     let knownKeys: ReadonlySet<string> | null = null;
-    let knownTab: InboxTab = "waiting";
+    let knownTab: InboxTab = of.peek();
     let sendingReply = false;
-
     const identityNow = state<IdentityReads | undefined>(undefined), identityTick = state(0);
     if (typeof stay.items === "function") {
       life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
@@ -97,7 +100,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       });
     };
 
-    life.effect(() => { of.value; view.filter.value; search.value; limit.value = limits.page; newArrivals.value = 0; });
+    life.effect(() => { kept.value = { of: of.value, search: search.value }; view.filter.value; limit.value = limits.page; newArrivals.value = 0; });
     life.effect(() => {
       const fresh = result.value.value;
       if (!fresh) return;
@@ -312,7 +315,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
         ...renewing && { beside: words.renewing },
         news: [view.narrowed(), news()],
-        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after: ask, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

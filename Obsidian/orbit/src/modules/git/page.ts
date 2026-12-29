@@ -140,8 +140,8 @@ export const backupSummaryLines: Lines = (stay, show) => {
           kind: "says",
           id: "git.summary.state",
           says: {
-            zh: `${label[0]}${branch ? `（分支 ${branch}）` : ""}${waiting ? `，待备份 ${waiting} 项` : ""}${held ? `，未备份 ${held} 项` : ""}。`,
-            en: `${label[1]}${branch ? ` (${branch})` : ""}${waiting ? `, ${waiting} waiting` : ""}${held ? `, ${held} held` : ""}.`,
+            zh: `Git 备份：${label[0]}${branch ? `（分支 ${branch}）` : ""}${waiting ? `，待备份 ${waiting} 项` : ""}${held ? `，未备份 ${held} 项` : ""}。`,
+            en: `Git backup: ${label[1]}${branch ? ` (${branch})` : ""}${waiting ? `, ${waiting} waiting` : ""}${held ? `, ${held} held` : ""}.`,
           },
           places: {},
         });
@@ -149,7 +149,11 @@ export const backupSummaryLines: Lines = (stay, show) => {
         lines.push({ kind: "act", id: "git.summary.open", act: openAct });
       }
       show(lines);
-    }, () => {});
+    }, why => {
+      if (at !== seq || stay.signal.aborted) return;
+      console.error(why);
+      show([{ kind: "says", id: "git.summary.unavailable", says: { zh: "无法读取 Git 备份状态。", en: "Git backup status is unavailable." }, places: {} }]);
+    });
   };
   stay.on(backupChanged, refresh);
   stay.on(surroundingsChanged, refresh);

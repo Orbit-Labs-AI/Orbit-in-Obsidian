@@ -9,7 +9,7 @@ Lists what waits for you, and remembers what you have read, put away, or snoozed
 | Module | `inbox` |
 | Needs | [`identity`](identity.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 33 not stated |
+| Platforms | 33 all |
 
 ## Commands
 
@@ -95,6 +95,8 @@ Lists what waits for the person. Put-away and snoozed entries are listed separat
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `mentions` | `boolean` | No | Only mentions and decisions awaiting action |
+| `includeAll` | `boolean` | No | Also show broadcasts in Mentions |
 | `of` | `enum: waiting \| progress \| away` | No | Without it: what waits now |
 | `search` | `string (<= 200)` | No | Words in the title, the line, the place or the name |
 | `limit` | `integer (1..10000)` | No | How many at most |

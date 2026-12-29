@@ -2,7 +2,7 @@ import { checkName, createNote, nameProblems } from "../../contracts/document.ts
 import { listDevices } from "../../contracts/identity.ts";
 import { files, Refusal, type Context, type Draw, type Of } from "../../kernel/index.ts";
 import { ActionRow, AlertBar, asWritten, Button, fill, h, mount, pair, Picker, screens, state, TextField, toast, type PickerOption, type Words } from "../../ui/index.ts";
-import { dirname } from "./paths.ts";
+import { parentOf } from "../../shared/paths.ts";
 
 const root: PickerOption = { id: "", label: ["仓库根目录", "Vault root"] };
 const create: Words = ["新建", "Create"];
@@ -11,7 +11,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
   const ui = context.use(screens), vault = context.use(files, stay);
   const from = (screen.input as { path?: string } | undefined)?.path;
   const place = from ?? ui.note.peek()?.path ?? "";
-  const folder = place && !vault.get(place)?.folder ? dirname(place) : place;
+  const folder = place && !vault.get(place)?.folder ? parentOf(place) : place;
   const key = "document.new/" + stay.me + "/" + (from ?? "");
   const team = stay.workspace.kind === "team";
 

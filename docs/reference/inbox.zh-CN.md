@@ -9,7 +9,7 @@
 | 模块 | `inbox` |
 | 依赖 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 33 未声明 |
+| 平台 | 33 全平台 |
 
 ## 命令
 
@@ -95,6 +95,8 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
+| `mentions` | `boolean` | 否 | 只列出提及和待决定的事 |
+| `includeAll` | `boolean` | 否 | 提及中也列出通知所有人的条目 |
 | `of` | `enum: waiting \| progress \| away` | 否 | 不写就是正在等的 |
 | `search` | `string (<= 200)` | 否 | 标题、内容、位置或名字里的文字 |
 | `limit` | `integer (1..10000)` | 否 | 最多几条 |

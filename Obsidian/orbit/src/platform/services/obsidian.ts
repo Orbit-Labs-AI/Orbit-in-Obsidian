@@ -65,8 +65,13 @@ import { createPrivateFiles } from "./private-files.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianProperties, type Head } from "./properties.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
+import { listHost, splitHost, type ListHost, type SplitHostAdapter } from "../../contracts/split.ts";
+import { openPanes } from "./explorer-parts.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
 import { createObsidianSecrets } from "./secrets.ts";
+import { createObsidianSplitHost } from "./split-host.ts";
+import { createMoveHost, createLinkHost } from "./split-moves.ts";
+import { linkHost, moveHost } from "../../contracts/split-moves.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { localNotes } from "../../contracts/document.ts";
 import { localNoteHost } from "./local-notes.ts";
@@ -348,6 +353,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
+  const onScreen = openPanes(app);
+  const splitHostSvc = createObsidianSplitHost(app, { desktop, onScreen });
   const ignoresSvc = createObsidianIgnores(app, signal);
   const ownWaysCtrl = createObsidianOwnWays(app, signal);
   const linksWithRepair: NoteLinks = {
@@ -357,6 +364,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leads: (link, from) => linksCtrl.service.leads(link, from),
     follow: (link, from, mayRead) => linksCtrl.service.follow(link, from, mayRead),
     write: (path, from) => linksCtrl.service.write(path, from),
+    ...(linksCtrl.service.markdown && { markdown: linksCtrl.service.markdown }),
     watch: changed => linksCtrl.service.watch(changed),
     remember: paths => rememberLinks(app, paths),
     async repair(moved, remembered, notes, moveSignal) {
@@ -388,6 +396,9 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
+    offer<SplitHostAdapter>(splitHost, splitHostSvc),
+    offer(moveHost, createMoveHost(app)), offer(linkHost, createLinkHost(app)),
+    offer<ListHost>(listHost, onScreen.host),
     offer<PropertyHost>(propertyHost, createObsidianProperties({
       app, borrowed, headOf, signal, registerPropertyType: options.registerPropertyType, report: error => { attachedOrbit?.report("host.properties", error); },
     })),
@@ -406,7 +417,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (desktop && processesCtrl && vault) {
     const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
-    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.embeddingCommand)));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

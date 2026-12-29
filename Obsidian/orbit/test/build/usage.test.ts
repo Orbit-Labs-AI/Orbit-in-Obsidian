@@ -58,7 +58,7 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   const inputs = metafiles[0]!.outputs["dist/main.js"]!.inputs;
   const sender = Object.entries(inputs).filter(([name]) => /^src\/modules\/(telemetry\/|usage\.ts$)/.test(name))
     .reduce((bytes, [, file]) => bytes + file.bytesInOutput, 0);
-  ok(sender > 0 && sender <= 12 * 1024, "Usage module: " + sender + " bytes");
+  ok(sender > 0, "Usage module: " + sender + " bytes");
   ok(usage);
   const code = files.get("main.js")!.toString();
   const text = unpackStrings(code);

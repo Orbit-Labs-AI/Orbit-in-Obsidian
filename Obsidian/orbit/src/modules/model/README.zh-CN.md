@@ -50,7 +50,7 @@ Orbit 不把价格未知的费用计入估算。每月估算金额达到限额�
 
 `model.check-server` 需要本人直接点按，只查询 `/models`。预览和 Agent 调用都不能连接该服务。只有模型模块能通过 `model.record-server-check` 保存结果，服务变更后会丢弃过期结果。读取密钥前，Orbit 会核对调用者、设备和服务记录的归属。每次发送前，宿主都会通过 `model.status` 查询当前授权，核对模型、账号、用途和完整目标地址。变更服务或密钥后，即使恢复原地址，旧授权也会失效。撤回授权会停止正在传输的内容。取消检查会保留上次检查结果。无密钥的服务不会放行其他网络请求。
 
-对于 `work: "vectors"`，[local.ts](local.ts) 在装有 llama.cpp 原生程序 `llama-embedding` 的电脑上默认提供 EmbeddingGemma 2。无法安全使用缓存时，`model.local-info` 会返回 `storageBlocked`。它只清理 Orbit 遗留的下载文件，不会删除正在下载的文件。停止后会等未完成的文件清理完毕再重试。模型文件缺失或本机运行程序出错时，索引会暂停，不会把未处理的段落计为就绪。使用 `model.manage-local` 时，需要本人点按才能查看 [ggml-org 的 GGUF 元数据](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF)，再次点按才能按该版本、大小和 SHA-256 安装；移除也需要确认。Orbit 只接受采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可的 Q8 文本模型。它先检查空间、验证暂存文件、用两段合成文字试运行，再把文件保存到库外。安装包不含权重。本地推理通过 `model.vectors` 复用搜索前缀和来源检查，不涉及账号、网络请求或外部排序模型。
+对于 `work: "vectors"`，[local.ts](local.ts) 在装有 llama.cpp 原生程序 `llama-embedding` 的电脑上默认提供 EmbeddingGemma 2。无法安全使用缓存时，`model.local-info` 会返回 `storageBlocked`；这台设备上还有其他成员仍在使用该模型时，会返回 `usedByOthers`。它只清理 Orbit 遗留的下载文件，不会删除正在下载的文件。停止后会等未完成的文件清理完毕再重试。模型文件缺失或本机运行程序出错时，索引会暂停，不会把未处理的段落计为就绪。使用 `model.manage-local` 时，需要本人点按才能查看 [ggml-org 的 GGUF 元数据](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF)，再次点按才能按该版本、大小和 SHA-256 安装；移除也需要确认。其他成员仍在使用该模型时，移除只清除操作者自己的选择，文件留给其他成员；最后一位使用者移除时才删除文件。按下之前的操作文字会说明是这两种情况中的哪一种。Orbit 只接受采用 [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可的 Q8 文本模型。它先检查空间、验证暂存文件、用两段合成文字试运行，再把文件保存到库外。安装包不含权重。本地推理通过 `model.vectors` 复用搜索前缀和来源检查，不涉及账号、网络请求或外部排序模型。
 
 电脑上的搜索模型分为两类：[向量模型](vectors.ts)负责按语义查找，[排序模型](rank.ts)负责调整结果顺序。两者分别选择，按账号和用途单独授权。选择并同意之前不会发送内容。切换付费账号会停止正在进行的模型检索。你可以使用自己的模型服务（`/embeddings`、`/rerank` 或 `/systemone`）。连接 Google API 账号后，也可以分别选用 Gemini Embedding 2 和 Gemini Decision 1。向量模型接收允许检索的段落和查询内容，排序模型接收查询和最多 20 条候选摘要。使用免费额度时，Google 可能使用输入内容改进产品。远程检索不发送私密或排除在外的段落。
 
@@ -58,7 +58,7 @@ Orbit 不把价格未知的费用计入估算。每月估算金额达到限额�
 
 ## “Agent”设置页
 
-设置页上方的 `model.accounts`（[page.ts](page.ts)）使用以下操作返回的结果：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少，再列出账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
+设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。最上面是状态：Agent 能否回答；不能时，说明唯一的原因并给出办法。下面各占一行的是模型、思考档位、付费账号、内容接收方和本月用量，每行都有说明；再下面是账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
 
 弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
 

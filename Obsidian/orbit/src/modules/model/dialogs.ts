@@ -97,7 +97,7 @@ const PickModel = component({
         h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
       ],
     }] }),
-    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label === one.providerName ? "" : `“${payer.label}”`)) }),
+    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label)) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
@@ -253,7 +253,9 @@ const LocalSearch = component({
     return h(SettingSheet, { act: [primary, !current && h(Button, { label: primary ? ["取消", "Cancel"] : ["关闭", "Close"], tone: "quiet", onPress: () => screen.close() })] },
       h(SettingIntro, { lead: true, text: ["EmbeddingGemma 2 能找到措辞不同、意思相近的内容。只在本机处理搜索词和允许查找的非私密段落。", "EmbeddingGemma 2 finds the same idea in different words. Your queries and permitted, non-private passages stay on this computer."] }),
       !now.supported && h(AlertBar, { tone: "warn", text: now.storageBlocked ? pair(storageBlocked) : ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),
-      now.sha ? h(SettingIntro, { text: [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。可在设置行的菜单中移除，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Remove it from the settings row menu without deleting notes.`] })
+      now.sha ? h(SettingIntro, { text: now.usedByOthers
+        ? [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。其他成员仍在这台设备上使用它；在设置行的菜单中移除只会清除你的选择，模型文件保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Another member on this device still uses it; removing it from the settings row menu only clears your choice and keeps the model file.`]
+        : [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。在设置行的菜单中移除会删除这台电脑上的模型文件，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Removing it from the settings row menu deletes the model file on this computer and keeps your notes.`] })
         : !now.storageBlocked && h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
       offer && h(SettingIntro, { text: [`另需预留 ${modelSize(offer.reserve)}。点击下载即表示同意许可并启用本地索引。`, `Keep another ${modelSize(offer.reserve)} free. Downloading accepts the licence and enables local indexing.`] }),
       h(SettingIntro, { text: ["Google 的文本模型，由 ggml-org 转为 Q8 GGUF。从 Hugging Face 下载后验证 SHA-256。", "Google’s text model, converted to Q8 GGUF by ggml-org. Orbit verifies the SHA-256 after downloading from Hugging Face."] }),

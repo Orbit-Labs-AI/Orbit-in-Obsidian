@@ -341,24 +341,30 @@ export const taskPassagesDialog = dialog({
     title: maybe(text(limits.title)),
   }),
 });
-const sourceKey = new WeakMap<Tx, TaskKey>();
+class MentionCreation {
+  readonly #keys = new WeakMap<Tx, TaskKey>();
 
-export const taskKeyForCreation = (tx: Tx) => sourceKey.get(tx);
+  readonly key = (tx: Tx) => this.#keys.get(tx);
 
-export function taskFromMention(tx: Tx, source: string, input: Of<typeof createTask.input>) {
-  let generation = 0;
-  for (;;) {
-    const task: TaskKey = `task:mention-${digest(JSON.stringify([source, tx.by.person, generation++]))}`;
-    if (tx.visible.get(tasks, task)) return { task, reused: true };
-    if (tx.visible.fate(tasks, task) === "deleted") continue;
-    sourceKey.set(tx, task);
-    try {
-      return { task: tx.do(createTask, input).tasks[0]!, reused: false };
-    } finally {
-      sourceKey.delete(tx);
+  readonly create = (tx: Tx, source: string, input: Of<typeof createTask.input>) => {
+    let generation = 0;
+    for (;;) {
+      const task: TaskKey = `task:mention-${digest(JSON.stringify([source, tx.by.person, generation++]))}`;
+      if (tx.visible.get(tasks, task)) return { task, reused: true };
+      if (tx.visible.fate(tasks, task) === "deleted") continue;
+      this.#keys.set(tx, task);
+      try {
+        return { task: tx.do(createTask, input).tasks[0]!, reused: false };
+      } finally {
+        this.#keys.delete(tx);
+      }
     }
-  }
+  };
 }
+
+const mentionCreation = new MentionCreation();
+export const taskKeyForCreation = mentionCreation.key;
+export const taskFromMention = mentionCreation.create;
 
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",
@@ -745,16 +751,27 @@ export class TieSources {
   present(row: Task, look: Look) { return !row.home || this.#register?.about(row.home.file, look).is !== "deleted"; }
 
   constructor(watch: Watch) {
-    watch.items(fileRegister, items => {
+    const stopRegister = watch.items(fileRegister, items => {
       this.#entry = items[0];
       this.#setRegister(this.#entry?.code);
       this.#listed.resolve();
     });
-    watch.items(ties, items => {
+    const stopTies = watch.items(ties, items => {
       this.#sources.clear();
       for (const { data, code } of items) if (code) this.#sources.set(data.kind, code);
       for (const changed of this.#changes) changed();
     });
+    const stop = () => {
+      stopRegister();
+      stopTies();
+      this.#entry = undefined;
+      this.#register = undefined;
+      this.#sources.clear();
+      this.#changes.clear();
+      this.#listed.resolve();
+    };
+    if (watch.signal.aborted) stop();
+    else watch.signal.addEventListener("abort", stop, { once: true });
   }
 
   address(key: string) { return this.#sources.get(key.split(":", 1)[0]!)?.address?.(key); }
@@ -830,8 +847,8 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 
 export const defaultDue = setting({
   id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", agent: "may", at: "general/basics", order: 30,
-  name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
-  what: { zh: "新建任务未填写截止日期时默认设为几天后，创建时可改或清空；设为 0 则不默认设置，子任务不会自动带上。", en: "Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves." },
+  name: { zh: "新任务的默认截止日期", en: "Default due date of new tasks" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
+  what: { zh: "新建任务未填写截止日期时，默认设为若干天之后，范围为 0 至 365 天。设为 0 则不设默认日期；子任务不使用此默认值。", en: "Sets how many days ahead a new task is due when no date is given, from 0 to 365. With 0 no date is set, and subtasks never take this default." },
   words: [
     { zh: "默认 截止 日期 到期 一周后", en: "default due date deadline in a week" },
     { zh: "新建任务时自动带上日期", en: "give every new task a date" },

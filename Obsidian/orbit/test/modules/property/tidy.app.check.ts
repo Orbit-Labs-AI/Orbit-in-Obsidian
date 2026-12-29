@@ -17,7 +17,7 @@ const isTidied = (text: string) => /^\uFEFF?---\r?\nadded: 2026-12-28\r?\nupdate
 const until = async (what: string, holds: () => Promise<boolean>) => { for (const end = Date.now() + 40_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await holds()) return; throw new Error("never: " + what); };
 const ready = () => hand.until("the kernel runs", () => (window as any).app?.plugins?.plugins?.orbit?.running);
 const open = async (path: string) => { await hand.run(async path => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getFileByPath(path)); }, path); await hand.until(path, path => (window as any).app.workspace.activeLeaf.view.file?.path === path, path); };
-const command = async (words: string) => { await hand.run(() => { (window as any).app.workspace.activeLeaf.view.editor.focus(); }); await hand.key("p", "KeyP", 80, MOD); await hand.type(words); await hand.until("the command", words => document.querySelector(".prompt .suggestion-item")?.textContent?.includes(words), words); await hand.key("Enter", "Enter", 13); };
+const command = async (words: string) => { await hand.run(() => { (window as any).app.workspace.activeLeaf.view.editor.focus(); }); await hand.key("p", "KeyP", 80, MOD); await hand.type(words); await hand.reach("the command", words => [...document.querySelectorAll(".prompt .suggestion-item")].find(item => item.textContent?.includes(words)), words); await hand.until("the command palette closes", () => !document.querySelector(".prompt .suggestion-item")); };
 const call = <T>(id: string, input: object) => hand.run(async (id, input) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(id), input)).out; }, id, input) as Promise<T>;
 
 step("the command tidies the open note at once: other names, order and form, and nothing else", async () => {
@@ -53,7 +53,7 @@ step("Obsidian is killed in the middle of 300 notes: each is on one of its two s
   await hand.picture("choices");
   const chooseProject = () => hand.reach("toggle the property", () => document.querySelector(".orbit-setting-sheet .orbit-checkbox input"));
   await chooseProject();
-  await hand.until("the preview protects comments from removal", () => document.body.innerText.includes("Custom properties: remove 1 of 1") && document.body.innerText.includes("A comment stands inside this property"));
+  await hand.until("the preview protects comments from removal", () => document.body.innerText.includes("Custom properties: remove 1 of 1") && document.body.innerText.includes("This change would remove a comment or move it to another item."));
   assert.equal(await onDisk("Notes/001.md"), many["Notes/001.md"]);
   await hand.picture("protected");
   await chooseProject();

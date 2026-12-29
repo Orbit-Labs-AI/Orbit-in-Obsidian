@@ -38,7 +38,7 @@ export type LayerOptions = {
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
-const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
+export const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
 const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";
@@ -606,6 +606,7 @@ export class Layer implements Steps {
   readonly life: Life;
   #stack: Stack;
   readonly #options: LayerOptions;
+  readonly beforeClose = new Set<NonNullable<LayerOptions["holds"]>>();
   #before: (HTMLElement | null)[] = [];
   #release: End = () => {};
   /** How far the spot lies within the anchor. */
@@ -622,7 +623,9 @@ export class Layer implements Steps {
     this.kind = options.kind;
     this.anchor = options.anchor ?? null;
     this.#stack = stack;
-    this.#options = options;
+    this.#options = {
+      ...options, holds: (...args) => options.holds?.(...args) || [...this.beforeClose].some(check => check(...args)),
+    };
     this.first = !options.partner;
     this.byKey = watchInput(stack.host, win).byKey;
     const box = options.spot && options.anchor?.getBoundingClientRect();
@@ -906,6 +909,13 @@ export function focusDialog(layer: Layer, scopes: readonly (Element | null | und
     }
   }
   target.focus({ preventScroll: true });
+}
+
+export function holdClose(ground: Ground, life: Life, element: HTMLElement, check: NonNullable<LayerOptions["holds"]>) {
+  const layer = stackOf(ground.host, ground.win.peek()).layers.find(one => one.element === element);
+  if (!layer) return;
+  layer.beforeClose.add(check);
+  life.own(() => { layer.beforeClose.delete(check); });
 }
 
 /** Opens a layer in the window in which `ground` stands now. It closes at the latest with its owner. */
