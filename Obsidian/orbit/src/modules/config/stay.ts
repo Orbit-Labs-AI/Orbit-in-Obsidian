@@ -41,6 +41,32 @@ export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting
 
 const shown = (state: ModuleState["state"]) => state === "off" || state === "failed" ? state : "on";
 
+const documentUnread: Readonly<Record<string, { readonly zh: string; readonly en: string }>> = {
+  hidden: { zh: "它在隐藏文件夹里。", en: "It lies in a hidden folder." },
+  archive: { zh: "它在归档中。", en: "It lies in the archive." },
+  excluded: { zh: "它在排除的文件夹里。", en: "It lies in an excluded folder." },
+  outside: { zh: "它不在 Orbit 扫描的文件夹里。", en: "It lies outside the folders that Orbit scans." },
+};
+
+function adaptDocumentCheck(out: unknown): readonly Finding[] | undefined {
+  if (!out || typeof out !== "object") return undefined;
+  if ("findings" in out && Array.isArray((out as { findings?: unknown }).findings)) {
+    return (out as { findings: readonly Finding[] }).findings;
+  }
+  if (!("reads" in out) || typeof (out as { reads?: unknown }).reads !== "boolean") return undefined;
+  const { reads, why, setting } = out as { readonly reads: boolean; readonly why?: string | null; readonly setting?: string | null };
+  if (reads) {
+    return [{ id: "document.check", fine: true, says: { zh: "Orbit 会读取这篇笔记。", en: "Orbit reads this note." } }];
+  }
+  const says = (why && documentUnread[why]) || { zh: "Orbit 不会读取这篇笔记。", en: "Orbit does not read this note." };
+  return [{
+    id: why ? `document.check.${why}` : "document.check",
+    fine: false,
+    says,
+    ...(setting ? { fix: { operation: "config.open", input: { setting }, name: { zh: "打开对应设置", en: "Open the setting" } } } : {}),
+  }];
+}
+
 /** The kernel as the pages of the settings see it. */
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
@@ -90,7 +116,14 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     },
     async check(id) {
       const of = operations.get(id);
-      return of && (await stay.call(of, note() === null ? {} : { note: note() })).out.findings as readonly Finding[];
+      if (!of) return undefined;
+      const current = note();
+      const props = (of.input.json as { readonly properties?: Readonly<Record<string, unknown>> }).properties;
+      if (id === "document.check" || (props && "path" in props && !("note" in props))) {
+        if (current === null) return [];
+        return adaptDocumentCheck((await stay.call(of, { path: current })).out);
+      }
+      return adaptDocumentCheck((await stay.call(of, current === null ? {} : { note: current })).out);
     },
     async update(id, value, scope, lock) { await stay.call(updateSettings, { set: { [id]: value }, for: scope, ...(lock !== undefined ? { lock } : {}) }); },
     async invoke(act, from) {

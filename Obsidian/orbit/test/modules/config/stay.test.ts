@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, paletteWords } from "../../../src/modules/config/start.ts";
@@ -109,4 +109,49 @@ test("the first page holds the settings that are marked for it, in their order, 
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
   assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
   assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("core-98: stay.check adapts document.check { path } -> { reads, why, setting } into findings and skips when no note is open", { tags: ["config.complaints"] }, async () => {
+  const received: unknown[] = [];
+  const checkOp = operation({
+    id: "document.check", feature: "document.scan-scope", does: "read", agent: "may",
+    name: { zh: "检查笔记", en: "Check note" }, what: { zh: "检查笔记", en: "Check note" },
+    input: shape({ path: text(400) }),
+    output: shape({ reads: flag(), why: orNull(one("hidden", "archive", "excluded", "outside")), setting: orNull(text(80)) }),
+  });
+  const docMod: Module = {
+    of: contract({ id: "document", name: { zh: "笔记", en: "Notes" }, what: { zh: "笔记", en: "Notes" }, operations: { check: checkOp } }),
+    load: async () => ({ default: implement(
+      contract({ id: "document", name: { zh: "笔记", en: "Notes" }, what: { zh: "笔记", en: "Notes" }, operations: { check: checkOp } }),
+      () => ({ operations: { check: ({ path }: { readonly path: string }) => {
+        received.push(path);
+        return path.startsWith("Templates/")
+          ? { reads: false, why: "excluded" as const, setting: "document.excluded-folders" }
+          : { reads: true, why: null, setting: null };
+      } } }),
+    ) }),
+  };
+  const world = new World(7), mac = new Device(world, [docMod], "me");
+  await mac.open();
+  let openNote: string | null = null;
+  const stay = settingsStay(mac.orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => openNote });
+  const stop = stay.modules(() => {});
+  await world.run();
+
+  assert.deepEqual(await world.finish(stay.check!("document.check")), []);
+  assert.deepEqual(received, []);
+
+  openNote = "Templates/Daily.md";
+  const excluded = await world.finish(stay.check!("document.check"));
+  assert.deepEqual(received, ["Templates/Daily.md"]);
+  assert.equal(excluded?.length, 1);
+  assert.equal(excluded?.[0]?.fine, false);
+  assert.equal(excluded?.[0]?.says.en, "It lies in an excluded folder.");
+  assert.deepEqual(excluded?.[0]?.fix?.input, { setting: "document.excluded-folders" });
+
+  openNote = "Projects/Plan.md";
+  const readable = await world.finish(stay.check!("document.check"));
+  assert.equal(readable?.[0]?.fine, true);
+  stop();
+  await mac.close();
 });
