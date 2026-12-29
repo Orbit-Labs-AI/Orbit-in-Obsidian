@@ -96,6 +96,7 @@ export interface PaneShows { readonly folder: string | null; readonly order: Sor
 export interface PaneList {
   readonly head: HTMLElement;
   readonly body: HTMLElement;
+  readonly order: string;
   show(what: PaneShows): void;
   unfoldAll(open: boolean, breathe: () => Promise<boolean>): Promise<number>;
 }
@@ -768,21 +769,22 @@ export const dialogHistory = dialog({
   icon: "history", size: "large",
 });
 
-const kindMenu = (id: string, kind: string, order: number, zh: string, en: string) => way("menu", markKind, {
-  id, at: ["file", "folder", "files-multi"], group: "change", order, name: { zh, en },
+export const KIND_ICONS: Readonly<Record<AgentItemKind, string>> = { record: "scroll-text", audit: "bot-message-square" };
+const kindMenu = (id: string, kind: string, order: number, icon: string, zh: string, en: string) => way("menu", markKind, {
+  id, at: ["file", "folder", "files-multi"], group: "change", order, icon, name: { zh, en },
   input: { kind, marked: true },
 });
 
 export const menuNewFolder = way("menu", createInPane, {
   id: "split.menu-new-folder",
-  at: "folder", group: "change", order: 31,
+  at: "folder", group: "change", order: 31, icon: "folder-plus",
   name: { zh: "在此新建文件夹", en: "New folder here" },
   input: { kind: "folder" },
 });
 
 export const menuNewNote = way("menu", createInPane, {
   id: "split.menu-new-note",
-  at: "folder", group: "change", order: 30,
+  at: "folder", group: "change", order: 30, icon: "square-pen",
   name: { zh: "在此新建笔记", en: "New note here" },
   input: { kind: "note" },
 });
@@ -791,7 +793,7 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
   const logs = kind === "record";
   return way("menu", toggleKindVisibility, {
     id: `split.menu-${visible ? "show" : "hide"}-${logs ? "logs" : "agent-notes"}`,
-    at: "folder", group: "open", order: logs ? 22 : 23,
+    at: "folder", group: "open", order: logs ? 22 : 23, icon: KIND_ICONS[kind],
     name: {
       zh: `在此${visible ? "显示" : "收起"} Agent ${logs ? "日志" : "笔记"}`,
       en: `${visible ? "Show" : "Hide"} Agent ${logs ? "logs" : "notes"} here`,
@@ -802,14 +804,14 @@ const visibilityMenu = (kind: AgentItemKind, visible: boolean) => {
 
 export const menuSwitchAgent = way("menu", switchSection, {
   id: "split.menu-switch-agent",
-  at: ["file", "folder", "files-multi"], group: "change", order: 42,
+  at: ["file", "folder", "files-multi"], group: "change", order: 42, icon: "bot",
   name: { zh: "切换到 Agent 分区", en: "Switch to Agent file section" },
   input: { section: "agent" },
 });
 
 export const menuSwitchHuman = way("menu", switchSection, {
   id: "split.menu-switch-human",
-  at: ["file", "folder", "files-multi"], group: "change", order: 43,
+  at: ["file", "folder", "files-multi"], group: "change", order: 43, icon: "user",
   name: { zh: "切换到人工分区", en: "Switch to Human file section" },
   input: { section: "human" },
 });
@@ -993,12 +995,12 @@ export const splitModule = contract({
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
-    kindMenu("split.menu-inherit", "inherit", 48, "恢复按规则标记", "Use inherited kind"),
-    kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
-    kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
+    kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
+    kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
+    kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
     menuNewFolder,
     menuNewNote,
-    kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
+    kindMenu("split.menu-ordinary", "ordinary", 47, "file", "取消标记，设为普通项目", "Clear mark and make ordinary"),
     visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,

@@ -31,6 +31,7 @@ export const Disclosure = component({
     place: s.optional(s.text()),
     /** What one can do with the whole part, at the end of the title. */
     action: s.optional(s.slot()),
+    /** Without it the part itself stands somewhere else, and the view that decides `open` folds it. */
     children: s.optional(s.slot()),
   },
   words: {},
@@ -49,13 +50,13 @@ export const Disclosure = component({
     return createElement("section", ui.at(undefined, { open: shown }),
       createElement("div", ui.at("head"),
         createElement("h3", ui.at("heading"), createElement("button", {
-          ...ui.at("title"), type: "button", id: ui.id("title"), "aria-expanded": shown, "aria-controls": ui.id("body"), "aria-describedby": note ? ui.id("note") : undefined, onClick: () => { open.value = !shown; },
+          ...ui.at("title"), type: "button", id: ui.id("title"), "aria-expanded": shown, "aria-controls": children ? ui.id("body") : undefined, "aria-describedby": note ? ui.id("note") : undefined, onClick: () => { open.value = !shown; },
         },
         createElement("span", { class: "orbit" }, ui.say(title)),
         createElement("span", ui.at("sign"), createElement(Icon, { name: "chevron-right" })),
         summary && createElement(Chip, { label: summary }))),
         action),
       note && createElement("p", { ...ui.at("note"), id: ui.id("note") }, ui.say(note)),
-      createElement("div", { ...ui.at("body"), id: ui.id("body"), role: "region", "aria-labelledby": ui.id("title"), hidden: !shown }, drawn && children));
+      children && createElement("div", { ...ui.at("body"), id: ui.id("body"), role: "region", "aria-labelledby": ui.id("title"), hidden: !shown }, drawn && children));
   };
 });

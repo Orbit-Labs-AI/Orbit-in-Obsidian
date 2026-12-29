@@ -29,6 +29,7 @@ export { FailedState, formatFailureDetails, type FailedDetails, type FailedExit 
 export { LoadingState } from "./parts/loading-state/loading-state.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
+export { IconRow, type IconChoice } from "./parts/icon-row/icon-row.ts";
 export { InteractiveBlock, type BlockFooterAction, type BlockHeaderAction, type BlockKind, type BlockState } from "./parts/interactive-block/interactive-block.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";

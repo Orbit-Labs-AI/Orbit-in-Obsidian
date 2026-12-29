@@ -64,11 +64,11 @@ export function drawPaneManagerDialog(surface: Surface<Screen, Stay>, engine: Sp
           note: ["已分配的文件夹将改在这里显示。", "Folders already assigned will move to this pane."],
           options: () => engine.topFolders().map(id => ({ id, label: [id, id] as const, icon: "folder" })),
         }),
-        h(ActionRow, { label: W.managePanes }, [
-          h(Button, { label: ["取消", "Cancel"], onPress: () => { editing.value = null; } }),
-          h(Button, { label: ["保存", "Save"], tone: "main", onPress: save,
+        h(ActionRow, { label: W.managePanes, end: [
+          h(Button, { key: "cancel", label: ["取消", "Cancel"], onPress: () => { editing.value = null; } }),
+          h(Button, { key: "save", label: ["保存", "Save"], tone: "main", onPress: save,
             ...(!name.value.trim() || name.value.trim().length > 80) && { blocked: ["请输入 1 到 80 个字符。", "Enter 1 to 80 characters."] } }),
-        ]),
+        ] }),
       ];
     }
     const localHidden = engine.readDeviceState(engine.context).localHidden;

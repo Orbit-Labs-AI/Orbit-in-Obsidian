@@ -1,16 +1,6 @@
 import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 import type { NativeLists, PaneId, PaneList, PaneShows, SplitHostAdapter } from "../../contracts/split.ts";
-import type { OpenPane, OpenPanes } from "./explorer-parts.ts";
-
-function replace<T extends object, K extends keyof T>(object: T, key: K, method: T[K]) {
-  const before = Object.getOwnPropertyDescriptor(object, key);
-  object[key] = method;
-  return () => {
-    if (object[key] !== method) return;
-    if (before) Object.defineProperty(object, key, before);
-    else Reflect.deleteProperty(object, key);
-  };
-}
+import { replace, shareBar, type OpenPane, type OpenPanes } from "./explorer-parts.ts";
 
 type Reconcile = (real: string, path: string, recursive?: boolean) => Promise<void>;
 interface DesktopAdapter {
@@ -90,12 +80,18 @@ export interface Explorer extends View {
   onCreate(file: TAbstractFile): void;
   sort(): void;
   setSortOrder?(order: string): void;
+  setAutoReveal?(on: boolean): void;
   onToggleAutoReveal?(): void;
+  revealActiveFile?(): void;
+  activeDom?: Row | null;
   getSortedFolderItems(folder: TFolder): Row[];
   revealInFolder(file: TAbstractFile): void;
   tree: {
     id: string;
+    filter?: ((row: Row) => boolean) | null;
     setCollapseAll(value: boolean): void;
+    setSearchFilter?(filter: ((row: Row) => boolean) | null): void;
+    applySearchFilter?(): void;
     clearSelectedDoms?(): void;
     selectItem?(row: Row): void;
     infinityScroll: {
@@ -135,6 +131,7 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
       scroll.rootEl.vChildren.setChildren(view.getSortedFolderItems(root));
       scroll.invalidate(scroll.rootEl, true);
     }
+    if (view.tree.filter) view.tree.applySearchFilter?.();
     scroll.queueCompute();
   }
   const follows = typeof main.onToggleAutoReveal === "function" ? {
@@ -198,6 +195,7 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
             if (file === root || includes(id, file)) return add.call(this, file);
           };
           v.tree.id = "orbit-split-" + id;
+          Object.defineProperty(v, "autoRevealFile", { configurable: true, get: () => main.autoRevealFile, set() {} });
           undo.push(() => v.unload());
         }
         undo.push(replace(v, "requestSort", new Proxy(v.requestSort, {
@@ -243,6 +241,7 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
         }
         return {
           head, body,
+          get order() { return orderOf(id); },
           show(next) {
             const was = topOf(id), order = orderOf(id);
             shown.set(id, next);
@@ -264,15 +263,10 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
           },
         };
       });
-      if (typeof main.setSortOrder === "function") {
-        const set = main.setSortOrder;
-        undo.push(replace(main, "setSortOrder", order => {
-          for (const [id, what] of shown) shown.set(id, { ...what, order: null });
-          set.call(main, order);
-          for (const { view } of views.values()) if (view !== main) view.sort();
-          hears.sorted?.();
-        }));
-      }
+      undo.push(...shareBar(main, [...views.values()].flatMap(({ view }) => view === main ? [] : [view]), {
+        before() { for (const [id, what] of shown) shown.set(id, { ...what, order: null }); },
+        after() { hears.sorted?.(); },
+      }));
       if (typeof main.revealInFolder === "function") {
         const reveal = (file: TAbstractFile) => {
           const pane = closed ? undefined : ids.find(id => includes(id, file));

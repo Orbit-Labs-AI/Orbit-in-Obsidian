@@ -1,43 +1,57 @@
 import {
-  dialogPaneManager, expandAll, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
-  settingLayout, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
-  type NativeLists, type PaneConfig, type PaneId, type SplitHostAdapter,
+  dialogPaneManager, expandAll, KIND_ICONS, scopePane, setSort, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions,
+  settingHiddenSection, settingLayout, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
+  type AgentItemKind, type NativeLists, type PaneConfig, type PaneId, type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import type { Stay } from "../../kernel/index.ts";
 import { parentOf } from "../../shared/paths.ts";
-import { Button, h, menu, mount, state, toast, UnfoldingAction, type Screens } from "../../ui/index.ts";
+import { h, mount, state, toast, type IconChoice, type Line, type Screens, type Words } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
 import { hearsOf } from "./hears.ts";
-import { visibilityOf } from "./hidden.ts";
+import { revealKey, visibilityOf } from "./hidden.ts";
 import { membership } from "./membership.ts";
 import { keyboardResizeDelta, moveBoundary, toPercentWeights } from "./panes.ts";
+import { foldersOf, PaneHead, sortMenu, type HeadShows } from "./strip.ts";
 
 type Layout = ReturnType<SplitEngine["readDeviceState"]>;
 type Lists = ReturnType<NativeLists["attach"]>;
+type Includes = Parameters<NativeLists["attach"]>[2];
 
-function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], lists: Lists) {
-  const { host } = ui;
-  const items = lists.panes.map(({ head, body, show, unfoldAll }, i) => {
-    const pane = panes[i]!, folded = state(false);
+const SHOW_KIND: Readonly<Record<AgentItemKind, Words>> = {
+  record: ["显示 Agent 日志", "Show Agent logs"], audit: ["显示 Agent 笔记", "Show Agent notes"],
+};
+
+function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], primary: PaneId, source: NativeLists, lists: Lists, includes: Includes) {
+  const { host } = ui, { context } = engine, { follows } = source;
+  const items = lists.panes.map((list, i) => {
+    const { head, body, show, unfoldAll } = list, pane = panes[i]!, { id } = pane;
+    const shows = state<HeadShows>({ open: true, folders: [], scope: null, bare: false });
     const manager = () => ui.open(dialogPaneManager);
-    const options = menu([
+    const revealed = (kind: AgentItemKind, on: PaneId | null) => engine.readDeviceState(context).reveals.includes(revealKey(kind, on, null));
+    const options = (): readonly Line[] => [
+      { id: "sort", section: "open", label: ["排序方式", "Sort by"], icon: "arrow-up-down", onPress: sortMenu(() => list.order, order => actor().call(setSort, { pane: id, order })) },
+      { id: "expand", section: "open", label: ["全部展开", "Expand all"], icon: "unfold-vertical", onPress: () => actor().call(expandAll, { pane: id, open: true }) },
+      { id: "collapse", section: "open", label: ["全部收起", "Collapse all"], icon: "fold-vertical", onPress: () => actor().call(expandAll, { pane: id, open: false }) },
+      ...follows ? [{ id: "follow", section: "open", label: ["自动定位当前文件", "Auto-reveal current file"], icon: "gallery-vertical", checked: follows.on, onPress: follows.toggle } as const] : [],
+      ...pane.section === "human" && panes.some(p => p.section === "agent") ? (["record", "audit"] as const).map(kind => {
+        const everywhere = revealed(kind, null), checked = everywhere || revealed(kind, id);
+        return {
+          id: kind, section: "change" as const, label: SHOW_KIND[kind], icon: KIND_ICONS[kind], checked,
+          onPress: () => actor().call(toggleKindVisibility, { kind, visible: !checked, ...!everywhere && { pane: id } }),
+        };
+      }) : [],
       { id: "manage", label: ["管理分栏", "Manage panes"], icon: "panels-top-left", onPress: manager },
-      { id: "collapse", label: ["全部收起", "Collapse all"], icon: "fold-vertical", onPress: () => actor().call(expandAll, { pane: pane.id, open: false }) },
-      ...pane.section === "human" && panes.some(p => p.section === "agent") ? (["record", "audit"] as const).map(kind => ({
-        id: kind, label: (kind === "record" ? ["显示或收起 Agent 日志", "Show or hide Agent logs"] : ["显示或收起 Agent 笔记", "Show or hide Agent notes"]) as [string, string],
-        onPress: () => actor().call(toggleKindVisibility, { kind, pane: pane.id }),
-      })) : [],
       { id: "unify", label: ["合为一个列表", "Use one list"], icon: "list", onPress: () => actor().call(toggleUnified, {}) },
-    ]);
-    const title = mount(host, head, () => [
-      h(Button, { label: [pane.name.zh, pane.name.en], icon: folded.value ? "chevron-right" : "chevron-down",
-        onPress: () => body.hasAttribute("data-empty") ? manager() : actor().call(togglePane, { pane: pane.id }) }),
-      h(UnfoldingAction, { label: ["分栏选项", "Pane options"], words: "icon", icon: "ellipsis", onPress: options }),
-    ]);
+    ];
+    const title = mount(host, head, () => h(PaneHead, {
+      name: [pane.name.zh, pane.name.en], shows: shows.value, options,
+      onFold: open => actor().call(togglePane, { pane: id, collapsed: !open }),
+      onScope: folder => actor().call(scopePane, { pane: id, folder }),
+    }));
     const bar = head.ownerDocument.createElement("div");
     bar.setAttribute("role", "separator");
-    head.id = "orbit-split-head-" + pane.id;
-    bar.setAttribute("aria-labelledby", head.id);
+    head.id = "orbit-split-head-" + id;
+    bar.setAttribute("aria-labelledby", title.element.querySelector("button")!.id);
     bar.setAttribute("aria-orientation", "horizontal");
     bar.tabIndex = 0;
     const announcement = head.ownerDocument.createElement("span");
@@ -59,7 +73,7 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
         bar.setAttribute("aria-valuenow", String(percent));
         if (save) {
           announcement.textContent = host.language.value === "zh" ? `上方占 ${percent}%` : `Above: ${percent}%`;
-          void actor().call(togglePane, { pane: pane.id, weights });
+          void actor().call(togglePane, { pane: id, weights });
         }
       };
     };
@@ -81,18 +95,21 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
       bar.onpointercancel = () => drag(0, false);
       bar.onlostpointercapture = () => { bar.onpointermove = bar.onpointerup = bar.onpointercancel = null; };
     };
-    return { title, folded, bar, body, show, unfoldAll };
+    return { title, shows, bar, head, body, show, unfoldAll };
   });
+  let folders: readonly (readonly IconChoice[])[] = [];
   return {
-    update(layout: Layout) {
+    update(layout: Layout, regroup: boolean) {
+      if (regroup) folders = panes.map(pane => foldersOf(pane, source.root, includes));
       let first = true;
-      items.forEach(({ bar, folded, body, show }, i) => {
-        const id = panes[i]!.id;
-        show({ folder: layout.scope[id] ?? null, order: layout.sortOrder[id] ?? null });
-        folded.value = Boolean(layout.collapsed[id]);
-        body.toggleAttribute("data-folded", folded.value);
+      items.forEach(({ bar, shows, head, body, show }, i) => {
+        const { id } = panes[i]!, wanted = layout.scope[id], scope = folders[i]!.some(folder => folder.id === wanted) ? wanted! : null;
+        show({ folder: scope, order: layout.sortOrder[id] ?? null });
+        const folded = Boolean(layout.collapsed[id]), away = id !== primary && body.hasAttribute("data-empty"), open = !folded && !away;
+        head.hidden = body.hidden = away;
+        body.toggleAttribute("data-folded", folded);
         body.style.setProperty("--orbit-share", String(layout.weights[id] ?? 100 / panes.length));
-        const open = !folded.value && !body.hasAttribute("data-empty");
+        shows.value = { open, folders: folders[i]!, scope, bare: scope !== null && !source.find(scope)?.children?.some(item => includes(id, item)) };
         bar.hidden = first || !open;
         if (open) first = false;
       });
@@ -135,6 +152,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         return;
       }
       engine.syncClassifier(context);
+      let regroup = false;
       if (rebuild || !active || !masks || !lists || previous !== signature) {
         rebuild = false;
         previous = signature;
@@ -155,9 +173,10 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         active?.close();
         masks = next;
         lists = source.attach(ids, resolved.catchAllId, next.includes, hears);
-        active = controls(ui, person, panes, lists);
+        active = controls(engine, ui, person, panes, resolved.catchAllId, source, lists, next.includes);
         lists.refresh(first);
         first = undefined;
+        regroup = true;
       }
       if (changes.size) {
         const pending = changes;
@@ -165,8 +184,9 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         const dirty = await masks.changed(pending, source.find, breathe);
         if (!dirty || ended) return;
         if (dirty.size) lists.refresh(dirty);
+        regroup ||= dirty.has("");
       }
-      active.update(engine.readDeviceState(context));
+      active.update(engine.readDeviceState(context), regroup);
     };
     refresh = (all, paths, metadata = false) => {
       rebuild ||= all;
