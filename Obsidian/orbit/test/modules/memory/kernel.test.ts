@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEntry, entries, updateEntry } from "../../../src/contracts/memory.ts";
+import { confirmEntries, createEntry, entries, updateEntry } from "../../../src/contracts/memory.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import type { Day } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -36,6 +36,22 @@ test("on two devices of one person each step arrives and each can be taken back 
   }
   assert.equal((await mac.read(lin)).details, "Since the spring.");
   await close();
+});
+
+test("confirmation cannot overwrite two unchosen versions of the same source", { tags: ["memory.sources"] }, async () => {
+  const { mac, phone, meet, close } = await pair(54);
+  try {
+    const at = await mac.write("Tuesday"), quote = { at, title: "Agenda", words: "Monday" };
+    const entry = await mac.write({ text: "Meeting day", sources: [quote] });
+    await meet();
+    await mac.correct(entry, { sources: { add: [{ ...quote, title: "Plan" }] } });
+    await phone.correct(entry, { sources: { add: [{ ...quote, title: "Schedule" }] } });
+    await meet();
+    for (const one of [mac, phone]) {
+      await assert.rejects(one.call(confirmEntries, { entries: [entry] }, { expect: one.revision(entry) }), refused("two-versions"));
+      assert.equal(one.row(entry)!.sources[0]!.words, "Monday");
+    }
+  } finally { await close(); }
 });
 
 test("words that were changed on both devices stay both until one is chosen, and nothing is written over them", { tags: ["memory.correct", "memory.merge"] }, async () => {

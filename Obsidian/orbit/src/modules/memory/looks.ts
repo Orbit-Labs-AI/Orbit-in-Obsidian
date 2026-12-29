@@ -1,5 +1,5 @@
 import type { FileKey } from "../../contracts/document.ts";
-import { lookOf, looks, memoryLimits, plainWords, setLook, type Memory, type Source, type Standing } from "../../contracts/memory.ts";
+import { entries, lookOf, looks, memoryLimits, plainWords, setLook, type Memory, type Source, type Standing } from "../../contracts/memory.ts";
 import { digest, filesChanged, Refusal, type Context, type Eye, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { fileOfPlace, sliceSafe } from "../../shared/passage/rules.ts";
 import { createPlaces, noteState, readNote, wordsStand, type NoteTools, type PlaceFound } from "./places.ts";
@@ -40,13 +40,18 @@ export function sourceLooks(context: Context) {
   const places = createPlaces(context);
   const changed = new Map<string, number>();
   const seen = new Map<Saved["look"], { path: string; moment: unknown; change: number; is: Standing }>();
+  let initial = 0, event = 0;
   context.hear(filesChanged, ({ files, moved }) => {
-    const mark = (path: string) => changed.set(path, (changed.get(path) ?? 0) + 1);
+    const mark = (path: string) => {
+      if (changed.size >= looks.most!) { changed.clear(); initial = ++event; }
+      changed.set(path, ++event);
+    };
     for (const { path } of files) mark(path);
     for (const { from, to } of moved) { mark(from); mark(to); }
   });
 
-  async function check(eye: Eye, rows: readonly Memory[], confirm = false): Promise<Checked> {
+  async function check(eye: Eye, rows: readonly Memory[], mode: "all" | "page" | "confirm" = "all"): Promise<Checked> {
+    const confirm = mode === "confirm";
     const answer = new Map<Source, Latest>(), files = new Map<FileKey, Source[]>(), records = new Map<string, Source[]>();
     const checked: Checked = one => answer.get(one) ?? { is: one.gone ? "gone" : "unchecked" };
     const owner = !eye.by.agent && eye.by.person === context.me;
@@ -64,6 +69,12 @@ export function sourceLooks(context: Context) {
       }
     }
     if (!files.size && !records.size) return checked;
+    if (mode === "page" && owner && files.size) {
+      const selected = new Set(rows.map(row => row.key));
+      for (const row of eye.all(entries)) if (!selected.has(row.key)) {
+        for (const one of row.sources) if (one.at.startsWith("file:")) files.get(fileOfPlace(one.at))?.push(one);
+      }
+    }
     const save: Saved[] = [];
     async function inspect(as: Speaker, tools: NoteTools, file: FileKey, group: Source[]) {
       const state = noteState(tools, file, eye);
@@ -71,7 +82,7 @@ export function sourceLooks(context: Context) {
         for (const one of group) answer.set(one, compare(one, state, confirm));
         return;
       }
-      const { path } = state, moment = tools.moments.of(path), change = changed.get(path) ?? 0;
+      const { path } = state, moment = tools.moments.of(path), change = changed.get(path) ?? initial;
       const read = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(state.file.changed)));
       const disk = moment === digest(JSON.stringify(state.file));
       const pending = new Map<Source, Saved["look"]>();
@@ -85,7 +96,7 @@ export function sourceLooks(context: Context) {
       }
       if (!pending.size) return;
       const at = await readNote(tools, file, as, eye);
-      if (moment !== tools.moments.of(path) || change !== (changed.get(path) ?? 0)) return;
+      if (moment !== tools.moments.of(path) || change !== (changed.get(path) ?? initial)) return;
       for (const [one, look] of pending) {
         const result = compare(one, at(one.at), confirm);
         answer.set(one, result);

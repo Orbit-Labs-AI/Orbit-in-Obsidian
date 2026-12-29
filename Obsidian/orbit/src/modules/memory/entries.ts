@@ -165,7 +165,7 @@ export function entryWrites(context: Context, check: CheckSources) {
           checkVersions(row, ["sources"]);
           return row;
         });
-        const checked = await check(eye, rows, true), updated = new Map<string, Source>();
+        const checked = await check(eye, rows, "confirm"), updated = new Map<string, Source>();
         for (const row of rows) for (const one of row.sources) {
           const { replacement } = checked(one);
           if (replacement) updated.set(lookOf(one), replacement);

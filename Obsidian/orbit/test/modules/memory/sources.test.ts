@@ -160,7 +160,8 @@ test("1,000 entries from 300 notes: no startup reads, one per note, none next ti
     vault.edit("0.md", "Today Tomorrow Later After", { is: "typed" }, last);
     await device.still();
     assert.equal(vault.counts.reads, 300);
-    await next.list({ search: "0 Again", limit: 1 });
+    const changed = [...next.me.all(entries)].find(row => row.text === "0 Again")!;
+    assert.deepEqual(states(await next.read(changed.key)), ["changed"]);
     assert.equal((await next.subjects()).look, 1);
     assert.equal((await next.list({ only: "look" }))[0]?.text, "0 Again");
     assert.equal(vault.counts.reads, 301);

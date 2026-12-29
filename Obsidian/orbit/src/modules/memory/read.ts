@@ -112,7 +112,7 @@ export function entryReads(context: Context, check: CheckSources) {
       if (inspected) rows = rows.filter(row => needsLook(row, inspected));
       const places = rows.map(row => ({ row, place: placeOf(row) })).sort((a, b) => compare(a.place, b.place)), past = after === undefined ? null : placeAfter(after);
       const rest = past ? places.filter(({ place }) => compare(place, past) > 0) : places, page = rest.slice(0, limit);
-      const checked = inspected ?? await check(eye, page.map(({ row }) => row));
+      const checked = inspected ?? await check(eye, page.map(({ row }) => row), "page");
       return { entries: page.map(({ row }) => show(row, eye, on, checked)), more: rest.length > page.length ? JSON.stringify(page.at(-1)!.place) : null };
     },
 
@@ -139,7 +139,7 @@ export function entryReads(context: Context, check: CheckSources) {
       if (!row) throw missing();
       const { text: details } = await eye.text(entries, entry, "details"), own = new Set(keysOf(row)), all = [...eye.all(entries)];
       const before = standsFor(eye, row.replaces).flatMap(key => { const old = eye.get(entries, key); return old && key !== entry ? [old] : []; });
-      const checked = await check(eye, [row, ...before]);
+      const checked = await check(eye, [row, ...before], "page");
       return {
         ...show(row, eye, on, checked), details, detailsDigest: row.details.digest,
         before: before.map(old => show(old, eye, on, checked)),
