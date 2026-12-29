@@ -20,7 +20,8 @@ export function start() {
   const asked = new URLSearchParams(location.search), language = (asked.get("lang") ?? "zh") as Language, around = pageHost(language);
   const bare = asked.has("bare");
   const settings: Settings = { theme: state(asked.get("theme") ?? (bare ? "default-light" : "orbit-light")), language: around.host.language as Settings["language"], size: state(asked.get("size") ?? "16"), width: state(asked.get("width") ?? ""), page: state(location.hash.slice(1) || "start") };
-  effect(() => { wear(settings.theme.value, settings.size.value); });
+  const applyLook = (name: string, size: string) => { wear(name, size); around.bumpCss(); };
+  effect(() => { applyLook(settings.theme.value, settings.size.value); });
   effect(() => {
     document.documentElement.lang = settings.language.value === "zh" ? "zh-CN" : "en";
     if (bare) return;
@@ -29,5 +30,5 @@ export function start() {
   });
   addEventListener("hashchange", () => { settings.page.value = location.hash.slice(1) || "start"; });
   if (!bare) mount(around.host, document.body, () => createElement(Book, { settings }));
-  Object.assign(window, { orbit: { ...bench(around), wear, settings } });
+  Object.assign(window, { orbit: { ...bench(around), wear: applyLook, settings } });
 }

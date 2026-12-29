@@ -2,8 +2,6 @@ import { type SidebarSnapshot, type StartupEntry } from "../../contracts/layout.
 import { digest } from "../../kernel/index.ts";
 
 export const CLOSED_BY_DEFAULT: readonly string[] = ["backlink", "outgoing-link", "outline", "footnotes", "tag"];
-export const DEFAULT_RIGHT_TABS: readonly string[] = ["inbox.view", "comment.sidebar", "orbit-notify-inbox", "orbit-comments-sidebar"];
-export const DEVICE_TABS: readonly string[] = [...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS];
 export const RIBBON_ALIASES: Readonly<Record<string, string>> = {
   "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
   "orbit-notify:Orbit notifications": "orbit-notify:Orbit Notify",
@@ -11,7 +9,7 @@ export const RIBBON_ALIASES: Readonly<Record<string, string>> = {
   "orbit-board:Open Orbit Board": "orbit-board:Orbit Board",
 };
 
-const PAGE_KEYS = ["file", "path"];
+const PAGE_KEYS = new Set(["file", "path", "note", "paths", "files"]);
 const VOLATILE_KEYS = new Set([...PAGE_KEYS, "query", "searchQuery", "showSearch"]);
 const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
 export const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -50,7 +48,32 @@ export function withoutTabs(node: unknown, types: readonly string[]): unknown {
   return walk(node);
 }
 
-const withoutPage = (state: Record<string, unknown>) => Object.fromEntries(Object.entries(state).filter(([key]) => !VOLATILE_KEYS.has(key)));
+function stripPage(value: unknown): { readonly value: unknown; readonly namedPage: boolean } {
+  if (Array.isArray(value)) {
+    let namedPage = false;
+    const items = value.map(item => {
+      const next = stripPage(item);
+      if (next.namedPage) namedPage = true;
+      return next.value;
+    });
+    return { value: items, namedPage };
+  }
+  if (!isObj(value)) return { value, namedPage: false };
+  let namedPage = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (PAGE_KEYS.has(key)) {
+      if ((typeof item === "string" && item !== "") || (Array.isArray(item) && item.length > 0)) namedPage = true;
+      continue;
+    }
+    if (VOLATILE_KEYS.has(key)) continue;
+    const next = stripPage(item);
+    if (next.namedPage) namedPage = true;
+    if (isObj(item) && isObj(next.value) && Object.keys(item).length > 0 && Object.keys(next.value).length === 0) continue;
+    out[key] = next.value;
+  }
+  return { value: out, namedPage };
+}
 
 function projectNode(node: unknown): Record<string, unknown> | null {
   if (!isObj(node)) return null;
@@ -59,10 +82,9 @@ function projectNode(node: unknown): Record<string, unknown> | null {
   if (Array.isArray(node.children)) out.children = node.children.map(projectNode).filter(Boolean);
   if (isObj(node.state)) {
     const nested = isObj(node.state.state) ? node.state.state : null;
-    const inner = nested ? withoutPage(nested) : null;
-    const namesPage = nested !== null && PAGE_KEYS.some(k => typeof nested[k] === "string" && nested[k] !== "");
-    const title = namesPage && node.state.title !== undefined ? { title: node.state.type } : {};
-    out.state = { ...node.state, ...title, ...(inner ? { state: inner } : {}) };
+    const cleaned = nested ? stripPage(nested) : null;
+    const title = cleaned?.namedPage && node.state.title !== undefined ? { title: node.state.type } : {};
+    out.state = { ...node.state, ...title, ...(cleaned ? { state: cleaned.value } : {}) };
   }
   return out;
 }
@@ -102,7 +124,7 @@ function keepOwnSizes(sidebar: unknown, own: unknown): unknown {
   return sidebar;
 }
 
-export function mergeDeviceTabs(teamSide: unknown, ownSide: unknown, deviceTabs: readonly string[] = DEVICE_TABS): unknown {
+export function mergeDeviceTabs(teamSide: unknown, ownSide: unknown, deviceTabs: readonly string[] = CLOSED_BY_DEFAULT): unknown {
   if (!isObj(teamSide)) return teamSide;
   const drop = new Set(deviceTabs);
   const next = withoutTabs(teamSide, deviceTabs);
@@ -138,8 +160,8 @@ export function applyTeamToLayout(
   options: { readonly preserveOwnSizes?: boolean; readonly preserveKeptCoreTabs?: boolean; readonly keptCoreTabs?: readonly string[]; readonly ownTabs?: readonly string[] } = {},
 ): Record<string, unknown> {
   const preserveSizes = options.preserveOwnSizes !== false;
-  const own = [...DEFAULT_RIGHT_TABS, ...(options.ownTabs ?? [])];
-  const keepTypes = uniqueStrings(options.preserveKeptCoreTabs !== false ? [...own, ...DEVICE_TABS, ...(options.keptCoreTabs ?? [])] : own);
+  const own = options.ownTabs ?? [];
+  const keepTypes = uniqueStrings(options.preserveKeptCoreTabs !== false ? [...own, ...CLOSED_BY_DEFAULT, ...(options.keptCoreTabs ?? [])] : own);
   const next: Record<string, unknown> = { ...current };
   for (const side of ["left", "right"] as const) {
     const own = isObj(current[side]) ? current[side] : {};
@@ -185,11 +207,12 @@ export const keptAfterLayout = (keptCoreTabs: readonly string[], rightTypes: rea
 };
 
 export function planDefaultRightTab(
-  type: string, seededRightTabs: readonly string[], rightTypes: readonly string[], otherTypes: readonly string[] = [],
+  names: readonly string[], seededRightTabs: readonly string[], rightTypes: readonly string[], otherTypes: readonly string[] = [],
 ): { readonly closeIndices: readonly number[]; readonly seed: "done" | "mark" | "add" } {
-  const found = rightTypes.flatMap((item, index) => item === type ? [index] : []);
-  const present = rightTypes.includes(type) || otherTypes.includes(type);
-  return { closeIndices: found.slice(1), seed: seededRightTabs.includes(type) ? "done" : present ? "mark" : "add" };
+  const matches = (type: string) => names.includes(type);
+  const found = rightTypes.flatMap((type, index) => matches(type) ? [index] : []);
+  const present = found.length > 0 || otherTypes.some(matches);
+  return { closeIndices: found.slice(1), seed: seededRightTabs.some(matches) ? "done" : present ? "mark" : "add" };
 }
 
 export function validStartupEntry(entry: StartupEntry): boolean {
@@ -202,7 +225,7 @@ export function validStartupEntry(entry: StartupEntry): boolean {
 export function startupForTeam(entries: readonly StartupEntry[], isShared: (path: string) => boolean): { readonly kept: readonly StartupEntry[]; readonly leftOut: readonly number[] } {
   const leftOut = entries.flatMap((entry, index) => entry.kind === "note" && !isShared(entry.target) ? [index + 1] : []);
   const kept = entries.filter((_, index) => !leftOut.includes(index + 1)).map(({ state, ...entry }): StartupEntry => {
-    const inner = isObj(state) ? withoutPage(state) : {};
+    const inner = isObj(state) ? stripPage(state).value as Record<string, unknown> : {};
     return Object.keys(inner).length ? { ...entry, state: inner as NonNullable<StartupEntry["state"]> } : entry;
   });
   return { kept, leftOut };

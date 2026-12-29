@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
 import {
   align,
@@ -49,8 +48,6 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards } from "./fixtures.ts";
 const configDef: Module = { of: config, load: () => import("../../../src/modules/config/main.ts") };
 
-const registerPath = path.resolve(import.meta.dirname, "../../../scripts/settings/register.jsonl");
-
 test("T4 takeover converters invertOffline and readShowIn handle all legacy pairs and H6 fresh-vault default", { tags: ["card.offline", "card.show", "card.look"] }, () => {
   assert.equal(fetchOnline.normal, false);
 
@@ -73,10 +70,8 @@ test("T4 takeover converters invertOffline and readShowIn handle all legacy pair
   assert.equal(readShowIn(null, null), undefined);
 });
 
-test("all 21 declared card settings match scripts/settings/register.jsonl verbatim", { tags: ["card.look", "card.x-post", "card.x-article"] }, () => {
-  const rows = fs.readFileSync(registerPath, "utf8")
-    .trim().split(/\r?\n/).map(line => JSON.parse(line) as Record<string, any>)
-    .filter(row => String(row.id).startsWith("card."));
+test("all 21 declared card settings match the combined settings register", { tags: ["card.look", "card.x-post", "card.x-article"] }, () => {
+  const rows = allSettings().filter(row => row.id.startsWith("card."));
   assert.equal(rows.length, 21);
   assert.equal(cardModule.settings!.length, 21);
 

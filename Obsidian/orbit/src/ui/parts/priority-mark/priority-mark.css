@@ -1,0 +1,32 @@
+@layer orbit.parts {
+  .orbit-priority-mark {
+    white-space: nowrap;
+  }
+
+  .orbit-priority-mark[data-priority="urgent"] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-priority-mark-shape {
+    display: inline-block;
+    inline-size: 1em;
+    block-size: 1em;
+    vertical-align: -0.14em;
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .orbit-priority-mark-cut {
+    stroke: var(--orbit-ground);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+
+  .orbit-priority-mark-dot {
+    fill: var(--orbit-ground);
+  }
+
+  .orbit-priority-mark-words:not([data-unseen]) {
+    margin-inline-start: 0.4em;
+  }
+}

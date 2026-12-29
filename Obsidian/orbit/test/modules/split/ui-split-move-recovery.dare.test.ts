@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { basename } from "node:path/posix";
+import { describe, it, type TestContext } from "node:test";
+import type { App, TAbstractFile } from "obsidian";
+import { enforceRules, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { createInPane, splitHost } from "../../../src/contracts/split.ts";
+import { continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove } from "../../../src/contracts/split-moves.ts";
+import { files, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { acceptClipboard } from "../../../src/platform/services/explorer-paste.ts";
+import { createLinkHost, createMoveHost } from "../../../src/platform/services/split-moves.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { makeHost, memoryFiles, splitMod } from "./kit.ts";
+
+const { parseNote } = await import(new URL("../../../../orbit-testkit/obsidian/notes.mjs", import.meta.url).href);
+const { createMetadataCache } = await import(new URL("../../../../orbit-testkit/obsidian/metadata.mjs", import.meta.url).href);
+
+const one = "Desk/one.md", two = "Desk/two.md", index = "Index.md";
+const first = "Port/one.md", second = "Port/two.md";
+const pair = { [one]: "one", [two]: "two" };
+type Cut = { world: World; disk: Device["disk"]; local: Device["local"]; notes: Record<string, string> };
+
+async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team: boolean | "ready" = false) {
+  const world = previous?.world ?? new World(824);
+  const parts = team === "ready" ? [splitMod, ...modules.filter(m => ["access", "guard", "document", "docmodel"].includes(m.of.id))] : [splitMod];
+  const device = new Device(world, parts, "alice");
+  if (previous) {
+    device.disk = previous.disk.after("killed", device.fuse);
+    device.local = previous.local.after("killed", device.fuse);
+  }
+  const { map, service } = memoryFiles(notes, ["Desk", "Port", "Port/New"]);
+  const file = (path: string) => ({ path, name: basename(path), extension: "md" });
+  const written = { after: (_path: string) => {} };
+  const vault = {
+    classes: { Events: class {}, TFile: Object },
+    getFiles: () => [...map.keys()].map(file),
+    getAbstractFileByPath: (path: string) => map.has(path) ? file(path) : null,
+    read: async ({ path }: { path: string }) => map.get(path)!,
+    async process({ path }: { path: string }, update: (text: string) => string) {
+      const before = map.get(path)!;
+      const after = update(before);
+      if (after !== before) {
+        map.set(path, after);
+        written.after(path);
+      }
+      return after;
+    },
+  };
+  const cache = createMetadataCache(vault);
+  const metadataCache = {
+    getFirstLinkpathDest: cache.getFirstLinkpathDest.bind(cache),
+    getLinkpathDest: cache.getLinkpathDest.bind(cache),
+    getFileCache: ({ path }: { path: string }) => parseNote(map.get(path)),
+    get resolvedLinks() {
+      const result: Record<string, Record<string, number>> = {};
+      for (const [path, text] of map) {
+        for (const ref of parseNote(text).links ?? []) {
+          const to = cache.getFirstLinkpathDest(ref.link, path);
+          if (to) (result[path] ??= {})[to.path] = 1;
+        }
+      }
+      return result;
+    },
+  };
+  const app = { vault, metadataCache, workspace: { iterateAllLeaves() {}, getLeavesOfType: () => [] } } as unknown as App;
+  const errors: unknown[] = [];
+  const ui = {
+    stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+    host: { report: (error: unknown) => errors.push(error) },
+  } as unknown as Screens;
+  const orbit: Orbit = await world.finish(Orbit.open(device.host(), parts, {
+    ...device.setup(),
+    workspace: team ? { kind: "team", name: "Team" } : { kind: "solo", name: "Solo" },
+    services: [offer(files, service), offer(splitHost, makeHost()), offer(moveHost, createMoveHost(app)),
+      offer(linkHost, createLinkHost(app)), offer(screens, ui)],
+  }));
+  t.after(async () => { await world.finish(orbit.close()); });
+  if (team === "ready") await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.part("split").start());
+  await world.finish(orbit.settled);
+  await world.finish(orbit.still());
+  return {
+    app, world, orbit, map, written, errors,
+    cut: (): Cut => ({
+      world, notes: Object.fromEntries(map),
+      disk: device.disk.after("killed", device.fuse), local: device.local.after("killed", device.fuse),
+    }),
+    async stopAfterOne(leave = false) {
+      const move = service.move.bind(service);
+      const busy = t.mock.method(service, "move", async (...args: Parameters<typeof move>) =>
+        args[0] === two ? false : move(...args));
+      const result = (await world.finish(orbit.me.call(moveFiles, {
+        paths: [one, two], into: "Port", ...(leave && { links: "leave" as const }),
+      }))).out;
+      busy.mock.restore();
+      assert.ok(result.move);
+      assert.deepEqual(result.moved, [{ from: one, to: first }]);
+      assert.equal(orbit.me.get(moves, result.move)?.state, "stopped");
+      return result.move;
+    },
+  };
+}
+
+describe("split moves across an interruption or a reused name", { tags: ["split.drag-drop", "split.section-history", "split.paste-and-import"] }, () => {
+  it("partial Undo never redirects an incoming link to a new occupant of a blocked return path", async t => {
+    const d = await open(t, { ...pair, [index]: "[one](Desk/one.md) [two](Desk/two.md)" });
+    const { move } = (await d.world.finish(d.orbit.me.call(moveFiles, { paths: [one, two], into: "Port" }))).out;
+    assert.ok(move);
+    assert.equal(d.map.get(index), "[one](Port/one.md) [two](Port/two.md)");
+    d.map.set(two, "new occupant");
+    const back = (await d.world.finish(d.orbit.me.call(undoMove, { move }))).out;
+    assert.deepEqual(back.moved, [{ from: first, to: one }]);
+    assert.equal(d.map.get(two), "new occupant");
+    assert.equal(d.map.get(second), "two");
+    assert.equal(d.map.get(index), "[one](Desk/one.md) [two](Port/two.md)");
+  });
+
+  it("restart between outgoing and incoming repairs recognizes the rewritten note and finishes its links once", async t => {
+    const original = "[book](../Books/page.md)", deep = "Port/New/one.md";
+    const d = await open(t, { [one]: original, "Books/page.md": "book", [index]: "[one](Desk/one.md)" });
+    let crash: Cut | undefined;
+    d.written.after = path => { if (path === deep) crash = d.cut(); };
+    const { move } = (await d.world.finish(d.orbit.me.call(moveFiles, { paths: [one], into: "Port/New" }))).out;
+    assert.ok(move && crash);
+    assert.equal(crash.notes[deep], "[book](../../Books/page.md)");
+    assert.equal(crash.notes[index], "[one](Desk/one.md)");
+    const again = await open(t, crash.notes, crash);
+    assert.equal(again.map.get(index), "[one](Port/New/one.md)");
+    assert.equal(again.orbit.me.get(moves, move)?.state, "done");
+    await again.world.finish(again.orbit.me.call(undoMove, { move }));
+    assert.equal(again.map.get(one), original);
+    assert.equal(again.map.get(index), "[one](Desk/one.md)");
+  });
+
+  it("Move the rest accepts the link repair that the first half made inside the waiting note and Undo reverses both", async t => {
+    const d = await open(t, { [one]: "[two](./two.md)", [two]: "[one](./one.md)" });
+    const move = await d.stopAfterOne();
+    assert.equal(d.map.get(two), "[one](../Port/one.md)");
+    const rest = (await d.world.finish(d.orbit.me.call(continueMove, { move, how: "rest" }))).out;
+    assert.deepEqual(rest.left, []);
+    assert.deepEqual(rest.moved, [{ from: two, to: second }]);
+    assert.equal(d.map.has(two), false);
+    assert.equal(d.orbit.me.get(moves, move)?.state, "done");
+    const back = (await d.world.finish(d.orbit.me.call(undoMove, { move }))).out;
+    assert.deepEqual(back.left, []);
+    assert.equal(d.map.get(one), "[two](./two.md)");
+    assert.equal(d.map.get(two), "[one](./one.md)");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.has(second), false);
+  });
+
+  it("Move the rest keeps the explicit leave instruction for notes outside the move", async t => {
+    const before = "[one](Desk/one.md) [two](Desk/two.md)";
+    const d = await open(t, { ...pair, [index]: before });
+    const move = await d.stopAfterOne(true);
+    assert.equal(d.map.get(index), before);
+    const rest = (await d.world.finish(d.orbit.me.call(continueMove, { move, how: "rest" }))).out;
+    assert.deepEqual(rest.moved, [{ from: two, to: second }]);
+    assert.equal(d.map.get(index), before);
+  });
+
+  it("paste after the cut item was renamed never moves the new note now at its old path", async t => {
+    const d = await open(t, { [one]: "replacement", "Desk/renamed.md": "original" });
+    const area = new EventTarget() as HTMLElement;
+    const folder = { path: "Port", children: [] } as unknown as TAbstractFile;
+    const view = {
+      tree: { focusedItem: { file: folder } }, fileItems: {}, revealInFolder() {},
+      itemsBeingCut: [{ file: d.app.vault.getAbstractFileByPath("Desk/renamed.md")! }],
+    };
+    t.after(acceptClipboard(d.app, view, area, "left"));
+    const data = JSON.stringify({ operation: "cut", paths: [one] });
+    const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => data } });
+    area.dispatchEvent(event);
+    await d.world.finish(d.orbit.still());
+    assert.ok(event.defaultPrevented);
+    assert.equal(d.map.get(one), "replacement");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.get("Desk/renamed.md"), "original");
+    assert.equal(d.errors.length, 1);
+  });
+
+  it("paste refuses to move a replacement when the receiving view has no cut selection", async t => {
+    const d = await open(t, { [one]: "replacement", "Desk/renamed.md": "original" });
+    const area = new EventTarget() as HTMLElement;
+    const folder = { path: "Port", children: [] } as unknown as TAbstractFile;
+    const view = { tree: { focusedItem: { file: folder } }, fileItems: {}, revealInFolder() {} };
+    t.after(acceptClipboard(d.app, view, area, "left"));
+    const data = JSON.stringify({ operation: "cut", paths: [one] });
+    const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => data } });
+    area.dispatchEvent(event);
+    await d.world.finish(d.orbit.still());
+    assert.ok(event.defaultPrevented);
+    assert.equal(d.map.get(one), "replacement");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.get("Desk/renamed.md"), "original");
+    assert.equal(d.errors.length, 1);
+  });
+
+  it("a team checks the source, target and descendants before moving, copying or creating", { tags: ["access.explorer-changes"] }, async t => {
+    const closed = "Desk/Closed/note.md", child = "Desk/Nested/child.md";
+    const notes = { [one]: "one", [closed]: "closed", [child]: "child" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    const { me } = orbit;
+    const into = "Port/New", outside = { paths: [one], into };
+    orbit.setRole("maintainer");
+    await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } }));
+    for (const path of [into, "Desk/Closed", child]) {
+      await world.finish(me.call(updateRule, { path, edits: "owners", owners: { add: ["bob"] } }));
+    }
+    await world.finish(me.call(protectPlace, { path: "Port", agents: "never" }, { press: orbit.press() }));
+    const member = orbit.as({ person: "sam" }, "window");
+    await world.finish(orbit.still());
+    for (const input of [outside, { paths: [closed], into: "Port" }, { paths: ["Desk/Nested"], into: "Port" }]) {
+      const answer = member.may(moveFiles, input);
+      assert.equal(!answer.yes && answer.code, "in-charge", JSON.stringify({ input, answer }));
+      assert.deepEqual("ask" in answer && answer.ask, ["bob"]);
+      await assert.rejects(world.finish(member.call(moveFiles, input)), { code: "in-charge" });
+    }
+    await assert.rejects(world.finish(member.call(copyFiles, outside)), { code: "in-charge" });
+    await assert.rejects(world.finish(member.call(createInPane, { folder: into, name: "Closed", kind: "note" })), { code: "in-charge" });
+    const agent = orbit.as({ person: "sam", agent: { id: "assistant" } }, "agent");
+    await assert.rejects(world.finish(agent.call(moveFiles, { paths: [one], into: "Port" })), { code: "agents" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+    await world.finish(me.call(protectPlace, { path: one, locked: true }, { press: orbit.press() }));
+    await assert.rejects(world.finish(member.call(moveFiles, { paths: [one], into: "Port" })), { code: "locked" });
+    assert.equal(map.get(one), "one");
+    await world.finish(me.call(protectPlace, { path: one, locked: false }, { press: orbit.press() }));
+    const result = await world.finish(member.call(moveFiles, { paths: [one], into: "Port" }));
+    assert.deepEqual(result.out.moved, [{ from: one, to: first }]);
+    assert.equal(map.get(first), "one");
+  });
+
+  it("a team does not move or copy until its private folder is known", { tags: ["access.explorer-changes"] }, async t => {
+    const notes = { "Unsettled/note.md": "private", "Port/public.md": "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    const member = orbit.as({ person: "sam" }, "window");
+    await assert.rejects(world.finish(member.call(moveFiles, { paths: ["Unsettled/note.md"], into: "Port" })), { code: "rights-unknown" });
+    await assert.rejects(world.finish(member.call(copyFiles, { paths: ["Port/public.md"], into: "Unsettled" })), { code: "rights-unknown" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("an agent cannot read, relocate or create private files through the split view", { tags: ["access.explorer-changes"] }, async t => {
+    const secret = "Private/secret.md", hidden = "Desk/Sub/Private/nested.md", publicNote = "Port/open.md";
+    const notes = { [secret]: "secret", [hidden]: "nested", [publicNote]: "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    const agent = orbit.as({ person: "alice", agent: { id: "assistant" } }, "agent");
+    for (const input of [{ paths: [secret], into: "Port" }, { paths: ["Desk/Sub"], into: "Port" }, { paths: [publicNote], into: "Private" }]) {
+      await assert.rejects(world.finish(agent.call(moveFiles, input)), { code: "not-allowed-here" });
+      await assert.rejects(world.finish(agent.call(copyFiles, input)), { code: "not-allowed-here" });
+    }
+    await assert.rejects(world.finish(agent.call(createInPane, { folder: "Private", name: "Added", kind: "note" })), { code: "not-allowed-here" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("creating an item checks the final child path and the root, not only the parent", { tags: ["access.explorer-changes"] }, async t => {
+    const { orbit, world } = await open(t, pair, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } }));
+    await world.finish(orbit.me.call(updateRule, { path: "Port/New", edits: "owners", owners: { add: ["bob"] } }));
+    const member = orbit.as({ person: "sam" }, "window");
+    const answer = member.may(createInPane, { folder: "Port", name: "New", kind: "folder" });
+    assert.equal(!answer.yes && answer.code, "in-charge");
+    assert.equal(member.may(createInPane, { folder: "", name: "RootNote", kind: "note" }).yes, false);
+  });
+
+  it("a team awaiting access and guard refuses both operations without changing either file", async t => {
+    const d = await open(t, pair, undefined, true);
+    const input = { paths: [one, two], into: "Port" };
+    await assert.rejects(d.world.finish(d.orbit.me.call(moveFiles, input)), { reason: "rights-unknown" });
+    await assert.rejects(d.world.finish(d.orbit.me.call(copyFiles, input)), { reason: "rights-unknown" });
+    assert.deepEqual(Object.fromEntries(d.map), pair);
+  });
+});

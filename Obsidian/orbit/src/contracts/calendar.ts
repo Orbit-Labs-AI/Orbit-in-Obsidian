@@ -134,7 +134,7 @@ export const announce = operation({
 
 export const remind = setting({
   id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", agent: "may", at: "notify/kinds", order: 10,
-  name: { zh: "任务到期", en: "A task is due" }, what: { zh: "从截止前三天起每天提醒一次，直到处理完。", en: "Reminds once a day from three days before, until it is dealt with." },
+  name: { zh: "任务到期提醒", en: "Task due reminders" }, what: { zh: "任务临近截止日期时发送提醒，从截止前三天起每日提醒一次，直至任务完成、取消或调整日期。", en: "Sends daily reminders starting three days before a task's due date until the task is completed, canceled, or rescheduled." },
   says: { on: { zh: "任务到期时，{通知我}。", en: "When a task is due, {tell me}." }, off: { zh: "任务到期时，{不通知我}。", en: "When a task is due, {don't tell me}." } },
   words: [{ zh: "提醒 截止日期 到期 待办 闹钟", en: "reminders due date deadline overdue alerts" }, { zh: "任务快到期了没有提醒我", en: "no reminder for overdue tasks" }],
   replaces: [{ key: "team/orbit-identity/setting/remindersEnabled" }, { key: "personal/orbit-personal/setting/remindersEnabled" }],
@@ -176,7 +176,7 @@ export const calendarMain = view({ id: "calendar.main", feature: "calendar.page"
 
 export const holidays = setting({
   id: "calendar.holidays", feature: "calendar.holidays", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "general/window", order: 40,
-  name: { zh: "法定节假日", en: "Chinese holidays" }, what: { zh: "在日历里标出放假和调休上班的日子。", en: "Marks days off and the weekends that are worked instead." },
+  name: { zh: "法定节假日", en: "Chinese holidays" }, what: { zh: "在日历视图中标出中国法定节假日与调休上班日期。仅影响日历显示，不修改任何任务或日程数据。", en: "Marks Chinese public holidays and adjusted workdays in the calendar view. Affects display only and does not alter any tasks or schedules." },
   says: { on: { zh: "日历{标出法定节假日和调休}。", en: "The calendar {marks Chinese holidays and the days worked instead}." }, off: { zh: "日历{不标出法定节假日}。", en: "The calendar {doesn't mark Chinese holidays}." } },
   words: [{ zh: "节假日 放假 调休 补班 休 班", en: "public holidays days off adjusted workdays China" }],
 });

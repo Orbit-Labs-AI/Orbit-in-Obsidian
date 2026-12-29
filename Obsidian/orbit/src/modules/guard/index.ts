@@ -3,7 +3,7 @@ import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
-import { goingRule, type Going } from "../../contracts/access.ts";
+import { goingRule, localRights, type Going } from "../../contracts/access.ts";
 import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
@@ -348,6 +348,11 @@ export default implement(guardModule, (context, caller) => {
       "guard.check": {
       get audit() { return going?.audit; },
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
+      mayCreate(path, by) {
+        if (privacy(path) === "unknown") return undefined;
+        const actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores: false };
+        return team.place({ does: "create", path }, actor) ?? { yes: true };
+      },
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
