@@ -106,6 +106,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
     notes: {
       text: async path => pages.files.get(path) ?? null,
       picked: () => null,
+      cursor: () => null,
       show: async () => {},
     },
     pressed: () => runningOrbit ? runningOrbit.press() : undefined,
@@ -115,7 +116,7 @@ async function openBench(workspace: "solo" | "team", lang: "zh" | "en" = "en", n
 
   const screenOffer = offer(screens, uiScreens);
   const extraModules: readonly Module[] = [
-    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document"),
+    ...modules.filter(m => m.of.id !== "docmodel" && m.of.id !== "document" && m.of.id !== agent.module.of.id),
     agent.module,
   ];
   class BenchDevice extends Desk {

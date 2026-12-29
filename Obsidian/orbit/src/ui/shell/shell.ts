@@ -29,7 +29,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
-import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
+import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -165,6 +165,7 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      searchVault: query => searchVault(this.#plugin.app, query),
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
@@ -269,6 +270,7 @@ export class Shell extends Component {
     void this.#pictures?.keepOnly([...this.#openPictures]).catch(() => {});
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
+    for (const declared of this.#declared.values()) if (declared.what.to === views) substitute(this.#plugin.app, declared, stay, this.refused);
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());

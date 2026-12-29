@@ -26,17 +26,25 @@ await answer.close();
 - Before each sending the terms are checked while the most that the request can cost is written down, and once more as the very last thing before it leaves. The key comes from `auth.key-users` at that moment. Taking back the consent or changing the account ends a running stream.
 - A `send` leaves only with `last`. The door asks `last` for the body when it has the key and both writes are done. What it gets is a function, and `net.open` calls that function only when a place is free and nothing is left to wait for.
 - The last decision is made at that moment, from the store as it is and never from a notification, which could come too late. The consent, the account with the approved key, the sealed terms and the limit for the month must still hold, not counting what this request has reserved for itself. Then the function gives the body. `null` means that something has changed just now, and the door asks `last` again, 20 times at most. If `last` or the function throws, if the body has more bytes than `event.bytes`, for which the cost was reserved, or if it is another kind of request, nothing leaves and the reservation is given back. The answer may never be longer than what was reserved for it. The door never learns what the body rests on.
-- Only the kinds of request in [transport.ts](transport.ts) leave, with the parts listed there. Redirects are not followed.
+- Only the kinds of request in [routes.ts](../../shared/model/routes.ts) leave, with the parts listed there. Redirects are not followed.
 - At most 64 KiB wait unread in the worker.
 - A refusal is a `no` with one of the reasons in `HostRefusalReason`. It never repeats what the provider wrote.
 
-`selection` alone decides whether this build can send to a model, from `SUPPORTED_WORKER_ROUTES`. So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there and in `formats`.
+`selection` alone decides whether this build can send to a model, from the providers in [routes.ts](../../shared/model/routes.ts). So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there, which the door and the worker both read, and one in [providers.ts](../../workers/alphaino/providers.ts), which says how Pi asks it.
+
+For [OpenRouter](https://openrouter.ai/docs/guides/routing/provider-selection) the worker asks for one model, requires the selected host to support the request parameters and disables provider fallback. OpenRouter still chooses the first host. The notice explains this before sending. The build selects five named chat models from the pinned Pi catalogue; no automatic router or list of alternate models is sent. Checked against the routing guide on 2026-12-29.
 
 At Google, the budget for thinking is cut to what is left of the answer, less 1,024 tokens for words. With thinking on, a limit below 1,536 tokens is refused before anything is sent.
 
 ## What was used
 
 Each request is one row in `model.exchanges`, on this device. It is written at the dearest price and the full length with this session's `pending` mark, cleared before the body is asked for, and corrected by what the provider counted. When Orbit emits `leaving`, the door blocks new sends, lets in-flight writes finish, and settles unsent reservations to zero within the `leaving` time limit. On startup or when the module turns back on, rows still carrying another session's `pending` mark are excluded from the month's sum and swept to zero, while rows without `pending` (marked as leaving, sent, or written before this change) stay reserved until a complete count arrives. It becomes zero if the request never left or was turned away. An answer that broke off, was stopped after leaving, or came without a complete count stays at its most. The limits for the month and for one answer are sums over these rows, so a restart loses nothing. Reservations wait for each other, because two at once would both see the same rest.
+
+## Own model servers and search models
+
+On a computer, a person can add a model server of his own (`model.servers`, `model.create-server`, `model.update-server`, `model.delete-server`, `model.check-server`), such as Ollama, LM Studio, vLLM or llama.cpp. Addresses on this computer or a private network may use `http`; an address on the internet must use `https` ([address.ts](address.ts)). A server without a key uses a keyless account of its own (`method: "none"`); a keyed server binds its key to its own address in `auth`. Own servers appear in `auth.list-ways` through `auth.other-ways`. Because Orbit knows no price for them, the monthly cost limit does not cover them, and the consent notice says so.
+
+Search models (`work: "vectors"` and `work: "ranking"`) are chosen only from the person's own servers ([search-models.ts](search-models.ts)), stay off until chosen and consented per account, model and work, and travel through the same door and exchange accounting ([once.ts](once.ts)). `model.vectors` ([vectors.ts](vectors.ts)) gives `search.vectors` (`/embeddings`, quantized to `int8` with model-specific prompts where documented), and `model.ranker` ([rank.ts](rank.ts)) gives `search.rankers` (`/rerank` and `/systemone` for decision models such as Jev). Both recheck consent and the caller's `leaves()` predicate right before text leaves.
 
 ## The page Agents
 
@@ -50,7 +58,7 @@ Connecting, choosing and agreeing are one way ([next.ts](next.ts)): after `auth.
 
 An agent can choose a model or stop sending with an account. `model.choose` returns `back`, the input to restore the previous choice, including no choice. Only the person can choose the payer or agree to send. Withdrawing permission leaves no Undo that an agent can use to restore it; agreeing again requires the person to see the terms.
 
-On a phone or tablet, use the same page to connect a Google, Anthropic or OpenAI API key, choose the model and payer, read the destination and agree. The monthly estimate and limit apply to this device. The answer length is a personal setting. The worker uses the web, not an external program. Signing in through another program requires a computer.
+On a phone or tablet, use the same page to connect an [API key](../auth/README.md), choose the model and payer, read the destination and agree. The monthly estimate and limit apply to this device. The answer length is a personal setting. The worker uses the web, not an external program. Signing in through another program requires a computer. The new hosted routes have been exercised with synthetic streams only. Those tests do not establish live account access, service availability or WebView CORS support.
 
 ## Tests
 
@@ -58,3 +66,5 @@ On a phone or tablet, use the same page to connect a Google, Anthropic or OpenAI
 
 
 `test/modules/model/door.test.ts` runs the door with the real module `auth` and, once, with the real worker. The provider is `StandInProviders` in `test/kit/accounts.ts`: `await providers.next()` gives the waiting request, and `say`, `think`, `call`, `end` and `cut` play its answer. `serve()` opens the same provider at a local address for a walk in an isolated Obsidian.
+
+`test/modules/model/own-server.test.ts` and `test/modules/model/search-asks.test.ts` test own servers, chat streaming, consent per work, key binding, vector makers and rankers against `StandInServer` in `test/kit/model-server.ts`. `test/modules/search/meaning.test.ts`, `rank.test.ts` and `meaning.app.check.ts` exercise finding by meaning and reranking end to end.

@@ -5,6 +5,68 @@ import type { Proof } from "../kit/prove.ts";
 
 declare const orbit: Bench;
 
+/** What was drawn before keeps the height that the list reckons with, whichever row happens to be the first one in the page. */
+const late = (look: "talk" | "exchange"): readonly Proof[] => [
+  {
+    name: `${look}: a thread whose words are drawn a moment after their place comes to rest while fifteen entries arrive in a row`,
+    async run({ screen }) {
+      await screen.run(look => {
+        const stats = { draws: 0 }, list = orbit.state<readonly { readonly id: string; readonly body: { readonly key: string; draw(el: HTMLElement, life: { own(end: () => void): void }): void } }[]>([]);
+        const make = (i: number) => ({
+          id: `l${i}`, author: { name: "我", kind: "me" as const },
+          body: { key: String(i), draw(el: HTMLElement, life: { own(end: () => void): void }) {
+            stats.draws += 1;
+            if (stats.draws > 800) list.value = [];
+            const id = requestAnimationFrame(() => { el.textContent = `第 ${i} 条。` + "核对鸻鹬类物种页的翅长与体重标注。".repeat(4 + i % 5); });
+            life.own(() => { cancelAnimationFrame(id); el.replaceChildren(); });
+          } },
+        });
+        list.value = Array.from({ length: 5 }, (_, i) => make(i));
+        Object.assign(window, { thrLate: { list, make, stats } });
+        const composer = { mount(el: HTMLElement) { el.append(el.ownerDocument.createElement("textarea")); } };
+        orbit.stand("thr-late", () => orbit.h(orbit.Thread, { label: ["迟一步的对话", "Late chat"], look, entries: list.value, composer }), "width:320px;height:420px;overflow:auto");
+      }, look);
+      await screen.rest(120);
+      const { draws, last } = await screen.run(async () => {
+        const { list, make, stats } = (window as unknown as { thrLate: { list: { value: unknown[] }; make(i: number): unknown; stats: { draws: number } } }).thrLate, before = stats.draws;
+        for (let i = 5; i < 20; i += 1) { list.value = [...list.value, make(i)]; await Promise.resolve(); }
+        await new Promise(done => setTimeout(done, 400));
+        return { draws: stats.draws - before, last: document.querySelector("#thr-late [data-entry='l19']")?.textContent?.includes("第 19 条") ?? false };
+      });
+      assert.ok(draws <= 60, `fifteen new entries were drawn ${draws} times`);
+      assert.equal(last, true, "the newest one is in sight");
+    },
+  },
+  {
+    name: `${look}: a thread on a page, whose words come some frames after their place, stands still once they are there`,
+    async run({ screen }) {
+      const { early, idle, drawn, last } = await screen.run(async look => {
+        const stats = { draws: 0 }, list = orbit.state<readonly { readonly id: string; readonly body: { readonly key: string; draw(el: HTMLElement, life: { readonly ended: boolean }): Promise<void> } }[]>([]), frames = async (count: number) => { for (let i = 0; i < count; i += 1) await new Promise(done => requestAnimationFrame(done)); };
+        const make = (i: number) => ({
+          id: `f${i}`, author: { name: "我", kind: "me" as const },
+          body: { key: String(i), async draw(el: HTMLElement, life: { readonly ended: boolean }) {
+            stats.draws += 1;
+            if (stats.draws > 800) list.value = [];
+            await frames(4);
+            if (!life.ended) el.textContent = `第 ${i} 条。` + "核对鸻鹬类物种页的翅长与体重标注。".repeat(4 + i % 5);
+          } },
+        });
+        list.value = Array.from({ length: 30 }, (_, i) => make(i));
+        const composer = { mount(el: HTMLElement) { el.append(el.ownerDocument.createElement("textarea")); } };
+        orbit.stand("thr-frames", () => orbit.h(orbit.Page, { title: ["慢几帧的对话", "Slow chat"] }, orbit.h(orbit.Thread, { label: ["慢几帧的对话", "Slow chat"], look, entries: list.value, composer })), "width:320px;height:520px;display:grid");
+        await frames(40);
+        for (let i = 30; i < 45; i += 1) { list.value = [...list.value, make(i)]; await frames(2); }
+        await frames(30);
+        const early = stats.draws;
+        await frames(60);
+        return { early, idle: stats.draws - early, drawn: document.querySelectorAll("#thr-frames [data-entry]").length, last: document.querySelector("#thr-frames [data-entry='f44']")?.textContent?.includes("第 44 条") ?? false };
+      }, look);
+      assert.deepEqual([idle, last], [0, true], `${early} draws, then ${idle} more while nothing happened`);
+      assert.ok(early <= 140 && drawn <= 30, `${early} draws for 45 entries, ${drawn} in the page`);
+    },
+  },
+];
+
 export const patterns: readonly Proof[] = [
   {
     name: "empty state names why nothing is shown, runs its exit, stays quiet when locked, and fits 360 px",
@@ -481,6 +543,7 @@ export const patterns: readonly Proof[] = [
       assert.deepEqual(sib, { boxH: 385, thrFits: true, backCompact: true });
     },
   },
+  ...late("talk"), ...late("exchange"),
   {
     name: "thread opens at firstUnread without jumping on new replies, keeps wheel scrolling steady over 200 entries, and announces every finished answer",
     async run({ screen }) {

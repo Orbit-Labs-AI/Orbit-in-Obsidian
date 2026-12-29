@@ -85,19 +85,20 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     return openGit(options.root, signal, { deviceDir: await options.deviceDir(), gitPath: choice()?.program || timers.program });
   }
 
-  async function inspect(repo: GitRepository, signal: AbortSignal) {
+  async function inspect(repo: GitRepository, signal: AbortSignal, checkingApproval = false) {
     const current = choice();
     if (!current || !guard() || current.backup && current.sync) return null;
     try { return await destination(repo, options, current, signal); }
     catch (error) {
       signal.throwIfAborted();
+      if (checkingApproval && error instanceof Trouble && (error.kind === "locked" || error.kind === "unfinished")) throw error;
       if (error instanceof Trouble || error instanceof GitError && error.kind === "invalid-input") return null;
       throw error;
     }
   }
 
   async function approved(repo: GitRepository, signal: AbortSignal) {
-    const where = await inspect(repo, signal);
+    const where = await inspect(repo, signal, true);
     if (!where || (await automation(options)).active) return null;
     const local = await deviceFiles(options);
     const saved = await local.storage.read(local.approval);

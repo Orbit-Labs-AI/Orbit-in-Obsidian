@@ -100,6 +100,8 @@
 {"old":"team/orbit-identity/command/refresh-identity","fate":"gone","says":{"zh":"身份自己保持最新。","en":"Identity stays fresh by itself."}}
 {"old":"team/orbit-diagrams/command/redraw","fate":"gone","says":{"zh":"主题改变时，示意图自己重绘。","en":"Diagrams redraw by themselves when the theme changes."}}
 {"old":"personal/orbit-diagrams/command/redraw","fate":"gone","says":{"zh":"主题改变时，示意图自己重绘。","en":"Diagrams redraw by themselves when the theme changes."}}
+{"id":"search.open","name":{"zh":"打开搜索","en":"Open search"}}
+{"id":"search.obsidian","name":{"zh":"用 Obsidian 搜索","en":"Search in Obsidian"}}
 {"id":"cite.open","name":{"zh":"打开文献","en":"Open the references"}}
 {"id":"cite.open-cite","name":{"zh":"插入文献引用…","en":"Cite…"},"when":"a note is open"}
 {"id":"cite.tidy","name":{"zh":"整理当前笔记的参考文献","en":"Tidy the bibliography of this note"},"when":"a note is open"}
