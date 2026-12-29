@@ -1,11 +1,13 @@
-import { Notice, Plugin } from "obsidian";
+import { Notice, Platform, Plugin, type App } from "obsidian";
 import { readLanguage, readLocale } from "./platform/language.ts";
 import { uiLanguage, type LanguageChoice } from "./contracts/ui.ts";
 import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { handback, listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
+import { registerCommand } from "./platform/command.ts";
+import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -13,20 +15,37 @@ import type { FieldsService } from "./contracts/editor.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
-import type { Running, start } from "./platform/host/start.ts";
+import type { PersonChange } from "./platform/host/people.ts";
+import type { PendingIdentity, Running, start } from "./platform/host/start.ts";
 import { failed } from "./platform/host/messages.ts";
 import type { PagesRuntime } from "./platform/pages/obsidian.ts";
 import type { ExportModule } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
+import { isOpaqueId } from "./shared/author.ts";
+import { AlertBar, Button, h, openDialog, Segmented, SettingIntro, SettingSheet, state, type Option, type Words } from "./ui/index.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
 import type { ObsidianDiagramRuntime } from "./platform/diagram-adapter.ts";
+
+const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function recoveryDayWords(day: string, nowMs: number): Words {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return [day, day];
+  const year = Number(match[1]), month = Number(match[2]), date = Number(match[3]);
+  if (month < 1 || month > 12 || date < 1 || date > 31) return [day, day];
+  const currentYear = new Date(nowMs).getUTCFullYear();
+  return [
+    year !== currentYear ? `${year}年${month}月${date}日` : `${month}月${date}日`,
+    year !== currentYear ? `${date} ${MONTHS_EN[month - 1]} ${year}` : `${date} ${MONTHS_EN[month - 1]}`,
+  ];
+}
 
 class Registrations extends Plugin {}
 
 export default class OrbitPlugin extends Plugin {
   readonly transferSupport: TransferSupport = {};
-  readonly setup: Omit<Setup, "workspace"> = {};
+  readonly setup: Omit<Setup, "workspace" | "person"> = {};
   running: Running | undefined;
   services: HostServicesRuntime | undefined;
   pages: PagesRuntime | undefined;
@@ -44,12 +63,120 @@ export default class OrbitPlugin extends Plugin {
   #diagramStop: (() => void) | undefined;
   #closing: Promise<void> | undefined;
   #clearWarning: (() => void) | undefined;
+  #pendingRestart: PromiseWithResolvers<void> | undefined;
+  #syncWarning: NonNullable<Shell["host"]["pageWarning"]>["value"] = null;
+  #identityWarning: NonNullable<Shell["host"]["pageWarning"]>["value"] = null;
+
+  #refreshWarning(shell: Shell) {
+    const warning = shell.host.pageWarning;
+    if (!warning) return;
+    warning.value = this.#identityWarning ?? this.#syncWarning;
+  }
+
+  #askIdentity(shell: Shell, pending: PendingIdentity, nowMs: number) {
+    const counts = new Map<string, number>();
+    const options: Option[] = pending.candidates.map(candidate => {
+      const [zhDay, enDay] = recoveryDayWords(candidate.lastDay, nowMs);
+      const named = candidate.name?.trim() && !isOpaqueId(candidate.name.trim()) ? candidate.name.trim() : null;
+      if (named) {
+        return {
+          id: candidate.id,
+          label: [named, named],
+          note: [`最后写于${zhDay}`, `Last wrote on ${enDay}`],
+        };
+      }
+      const n = (counts.get(candidate.lastDay) ?? 0) + 1;
+      counts.set(candidate.lastDay, n);
+      const suffixZh = n > 1 ? `（${n}）` : "";
+      const suffixEn = n > 1 ? ` (${n})` : "";
+      return {
+        id: candidate.id,
+        label: [`写到${zhDay}的那位作者${suffixZh}`, `Whoever wrote here until ${enDay}${suffixEn}`],
+      };
+    });
+    options.push({
+      id: "new",
+      label: ["新使用者", "Somebody new"],
+      note: ["以新身份开始，不接续之前的草稿", "Start fresh without earlier drafts"],
+    });
+    const choice = state<string>(pending.candidates[0]?.id ?? "new");
+    const busy = state(false);
+    const failure = state<Words | null>(null);
+    let settled = false;
+    const promptText: Words = pending.kind === "solo"
+      ? [
+          "这台设备上的本地记录已经清空，但仓库里有多位作者写过的内容。选择继续使用的作者；回答前可照常浏览，不会写入新内容。",
+          "This device’s local memory was cleared, and more than one author has written in this vault. Choose who you are; until you answer, you can read everything and nothing new is written.",
+        ]
+      : [
+          "这台设备上的本地记录已经清空。选择你之前在这里写过内容的身份，或以新使用者开始；回答只用于关联显示名字，不授予任何权限。",
+          "This device’s local memory was cleared. Choose which earlier author is you, or start as somebody new; your answer links display names only and gives no rights.",
+        ];
+    const openPrompt = () => {
+      if (shell.host.life.ended || settled) return;
+      openDialog(shell.here, shell.host.life, {
+        key: "orbit:identity-recovery",
+        width: "small",
+        title: ["现在是谁在这台设备上使用？", "Who is using this device now?"],
+        start: {},
+        draw: form => h(
+          SettingSheet,
+          {
+            act: h(Button, {
+              label: ["继续", "Continue"],
+              tone: "main",
+              blocked: busy.value ? ["正在处理…", "Working…"] : undefined,
+              onPress: async () => {
+                if (busy.peek() || settled) return;
+                busy.value = true;
+                failure.value = null;
+                try {
+                  await pending.choose(choice.peek());
+                  settled = true;
+                  this.#identityWarning = null;
+                  this.#refreshWarning(shell);
+                  form.layer.close("done");
+                } catch (error) {
+                  failure.value = [
+                    `未能完成选择：${error instanceof Error ? error.message : String(error)}`,
+                    `Could not finish choosing: ${error instanceof Error ? error.message : String(error)}`,
+                  ];
+                } finally {
+                  busy.value = false;
+                }
+              },
+            }),
+          },
+          h(SettingIntro, { text: promptText }),
+          h(Segmented, {
+            label: ["选择这台设备的使用者", "Choose who uses this device"],
+            along: "column",
+            options,
+            value: choice,
+          }),
+          failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
+        ),
+        onClose: () => {
+          if (settled || shell.host.life.ended) return;
+          this.#identityWarning = {
+            text: ["请先选择这台设备的使用者，再写入内容。", "Choose who you are on this device before writing."],
+            action: {
+              label: ["选择使用者", "Choose author"],
+              onPress: () => { openPrompt(); },
+            },
+          };
+          this.#refreshWarning(shell);
+        },
+      });
+    };
+    openPrompt();
+  }
 
   #watchSync(shell: Shell, services: HostServicesRuntime) {
     const warning = shell.host.pageWarning;
     if (!warning) return;
     let told = false, notice: Notice | undefined;
-    const clear = () => { notice?.hide(); notice = undefined; warning.value = null; };
+    const clear = () => { notice?.hide(); notice = undefined; this.#syncWarning = null; this.#refreshWarning(shell); };
     const update = (report: ObsidianSyncReport) => {
       if (!report.otherTypesOff && notice) { notice.hide(); notice = undefined; }
       if (report.phase !== "failed" && report.phase !== "paused") return clear();
@@ -58,9 +185,8 @@ export default class OrbitPlugin extends Plugin {
         told = true;
         notice = new Notice(report.summary[shell.host.language.peek()], 10_000);
       }
-      const shown = warning.peek();
-      if (shown?.text[1] === report.summary.en && shown.action?.label[1] === action?.name.en) return;
-      warning.value = {
+      if (this.#syncWarning?.text[1] === report.summary.en && this.#syncWarning.action?.label[1] === action?.name.en) return;
+      this.#syncWarning = {
         text: [report.summary.zh, report.summary.en],
         ...action && { action: {
           label: [action.name.zh, action.name.en],
@@ -70,10 +196,11 @@ export default class OrbitPlugin extends Plugin {
           },
         } },
       };
+      this.#refreshWarning(shell);
     };
     const stop = services.obsidianSync.watch(update);
     const active = this.app.workspace.on("active-leaf-change", () => services.obsidianSync.refreshOnline());
-    this.#clearWarning = () => { this.app.workspace.offref(active); stop(); clear(); };
+    this.#clearWarning = () => { this.app.workspace.offref(active); stop(); this.#identityWarning = null; clear(); };
     update(services.obsidianSync.inspect());
   }
 
@@ -86,19 +213,29 @@ export default class OrbitPlugin extends Plugin {
 
   async #open() {
     let choice: LanguageChoice = "obsidian";
+    const life = new AbortController();
+    this.register(() => life.abort());
+    const phone = () => {
+      const mobile = (this.app as App & { isMobile?: boolean }).isMobile;
+      return typeof mobile === "boolean" ? mobile : Boolean(Platform.isMobile);
+    };
     const shown = new Set<string>();
-    const tell = (words: Name) => {
+    let fallbackNotice = (words: Name, duration = 10_000) => {
+      if (life.signal.aborted) return;
+      const notice = new Notice(words[readLanguage(choice)], duration);
+      life.signal.addEventListener("abort", () => { notice.hide?.(); }, { once: true });
+    };
+    let showNotice: (words: Name, options?: { key?: string; lasting?: boolean; action?: { label: Name; onPress: () => void } }) => void = words => fallbackNotice(words);
+    const tell = (words: Name, action?: { label: Name; onPress: () => void }) => {
       if (shown.has(words.en)) return;
       shown.add(words.en);
-      if (this.shell) this.shell.say([words.zh, words.en]);
-      else new Notice(words[readLanguage(choice)], 10000);
+      if (this.shell) this.shell.say([words.zh, words.en], action && { label: [action.label.zh, action.label.en], onPress: action.onPress });
+      else showNotice(words, { key: words.en, ...(action && { action }) });
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const life = new AbortController();
-    this.register(() => life.abort());
-    const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
-      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
+    const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state, toast }] = await Promise.all([
+      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/index.ts"),
     ]);
     const language = state(readLanguage(choice));
     const current = () => language.peek();
@@ -106,19 +243,44 @@ export default class OrbitPlugin extends Plugin {
     this.registerDomEvent(window, "languagechange", refresh);
     const { Switch, openSwitch } = await loadTransfer();
     if (life.signal.aborted || this.#closing) return;
-    const device = transferDevice(this.app, life.signal, this.transferSupport);
+    let prepared: Promise<void> | undefined;
+    const prepare = () => prepared ??= loadTransferReady().then(async ({ loadTransferSupport }) => {
+      const loaded = await loadTransferSupport({ details: device.details });
+      const target = this.transferSupport as Record<string, unknown>;
+      for (const [key, value] of Object.entries(loaded)) {
+        if (target[key] === undefined && value !== undefined) target[key] = value;
+      }
+    }).catch(error => {
+      prepared = undefined;
+      throw error;
+    });
+    const device = transferDevice(this.app, life.signal, this.transferSupport, prepare);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
-    const back = async () => {
-      const orbit = this.running?.orbit;
-      if (orbit) await orbit.me.call(handback, {}, { press: orbit.press() });
-      else await gate.back();
-    };
     let dialog: ReturnType<typeof obsidianHost> | undefined;
-    const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
+    const uiHost = () => this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language, leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, back, device.details, async () => {
+    }));
+    showNotice = (words, options = {}) => {
+      if (life.signal.aborted) return;
+      if (typeof document === "undefined" || typeof document.createElement !== "function") {
+        fallbackNotice(words, options.lasting ? 0 : 12_000);
+        return;
+      }
+      const show = () => {
+        if (life.signal.aborted) return;
+        toast(uiHost().home, {
+          key: options.key ?? words.en,
+          text: [words.zh, words.en],
+          tone: "warn",
+          ...(options.lasting && { lasting: true }),
+          ...(options.action && { action: { label: [options.action.label.zh, options.action.label.en], onPress: options.action.onPress } }),
+        });
+      };
+      this.app.workspace.onLayoutReady(show);
+    };
+    const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands, async () => {
       const orbit = this.running?.orbit;
       return orbit ? (await orbit.me.call(listDevices, {})).out : null;
     });
@@ -137,33 +299,48 @@ export default class OrbitPlugin extends Plugin {
       statusWords = words;
       line.setText(words[current()]);
     };
-    const pause = async () => {
-      if (sleeping) return this.#closing;
+    const pause = async (why: "start" | "live" | "list") => {
+      if (sleeping || life.signal.aborted) return this.#closing;
       sleeping = true;
+      const wasAwake = Boolean(owner);
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
         this.shell = undefined;
         await closing;
       }
-      status({ zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" });
+      if (life.signal.aborted) return;
+      if (why === "list") {
+        status({ zh: "新版 Orbit 已暂停，重新加载后生效", en: "Orbit is asleep. Reload Obsidian" });
+        showNotice(
+          {
+            zh: "收到旧版插件列表，新版 Orbit 已暂停。在重新加载 Obsidian 前，新旧版本都不会运行。",
+            en: "Orbit stopped because an old plugin list arrived. Neither version is running until Obsidian reloads.",
+          },
+          {
+            key: "transfer:arrived",
+            lasting: true,
+            action: { label: { zh: "重新加载 Obsidian", en: "Reload Obsidian" }, onPress: () => device.reload() },
+          },
+        );
+        return;
+      }
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      status(asleep);
+      if (phone() || wasAwake) {
+        showNotice(asleep, {
+          key: "transfer:asleep",
+          lasting: phone(),
+          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+        });
+      }
     };
-    device.watch(id => gate.owns(id), pause, () => {
-      if (!sleeping) void gate.sleep().then(stop => { if (stop) return pause(); }).catch(console.error);
+    device.watch(id => gate.owns(id), () => pause("live"), () => {
+      if (!sleeping) void gate.sleep(true).then(stop => { if (stop) return pause("list"); }).catch(console.error);
     });
-    if (await gate.sleep()) return pause();
+    if (await gate.sleep()) return pause("start");
     if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
-    if (earlier) {
-      status({ zh: "切回旧版 Orbit", en: "Switch back to legacy Orbit" });
-      try { await gate.awake(); }
-      catch (error) {
-        console.error(error);
-        tell({ zh: "未能读取旧版设置或添加快捷键，仍可切回旧版。", en: "Could not read old settings or add shortcuts. You can still switch back." });
-      }
-      if (sleeping || life.signal.aborted) return;
-      if (await gate.sleep()) return pause();
-    }
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
@@ -189,7 +366,6 @@ export default class OrbitPlugin extends Plugin {
         versions: () => this.#home?.host.versions,
         pages: () => this.#pages?.service,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
-        ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
       if (this.#closing) {
         await services.dispose();
@@ -215,6 +391,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
+      if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, current());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
@@ -240,36 +417,62 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
-    const restart = (newAuthor = false) => {
+    let leftWindow: ReturnType<typeof start> | undefined;
+    const finishPendingRestart = () => {
+      const handoff = this.#pendingRestart;
+      this.#pendingRestart = undefined;
+      handoff?.resolve();
+    };
+    const restart = () => {
       const previous = this.#window;
+      const handoff = this.#pendingRestart;
+      this.#pendingRestart = undefined;
       if (previous) shown.clear();
       this.running = undefined;
       this.services = undefined;
       this.pages = undefined;
       this.fields = undefined;
-      this.shell?.detach();
+      this.#identityWarning = null;
+      if (this.shell) {
+        this.#refreshWarning(this.shell);
+        this.shell.detach();
+      }
       this.shell?.setPictures(null);
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
         if (previous) {
-          await runtime.services.leaving.trigger();
+          if (leftWindow !== previous) await runtime.services.leaving.trigger();
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
-        if (newAuthor) {
-          const { person, ...automatic } = runtime.setup;
-          runtime.setup = automatic;
-        }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         shell.setRestart(() => restart());
-        this.#window = start(this.app, modules, setup, tell, {
-          language: current, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart,
+        const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
+          language: current, pages,
+          device: services.surroundings.service, clock: services.clock,
+          sync: services.obsidianSync,
+          restart,
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
+          leave: async () => {
+            leftWindow = currentWindow;
+            await services.leaving.trigger();
+            this.#identityWarning = null;
+            this.#refreshWarning(shell);
+            shell.detach();
+            shell.setPictures(null);
+            this.running = undefined;
+            if (!this.#pendingRestart) {
+              this.#pendingRestart = Promise.withResolvers<void>();
+              this.ready = this.#pendingRestart.promise;
+            }
+          },
+          leaveFailed: finishPendingRestart,
           get carrier() { return services.surroundings.service.carrier; },
         });
-        const running = this.#home = await this.#window.ready;
+        this.#window = currentWindow;
+        const running = this.#home = await currentWindow.ready;
         if (this.#closing || this.ready !== opening) return;
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
@@ -312,10 +515,22 @@ export default class OrbitPlugin extends Plugin {
               shell.say([`${path}${extra ? " 等 " + group.length + " 个文件" : ""}：${says.zh}`, `${path}${extra ? " and " + extra + " more" : ""}: ${says.en}`]);
             }
           });
+          if (running.pendingIdentity) this.#askIdentity(shell, running.pendingIdentity, running.host.clock.now());
           running.orbit.me.items(startsWithOrbit, () => {});
           this.services = services;
           this.pages = pages;
           this.fields = editor.fields;
+          await running.orbit.still();
+          if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+          if (earlier) {
+            try { await gate.awake(); }
+            catch (error) {
+              console.error(error);
+              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未作修改。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
+            }
+            if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+            if (await gate.sleep(true)) return pause("list");
+          }
           this.running = running;
           this.#diagramStop?.();
           const syncDiagrams = () => diagrams.host.applySettings({
@@ -326,9 +541,11 @@ export default class OrbitPlugin extends Plugin {
           syncDiagrams();
           this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
           if (earlier && !this.transferSupport.carrierRunning?.()) {
-            const warning = { zh: "新版同步未运行，点此切回旧版", en: "Orbit sync is not running. Switch back" };
-            status(warning);
-            tell(warning);
+            status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
+            tell(
+              { zh: "新版同步未运行。", en: "Orbit sync is not running." },
+              { label: { zh: "查看详情", en: "Review" }, onPress: open },
+            );
           }
         }
       }).catch(async error => {
@@ -337,7 +554,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.shell) { this.shell.detach([failed.zh, failed.en]); this.shell.setPictures(null); }
         tell(failed);
         await this.close();
-      });
+      }).finally(() => { handoff?.resolve(); });
     };
     restart();
     await this.ready;
@@ -353,6 +570,14 @@ export default class OrbitPlugin extends Plugin {
     }) });
   }
 
+  async changePerson(target: PersonChange): Promise<void> {
+    await this.ready;
+    if (!this.running) throw new Error("Orbit is not running.");
+    const before = this.ready;
+    await this.running.changePerson(target);
+    if (this.ready && this.ready !== before) await this.ready;
+  }
+
   get exportPdf() { return this.exportModule?.pdf; }
 
   async checkDiagrams(target: string) {
@@ -361,6 +586,8 @@ export default class OrbitPlugin extends Plugin {
   }
 
   close(): Promise<void> {
+    this.#pendingRestart?.resolve();
+    this.#pendingRestart = undefined;
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;

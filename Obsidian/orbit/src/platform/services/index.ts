@@ -2,6 +2,7 @@ export { BORROWED, probeBorrowed, switchTheme, type BorrowedId, type BorrowedRep
 export { createSignalBridge, type SignalBridge } from "./bridge.ts";
 export { coalesceFileEvents, createObsidianFiles, fileAccess, FileEventBatcher, normalizeVaultPath, OriginTracker, type ObsidianFilesController, type RawFileEvent } from "./files.ts";
 export { createObsidianSurroundings, createSurroundingsController, sameSurroundings, type SurroundingsController } from "./surroundings.ts";
+export { createObsidianTemplateHost, formatMoment } from "./templates.ts";
 export { createObsidianThemes } from "./themes.ts";
 export { bindObsidianLeaving, createLeavingController, LEAVING_BUDGET_MS, type LeavingController, type LeavingListener, type LeavingResult } from "./leaving.ts";
 export { createNetController, createObsidianNet, type NetController, type NetStats, type NetTransport } from "./net.ts";

@@ -18,10 +18,11 @@ export interface WorkersController {
 export function createWorkersController(options: {
   readonly create?: (id: string) => RawWorker;
   readonly maxActive?: number;
+  readonly desktop?: boolean;
   readonly signal: AbortSignal;
 }): WorkersController {
   const create = options.create ?? startWorker;
-  const maxActive = Math.max(1, options.maxActive ?? 4);
+  const maxActive = Math.max(1, options.maxActive ?? (options.desktop === false ? 2 : 4));
   const active = new Set<() => void>();
 
   const service: Workers = {
@@ -143,7 +144,7 @@ export function createObsidianWorkers(options: { readonly desktop: boolean; read
     return undefined;
   }
   return createWorkersController({
-    maxActive: options.desktop ? 4 : 2,
+    desktop: options.desktop,
     signal: options.signal,
   });
 }
