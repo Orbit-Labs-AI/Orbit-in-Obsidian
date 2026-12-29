@@ -37,6 +37,18 @@ A group puts several members under one name, so that one @ mentions them. An @ t
 
 [naming.ts](team/members/naming.ts) holds the rule for names, [names.ts](team/members/names.ts) decides in which order a name is believed, [note.ts](team/members/note.ts) reads the note. Other modules get the list through the point `identity.members`, and the name of whoever wrote something through `byline`.
 
+## Folders of members
+
+Who has joined gets a place for his own pages and one for his weekly reports. The settings of the team say where. No empty folder is made: Orbit notes the place, and the folder appears with its first page.
+
+- With a new name both folders move, and Obsidian updates the links. Only the devices of the person himself move them. Both destinations are checked before anything moves. A folder that he has renamed himself, or a name that differs only in upper and lower case, stays as it is.
+- If a folder with pages stands at his place already, Orbit doesn’t take it. The page “Identity and devices” asks him once whether it is his. An empty folder, or one that an earlier Orbit had made for him, is taken without a question.
+- Before a move this device writes down what it is about to do. If Orbit ends in the middle, the next start finishes the move or sees that it has happened. Nothing is copied or deleted.
+- When somebody moves such a folder by hand, the new place is noted for everybody. If that happened while Orbit was closed, the pages in it tell where it went, if they all agree.
+- A move that can’t be made shows in the status bar with its reason. The folder stays where it is until then.
+
+[place.ts](team/folders/place.ts) holds the rules for the places, [keep.ts](team/folders/keep.ts) makes the moves.
+
 ## What a restored backup can hide
 
 Each device keeps its list of trusted and removed devices outside the vault and publishes a signed card in the vault. A restore can leave several versions of that card side by side. If any version removes a device, the removal stands. An agent can answer only if every version allows it. A version whose signature doesn’t fit counts as absent.

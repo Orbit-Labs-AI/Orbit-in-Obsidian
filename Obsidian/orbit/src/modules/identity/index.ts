@@ -38,6 +38,8 @@ import { isOpaqueId } from "../../shared/author.ts";
 import { fill } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { cardOperations } from "./card/index.ts";
+import { folders, placed, planned, taken } from "./team/folders/keep.ts";
+import { folderSays } from "./team/folders/words.ts";
 import { changeGroup, dropGroup, makeGroup } from "./team/groups/change.ts";
 import { addMembers, changeMember, dropMember, type Maintains } from "./team/members/change.ts";
 import { directory } from "./team/members/list.ts";
@@ -207,6 +209,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     let chain: Maintainers | undefined;
     if (team) context.items(maintainers, ([item]) => { chain = item?.code; });
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const myself = () => roster.list().find(member => member.me);
+    const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
     const claiming = (name: string) => fill(memberWords.claiming, { name })[language === "zh" ? 0 : 1];
     const refresh = () => context.work.once("hear", "soon", async turn => {
         const before = claimsFingerprint, act = context.newest(known)?.act;
@@ -215,7 +219,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         schedulePublish();
       });
     context.live(devices, {}, refresh);
-    if (team) context.live(people, {}, refresh);
+    if (team) context.live(people, {}, () => { refresh(); places!.again(); });
     context.live(known, {}, (_, __, caller) => {
       if (over()) return;
       const own = now().get(me.key);
@@ -307,6 +311,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
           return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
         },
+        keepFolders: { async run(_, turn) { await places?.run(turn); } },
+        planFolder: planned,
+        updateFolders: placed,
+        takeFolder: (tx, input) => taken(tx, input, myself()),
         createGroup: (tx, input) => makeGroup(tx, input, listOf(tx), me),
         updateGroup: (tx, input) => changeGroup(tx, input, listOf(tx), me),
         deleteGroup: dropGroup,
@@ -388,9 +396,9 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
-        "identity.status": drawStatus(reads, unanswered, language),
+        "identity.status": drawStatus(reads, unanswered, language, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
       },
     };
   });

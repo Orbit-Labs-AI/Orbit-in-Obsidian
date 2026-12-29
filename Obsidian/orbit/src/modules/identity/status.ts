@@ -19,10 +19,11 @@ export function drawStatus(
   reads: IdentityReads,
   unanswered: Unanswered,
   language: "zh" | "en",
+  folder: () => Words | null = () => null,
 ): (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => void {
   return (stay, show) => {
     const update = () => {
-      const words = pending(reads.here(), unanswered);
+      const words = pending(reads.here(), unanswered) ?? folder();
       show(words ? { words: words[language === "zh" ? 0 : 1], tone: "attention" } : { words: "" });
     };
     update();

@@ -58,4 +58,32 @@ await walk(session, hand, "identity-team", ready, [
       assert.equal(whose, pad.person);
     } finally { await pad.orbit.close(); }
   }],
+  ["the list of members takes a name, and a group takes people, each in one slip", async () => {
+    await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:identity.open-members"); });
+    await hand.until("the list", () => document.querySelectorAll(".orbit-page [role=row]").length >= 2);
+    await hand.press("more", "More");
+    await hand.press("add", "Add a name");
+    await hand.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
+    await hand.type("Cem");
+    await hand.press("add him", "Add");
+    await says("Cem");
+    await says("Hasn’t joined yet");
+    await hand.picture("members");
+    await hand.press("more of the page", "More", "left", 0);
+    await hand.press("groups", "Groups");
+    await says("No groups yet");
+    await hand.press("new group", "New group");
+    await hand.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
+    await hand.type("Design");
+    await hand.press("create it", "Create");
+    await says("Nobody yet");
+    await hand.reach("the group", () => [...document.querySelectorAll<HTMLElement>(".orbit-page [role=row]")].find(row => row.innerText.includes("Design")) ?? null);
+    await hand.press("what one can do with it", "More");
+    await hand.press("who is in it", "Who is in it");
+    await hand.reach("Cem", () => [...document.querySelectorAll<HTMLElement>(".orbit-popover [role=option]")].find(one => one.innerText.includes("Cem")) ?? null);
+    await says("1 person");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the slip is closed", () => document.querySelector(".orbit-popover") === null);
+    await hand.picture("groups");
+  }],
 ]);

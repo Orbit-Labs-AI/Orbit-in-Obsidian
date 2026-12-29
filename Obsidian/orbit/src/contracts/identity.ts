@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  checked, collection, command, contract, files, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import { dialog, each, json, key as recordKey, moment, way } from "../kernel/index.ts";
 import type { AnyOperation, By, Eye, Json, Of, Stamp, Words } from "../kernel/index.ts";
@@ -512,6 +512,53 @@ export const memberFolders = collection({
   fields: { own: maybe(text(1_000)), weekly: maybe(text(1_000)) },
 });
 
+export const whichFolder = one({ own: { zh: "成员文件夹", en: "His own folder" }, weekly: { zh: "周报文件夹", en: "His folder for weekly reports" } });
+export type WhichFolder = Of<typeof whichFolder>;
+const folderAt = text(1_000);
+
+/** A move of my own folder that this device has begun. It is written down first, so that a start after a crash knows of it. Without `to` nothing is on its way. */
+export const folderMoves = collection({
+  id: "identity.folder-moves",
+  feature: "identity.member-folders",
+  name: { zh: "这台设备正在移动的文件夹", en: "Folders that this device is moving" },
+  place: "device",
+  key: { which: text<WhichFolder>(10) },
+  fields: { person: maybe(text(80)), from: maybe(folderAt), to: maybe(folderAt) },
+});
+
+const byOrbit = { feature: "identity.member-folders", agent: "may", when: team } as const;
+export const keepFolders = operation({
+  ...byOrbit, id: "identity.keep-folders", does: "reach", uses: [files],
+  name: { zh: "整理我的文件夹", en: "Keep my folders in place" },
+  what: { zh: "由 Orbit 自己调用：记下我的文件夹，改名后把它们移到新名字下。只移动本人的文件夹。", en: "Called by Orbit itself: notes where my folders are and moves them when my name has changed. It moves nobody else’s." },
+  input: shape({}),
+  says: (_, language) => language === "zh" ? "整理我的文件夹" : "Keep my folders in place",
+});
+export const planFolder = operation({
+  ...byOrbit, id: "identity.plan-folder", does: "write", silent: true,
+  name: { zh: "记下要移动的文件夹", en: "Note a folder move" },
+  what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
+  input: shape({ which: whichFolder, person: who, from: maybe(folderAt), to: maybe(folderAt) }),
+  writes: [writes(folderMoves, { create: true, fields: ["person", "from", "to"] })],
+});
+export const updateFolders = operation({
+  ...byOrbit, id: "identity.update-folders", does: "write",
+  name: { zh: "记下文件夹的位置", en: "Note where folders are" },
+  what: { zh: "由 Orbit 自己调用：文件夹移动之后记下新的位置。只记位置，不移动文件。", en: "Called by Orbit itself after a folder has moved. It notes the place and moves no file." },
+  input: shape({ folders: list(shape({ person: who, own: maybe(folderAt), weekly: maybe(folderAt) }), teamLimits.people) }),
+  writes: [writes(memberFolders, { create: true, fields: ["own", "weekly"] })],
+  says: (_, language) => language === "zh" ? "记下成员文件夹的位置" : "Note where the folders of members are",
+});
+export const takeFolder = operation({
+  id: "identity.take-folder", feature: "identity.member-folders", does: "write", agent: "never", when: team,
+  name: { zh: "这是我的文件夹", en: "This folder is mine" },
+  what: { zh: "那里已经有一个文件夹：说明它就是我的。文件不变。", en: "A folder stands there already: say that it is mine. No file changes." },
+  input: shape({ which: whichFolder, path: folderAt }),
+  writes: [writes(memberFolders, { create: true, fields: ["own", "weekly"] })],
+  refuses: { "not-there": { zh: "请先加入团队。", en: "Join the team first." } },
+  says: ({ path }, language) => language === "zh" ? `把“${path}”作为我的文件夹` : `Use "${path}" as my folder`,
+});
+
 /** The ID of somebody who hasn't joined carries his name, so every device makes the same one, and it can be read when his entry is gone. */
 export const idOfUsername = personOfLogin;
 export const idOfName = (name: string): PersonId => `name:${name.trim().normalize("NFKC").toLowerCase()}`;
@@ -836,6 +883,40 @@ export const statusItem = give(statusItems, {
   },
 });
 
+const pathText = text(200);
+const teamFolder = {
+  feature: "identity.member-folders", for: "team", level: "advanced", agent: "may",
+  at: "team/team-ways", when: { workspace: "team" },
+} as const;
+const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
+  const value = pathText.check(raw, path);
+  if (/[\\:*?"<>|\u0000-\u001f]/.test(value) || value.split("/").some(part => !part || part !== part.trim() || part.startsWith("."))) {
+    throw new InvalidFolder("invalid", { en: "Enter a folder path inside the vault, without hidden folders.", zh: "请填写仓库内的文件夹路径，不含隐藏文件夹。" });
+  }
+  if (weekly && (!/\{(?:name|member)\}/.test(value) || value === "{member}")) {
+    throw new InvalidFolder("invalid", { en: "Use {name} or a subfolder of {member} for weekly reports.", zh: "请用 {name} 或 {member} 下的子文件夹存放周报。" });
+  }
+  return value;
+});
+
+export const memberFolder = setting({
+  ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
+  name: { zh: "成员文件夹位置", en: "Member folders location" },
+  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has a folder of his own here." },
+  says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
+  words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
+  replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],
+});
+
+export const weeklyFolder = setting({
+  ...teamFolder, id: "identity.weekly-folder", type: folderPath(true), normal: "团队/进展汇报/周报/{name}", order: 30,
+  name: { zh: "周报文件夹模板", en: "Weekly report folder" },
+  what: { zh: "路径里的 {name} 会换成成员的名字。", en: "{name} in the path becomes the name of the member." },
+  says: { some: { zh: "成员的周报放在{<text>}。", en: "The weekly reports of the members are in {<text>}." } },
+  words: [{ zh: "周报 汇报 模板 文件夹 路径", en: "weekly report folder template path member" }],
+  replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
+});
+
 export const rosterNote = setting({
   id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
   type: text(200), normal: "",
@@ -857,8 +938,8 @@ export const identityModule = contract({
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
-  collections: [devices, memberFolders, groups, known, people],
-  settings: [rosterNote],
+  collections: [devices, folderMoves, memberFolders, groups, known, people],
+  settings: [memberFolder, rosterNote, weeklyFolder],
   points: [cardLines, members, identityReads],
   signals: [identityChanged],
   operations: {
@@ -871,19 +952,23 @@ export const identityModule = contract({
     getCard,
     invite,
     join,
+    keepFolders,
     linkRecords,
     listAgents,
     listDevices,
     openIdentity,
     openCard,
     openMembers,
+    planFolder,
     removeDevice,
     renewDevice,
     setDevice,
+    takeFolder,
     trustDevice,
     unlinkRecords,
     update,
     updateAgent,
+    updateFolders,
     updateGroup,
     updateKnown,
     updateMember,

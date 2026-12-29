@@ -9,6 +9,7 @@ import {
   listDevices,
   removeDevice,
   renewDevice,
+  takeFolder,
   trustDevice,
   unlinkRecords,
   update,
@@ -50,6 +51,8 @@ import { joining } from "./team/join/view.ts";
 import { W as joinWords } from "./team/join/words.ts";
 import { comparison } from "./team/devices/view.ts";
 import { available, colleague } from "./team/devices/devices.ts";
+import type { Waiting } from "./team/folders/keep.ts";
+import { folderSays, W as folderWords } from "./team/folders/words.ts";
 import { groupPage } from "./team/groups/page.ts";
 import type { Directory } from "./team/members/list.ts";
 import { memberPage } from "./team/members/page.ts";
@@ -75,7 +78,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
-  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean } | undefined;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -282,6 +285,16 @@ const IdentityPage = component(
       });
     };
 
+    const folderBar = () => {
+      const waits = team?.folders();
+      if (!waits) return null;
+      const { which, path } = waits;
+      return h(AlertBar, { key: "folder", tone: "warn", text: folderSays(waits), exits: waits.is === "occupied" ? [{ label: folderWords.mine, onPress: async ({ event }: From) => {
+        await stay.call(takeFolder, { which, path }, pressed(event));
+        toast(ground, { text: fill(folderWords.used, { path }) });
+      } }] : [] });
+    };
+
     return () => {
       if (error.value) {
         return h(
@@ -307,6 +320,7 @@ const IdentityPage = component(
 
       return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
         ...page.bars.map(bar => barOf(bar, page, info, own)),
+        folderBar(),
         !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
           h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
           rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
