@@ -13,9 +13,11 @@ export class ExportModule {
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: ExportPdfModule;
   readonly ui: Pick<Screens, "host" | "here">;
+  readonly #hold: (() => () => void) | undefined;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, hold?: () => () => void) {
+    this.#hold = hold;
     this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
     this.wordAdapter = wordAdapter;
     this.ui = ui;
@@ -40,6 +42,7 @@ export class ExportModule {
 
   /** A PDF with the last options: it only asks where to save. */
   async quick(note: ExportNoteRef): Promise<void> {
+    const done = this.#hold?.();
     try {
       const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
       if (!target || this.pdf.unloaded) return;
@@ -52,7 +55,7 @@ export class ExportModule {
       if (this.pdf.unloaded) return;
       console.error(error);
       this.say(notMade(error), "crit");
-    }
+    } finally { done?.(); }
   }
 
   async desktop(): Promise<PdfDesktopBackend> {
@@ -66,11 +69,12 @@ export class ExportModule {
   }
 
   run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
+    const done = this.#hold?.();
     return runExportOperation(input, {
       adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
       rememberDir: dir => this.pdf.rememberSettings(null, dir),
       fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
-    });
+    }).finally(done);
   }
 
   inLanguage([zh, en]: Words): string { return this.ui.host.language.peek() === "zh" ? zh : en; }

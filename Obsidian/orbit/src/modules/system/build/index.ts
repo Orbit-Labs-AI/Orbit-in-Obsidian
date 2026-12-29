@@ -97,25 +97,35 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
       releaseNotes: { async run() { const { version } = required(); host!.open("notes", version); } },
       updateGuide: { async run() { const { version } = required(); host!.open("guide", version); } },
       restartBuild: {
-        async run() {
+        async run({ action }) {
           const target = required();
-          if (!host || state.phase !== "ready" || !request) throw new Refusal("stale", buildStatus.fields.phase.options.unchecked);
+          if (action === "cancel" && (state.phase === "waiting" || state.phase === "paused")) {
+            reload?.stop();
+            context.work.forget("restart");
+            show({ phase: "ready", version: target.version });
+            return;
+          }
+          if (action || !host || (state.phase !== "ready" && state.phase !== "paused") || !request) throw new Refusal("stale", buildStatus.fields.phase.options.unchecked);
           const signal = AbortSignal.any([context.signal, request.signal]);
           reload = new Reload({
             once: run => context.work.once("restart", "idle", run),
             retry: (ms, run) => context.work.after(ms, "restart", run),
+            deadline(run) {
+              context.work.after(60_000, "wait-limit", run);
+              return () => context.work.forget("wait-limit");
+            },
             idle: run => host.idle(run),
             blocked: () => host.blocked(),
             save: () => host.save(),
             verify: () => host.verify(target, signal),
             restart: () => host.restart(),
-          }, phase => {
+          }, (phase, reason) => {
             if (signal.aborted) return;
             if (phase === "failed") {
               release = undefined;
               context.emit(diagnostic, { step: "system.update", level: "error" });
             }
-            show({ phase });
+            show({ phase, ...(phase !== "failed" && { version: target.version }), ...(reason && { reason }) });
           });
           reload.request();
         },

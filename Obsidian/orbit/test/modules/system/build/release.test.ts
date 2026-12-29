@@ -133,7 +133,7 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   let busy = true, wake: (() => void) | undefined, connected = true;
   const host: BuildHost = {
     version: "0.1.0-dev.24", hash, async installed() { return version; }, accepts: () => true, rollback: () => undefined,
-    changed: () => () => {}, idle: fn => { wake = fn; return () => { wake = undefined; }; }, blocked: () => busy,
+    changed: () => () => {}, idle: fn => { wake = fn; return () => { wake = undefined; }; }, blocked: () => busy ? "work" : undefined,
     async save() { calls.push("save"); }, async verify(release) { equal(release.version, version); calls.push("verify"); },
     open(which, target) { equal(target, version); calls.push(which); }, restart() { calls.push("restart"); return true; },
   };
@@ -148,11 +148,14 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   const device = new Here(world, [{ of: systemModule, load: () => import("../../../../src/modules/system/index.ts") }]);
   const orbit = await device.open();
   await world.finish(orbit.part("system").start());
-  await rejects(world.finish(orbit.me.call(restartBuild, {})), { code: "stale" });
+  await rejects(world.finish(orbit.me.call(restartBuild, {})), { code: "person-only" });
+  await rejects(world.finish(orbit.me.call(restartBuild, {}, { press: orbit.press() })), { code: "stale" });
   const result = await world.finish(orbit.me.call(checkBuild, {}));
   equal(result.out.phase, "ready");
   await world.finish(orbit.me.call(releaseNotes, {}));
-  await world.finish(orbit.me.call(restartBuild, {}));
+  const pending = orbit.me.call(restartBuild, {}, { press: orbit.press() });
+  await world.run(world.now + 200);
+  await pending;
   deepStrictEqual(calls, ["verify", "notes"]);
   busy = false;
   wake!();

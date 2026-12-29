@@ -143,7 +143,8 @@ export class Runs {
     const signal = AbortSignal.any([open, live.stop.signal]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
-    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
+    const release = work.hold("answer");
+    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]).finally(release);
     this.#clear();
     if (live.written && !open.aborted && live.why !== "unclear") {
       const settled = new AbortController();

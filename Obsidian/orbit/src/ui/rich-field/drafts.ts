@@ -55,6 +55,8 @@ export class Writing {
   onItsWay = false;
   settled = 0;
 
+  #release: (() => void) | undefined;
+  readonly #hold: (() => () => void) | undefined;
   #due = false;
   #edit = 0;
   #saved = 0;
@@ -71,7 +73,8 @@ export class Writing {
   #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
-  constructor(store: DraftStore, key: DraftKey, clock: FieldClock) {
+  constructor(store: DraftStore, key: DraftKey, clock: FieldClock, hold?: () => () => void) {
+    this.#hold = hold;
     this.#store = store;
     this.key = key;
     this.#clock = clock;
@@ -195,6 +198,7 @@ export class Writing {
 
   save(): void {
     if (this.#edit === this.#saved && this.kept !== "only here") return;
+    this.#release ??= this.#hold?.();
     this.#due = true;
     this.#writingLoop ??= this.#writeLoop();
   }
@@ -251,7 +255,11 @@ export class Writing {
       }
       if (targetForgetGen !== this.#forgetGen || edit !== this.#edit) return;
       this.#confirmed = kept === "kept" ? draft : undefined;
-      if (kept !== "only here") this.#saved = edit;
+      if (kept !== "only here") {
+        this.#saved = edit;
+        this.#release?.();
+        this.#release = undefined;
+      }
       if (kept !== this.kept) {
         this.kept = kept;
         this.tell();
@@ -325,8 +333,10 @@ export class Writings {
   readonly store: DraftStore;
   readonly clock: FieldClock;
   readonly #open = new Map<string, { writing: Writing; users: number }>();
+  readonly #hold: (() => () => void) | undefined;
 
-  constructor(store: DraftStore, clock: FieldClock) {
+  constructor(store: DraftStore, clock: FieldClock, hold?: () => () => void) {
+    this.#hold = hold;
     this.store = store;
     this.clock = clock;
   }
@@ -343,7 +353,7 @@ export class Writings {
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
     const name = JSON.stringify(key);
-    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock), users: 0 };
+    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock, this.#hold), users: 0 };
     const first = known.users === 0;
     this.#open.set(name, known);
     known.users++;

@@ -1,11 +1,13 @@
+import type { WaitingFor } from "../../../contracts/system-build.ts";
 import type { Stop } from "../../../kernel/index.ts";
 
-type Notify = (state: "waiting" | "failed" | "restarting") => void;
+type Notify = (state: "waiting" | "paused" | "failed" | "restarting", reason?: WaitingFor) => void;
 interface Window {
   once(run: () => Promise<void>): void;
   retry(ms: number, run: () => Promise<void>): void;
+  deadline(run: () => void): Stop;
   idle(run: () => void): Stop;
-  blocked(): boolean;
+  blocked(): WaitingFor | undefined;
   save(): Promise<void>;
   verify(): Promise<void>;
   restart(): boolean;
@@ -15,6 +17,7 @@ export class Reload {
   readonly #window: Window;
   readonly #tell: Notify;
   #watch: Stop | undefined;
+  #timeout: Stop | undefined;
   #next = 0;
   #stopped = false;
 
@@ -24,20 +27,30 @@ export class Reload {
   }
 
   request() {
-    this.#tell("waiting");
+    this.#tell("waiting", this.#window.blocked());
+    this.#timeout = this.#window.deadline(() => {
+      if (this.#stopped) return;
+      this.stop();
+      this.#tell("paused", this.#window.blocked());
+    });
     this.#window.once(this.#run);
   }
 
   stop() {
     this.#stopped = true;
+    this.#timeout?.();
     this.#watch?.();
   }
 
   #wait() {
     if (this.#stopped) return true;
-    if (!this.#window.blocked()) return false;
+    const reason = this.#window.blocked();
+    if (!reason) return false;
+    this.#tell("waiting", reason);
     this.#watch ??= this.#window.idle(() => {
-      if (this.#stopped || this.#window.blocked()) return;
+      if (this.#stopped) return;
+      const remaining = this.#window.blocked();
+      if (remaining) { this.#tell("waiting", remaining); return; }
       this.#watch?.();
       this.#watch = undefined;
       this.#window.once(this.#run);
@@ -47,14 +60,14 @@ export class Reload {
 
   #run = async () => {
     if (this.#wait()) return;
-    let verifying = false;
+    let checking = false;
     try {
       await this.#window.save();
       if (this.#wait()) return;
-      verifying = true;
+      checking = true;
       await this.#window.verify();
       if (this.#wait()) return;
-      verifying = false;
+      checking = false;
       if (this.#window.restart()) {
         this.stop();
         this.#tell("restarting");
@@ -63,7 +76,7 @@ export class Reload {
     } catch {
       if (this.#stopped) return;
     }
-    if (!verifying && this.#next < 3) this.#window.retry(500 * 2 ** this.#next++, this.#run);
+    if (!checking && this.#next < 3) this.#window.retry(500 * 2 ** this.#next++, this.#run);
     else {
       this.stop();
       this.#tell("failed");
