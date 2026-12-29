@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Work } from "../../../src/kernel/work.ts";
-import { updateSettings } from "../../../src/kernel/index.ts";
+import { settingsParts, updateSettings, type Line, type Lines as PartLines } from "../../../src/kernel/index.ts";
 import { diagnostic } from "../../../src/contracts/system.ts";
 import { clearCopies, getAccount } from "../../../src/contracts/forge-act.ts";
-import { connectGitHub, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
+import { accountPart, connectGitHub, forgeModule, readGitHub, rotate } from "../../../src/contracts/forge.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
 import { repo, response } from "./fake-github.ts";
@@ -18,6 +18,19 @@ const setup = async (options: Parameters<typeof start>[0] = {}) => {
   const change = (value: Parameters<typeof it.entry.change>[0], base?: string) =>
     world.finish(it.entry.change(value, me(), device.orbit.press(), base));
   return { ...it, set, account, change };
+};
+
+
+const linesOf = async (it: Awaited<ReturnType<typeof setup>>) => {
+  let draw: PartLines | undefined;
+  const stop = it.me().items(settingsParts, items => { draw = items.find(({ id }) => id === accountPart.id)?.code; });
+  await it.world.run();
+  stop();
+  assert.ok(draw, "the forge account settings part has lines");
+  let lines: readonly Line[] = [];
+  const off = draw(it.device.orbit.me, next => { lines = next; });
+  await it.world.run();
+  return { lines: () => lines, stop: () => { if (typeof off === "function") off(); } };
 };
 
 test("an enterprise address requires a press naming the exact host before the first byte and never inherits an old token", { tags: ["forge.settings"] }, async t => {
@@ -187,4 +200,118 @@ test("a device without a keychain can use a pasted token only until closing", as
   for (const disk of [device.disk, device.local]) for (const name of disk.names()) assert.ok(!disk.peek(name)?.includes(token));
   await begin();
   assert.equal(await account(), null);
+});
+
+test("a connected GitHub account offers switch account beside disconnect and tells a rejected token apart", { tags: ["forge.settings"] }, async t => {
+  const it = await setup(), { device, world, change, read, fake } = it;
+  t.after(() => device.close());
+  const shown = await linesOf(it);
+  t.after(() => shown.stop());
+  const item = () => {
+    const line = shown.lines().find(line => line.kind === "item");
+    assert.ok(line && line.kind === "item");
+    return line;
+  };
+  assert.deepEqual(item().name, { zh: "还没有连接 GitHub", en: "Not connected to GitHub" });
+  assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
+  const firstAct = item().acts![0]!;
+  assert.ok("opens" in firstAct && firstAct.opens.id === connectGitHub.id);
+  await change(token);
+  await world.run();
+  assert.deepEqual(item().name, { zh: "@alice · github.com", en: "@alice · github.com" });
+  assert.deepEqual(item().beside, { zh: "访问令牌 · 钥匙串", en: "Access token · keychain" });
+  assert.deepEqual(item().acts?.map(act => act.name), [
+    { zh: "更换账号", en: "Switch account" },
+    { zh: "断开连接", en: "Disconnect" },
+  ]);
+  const [switchAct, disconnectAct] = item().acts!;
+  assert.ok(switchAct && "opens" in switchAct && switchAct.opens.id === connectGitHub.id && switchAct.icon === "repeat");
+  assert.ok(disconnectAct && "by" in disconnectAct && disconnectAct.by.id === rotate.id && disconnectAct.icon === "log-out");
+  fake.intercept = () => response(401);
+  await read();
+  await world.run();
+  assert.deepEqual(item().name, { zh: "GitHub 令牌已失效", en: "GitHub token is no longer valid" });
+  assert.deepEqual(item().beside, { zh: "令牌被拒绝", en: "Token rejected" });
+  assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
+});
+
+test("the connect dialog wraps both steps in a SettingSheet, keeps the replacement notice when switching, and discards a cancelled ticket", { tags: ["forge.settings"] }, async t => {
+  const { device, world, change, account } = await setup({ team: true });
+  t.after(() => device.close());
+  const first = await change(token);
+  assert.ok("ticket" in first);
+  await change({ accept: first.ticket });
+  assert.equal((await account())?.login, "alice");
+  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
+  t.after(() => { pages.end(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
+  await world.run();
+  dom.flushFrames();
+  assert.equal(dom.errors.length, 0);
+  assert.ok(el.querySelector(".orbit-setting-sheet"));
+  const notice = "Currently connected @alice; connecting a new account will clear the old account’s copies on this device.";
+  assert.ok(el.textContent?.includes(notice));
+  assert.ok(el.textContent?.includes("This token will go only to https://api.github.com."));
+  const input = el.querySelector<HTMLInputElement>("input");
+  assert.ok(input);
+  input.value = "synthetic-second-entry";
+  input.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+  await world.run();
+  dom.flushFrames();
+  const connect = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect to github.com"));
+  assert.ok(connect);
+  assert.equal(connect.getAttribute("data-tone"), "main");
+  assert.equal(connect.hasAttribute("data-blocked"), false);
+  connect.click();
+  await world.run();
+  dom.flushFrames();
+  assert.equal(dom.errors.length, 0);
+  const text = el.textContent ?? "";
+  assert.ok(text.includes("GitHub verified @bob on github.com."));
+  assert.ok(text.includes(notice));
+  const use = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Use another account"));
+  const accept = [...el.querySelectorAll("button")].find(button => button.textContent?.includes("Connect as @bob"));
+  assert.ok(use && accept);
+  assert.equal(accept.getAttribute("data-tone"), "main");
+  assert.equal([...el.querySelectorAll("button")].filter(button => button.getAttribute("data-tone") === "main").length, 1);
+  use.click();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(el.querySelector("input"));
+  assert.ok(!el.textContent?.includes("@bob"));
+  assert.equal(await account(), null);
+  close();
+});
+
+test("the connect dialog names a custom GitHub host in its primary action and hides the computer sign-in there", { tags: ["forge.settings"] }, async t => {
+  const processes = {
+    run: async () => ({ code: 0, out: new TextEncoder().encode(""), err: "" }),
+    open: () => assert.fail(),
+  };
+  const { device, world, set } = await setup({ processes });
+  t.after(() => device.close());
+  const dom = domHost(), pages = new Pages(device.orbit, dom.host);
+  t.after(() => { pages.end(); dom.dispose(); });
+  const show = async () => {
+    const el = dom.win.document.createElement("div");
+    const close = pages.open(el, forgeModule, connectGitHub, { input: {} });
+    await world.run();
+    dom.flushFrames();
+    assert.equal(dom.errors.length, 0);
+    return { el, close };
+  };
+  const standard = await show();
+  assert.ok([...standard.el.querySelectorAll("button")].some(button => button.textContent?.includes("Use a sign-in on this computer")));
+  standard.close();
+  await set({ "forge.api-address": custom });
+  const enterprise = await show();
+  const text = enterprise.el.textContent ?? "";
+  assert.ok(text.includes("This token will go only to https://source.example/api/v3."));
+  assert.ok(text.includes("Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."));
+  assert.ok(!text.includes("Use a sign-in on this computer"));
+  const primaries = [...enterprise.el.querySelectorAll("button")].filter(button => button.getAttribute("data-tone") === "main");
+  assert.equal(primaries.length, 1);
+  assert.ok(primaries[0]!.textContent?.includes("Connect to source.example"));
+  enterprise.close();
 });
