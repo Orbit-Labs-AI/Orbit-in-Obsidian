@@ -146,7 +146,6 @@ export const goes = [
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
   { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
-  { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
@@ -189,8 +188,6 @@ export const goes = [
   { kind: "operation", id: "alphaino.send-question", gate: "asks", zone: "agent", instead: "Change to agent may for the authorized run; model.create-consent and budget limits gate once, never per call." },
   { kind: "operation", id: "alphaino.set-next", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; reversible device attachment and model draft." },
   { kind: "operation", id: "alphaino.update-chat", gate: "asks", zone: "agent", instead: "Change to agent may with Undo; reversible title or model change." },
-  { kind: "operation", id: "model.choose", gate: "never", zone: "agent", instead: "Change to agent may with Undo; model.create-consent gates outbound text." },
-  { kind: "operation", id: "model.delete-consent", gate: "never", zone: "agent", instead: "Change to agent may with Undo; revoking consent is reversible." },
 
   { kind: "operation", id: "docmodel.drop-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
   { kind: "operation", id: "docmodel.set-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
