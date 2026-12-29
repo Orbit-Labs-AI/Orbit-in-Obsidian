@@ -58,6 +58,8 @@ const coverage = named(list(key("comment"), Number.MAX_SAFE_INTEGER), Number.MAX
 export const threads = collection({
   id: "comment.threads",
   feature: "comment.write",
+  oldRights: {},
+  oldStates: ["resolved"],
   name: { zh: "讨论", en: "Threads" },
   key: { thread: key("thread") },
   fields: {
@@ -78,6 +80,7 @@ export const threads = collection({
 export const comments = collection({
   id: "comment.comments",
   feature: "comment.reply",
+  oldRights: {},
   name: { zh: "评论", en: "Comments" },
   key: { comment: key("comment") },
   fields: {

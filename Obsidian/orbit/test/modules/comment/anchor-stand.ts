@@ -1,5 +1,5 @@
 import { oldPassages } from "../../../src/modules/anchor/old.ts";
-import { anchorModule, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
+import { anchorModule, oldPassagesWriter, passages, type AnchorKey, type Anchors, type Evidence, type Shown } from "../../../src/contracts/anchor.ts";
 import { implement, Refusal, type Key, type Module } from "../../../src/kernel/index.ts";
 
 export const NOTE: Key<"file"> = "file:k7m2q9xd4p";
@@ -30,15 +30,15 @@ export const engine: Anchors = {
 };
 export const anchorStand: Module = {
   of: anchorModule,
-  load: async () => ({ default: implement(anchorModule, () => ({
+  load: async () => ({ default: implement(anchorModule, context => ({
     operations: {
-      importTeamPassages: oldPassages.writer.take, importSoloPassages: oldPassages.writer.take,
+      importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
       createAnchor: (tx, { file, read: evidence }) => ({ anchor: tx.create(passages, { file, read: evidence }) }),
       getPassage: () => ({ passages: [] }),
       moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
       setSeen: () => {},
       setStep: () => {},
     },
-    gives: { "anchor.anchors": engine, "anchor.old-passages": oldPassages },
+    gives: { "anchor.anchors": engine, "anchor.old-passages": oldPassages(context) },
   })) }),
 };

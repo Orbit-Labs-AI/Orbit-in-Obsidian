@@ -86,6 +86,7 @@ export type OldPassage = Of<typeof oldPassage>;
 export const passages = collection({
   id: "anchor.passages",
   feature: "anchor.find",
+  oldRights: {},
   name: { zh: "所指的原文", en: "Passages that are pointed at" },
   key: { key: key("anchor") },
   fields: {

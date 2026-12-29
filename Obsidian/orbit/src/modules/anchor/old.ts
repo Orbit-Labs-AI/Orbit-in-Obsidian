@@ -1,60 +1,110 @@
 import { oldAnchor } from "../../contracts/comment.ts";
 import { oldPassage, oldPassagesWriter, type passages, type OldPassage } from "../../contracts/anchor.ts";
-import type { OldFile, OldKind, OldRemark } from "../../contracts/old-records.ts";
-import { digest, type Key } from "../../kernel/index.ts";
-import { acceptsPost, discussions, hints, login, signed, unread, validId, withHistory } from "../../shared/old-discussion.ts";
-import { canonical, plain, sha256 } from "../../shared/old.ts";
+import type { OldFile, OldKind } from "../../contracts/old-records.ts";
+import { digest, same, type Key, type Look } from "../../kernel/index.ts";
+import {
+  acceptsAdmin, acceptsPost, discussions, hints, isPrivatePath, login, signed, unread, validId, waitingRemark,
+  type CommentEvent,
+} from "../../shared/old-discussion.ts";
+import { canonical, plain, sha256, timeOf } from "../../shared/old.ts";
 
 type Hint = { file: OldFile; value: Record<string, unknown> };
 
-function evidence(a: Record<string, unknown>, origin?: unknown, range?: unknown): OldPassage | undefined {
+function rangeOfAnchor(anchor: Record<string, unknown>, range: unknown, events: readonly CommentEvent[]): Record<string, unknown> | undefined {
+  if (!plain(range)) return undefined;
+  const key = sha256(canonical(anchor));
+  if (range.anchor === key) return range;
+  const chosen = events.find(e => plain(e.patch.anchor) && sha256(canonical(e.patch.anchor)) === range.anchor)?.patch.anchor;
+  return plain(chosen) && sha256(canonical({ ...chosen, path: anchor.path })) === key ? { ...range, anchor: key } : undefined;
+}
+
+function evidence(a: Record<string, unknown>, origin?: unknown, range?: Record<string, unknown>): OldPassage | undefined {
   if (typeof a.quote !== "string" || !a.quote.trim() || typeof a.from !== "number" || a.to !== a.from + a.quote.length
     || typeof a.textHash !== "string" || !/^[a-f0-9]{64}$/.test(a.textHash)) return;
-  const details = plain(range) && range.anchor === sha256(canonical(a)) ? range : undefined;
   const read = oldPassage.check({
     text: a.textHash, from: a.from, quote: a.quote, before: a.prefix, after: a.suffix,
-    length: details?.length ?? a.quote.length, headings: plain(origin) ? origin.headings : [],
+    length: range?.length ?? a.quote.length, headings: plain(origin) ? origin.headings : [],
   });
   return read.ok && read.value.length >= a.quote.length ? read.value : undefined;
 }
 
-export const oldPassages: OldKind<typeof passages> = {
-  feature: oldPassagesWriter.team.feature, writer: withHistory(oldPassagesWriter),
-  accepts: (path, event) => acceptsPost(path, event) || hints.test(path),
-  async *read(source) {
-    const selected = new Map<string, Hint[]>(), remarks: OldRemark[] = [];
-    const roots = await discussions(source, remarks, (file, value) => {
-      if (value.source === "mapped" || value.source === "confirmed") return true;
-      if (value.source !== "selected" || !validId(value.topicId) || !login(value.writer)) return false;
-      if (!selected.has(value.topicId)) selected.set(value.topicId, []);
-      selected.get(value.topicId)!.push({ file, value });
-      return true;
-    });
-    for (const remark of remarks) if (remark.path && hints.test(remark.path)) yield { remark, unread: true };
-    for (const { root, place, on, hidden } of roots) {
-      const current = root.state.values.anchor;
-      if (!plain(current) || current.kind !== "range") continue;
-      const key = oldAnchor(root.id), file = on as Key<"file"> | null, made = signed(root.first);
-      const base = { from: source.edition + ":anchors", place, made, marks: { file: digest(place) } };
-      const events = root.events.filter(e => plain(e.patch.anchor));
-      let first: OldPassage | undefined;
-      for (const e of events) {
-        const read = evidence(e.patch.anchor as Record<string, unknown>, e.patch.origin, e.patch.range);
-        if (!read) { if (!hidden) yield { remark: unread(e), unread: true }; continue; }
-        first ??= read;
-        yield { key, private: hidden, record: { ...base, ...signed(e), values: { file, old: { first, last: first === read ? null : read } } } };
+export function oldPassages(_look: Look): OldKind<typeof passages> {
+  return {
+    feature: oldPassagesWriter.team.feature,
+    writer: oldPassagesWriter,
+    accepts: (path, event) => acceptsPost(path, event) || acceptsAdmin(path, event) || hints.test(path),
+    async *read(source) {
+      const selected = new Map<string, Hint[]>();
+      const { discussions: roots, remarks } = await discussions(source, (file, value) => {
+        if (!hints.test(file.path)) return true;
+        if (value.source === "mapped" || value.source === "confirmed") return true;
+        if (value.source !== "selected" || !validId(value.topicId) || !login(value.writer)
+          || typeof value.at !== "string" || !Number.isFinite(timeOf(value.at))) return false;
+        let list = selected.get(value.topicId);
+        if (!list) selected.set(value.topicId, list = []);
+        list.push({ file, value });
+        return true;
+      });
+      for (const item of remarks) if ("remark" in item && item.remark.path && (hints.test(item.remark.path) || item.private)) yield item;
+      let work = 0;
+      for (const { root, place, on, hidden } of roots) {
+        if (++work % 64 === 0) await source.pause();
+        const current = root.state.values.anchor;
+        if (!plain(current) || current.kind !== "range") continue;
+        const key = oldAnchor(root.id);
+        if (!on) {
+          yield waitingRemark(place, hidden, key);
+          continue;
+        }
+        const file = on as Key<"file">, made = signed(root.first);
+        const base = { from: source.edition + ":anchors", place, made, marks: { file: digest(place) } };
+        const anchorEvents = root.events.filter(e => plain(e.patch.anchor));
+        let first: OldPassage | undefined, latest: OldPassage | undefined, latestStamp = made, activeRange: unknown;
+        let rev = 0;
+        for (const e of anchorEvents) {
+          if ("range" in e.patch) activeRange = e.patch.range;
+          const a = e.patch.anchor as Record<string, unknown>;
+          if (a.kind === "document") continue;
+          const matchedRange = rangeOfAnchor(a, activeRange ?? root.state.values.range, anchorEvents);
+          const read = evidence(a, e.patch.origin ?? root.first.patch.origin, matchedRange);
+          if (!read) {
+            if (hidden) yield waitingRemark(place, true);
+            else yield { remark: unread(e), unread: true };
+            continue;
+          }
+          rev++;
+          if (!first) first = read;
+          else if (!same(read, first)) latest = read;
+          latestStamp = signed(e);
+        }
+        if (!first) continue;
+        const currentHash = sha256(canonical(current));
+        const choices = (selected.get(root.id) ?? []).slice().sort((a, b) => timeOf(String(a.value.at)) - timeOf(String(b.value.at)) || String(a.value.at).localeCompare(String(b.value.at)));
+        for (const hint of choices) {
+          const h = hint.value;
+          const hintPath = typeof h.path === "string" ? h.path : "";
+          const hintAt = String(h.at);
+          const hintHidden = hidden || isPrivatePath(source, hintPath, hintAt);
+          if (h.anchorHash !== currentHash) continue;
+          if (!hintPath || source.file(hintPath, hintAt) !== on) continue;
+          const read = evidence(h);
+          if (!read) {
+            if (hintHidden) yield waitingRemark(hintPath || place, true);
+            else yield { remark: unread(hint.file), unread: true };
+            continue;
+          }
+          rev++;
+          latest = same(read, first) ? undefined : read;
+          latestStamp = { by: { person: h.writer as string }, at: hintAt };
+        }
+        yield {
+          key, private: hidden,
+          record: {
+            ...base, ...latestStamp, rev,
+            values: { file, old: { first, last: latest ?? null } },
+          },
+        };
       }
-      if (!first) continue;
-      const choices = selected.get(root.id) ?? [];
-      for (const hint of choices.sort((a, b) => String(a.value.at).localeCompare(String(b.value.at)))) {
-        const h = hint.value;
-        if (h.anchorHash !== sha256(canonical(current)) || h.path !== place) continue;
-        const last = evidence(h);
-        if (!last) { if (!hidden) yield { remark: unread(hint.file), unread: true }; continue; }
-        yield { key, private: hidden, record: {
-          ...base, by: { person: h.writer as string }, at: h.at as string, values: { file, old: { first, last } },
-        } };
-      }
-    }
-  },
-};
+    },
+  };
+}

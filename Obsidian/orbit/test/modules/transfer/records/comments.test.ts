@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { anchorModule, passages } from "../../../../src/contracts/anchor.ts";
 import { commentModule, comments, createComment, replyTo, resolveThread, threadOf, threads } from "../../../../src/contracts/comment.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
-import { contract, digest, implement, operation, shape, type Setup } from "../../../../src/kernel/index.ts";
+import { contract, digest, implement, operation, resolveConflict, shape, type Setup } from "../../../../src/kernel/index.ts";
+import { canonical, sha256 } from "../../../../src/shared/old.ts";
+import { Hub } from "../../../kit/world/carriers.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { shownOf, versionOf } from "../../../../src/modules/anchor/rules.ts";
 import { parse } from "../../../../src/shared/markdown/parser.ts";
@@ -17,9 +19,9 @@ const read = operation({ id: "transfer.run", feature: "transfer.import-records",
 const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
 const key = (id: string) => `comment:${digest(id)}` as const;
 
-async function setup(store: string) {
-  const state = oldStore(store), { host, expected } = state, world = new World();
-  const person = expected.edition === "team" ? "linwei" : "me";
+async function setup(store: string, world = new World(), personOverride?: string) {
+  const state = oldStore(store), { host, expected } = state;
+  const person = personOverride ?? (expected.edition === "team" ? "linwei" : "me");
   let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
   const device = new Device(world, [
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
@@ -120,7 +122,8 @@ test("private words and replies stay outside the log and report until the page i
   host.private = path => path === root!.page;
   host.file = () => null;
   assert.deepEqual((await run()).added, []);
-  assert.equal(reports[0]!.counts.find(c => c.kind === comments.id)?.waiting, 5);
+  assert.equal(reports[0]!.private?.counts.find(c => c.kind === comments.id)?.waiting, 5);
+  assert.equal(reports[0]!.counts.find(c => c.kind === comments.id)?.seen, 0);
   assert.ok(!JSON.stringify(reports[0]).includes(root!.text));
   assert.equal([...me.all(passages)].length, 0);
   host.private = () => false;
@@ -299,4 +302,415 @@ test("a decision owner's closing post keeps its words and resolves earlier roots
   assert.equal(me.get(comments, key(closing.entityId))?.said.text, closing.patch.text);
   assert.equal(me.get(threads, threadOf(key(post.entityId)))?.resolved, true);
   await device.close();
+});
+
+const u = (n: number) => `a0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const addJson = (files: Map<string, Buffer>, path: string, value: unknown) =>
+  files.set(path, Buffer.from(JSON.stringify(value)));
+
+test("blocker 1: purge receipts with reaction/ballot tuples purge roots and cascade to offline replies", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, device, reports, orbit: { me } } = await setup("team-dev23");
+  const rootId = u(101), replyId = u(102), nestedId = u(103), decId = u(104), decCommentId = u(105);
+  const anchor = { kind: "document", path: "Docs/公开手册.md" };
+  addJson(files, `Collaboration/log/events/2026-09/${u(201)}.json`, {
+    schema: 1, id: u(201), entity: "comment", entityId: rootId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: rootId, parentId: "", anchor, text: "Purged root with reaction", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(202)}.json`, {
+    schema: 1, id: u(202), entity: "reaction", entityId: `${rootId}--chenmo`, actor: "chenmo", at: "2026-09-10T10:01:00.000Z", parents: [],
+    patch: { owner: "chenmo", commentId: rootId, value: "like" },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(203)}.json`, {
+    schema: 1, id: u(203), entity: "comment", entityId: replyId, actor: "mayabrooks", at: "2026-09-10T10:02:00.000Z", parents: [],
+    patch: { owner: "mayabrooks", taskId: "", decisionId: "", documentId: rootId, parentId: rootId, text: "Offline reply to purged root", authors: ["mayabrooks"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(204)}.json`, {
+    schema: 1, id: u(204), entity: "comment", entityId: nestedId, actor: "chenmo", at: "2026-09-10T10:03:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: "", decisionId: "", documentId: rootId, parentId: replyId, text: "Nested offline reply", authors: ["chenmo"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(205)}.json`, {
+    schema: 1, id: u(205), entity: "comment", entityId: decCommentId, actor: "linwei", at: "2026-09-10T10:04:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: decId, documentId: "", parentId: "", text: "Comment under purged decision", authors: ["linwei"] },
+  });
+  const purgePath = `Collaboration/log/purged/${u(206)}.json`;
+  addJson(files, purgePath, {
+    schema: 1, id: u(206), actor: "linwei", at: "2026-09-10T10:10:00.000Z",
+    entities: [["comment", rootId], ["reaction", `${rootId}--chenmo`], ["decision", decId], ["ballot", `${decId}--chenmo`]],
+  });
+  await run();
+  assert.equal(me.fate(comments, key(rootId)), "deleted");
+  assert.equal(me.fate(comments, key(replyId)), "deleted");
+  assert.equal(me.fate(comments, key(nestedId)), "deleted");
+  assert.equal(me.fate(comments, key(decCommentId)), "deleted");
+  assert.equal(reports[0]!.remarks.some(r => r.path === purgePath), false);
+  await device.close();
+});
+
+test("blocker 2: unmatched pages wait named without words and broken private records never leak words", { tags: ["comment.legacy-records", "anchor.legacy-records"] }, async () => {
+  const { run, files, host, device, reports, orbit: { me } } = await setup("team-dev23");
+  const baseFile = host.file, basePrivate = host.private, baseMoved = host.moved;
+  host.file = (path, at) => path === "Docs/NotSyncedYet.md" || path.startsWith("私有/") ? null : baseFile(path, at);
+  host.private = path => path.startsWith("私有/") || basePrivate(path);
+  host.moved = (path, at) => path === "Docs/MovedPrivate.md" ? "私有/MovedPrivate.md" : baseMoved(path, at);
+  const unRoot = u(301), unReply = u(302), privRoot = u(303), privReply = u(304), movedRoot = u(305);
+  addJson(files, `Collaboration/log/events/2026-09/${u(311)}.json`, {
+    schema: 1, id: u(311), entity: "comment", entityId: unRoot, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: unRoot, parentId: "", anchor: { kind: "document", path: "Docs/NotSyncedYet.md" }, text: "UNMATCHED_SECRET_ROOT", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(312)}.json`, {
+    schema: 1, id: u(312), entity: "comment", entityId: unReply, actor: "chenmo", at: "2026-09-10T10:01:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: "", decisionId: "", documentId: unRoot, parentId: unRoot, text: "UNMATCHED_SECRET_REPLY", authors: ["chenmo"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(313)}.json`, {
+    schema: 1, id: u(313), entity: "comment", entityId: privRoot, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(399)],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: privRoot, parentId: "", anchor: { kind: "document", path: "私有/DamagedPrivate.md" }, text: "TOP_SECRET_BROKEN_EVENT", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(314)}.json`, {
+    schema: 1, id: u(314), entity: "comment", entityId: privReply, actor: "linwei", at: "2026-09-10T10:03:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: privRoot, parentId: privRoot, text: "TOP_SECRET_BROKEN_REPLY", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(315)}.json`, {
+    schema: 1, id: u(315), entity: "comment", entityId: movedRoot, actor: "linwei", at: "2026-09-10T10:04:00.000Z", parents: [u(398)],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: movedRoot, parentId: "", anchor: { kind: "document", path: "Docs/MovedPrivate.md" }, text: "TOP_SECRET_MOVED_PRIVATE", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/state/anchors/${privRoot}--linwei--11111111.json`, {
+    schema: 1, topicId: privRoot, writer: "linwei", device: "11111111", source: "unknown", anchorHash: "0".repeat(64),
+    at: "2026-09-10T10:05:00.000Z", path: "私有/DamagedPrivate.md", textHash: "0".repeat(64), from: 0, to: 10, quote: "TOP_SECRET_HINT_QUOTE", prefix: "", suffix: "",
+  });
+  await run();
+  const report = reports[0]!;
+  const allJson = JSON.stringify(report);
+  assert.ok(!allJson.includes("UNMATCHED_SECRET_"));
+  assert.ok(!allJson.includes("TOP_SECRET_"));
+  const cCount = report.counts.find(c => c.kind === comments.id)!;
+  assert.equal(cCount.waiting, 2);
+  assert.equal(cCount.unread, 0);
+  assert.ok(report.remarks.some(r => r.is === "waiting" && r.path === "Docs/NotSyncedYet.md" && !r.words));
+  assert.equal(report.remarks.some(r => r.path?.includes("DamagedPrivate") || r.path?.includes("MovedPrivate")), false);
+  host.file = (path, at) => path === "Docs/NotSyncedYet.md" ? "file:Docs/NotSyncedYet.md" : baseFile(path, at);
+  await run();
+  assert.equal(me.get(comments, key(unRoot))?.said.text, "UNMATCHED_SECRET_ROOT");
+  assert.equal(me.get(comments, key(unReply))?.said.text, "UNMATCHED_SECRET_REPLY");
+  await device.close();
+});
+
+test("blocker 3: settled conflict survives reactions, multi-step fork stays, delete beats concurrent edit, post-delete restore surfaces words", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, world, device, reports, orbit: { me } } = await setup("team-dev23");
+  const conflictId = u(401), forkId = u(402), delEditId = u(403), restoreId = u(404);
+  const docAnchor = (id: string) => ({ kind: "document", path: "Docs/公开手册.md" });
+  addJson(files, `Collaboration/log/events/2026-09/${u(410)}.json`, {
+    schema: 1, id: u(410), entity: "comment", entityId: conflictId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: conflictId, parentId: "", anchor: docAnchor(conflictId), text: "Base", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(411)}.json`, {
+    schema: 1, id: u(411), entity: "comment", entityId: conflictId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(410)],
+    patch: { text: "Version B", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(412)}.json`, {
+    schema: 1, id: u(412), entity: "comment", entityId: conflictId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(410)],
+    patch: { text: "Version A", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(420)}.json`, {
+    schema: 1, id: u(420), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: forkId, parentId: "", anchor: docAnchor(forkId), text: "Fork base", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(421)}.json`, {
+    schema: 1, id: u(421), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:03:00.000Z", parents: [u(420)],
+    patch: { text: "Device B words", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(430)}.json`, {
+    schema: 1, id: u(430), entity: "comment", entityId: delEditId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: delEditId, parentId: "", anchor: docAnchor(delEditId), text: "Before delete", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(431)}.json`, {
+    schema: 1, id: u(431), entity: "comment", entityId: delEditId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(430)],
+    patch: { deleted: true, authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(432)}.json`, {
+    schema: 1, id: u(432), entity: "comment", entityId: delEditId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(430)],
+    patch: { text: "Concurrent edit after delete time", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(440)}.json`, {
+    schema: 1, id: u(440), entity: "comment", entityId: restoreId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: restoreId, parentId: "", anchor: docAnchor(restoreId), text: "Soft deleted then restored", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(441)}.json`, {
+    schema: 1, id: u(441), entity: "comment", entityId: restoreId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(440)],
+    patch: { deleted: true, authors: ["linwei"] },
+  });
+  await run();
+  assert.equal(me.fate(comments, key(delEditId)), "deleted");
+  assert.equal(me.deleted(comments, key(delEditId))?.said.text, "Concurrent edit after delete time");
+  assert.equal(me.fate(comments, key(restoreId)), "deleted");
+  const conflicted = me.get(comments, key(conflictId))!;
+  assert.equal(conflicted.said.text, "Version A");
+  const rivalB = conflicted.$.open.find(o => o.is === "other-value" && o.field === "said")!;
+  assert.ok(rivalB);
+  await world.finish(me.call(resolveConflict, { of: comments.id, key: key(conflictId), field: "said", take: rivalB.wrote.act }, { expect: conflicted.$.revision }));
+  assert.equal(me.get(comments, key(conflictId))?.said.text, "Version B");
+  assert.equal(me.get(comments, key(conflictId))?.$.open.length, 0);
+  addJson(files, `Collaboration/log/events/2026-09/${u(413)}.json`, {
+    schema: 1, id: u(413), entity: "reaction", entityId: `${conflictId}--chenmo`, actor: "chenmo", at: "2026-09-10T10:05:00.000Z", parents: [],
+    patch: { owner: "chenmo", commentId: conflictId, value: "like" },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(422)}.json`, {
+    schema: 1, id: u(422), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(420)],
+    patch: { text: "Device A step 1", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(423)}.json`, {
+    schema: 1, id: u(423), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(422)],
+    patch: { text: "Device A final", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(442)}.json`, {
+    schema: 1, id: u(442), entity: "comment", entityId: restoreId, actor: "linwei", at: "2026-09-10T10:05:00.000Z", parents: [u(441)],
+    patch: { deleted: false, authors: ["linwei"] },
+  });
+  const second = await run();
+  const afterConflict = me.get(comments, key(conflictId))!;
+  assert.equal(afterConflict.said.text, "Version B");
+  assert.deepEqual(afterConflict.$.open, []);
+  assert.equal(afterConflict.reactions.chenmo, "like");
+  const forked = me.get(comments, key(forkId))!;
+  const forkTexts = [forked.said.text, ...forked.$.open.flatMap(o => o.is === "other-value" && o.field === "said" ? [(o.value as { text: string }).text] : [])].sort();
+  assert.deepEqual(forkTexts, ["Device A final", "Device B words"]);
+  assert.equal(me.fate(comments, key(restoreId)), "deleted");
+  assert.ok(second.warnings.includes("deleted-here"));
+  assert.ok(reports.at(-1)!.remarks.some(r => r.is === "deleted-here" && r.id === key(restoreId) && r.words?.includes("Soft deleted then restored")));
+  await device.close();
+});
+
+test("blocker 3 (two devices): colleague switching later brings offline fork without losing either wording or rolling back newer state", { tags: ["comment.legacy-records"] }, async () => {
+  const world = new World(), hub = new Hub(world);
+  const a = await setup("team-dev23", world, "linwei"), b = await setup("team-dev23", world, "chenmo");
+  const forkId = u(450), staleId = u(451);
+  const base = (id: string, ev: string, text: string) => ({
+    schema: 1, id: ev, entity: "comment", entityId: id, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: id, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text, authors: ["linwei"] },
+  });
+  for (const side of [a, b]) {
+    addJson(side.files, `Collaboration/log/events/2026-09/${u(460)}.json`, base(forkId, u(460), "Fork root"));
+    addJson(side.files, `Collaboration/log/events/2026-09/${u(470)}.json`, base(staleId, u(470), "Stale root"));
+  }
+  addJson(b.files, `Collaboration/log/events/2026-09/${u(461)}.json`, {
+    schema: 1, id: u(461), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:03:00.000Z", parents: [u(460)],
+    patch: { text: "Colleague B edit", authors: ["linwei"] },
+  });
+  addJson(a.files, `Collaboration/log/events/2026-09/${u(462)}.json`, {
+    schema: 1, id: u(462), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(460)],
+    patch: { text: "Colleague A step 1", authors: ["linwei"] },
+  });
+  addJson(a.files, `Collaboration/log/events/2026-09/${u(463)}.json`, {
+    schema: 1, id: u(463), entity: "comment", entityId: forkId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(462)],
+    patch: { text: "Colleague A step 2", authors: ["linwei"] },
+  });
+  addJson(b.files, `Collaboration/log/events/2026-09/${u(471)}.json`, {
+    schema: 1, id: u(471), entity: "comment", entityId: staleId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(470)],
+    patch: { text: "Stale step 1", authors: ["linwei"] },
+  });
+  addJson(b.files, `Collaboration/log/events/2026-09/${u(472)}.json`, {
+    schema: 1, id: u(472), entity: "comment", entityId: staleId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(471)],
+    patch: { text: "Stale final", authors: ["linwei"] },
+  });
+  addJson(a.files, `Collaboration/log/events/2026-09/${u(471)}.json`, {
+    schema: 1, id: u(471), entity: "comment", entityId: staleId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(470)],
+    patch: { text: "Stale step 1", authors: ["linwei"] },
+  });
+  await b.run();
+  const meet = async () => {
+    for (const side of [b, a, b, a]) {
+      await world.finish(hub.meet(side.device, "sync"));
+      await world.finish(side.device.orbit.still());
+    }
+  };
+  await meet();
+  await a.run();
+  await meet();
+  const rowFork = a.orbit.me.get(comments, key(forkId))!;
+  const texts = [rowFork.said.text, ...rowFork.$.open.flatMap(o => o.is === "other-value" && o.field === "said" ? [(o.value as { text: string }).text] : [])].sort();
+  assert.deepEqual(texts, ["Colleague A step 2", "Colleague B edit"]);
+  const rowStale = a.orbit.me.get(comments, key(staleId))!;
+  assert.equal(rowStale.said.text, "Stale final");
+  assert.deepEqual(rowStale.$.open, []);
+  await a.device.close();
+  await b.device.close();
+});
+
+test("blocker 4: oldThreads leaves task/decision claims unclaimed, orders resolved vs post-resolution reply, and handles Markdown task pages and admins", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, device, reports, orbit: { me } } = await setup("team-dev23");
+  const rootLate = u(501), replyLate = u(502);
+  addJson(files, `Collaboration/log/events/2026-09/${u(511)}.json`, {
+    schema: 1, id: u(511), entity: "comment", entityId: rootLate, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: rootLate, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text: "Resolved before reply", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(512)}.json`, {
+    schema: 1, id: u(512), entity: "comment", entityId: rootLate, actor: "linwei", at: "2026-09-10T10:05:00.000Z", parents: [u(511)],
+    patch: { resolved: true, authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(513)}.json`, {
+    schema: 1, id: u(513), entity: "comment", entityId: replyLate, actor: "chenmo", at: "2026-09-10T10:10:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: "", decisionId: "", documentId: rootLate, parentId: rootLate, text: "Reply after resolution", authors: ["chenmo"] },
+  });
+  const mdTaskId = "30000000-0000-4000-8000-000000000007";
+  const pageTaskId = "30000000-0000-4000-8000-000000000005";
+  const taskRoot1 = u(521), taskClose1 = u(522), taskRoot2 = u(523), taskClose2 = u(524);
+  addJson(files, `Collaboration/log/events/2026-09/${u(531)}.json`, {
+    schema: 1, id: u(531), entity: "comment", entityId: taskRoot1, actor: "chenmo", at: "2026-09-10T11:00:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: mdTaskId, decisionId: "", documentId: "", parentId: "", text: "Question on single-file MD task", authors: ["chenmo"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(532)}.json`, {
+    schema: 1, id: u(532), entity: "comment", entityId: taskClose1, actor: "mayabrooks", at: "2026-09-10T11:05:00.000Z", parents: [],
+    patch: { owner: "mayabrooks", taskId: mdTaskId, decisionId: "", documentId: "", parentId: "", text: "Assignee closing post", resolved: true, authors: ["mayabrooks"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(533)}.json`, {
+    schema: 1, id: u(533), entity: "comment", entityId: taskRoot2, actor: "chenmo", at: "2026-09-10T12:00:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: pageTaskId, decisionId: "", documentId: "", parentId: "", text: "Question on task closed by admin", authors: ["chenmo"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(534)}.json`, {
+    schema: 1, id: u(534), entity: "comment", entityId: taskClose2, actor: "linwei", at: "2026-09-10T12:05:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: pageTaskId, decisionId: "", documentId: "", parentId: "", text: "Admin closing post", resolved: true, authors: ["linwei"] },
+  });
+  await run();
+  const report = reports[0]!;
+  assert.ok(report.remarks.some(r => r.is === "unknown" && r.field === "decision"));
+  assert.ok(report.remarks.some(r => r.is === "unknown" && r.field === "task"));
+  const lateThread = me.get(threads, threadOf(key(rootLate)))!;
+  assert.equal(lateThread.resolved, null);
+  assert.ok(lateThread.$.open.some(o => o.is === "in-question" && o.field === "resolved" && o.since.includes("last")));
+  assert.equal(me.get(threads, threadOf(key(taskRoot1)))?.resolved, true);
+  assert.equal(me.get(threads, threadOf(key(taskRoot2)))?.resolved, true);
+  await device.close();
+});
+
+test("blocker 5: dev.23 log/admin and Layout 1 admin receipts are claimed and attribute actions to receipt.admin", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, device, reports, orbit: { me } } = await setup("team-dev23");
+  const c1 = u(601), e1 = u(611), e2 = u(612), c2 = u(602), e3 = u(613), e4 = u(614);
+  addJson(files, `Collaboration/log/events/2026-09/${e1}.json`, {
+    schema: 1, id: e1, entity: "comment", entityId: c1, actor: "mayabrooks", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "mayabrooks", taskId: "", decisionId: "", documentId: c1, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text: "Admin resolved via Layout 2 receipt", authors: ["mayabrooks"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${e2}.json`, {
+    schema: 1, id: e2, entity: "comment", entityId: c1, actor: "mayabrooks", at: "2026-09-10T10:05:00.000Z", parents: [e1],
+    patch: { resolved: true },
+  });
+  const rec2 = `Collaboration/log/admin/2026-09/${e2}.json`;
+  addJson(files, rec2, { schema: 1, event: e2, entity: "comment", entityId: c1, admin: "linwei", owner: "mayabrooks", at: "2026-09-10T10:05:00.000Z" });
+  addJson(files, `Agent/collaboration/events/2026-09/${e3}.json`, {
+    schema: 1, id: e3, entity: "comment", entityId: c2, actor: "chenmo", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "chenmo", taskId: "", decisionId: "", documentId: c2, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text: "Admin resolved via Layout 1 receipt", authors: ["chenmo"] },
+  });
+  addJson(files, `Agent/collaboration/events/2026-09/${e4}.json`, {
+    schema: 1, id: e4, entity: "comment", entityId: c2, actor: "chenmo", at: "2026-09-10T10:06:00.000Z", parents: [e3],
+    patch: { resolved: true },
+  });
+  const rec1 = `Agent/collaboration/admin/2026-09/${e4}.json`;
+  addJson(files, rec1, { schema: 1, event: e4, entity: "comment", entityId: c2, admin: "linwei", owner: "chenmo", at: "2026-09-10T10:06:00.000Z" });
+  const taskRec = `Collaboration/log/admin/2026-09/${u(615)}.json`;
+  addJson(files, taskRec, { schema: 1, event: u(615), entity: "task", entityId: u(616), admin: "linwei", owner: "chenmo", at: "2026-09-10T10:07:00.000Z" });
+  await run();
+  const report = reports[0]!;
+  assert.equal(report.remarks.some(r => r.path === rec2 || r.path === rec1), false);
+  assert.equal(report.remarks.some(r => r.path === "Collaboration/log/admin/2026-09/00000017-0000-4000-8000-00000000001e.json"), false);
+  assert.ok(report.remarks.some(r => r.is === "unknown" && r.path === taskRec));
+  assert.equal(me.wrote(threads, threadOf(key(c1)), "resolved")?.by?.person, "linwei");
+  assert.equal(me.wrote(threads, threadOf(key(c2)), "resolved")?.by?.person, "linwei");
+  await device.close();
+});
+
+test("blocker 6: Layout 1 hints, post-rename hints, document-to-range reattachment, and long-selection rename length", { tags: ["anchor.legacy-records"] }, async () => {
+  const { run, files, host, device, reports, orbit: { me } } = await setup("team-dev23");
+  const baseFile = host.file, baseMoved = host.moved;
+  host.file = (path, at) => path === "Docs/RenamedNew.md" ? "file:Docs/RenamedNew.md" : baseFile(path, at);
+  host.moved = (path, at) => path === "Docs/RenamedOld.md" ? "Docs/RenamedNew.md" : baseMoved(path, at);
+  const hash = "a".repeat(64);
+  const l1Id = u(701), drId = u(702), renId = u(703), longId = u(704);
+  const a1 = { kind: "range", path: "Docs/公开手册.md", textHash: hash, from: 0, to: 10, quote: "0123456789", prefix: "", suffix: "" };
+  addJson(files, `Agent/collaboration/events/2026-09/${u(711)}.json`, {
+    schema: 1, id: u(711), entity: "comment", entityId: l1Id, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: l1Id, parentId: "", anchor: a1, text: "Layout 1 hint thread", authors: ["linwei"] },
+  });
+  const l1HintPath = `Agent/collaboration/anchors/${l1Id}--linwei--11111111.json`;
+  addJson(files, l1HintPath, {
+    schema: 1, topicId: l1Id, writer: "linwei", device: "11111111", source: "selected", anchorHash: sha256(canonical(a1)),
+    at: "2026-09-10T10:05:00.000Z", path: "Docs/公开手册.md", textHash: hash, from: 20, to: 30, quote: "abcdefghij", prefix: "p", suffix: "s",
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(712)}.json`, {
+    schema: 1, id: u(712), entity: "comment", entityId: drId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: drId, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text: "Document then range", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(713)}.json`, {
+    schema: 1, id: u(713), entity: "comment", entityId: drId, actor: "linwei", at: "2026-09-10T10:05:00.000Z", parents: [u(712)],
+    patch: { anchor: a1, authors: ["linwei"] },
+  });
+  const aRen = { kind: "range", path: "Docs/RenamedOld.md", textHash: hash, from: 0, to: 10, quote: "0123456789", prefix: "", suffix: "" };
+  addJson(files, `Collaboration/log/events/2026-09/${u(714)}.json`, {
+    schema: 1, id: u(714), entity: "comment", entityId: renId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: renId, parentId: "", anchor: aRen, text: "Post-rename hint", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/state/anchors/${renId}--linwei--11111111.json`, {
+    schema: 1, topicId: renId, writer: "linwei", device: "11111111", source: "selected", anchorHash: sha256(canonical(aRen)),
+    at: "2026-09-10T10:06:00.000Z", path: "Docs/RenamedNew.md", textHash: hash, from: 40, to: 50, quote: "klmnopqrst", prefix: "", suffix: "",
+  });
+  const longQuote = "x".repeat(1000);
+  const aLong = { kind: "range", path: "Docs/RenamedOld.md", textHash: hash, from: 0, to: 1000, quote: longQuote, prefix: "", suffix: "" };
+  const aLongRenamed = { ...aLong, path: "Docs/RenamedNew.md" };
+  addJson(files, `Collaboration/log/events/2026-09/${u(715)}.json`, {
+    schema: 1, id: u(715), entity: "comment", entityId: longId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: longId, parentId: "", anchor: aLong, range: { anchor: sha256(canonical(aLong)), length: 4500 }, text: "Long selection rename", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(716)}.json`, {
+    schema: 1, id: u(716), entity: "comment", entityId: longId, actor: "linwei", at: "2026-09-10T10:06:00.000Z", parents: [u(715)],
+    patch: { anchor: aLongRenamed, authors: ["linwei"] },
+  });
+  await run();
+  const report = reports[0]!;
+  assert.equal(report.remarks.some(r => r.path === l1HintPath), false);
+  assert.equal(me.get(passages, me.get(threads, threadOf(key(l1Id)))!.anchors[0]!)?.old?.last?.quote, "abcdefghij");
+  assert.equal(report.remarks.some(r => r.path?.includes(u(712))), false);
+  assert.equal(me.get(passages, me.get(threads, threadOf(key(renId)))!.anchors[0]!)?.old?.last?.quote, "klmnopqrst");
+  const longPassage = me.get(passages, me.get(threads, threadOf(key(longId)))!.anchors[0]!)!;
+  assert.equal(longPassage.old?.first.length, 4500);
+  assert.equal((longPassage.old?.last ?? longPassage.old?.first)?.length, 4500);
+  await device.close();
+});
+
+test("blocker 7 & signed(): multi-event comment counts once and Personal ['me','agent'] keeps person 'me'", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, device, reports, orbit: { me } } = await setup("team-dev23");
+  for (const p of [...files.keys()]) if (p.includes("/events/") || p.includes("/packs/") || p.includes("/purged/") || p.includes("/admin/") || p.includes("/anchors/")) files.delete(p);
+  const cId = u(801);
+  addJson(files, `Collaboration/log/events/2026-09/${u(811)}.json`, {
+    schema: 1, id: u(811), entity: "comment", entityId: cId, actor: "linwei", at: "2026-09-10T10:00:00.000Z", parents: [],
+    patch: { owner: "linwei", taskId: "", decisionId: "", documentId: cId, parentId: "", anchor: { kind: "document", path: "Docs/公开手册.md" }, text: "v1", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(812)}.json`, {
+    schema: 1, id: u(812), entity: "comment", entityId: cId, actor: "linwei", at: "2026-09-10T10:01:00.000Z", parents: [u(811)],
+    patch: { text: "v2", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(813)}.json`, {
+    schema: 1, id: u(813), entity: "comment", entityId: cId, actor: "linwei", at: "2026-09-10T10:02:00.000Z", parents: [u(812)],
+    patch: { text: "v3", authors: ["linwei"] },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(814)}.json`, {
+    schema: 1, id: u(814), entity: "reaction", entityId: `${cId}--chenmo`, actor: "chenmo", at: "2026-09-10T10:03:00.000Z", parents: [],
+    patch: { owner: "chenmo", commentId: cId, value: "like" },
+  });
+  addJson(files, `Collaboration/log/events/2026-09/${u(815)}.json`, {
+    schema: 1, id: u(815), entity: "reaction", entityId: `${cId}--mayabrooks`, actor: "mayabrooks", at: "2026-09-10T10:04:00.000Z", parents: [],
+    patch: { owner: "mayabrooks", commentId: cId, value: "dislike" },
+  });
+  await run();
+  const cCount = reports[0]!.counts.find(c => c.kind === comments.id)!;
+  assert.deepEqual(cCount, { kind: comments.id, seen: 1, here: 1, added: 1, deleted: 0, waiting: 0, unread: 0 });
+  assert.equal(me.get(comments, key(cId))?.said.text, "v3");
+  assert.deepEqual(me.get(comments, key(cId))?.reactions, { chenmo: "like", mayabrooks: "dislike" });
+  await device.close();
+
+  const p = await setup("personal-0.0.12");
+  const root = p.expected.collections.comments[0]!;
+  const raw = JSON.parse(p.files.get(root.oldFile)!.toString());
+  raw.patch.authors = ["me", "agent"];
+  raw.patch.agent = { harness: "pi", model: "opus" };
+  p.files.set(root.oldFile, Buffer.from(JSON.stringify(raw)));
+  await p.run();
+  assert.deepEqual(p.orbit.me.get(comments, key(root.oldId))?.$.made.by, { person: "me", agent: { id: "pi", model: "opus" } });
+  await p.device.close();
 });
