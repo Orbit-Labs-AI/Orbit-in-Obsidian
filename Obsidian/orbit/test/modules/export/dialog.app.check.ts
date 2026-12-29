@@ -155,4 +155,4 @@ await walk(session, hand, "export-dialog", ready, [
     await gone();
     await hand.until("the file is in the vault", () => (window as any).app.vault.getFiles().some(({ extension }: { extension: string }) => extension === "docx"));
   }],
-]);
+], /** Obsidian's own rail of the iPhone, on the frame after the emulated phone has loaded anew. */ /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js:\S+\s*$/);
