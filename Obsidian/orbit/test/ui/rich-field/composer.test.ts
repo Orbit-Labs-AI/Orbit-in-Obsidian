@@ -907,7 +907,7 @@ test("withdrawal via discard() during asking wins over a late before() resolutio
 test("editor.composer: reopening the empty field finishes a sent draft deletion even after close failed too", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), draft = ["comment", "sent"] as const;
   const writings = new Writings(store, clock);
-  const open = async (writings: Writings) => {
+  const open = async (writings: Shared["writings"]) => {
     const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
       label: "Comment", draft, send: async () => ({ done: true }),
     }, { clock, writings, triggers: [] });
