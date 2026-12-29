@@ -28,14 +28,20 @@ async function until(session: OrbitAppSession, label: string, holds: (now: Seen)
   return now;
 }
 async function press(session: OrbitAppSession, labels: readonly string[], which = 0): Promise<void> {
-  let at: { readonly x: number; readonly y: number } | null = null;
-  for (const end = Date.now() + 5_000; !at && Date.now() < end; await sleep(50)) at = await session.host.eval((wanted: readonly string[], nth: number) => {
+  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number) => {
     const found = [...document.querySelectorAll<HTMLElement>(".orbit button, .orbit [role=link], button.orbit")].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
   }, labels, which);
+  let at = await find(), rests = false;
+  for (const end = Date.now() + 5_000; !rests && Date.now() < end;) {
+    await sleep(60);
+    const next = await find();
+    rests = Boolean(next && at) && next!.x === at!.x && next!.y === at!.y;
+    at = next;
+  }
   assert.ok(at, `no button ${labels.join(" / ")}: ${(await seen(session)).text}`);
   for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
 }
@@ -71,15 +77,29 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
   if (!shots) return;
   await mkdir(shots, { recursive: true });
   const { cdp } = session.host;
-  for (const width of [1100, 360]) for (const look of ["light", "dark"]) {
-    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  const draft = name === "1-writing";
+  const sizes = [[1100, 800], [360, 800], ...draft ? [[390, 844], [620, 800], [820, 1180], [1180, 820]] : []] as const;
+  for (const [width, height] of sizes) for (const look of ["light", "dark"]) {
+    const touch = width === 390 || width === 820 || width === 1180;
+    await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
+    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
     await session.host.eval((dark: boolean) => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, look === "dark");
     await sleep(250);
-    if (width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of 360 px`);
+    if (draft) {
+      const reachable = await session.host.eval((labels: readonly string[]) => {
+        const add = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(el => labels.includes(el.innerText.trim()));
+        if (!add) return false;
+        const r = add.getBoundingClientRect();
+        return add.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }, ADD);
+      assert.ok(reachable, `Add another passage must be reachable at ${width} px`);
+    }
+    if (draft || width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of ${width} px`);
     const { data } = await cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
     await writeFile(join(shots, `${name}-${width}-${look}.png`), Buffer.from(data, "base64"));
   }
   await session.host.eval(() => { document.body.classList.replace("theme-dark", "theme-light"); });
+  await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await cdp!.send("Emulation.clearDeviceMetricsOverride");
   await sleep(150);
 }

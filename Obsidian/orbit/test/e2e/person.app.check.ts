@@ -49,7 +49,7 @@ const openNote = async (path: string) => {
   await hand.until("the note is open", path => (window as any).app.workspace.activeEditor?.file?.path === path, path);
 };
 const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector(".orbit-page")); };
-const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count);
+const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]").length === count, count);
 
 type Task = Record<string, unknown> & { key: string; title: string };
 type Kept = { note: string | undefined; editor: string[]; tasks: Task[] };

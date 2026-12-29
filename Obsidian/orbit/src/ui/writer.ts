@@ -7,15 +7,18 @@ const NO_ANSWER_MS = 10_000;
 export type Unsaved = "refused" | "silent" | "overtaken" | "unfit";
 /** What a writer knows of its value only from the field that shows it. */
 export type Way = {
-  /** Stores it. A promise answers later; if it rejects, nothing was stored. Without it every letter is stored at once, and giving up brings back what stood before. */
-  readonly save?: ((value: string) => unknown) | undefined;
+  /** Stores it, for the press or the letters with which the person asked for that. A promise answers later; if it rejects, nothing was stored. Without it every letter is stored at once, and giving up brings back what stood before. */
+  readonly save?: ((value: string, act: Event | undefined) => unknown) | undefined;
   /** Whether this may be stored at all. */
   may(value: string): boolean;
   /** What was taken goes elsewhere, and the place for the next words is empty again. */
   readonly clears?: boolean | undefined;
   /** No field shows these words any more and they are not stored; null once that is over. */
   left(why: Unsaved | null, writer: Writer): void;
+  /** These words are stored, and the field has nothing newer. */
+  done?(value: string): void;
 };
+type Asked = { readonly act: Event | undefined };
 
 const writers = new WeakMap<Signal<string>, Writer>();
 let serial = 0;
@@ -25,6 +28,7 @@ let serial = 0;
  *
  * One save at a time. What is typed meanwhile waits, only in its newest state, and goes out only over the value that the
  * save before it has left. If somebody else has written since, or a save is refused, the words stay until the person decides.
+ * Each save brings the act with which the person first asked for it, and no act goes out twice.
  */
 export class Writer {
   readonly id = ++serial;
@@ -38,7 +42,7 @@ export class Writer {
   #way: Way;
   #shown = 0;
   /** The words are to be stored as soon as nothing is in the way. */
-  #wants = false;
+  #wants: Asked | null = null;
   /** The field in which a button that decides about the words is pressed and not released yet. */
   #pressed: object | null = null;
   /** The field in which an input method composes, or has left letters behind that are no words yet, and the words that were typed before them, if any. */
@@ -47,7 +51,7 @@ export class Writer {
   #chosen = false;
   /** What the last save took with it. */
   #last: string | null = null;
-  #timer: (() => void) | null = null;
+  #timer: Asked & { readonly stop: () => void } | null = null;
   #following: (() => void) | null = null;
 
   private constructor(value: Signal<string>, way: Way, keep: Keep, clock: Clock) {
@@ -73,7 +77,7 @@ export class Writer {
   }
 
   /** A field goes, and with it what only it has begun: a press, and letters that never became words. Whoever leaves the last one wants the words stored, but those that were refused are not sent again by themselves. */
-  close(by: object) {
+  close(by: object, act?: Event) {
     const { words } = this, before = this.#before;
     this.#shown -= 1;
     if (this.#pressed === by) this.#pressed = null;
@@ -83,28 +87,28 @@ export class Writer {
       if (!this.#way.save) this.value.value = words.peek();
     }
     const refused = this.failure.peek() !== null && words.peek() === this.#last;
-    if (refused) { this.#stop(); this.#wants = false; }
+    if (refused) { this.#stop(); this.#wants = null; }
     if (this.#shown) { this.#next(); return; }
-    if (!refused) this.ask();
+    if (!refused) this.ask(false, act);
     this.#stop();
     this.#rest();
   }
 
   /** With a time it is stored by itself once nothing more was typed for so long. An input method that still composes says in which field. */
-  type(value: string, after = 0, composing?: object) {
+  type(value: string, after = 0, composing?: object, act?: Event) {
     if (composing) this.compose(composing); else this.#before = null;
     this.failure.value = null;
     this.words.value = value;
     this.#stop();
     if (!this.#way.save) { if (this.#mayGo()) this.value.value = value; return; }
     if (after <= 0) return;
-    this.#wants = false;
-    this.#timer = this.#clock.after(after, () => { this.ask(); });
+    this.#wants = null;
+    this.#timer = { act, stop: this.#clock.after(after, () => { this.ask(false, act); }) };
   }
 
   /** An input method begins to compose, or goes on: nothing is stored until the words are whole again. */
   compose(by: object) {
-    if (this.#timer) this.#wants = true;
+    this.#wants ??= this.#timer;
     this.#stop();
     this.#before = { by, words: this.#before ? this.#before.words : this.words.edit.peek()?.value ?? null };
   }
@@ -117,20 +121,20 @@ export class Writer {
   }
 
   /** Stores the words as soon as that is possible. `again`, as Enter does, takes what stands there, and also sends what is stored already. */
-  ask(again = false) {
+  ask(again = false, act?: Event) {
     this.#stop();
     if (again) this.#before = null;
-    if (this.words.edit.peek()) this.#wants = true;
+    if (this.words.edit.peek()) this.#wants ??= { act };
     else if (!again || this.#draft.busy.peek()) return;
-    this.#next(again);
+    this.#next(again, act);
   }
 
   /** Gives up what is typed and what waits. What a save on its way stores is shown when it has come. */
   giveUp() {
     const { words } = this;
     this.#stop();
-    this.#wants = this.#chosen = false;
-    this.#pressed = this.#before = null;
+    this.#chosen = false;
+    this.#wants = this.#pressed = this.#before = null;
     this.failure.value = null;
     words.drop();
     if (!this.#way.save) this.value.value = words.stored.peek();
@@ -146,7 +150,7 @@ export class Writer {
 
   /** A button goes down that will give up the words: until it is released nothing is stored. */
   press(by: object) {
-    if (this.#timer) this.#wants = true;
+    this.#wants ??= this.#timer;
     this.#stop();
     this.#pressed = by;
   }
@@ -158,36 +162,38 @@ export class Writer {
     this.#next();
   }
 
-  #next(again = false) {
-    const { words } = this, value = words.peek();
-    if (this.#pressed || this.#before || this.#draft.busy.peek() || !again && !this.#wants) return;
-    this.#wants = false;
+  #next(again = false, act?: Event) {
+    const { words } = this, value = words.peek(), asked = this.#wants ?? (again ? { act } : null);
+    if (this.#pressed || this.#before || this.#draft.busy.peek() || !asked) return;
+    this.#wants = null;
     if (!this.#mayGo()) return;
     if (!this.#way.save) { words.leave(); words.arrive(true); this.#draft.follow({ value }); }
-    else if (again || value !== words.stored.peek()) void this.#send(value);
+    else if (again || value !== words.stored.peek()) void this.#send(value, asked.act);
     else words.drop();
   }
 
-  async #send(value: string) {
+  async #send(value: string, act: Event | undefined) {
     const { words, failure, silent } = this, { save, clears } = this.#way, typed = words.edit.peek() !== null;
     const waits = this.#clock.after(NO_ANSWER_MS, () => { silent.value = true; this.#rest(); });
     this.#way.left(null, this);
     this.#last = value;
     this.#chosen = false;
-    try { await this.#draft.save(async () => { await save!(value); }); } finally { waits(); silent.value = false; }
+    try { await this.#draft.save(async () => { await save!(value, act); }); } finally { waits(); silent.value = false; }
+    const done = !failure.peek() && !words.edit.peek() && (clears || words.peek() === value);
     if (failure.peek()) {
       if (typed && !words.edit.peek()) failure.value = null;
-      if (words.peek() === value) this.#wants = false;
+      if (words.peek() === value) this.#wants = null;
     } else if (clears) { this.#draft.follow({ value: this.value.peek() }); words.insist(); }
     else if (words.stored.peek() === value) this.value.value = value;
     else if (this.#chosen && !words.edit.peek()) words.value = value;
     this.#next();
     this.#rest();
+    if (done && this.#shown) this.#way.done?.(value);
   }
 
   #mayGo() { return !this.words.overtaken.peek() && this.#way.may(this.words.peek()); }
 
-  #stop() { this.#timer?.(); this.#timer = null; }
+  #stop() { this.#timer?.stop(); this.#timer = null; }
 
   #follow() {
     this.#following ??= effect(() => {

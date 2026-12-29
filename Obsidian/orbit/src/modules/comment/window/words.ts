@@ -75,6 +75,7 @@ export const words = {
   deletedSection: both(labels.deleted),
   deletedCommentToast: ["评论已删除。" + labels["delete-says"].zh, "Comment deleted. " + labels["delete-says"].en],
   deletedThreadToast: ["讨论已删除。" + labels["delete-says"].zh, "Thread deleted. " + labels["delete-says"].en],
+  nothingToUndo: ["无需撤销，内容已重新显示。", "Already visible. There’s nothing to undo."],
   undoUnavailable: ["笔记已变为私密或已移动，未恢复。", "The note became private or moved; nothing was restored."],
   confirmDeleteThread: ["删除这段讨论和 {n} 条评论？", "Delete this thread and its {n} comments?"],
   confirmDeleteOneThread: ["删除这段讨论和 1 条评论？", "Delete this thread and its 1 comment?"],
@@ -87,7 +88,7 @@ export const words = {
   me: ["我", "Me"],
   you: ["你", "You"],
   tooLarge: ["这段讨论太长，无法一次删除。没有删除任何内容。", "This thread is too large to delete in one step. Nothing was deleted."],
-  agent: ["智能体", "Agent"],
+  agent: ["Agent", "Agent"],
   somebody: ["作者未知", "Author unknown"],
 } satisfies Record<string, Words>;
 
