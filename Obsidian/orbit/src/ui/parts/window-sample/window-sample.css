@@ -28,6 +28,10 @@
     gap: 0.35em;
     padding: 1.4em 0.7em;
     background: var(--background-secondary);
+    color: color-mix(in oklab, var(--text-normal) 78%, var(--background-secondary));
+  }
+
+  .orbit-window-sample[data-custom] .orbit-window-sample-side {
     color: var(--text-muted);
   }
 
@@ -87,8 +91,13 @@
   .orbit-window-sample-press {
     padding: 0.2em 0.9em;
     border-radius: 0.6em;
+    background: var(--orbit-here);
+    color: var(--orbit-ground);
+    font-weight: 600;
+  }
+
+  .orbit-window-sample[data-custom] .orbit-window-sample-press {
     background: var(--interactive-accent);
     color: var(--text-on-accent);
-    font-weight: 600;
   }
 }

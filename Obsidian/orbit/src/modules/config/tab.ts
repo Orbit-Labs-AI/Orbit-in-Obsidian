@@ -26,6 +26,7 @@ import {
   lineOf,
   matchesWhen,
   pendingShortValueOf,
+  SCOPES,
   sayName,
   shortValueOf,
   toWords,
@@ -53,10 +54,6 @@ export function foldOf(folds: Folds, page: string): State<boolean> {
   if (!one) folds.set(page, one = state(false));
   return one;
 }
-
-const SCOPES: Readonly<Record<"device" | "person" | "team", Name>> = {
-  device: { zh: "仅这台设备", en: "This device" }, person: { zh: "你的所有设备", en: "All your devices" }, team: { zh: "整个团队", en: "The whole team" },
-};
 
 type Draw = TabRow["draw"];
 export type Drawn = Map<string, { readonly from: readonly unknown[]; readonly draw: Draw }>;

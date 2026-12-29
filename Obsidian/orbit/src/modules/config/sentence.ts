@@ -13,6 +13,12 @@ export interface SettingEnv {
   readonly activeModules?: ReadonlySet<string> | undefined;
 }
 
+export const SCOPES: Readonly<Record<"device" | "person" | "team", Name>> = {
+  device: { zh: "仅这台设备", en: "This device" },
+  person: { zh: "你的所有设备", en: "All your devices" },
+  team: { zh: "整个团队", en: "The whole team" },
+};
+
 export const toWords = (name: Name): Words => [name.zh, name.en];
 export const sayName = (name: Name, language: Language): string => name[language];
 
