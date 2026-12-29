@@ -6,11 +6,12 @@ import type { LintDesk } from "./desk.ts";
 const CONFLICT_RULE = "lint.conflict";
 
 const W = {
-  title: ["检查规则", "Rules"],
+  title: ["检查规则", "Check rules"],
   alwaysOn: ["合并冲突始终检查，无法停用。", "Merge conflicts are always checked and cannot be disabled."],
   asideHead: ["不再提示的问题", "Findings set aside"],
   bringBack: ["重新提示", "Show again"],
   noAside: ["当前没有设为不再提示的问题。", "No findings are set aside."],
+  asideFallback: ["一条已停用的规则", "A rule that is switched off"],
 } as const satisfies Record<string, Words>;
 
 const pair = (w: { readonly zh: string; readonly en: string }): Words => [w.zh, w.en];
@@ -30,6 +31,12 @@ export function rulesPopover(context: Context, desk: LintDesk, stay: Stay) {
         if (on) next.delete(ruleId);
         else next.add(ruleId);
         await stay.call(updateSettings, { set: { [quietRules.id]: [...next].sort() }, for: "person" });
+      };
+
+      const describe = (item: { readonly rule: string; readonly words: string }): Words => {
+        if (item.words) return asWritten(item.words);
+        const found = rules.find(rule => rule.id === item.rule);
+        return found ? pair(found.name) : W.asideFallback;
       };
 
       const restoreAside = async (rule: string, words: string, event?: unknown) => {
@@ -53,8 +60,8 @@ export function rulesPopover(context: Context, desk: LintDesk, stay: Stay) {
         sentence(W.asideHead, {}),
         ...(asides.length
           ? asides.map(item =>
-              h(ActionRow, { key: item.key, label: W.asideHead },
-                sentence(asWritten(item.words || item.rule), {}),
+              h(ActionRow, { key: item.key, label: describe(item) },
+                sentence(describe(item), {}),
                 h(Button, {
                   label: W.bringBack,
                   tone: "quiet",
