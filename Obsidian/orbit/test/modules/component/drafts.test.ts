@@ -49,6 +49,15 @@ test("two forms below two empty tables that are alike to the letter: each keeps 
   await one.close();
 });
 
+test("two different forms that ask the same for one table don't share their words", drafts, async () => {
+  const one = await bench(`# Birds\n\n| Species | Count |\n| --- | --- |\n| Godwit | 1 |\n\n${FORM}\n${FORM.replace("Seen", "Heard")}`), both = async () => [(await one.form(0, {}, PAGE, 0)).draft, (await one.form(1, {}, PAGE, 0)).draft].map(({ values, lost }) => [values, lost]);
+  await one.type(await one.form(0, {}, PAGE, 0));
+  assert.deepEqual(await both(), [[row, undefined], [{}, undefined]]);
+  await one.reopen();
+  assert.deepEqual(await both(), [[row, undefined], [{}, undefined]]);
+  await one.close();
+});
+
 test("while the note is open, the words stay in their form whatever is changed around it", drafts, async () => {
   const one = await bench(), owner = {};
   await one.type(await one.form(0, owner));
