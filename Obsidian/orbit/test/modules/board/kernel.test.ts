@@ -194,9 +194,9 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
   try {
     await world.finish(orbit.part("board").start())
     const { out: { tasks: [key] } } = await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [{ to: "person", person: "bob" }, { to: "person", person: "chen" }] }))
-    const mkBoard = (who: typeof orbit.me) => {
+    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => {
       const stay = orbit.stay(who, ctrl.signal)
-      return new Board({ stay, screen: { input: undefined, el: {}, pressed: () => orbit.press() } as never, life: { own: f => stops.push(f), effect() {}, seen() {}, after: () => () => {} } as never, ground: { host: { life: { ended: true }, keep: { read: () => null }, language: { value: "en" } }, clock: { now: () => Date.now() }, win: { value: { CSS: { escape: (s: string) => s } }, peek: () => ({ CSS: { escape: (s: string) => s } }) } } as never }, orbit.store.device)
+      return new Board({ stay, screen: { input: undefined, el: {}, pressed: () => orbit.press() }, life: { own: (f: () => void) => stops.push(f), effect() {}, seen() {}, after: () => () => {} }, ground: { host: { life: { ended: true }, keep: { read: () => null }, language: { value: "en" } }, clock: { now: () => Date.now() }, win: { value: { CSS: { escape: (s: string) => s } }, peek: () => ({ CSS: { escape: (s: string) => s } }) } } } as never, orbit.store.device)
     }
     const bobBoard = mkBoard(orbit.as({ person: "bob" }, "window")), adaBoard = mkBoard(orbit.me)
     await world.run()
