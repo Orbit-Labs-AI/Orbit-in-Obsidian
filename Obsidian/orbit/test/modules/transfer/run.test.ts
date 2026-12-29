@@ -142,6 +142,7 @@ test("old move chains follow the original document, not the new note at its form
   deepStrictEqual(paths, [...files.keys()]);
   equal(trail.moved("A.md", "2026-09-01T00:00:00Z"), "C.md");
   equal(trail.moved("A.md", "2026-09-04T00:00:00Z"), "D.md");
+  equal(trail.moved("A.md", "2026-09-05T00:00:00Z", false), "D.md");
   const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
@@ -155,4 +156,8 @@ test("old move chains follow the original document, not the new note at its form
   equal(input.file("A.md", "2026-09-01T00:00:00Z"), "file:secret");
   equal(input.file("A.md", "2026-09-04T00:00:00Z"), "file:later");
   equal(input.file("A.md", "2026-09-05T00:00:00Z"), "file:reused");
+  files.set("Collaboration/log/documents/2.json", JSON.stringify({ schema: 1, id: "2", documentId: "two", event: "deleted", path: "A.md", to: "", by: "mira", at: "2026-09-04T10:00:00Z" }));
+  const deleted = trackMoves(host);
+  await Array.fromAsync(deleted.paths());
+  equal(deleted.moved("A.md", "2026-09-05T00:00:00Z", false), null);
 });

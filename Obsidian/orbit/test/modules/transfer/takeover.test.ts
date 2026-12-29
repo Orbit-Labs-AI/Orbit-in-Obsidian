@@ -10,6 +10,7 @@ import { oldPlaces } from "../../../src/modules/transfer/places.ts";
 import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { transferDevice } from "../../../src/platform/services/transfer.ts";
 import { createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
+import { lab } from "../../platform/desktop/git/lab.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
@@ -187,6 +188,102 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
   });
+  async function repository(t: Parameters<typeof lab>[0], shared = false) {
+    const { root, write, git, commit } = await lab(t);
+    await write(".gitignore", ".obsidian/\n");
+    await write("Note.md", "initial");
+    const head = await commit();
+    const app = {
+      plugins: { manifests: {}, enabledPlugins: new Set(shared ? ["orbit-sync"] : []), plugins: shared ? {
+        "orbit-sync": { api: { status: () => ({ state: "synced", config: { state: "ok" } }) } },
+      } : {} },
+      vault: { configDir: ".obsidian", getName: () => "Vault", adapter: {
+        getBasePath: () => root,
+        exists: async (path: string) => path === ".git" || shared && path === "Tools/obsidian/sync.json",
+        list: async (path: string) => ({ folders: shared ? ["Tools"] : [], files: path === "Tools/obsidian" ? ["Tools/obsidian/sync.json"] : [] }),
+        stat: async (path: string) => shared && path === "Tools/obsidian" ? { type: "folder" } : null,
+      } },
+    };
+    const device = transferDevice(app as never, new AbortController().signal, {});
+    const inspect = () => loadTransferSupport({ details: device.readiness });
+    const track = async () => {
+      await git("config", "remote.origin.url", "https://example.invalid/origin");
+      await git("config", "branch.main.remote", "origin");
+      await git("config", "branch.main.merge", "refs/heads/main");
+      await git("update-ref", "refs/remotes/origin/main", head);
+    };
+    return { git, write, head, inspect, track, device };
+  }
+
+  it("Git delivery includes unstaged edits, new notes and staged changes", async t => {
+    const { git, write, inspect, track } = await repository(t);
+    await track();
+    assert.equal((await inspect()).allSent?.(), true);
+    await write("Note.md", "unsent");
+    assert.equal((await inspect()).allSent?.(), false);
+    await write("Note.md", "initial");
+    await write("Draft.md", "new");
+    assert.equal((await inspect()).allSent?.(), false);
+    await git("add", "Draft.md");
+    assert.equal((await inspect()).allSent?.(), false);
+  });
+  it("a solo Git vault must carry the records folder", async t => {
+    const { write, inspect, track } = await repository(t);
+    await track();
+    await write(".gitignore", ".obsidian/\nOrbit-Ob/\n");
+    assert.equal((await inspect()).carrierReady?.(), false);
+  });
+  it("an earlier team settings file does not share a Git-excluded plugin list", async t => {
+    const { inspect, track, write, git, device } = await repository(t, true);
+    await track();
+    assert.equal((await device.readiness()).team, true);
+    const status = await inspect();
+    assert.equal(status.carrierReady?.(), true);
+    assert.equal(status.listIsLocal?.(), true);
+    await write(plugins, "[]");
+    await git("add", "-f", plugins);
+    assert.equal((await inspect()).listIsLocal?.(), false);
+  });
+  it("Git uses the branch's remote, allows local history and reports unsupported repositories without throwing", async t => {
+    const { git, write, head, inspect, track } = await repository(t);
+    const local = await inspect();
+    assert.equal(local.carrierReady?.(), true);
+    assert.equal(local.allSent?.(), true);
+    await git("config", "remote.backup.url", "https://example.invalid/backup");
+    await git("update-ref", "refs/remotes/backup/main", head);
+    assert.equal((await inspect()).carrierReady?.(), false);
+    await track();
+    assert.equal((await inspect()).allSent?.(), true);
+    await git("config", "branch.main.merge", "refs/heads/primary");
+    assert.equal((await inspect()).allSent?.(), false);
+    await git("update-ref", "refs/remotes/origin/primary", head);
+    assert.equal((await inspect()).allSent?.(), true);
+    await write(".git/shallow", head + "\n");
+    const stopped = await inspect();
+    assert.equal(stopped.carrierReady?.(), false);
+    assert.equal(stopped.allSent?.(), false);
+    assert.match(stopped.carrierProblem?.()?.en ?? "", /shallow/i);
+  });
+
+  it("an unavailable check never approves the switch or discards a missing reader", async () => {
+    const readers = new Set(oldPlaces.flatMap(place => place.by ?? []));
+    const guard = { zh: "保护清单", en: "Protection list" };
+    const support = await loadTransferSupport({
+      readers,
+      details: async () => ({ team: true, git: true, sync: false, policy: false, live() { throw new Error("unavailable"); } }),
+      guard: () => ({ unread: async () => [guard] }),
+    });
+    assert.equal(support.carrierReady?.(), false);
+    assert.equal(support.allSent?.(), false);
+    assert.equal(support.listIsLocal?.(), false);
+    assert.deepEqual(await support.unread!(), [guard]);
+    readers.delete("review.old");
+    assert.deepEqual((await support.unread!()).map(item => item.en).sort(), ["Protection list", "Reviews"]);
+    const offline = await loadTransferSupport({ details: async () => { throw new Error("unavailable"); } });
+    assert.equal(offline.carrierReady?.(), false);
+    assert.ok((await offline.unread!()).length);
+  });
+
   it("the real device probe follows native Sync's queue and active plugin list filter", async () => {
     const { app, instance } = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ignoreFolders: [".obsidian"] });
     Object.assign(app, {

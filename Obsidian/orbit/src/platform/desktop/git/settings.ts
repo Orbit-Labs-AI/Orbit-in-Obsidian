@@ -7,6 +7,7 @@ import { GitError, type GitProcess } from "./process.ts";
 
 export interface Settings {
   readonly branch: string | null;
+  readonly noUpstream?: true;
   readonly remote: { readonly name: string; readonly branch: string; readonly fetch: string; readonly push: string } | null;
   readonly author: { readonly name: string; readonly email: string } | null;
   readonly signs: boolean;
@@ -55,15 +56,17 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
   const branch = head || null;
   const name = branch && values.get("branch." + branch + ".remote"), target = branch && values.get("branch." + branch + ".merge");
   const fetch = name && values.get("remote." + name + ".url");
+  const remote = name && fetch && target?.startsWith("refs/heads/")
+    ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null;
   const user = values.get("user.name"), email = values.get("user.email"), excludes = values.get("core.excludesfile");
   return {
     ...(yes(values.get("core.ignorecase")) && { ignoreCase: true }),
     ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
+    ...(!remote && (name || target || [...values.keys()].some(key => /^remote\..+\.url$/.test(key))) && { noUpstream: true as const }),
     ...(values.get("gpg.format")?.toLowerCase() === "ssh" && { sshKey: values.get("user.signingkey") ?? "" }),
     author: user && email ? { name: user, email } : null,
-    remote: name && fetch && target?.startsWith("refs/heads/")
-      ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null,
+    remote,
   };
 }
 
