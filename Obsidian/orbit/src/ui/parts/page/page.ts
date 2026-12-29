@@ -42,7 +42,7 @@ export const Page = component({
   purpose: ["标题里换去处。视图、更多和主操作同排，窄处在更多里换视图。搜索就在原地打开。", "Choose a place from the title. Views, More and the main action share its line. Views move into More when space runs out. Search opens in place."],
   props: {
     title: s.words(),
-    turns: s.optional(s.own<readonly Line[]>()),
+    turns: s.optional(s.own<readonly Line[] | (() => readonly Line[])>()),
     views: s.optional(s.own<Views>()),
     act: s.optional(s.own<Act>()),
     find: s.optional(s.own<Find>()),
@@ -197,7 +197,7 @@ export const Page = component({
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
   const destinations = menu(() => {
-    const { turns = [] } = ui.props.value, places = ui.ground.places?.value ?? [];
+    const { turns: given = [] } = ui.props.value, turns = typeof given === "function" ? given() : given, places = ui.ground.places?.value ?? [];
     return turns.length ? [...turns, ...places.map((one, order): Line => ({ ...one, order, section: "places" }))] : places;
   });
   const choices = menu(() => {
@@ -218,7 +218,7 @@ export const Page = component({
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
         createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
-          turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name)),
+          typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name)),
         views && createElement("div", ui.at("views"), createElement(Segmented, views)),
         createElement("div", ui.at("actions"),
           Boolean(offered || find || views) && createElement("div", ui.at("more", { folded: !offered && !find }),
