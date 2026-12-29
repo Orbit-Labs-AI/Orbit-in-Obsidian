@@ -1,5 +1,6 @@
 import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Json, ViewData } from "../../kernel/index.ts";
+import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
@@ -15,7 +16,7 @@ export const givesWay = (view: View) => (view as { givesWay?: boolean }).givesWa
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const dataOf = ({ what }: Declared) => what.data as ViewData;
-export const typeOf = (declared: Declared) => `orbit-${declared.what.id}`;
+export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
 export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, line }: Around) {
@@ -122,13 +123,25 @@ async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
 }
 
 /** For a command, a sign and a link. What is open with this input comes forward: in the window one is in, else the one used last. Else a view beside the notes takes its place there and one for the middle a tab. */
-export async function reveal(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
+const revealing = new WeakMap<App, Map<string, Promise<void>>>();
+
+async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
   const { workspace } = app, side = dataOf(declared).place === "side", open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
   const [known] = open.filter(leaf => same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
   if (known) return bringForward(workspace, known);
   const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty", leaf = side ? open[0] ?? workspace.getRightLeaf(false) : workspace.getLeaf(empty ? false : "tab");
   if (leaf) await show(app, leaf, declared, input);
+}
+
+export async function reveal(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
+  const type = typeOf(declared);
+  let byType = revealing.get(app);
+  if (!byType) revealing.set(app, byType = new Map());
+  const prior = byType.get(type) ?? Promise.resolve();
+  const next = prior.catch(() => {}).then(() => revealNow(app, declared, input, win));
+  byType.set(type, next);
+  try { await next; } finally { if (byType.get(type) === next) byType.delete(type); }
 }
 
 const byKeyboard = (event: Event | undefined) => event !== undefined && "detail" in event && event.detail === 0;

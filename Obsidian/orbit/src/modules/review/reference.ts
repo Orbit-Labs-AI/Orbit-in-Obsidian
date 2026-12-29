@@ -1,7 +1,8 @@
 import type { FileKey } from "../../contracts/document.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
-import { evaluateReview, reviewStates, reviews } from "../../contracts/review.ts";
+import { reviewStates, reviews } from "../../contracts/review.ts";
 import { Refusal } from "../../kernel/index.ts";
+import type { Reviews } from "./read.ts";
 import { noteTitle } from "./state.ts";
 
 const stay = {
@@ -23,7 +24,7 @@ const stay = {
   },
 };
 
-export function reviewReferences(): References {
+export function reviewReferences(reads: Reviews): References {
   return (keys, look, action) => {
     const found: Reference[] = [];
     if (!keys.length || action === "restore") return found;
@@ -31,7 +32,7 @@ export function reviewReferences(): References {
 
     for (const row of look.all(reviews)) {
       if (!row.file || !matches.has(row.file)) continue;
-      const ev = evaluateReview({ requests: row.requests, decisions: row.decisions });
+      const { evaluation: ev } = reads.standing(look, [row], null);
       const named = look.nameOf(row.file);
       const label = noteTitle(named !== row.file ? named : null, row.review);
       const state = reviewStates[ev.state];

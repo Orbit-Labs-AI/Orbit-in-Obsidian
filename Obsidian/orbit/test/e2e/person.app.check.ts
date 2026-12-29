@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { addDays, localDay } from "../../src/shared/day.ts";
+import { formatDay } from "../../src/ui/parts/date-field/calendar.ts";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
 import { Hand } from "./hand.ts";
@@ -12,15 +14,16 @@ const TYPED = [
   "# 秋季观鸟 Autumn birds", "", "含 **粗体强调**、*italics* 与公式 $e^{i\\pi}$。%%SECRET%%", "", "编号 2026-24 stands in the last line.",
 ];
 const NOTE = TYPED.join("\n"), FIRST = "整理秋季观鸟记录并核对环志编号 with a title that is long enough to wrap", CHILD = "核对潮沟图注", AFTER = "Send out the winter report";
-const TEXT = "**重点核对** of *forty* rings", COMMENT = "这条**评论** asks @harbour-master", REPLY = "收到，*二次确认*", UNSENT = "未发送的回复 half a reply", MORE = " and more", CSS = "h1 { color: teal }";
+const TEXT = "**重点核对** of *forty* rings", COMMENT = "这条**评论** asks @harbour-master", COMMENT_SHOWN = "这条评论 asks @harbour-master", REPLY = "收到，*二次确认*", REPLY_SHOWN = "收到，二次确认";
+const UNSENT = "未发送的回复 half a reply", MORE = " and more", CSS = "h1 { color: teal }", UNDO_TASK = "Done just before the export, with a title so long that its notice is as high as the buttons below";
 
 const session = await openOrbitApp({ name: "person", deadlineMs: 280_000 });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && shots + "/", 20_000);
 const call = (name: string, input: unknown): Promise<any> => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
-const until = async (label: string, test: () => Promise<unknown>) => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) if (await test()) return; throw new Error("never came: " + label); };
+const until = async <T>(label: string, test: () => Promise<T | false | null | undefined | "">): Promise<T> => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) { const found = await test(); if (found) return found; } throw new Error("never came: " + label); };
 
-const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid]";
+const OPEN = ".orbit-dialog, .modal-container .modal, [role=grid]";
 const shows = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within)].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 /** The innermost thing in view with these words. */
 const words = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within + " *")].filter(one => one.getClientRects().length && one.innerText?.includes(words)).at(-1);
@@ -50,10 +53,21 @@ const openNote = async (path: string) => {
 };
 const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector(".orbit-page")); };
 const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]").length === count, count);
+const shownDue = (expected: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].some(one => {
+  if (!one.getClientRects().length || one.hasAttribute("data-missing") || getComputedStyle(one).visibility === "hidden") return false;
+  const [labelId, valueId] = (one.getAttribute("aria-labelledby") ?? "").split(/\s+/), value = valueId ? document.getElementById(valueId) : one, rect = value?.getClientRects()[0];
+  return document.getElementById(labelId ?? "")?.textContent?.trim() === "Due date:" && !!value && !!rect && rect.width > 0 && rect.height > 0 && getComputedStyle(value).visibility !== "hidden" && value.innerText.trim() === expected;
+});
+const undoNotice = (title: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(card => {
+  if (!card.getClientRects().length || card.hasAttribute("data-waits") || getComputedStyle(card).visibility === "hidden") return false;
+  const text = (card.querySelector<HTMLElement>(".orbit-toast-text") ?? card).innerText.replace(/\s+/g, " ");
+  return text.includes(title) && [...card.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length > 0 && getComputedStyle(one).visibility !== "hidden" && (one.innerText.trim() === "Undo" || one.getAttribute("aria-label") === "Undo"));
+});
+
 
 type Task = Record<string, unknown> & { key: string; title: string };
 type Kept = { note: string | undefined; editor: string[]; tasks: Task[] };
-let path = "";
+let path = "", due = "";
 const disk = async () => path ? (await session.readVaultFile(path)).text ?? undefined : undefined;
 const holds = async (): Promise<Kept> => ({
   tasks: await hand.run(async () => {
@@ -107,15 +121,31 @@ const stop = async (kill: boolean) => {
   const { gone, portClosed } = await session.quit();
   assert.ok(gone && portClosed, "Obsidian did not end");
   if (await disk() !== kept.note) wrong.push("the note on disk changed while Obsidian closed");
-  const folder = join(session.vault, "Orbit", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")), log = (await Promise.all(files.map(name => readFile(join(folder, name), "utf8")))).join("");
+  const folder = join(session.vault, "Orbit", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")).sort(), acts = new Map<string, Record<string, unknown>>();
+  for (const name of files) for (const line of (await readFile(join(folder, name), "utf8")).split("\n")) {
+    if (!line.startsWith("{")) continue;
+    const parsed = JSON.parse(line) as Record<string, unknown>;
+    if (typeof parsed["op"] !== "string" || typeof parsed["act"] !== "string") continue;
+    const prior = acts.get(parsed["act"]);
+    if (prior) assert.deepEqual(prior, parsed, `joined copy of ${parsed["act"]} differs`); else acts.set(parsed["act"], parsed);
+  }
+  const log = JSON.stringify([...acts.values()]);
   const missing = [...kept.tasks.flatMap(task => [task.title, task["description"], task["due"]]), ...passed.has("comments") ? [COMMENT, REPLY] : []].filter(one => one && !log.includes(JSON.stringify(one)));
   wrong.push(...missing.map(one => `${JSON.stringify(one)} was written but is not in Orbit/log`));
 };
-const thread = (entries: number, draft: string) => hand.until(`${entries} entries and the draft “${draft}”`, (entries: number, draft: string) => {
-  const box = document.querySelector(".orbit-dialog"), field = box?.querySelector(".orbit-composer .cm-content")?.cloneNode(true) as HTMLElement | undefined;
+const thread = (bodies: readonly string[], draft: string | null = null) => hand.until(`${bodies.length} entries${draft === null ? "" : ` and the draft “${draft}”`}`, (bodies: readonly string[], draft: string | null) => {
+  const box = document.querySelector(".orbit-dialog");
+  if (!box) return false;
+  const entries = [...box.querySelectorAll<HTMLElement>("[data-entry]")];
+  if (entries.length !== bodies.length || !bodies.every((want, i) => {
+    const body = entries[i]!.querySelector<HTMLElement>(".orbit-thread-entry-body"), rect = body?.getClientRects()[0];
+    return !!body && !!rect && rect.width > 0 && rect.height > 0 && getComputedStyle(body).visibility !== "hidden" && body.innerText.replace(/\s+/g, " ").trim() === want;
+  })) return false;
+  if (draft === null) return true;
+  const field = box.querySelector(".orbit-composer .cm-content")?.cloneNode(true) as HTMLElement | undefined;
   field?.querySelectorAll(".cm-placeholder").forEach(one => one.remove());
-  return field && box!.querySelectorAll("[data-entry]").length === entries && field.textContent!.trim() === draft;
-}, entries, draft);
+  return !!field && field.textContent!.trim() === draft;
+}, bodies, draft);
 const comments = async (path: string) => {
   await openNote(path);
   await command("orbit:comment.open-new");
@@ -142,15 +172,16 @@ const again = async (what: string, press: () => Promise<unknown>, came: () => un
 };
 const css = () => again("the field of my setting", () => hand.reach("the word of my setting", words, ".setting-item", "CSS"), () => document.querySelector(".orbit-layer textarea"));
 /** Presses Export and waits for the whole file: the dialog closes when it is written. */
-const exported = async (file: string) => {
+const exported = async (file: string, notice?: string) => {
   await hand.run(file => {
     (window as any).require("@electron/remote").require("vm").runInThisContext(`process.mainModule.require("electron").dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(file)} }); 0`);
-    for (const one of (window as any).app.plugins.plugins.orbit.exportModule.dialogs) one.s.openAfterExport = false;
+    document.querySelector<HTMLElement>(".orbit-dialog [role=switch][aria-checked=true]")?.click();
   }, file);
-  const over = await press("Export", ".orbit-pdf-dialog");
-  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-pdf-dialog"));
+  const { waited: over, seen } = notice ? await hand.reachBeside(`the button “Export”`, button, [".orbit-dialog", "Export"], undoNotice, notice) : { waited: await press("Export", ".orbit-dialog"), seen: true };
+  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-dialog"));
   assert.ok(existsSync(file) && (await stat(file)).size > 0, "no file was written");
   if (over) wrong.push("Export could not be pressed at first: " + over);
+  if (!seen) wrong.push("the notice with Undo was not shown when Export stood ready");
 };
 const complete = (text: string) => {
   for (const part of ["秋季观鸟 Autumn birds", "粗体强调", "2026-24"]) assert.ok(text.replace(/\s+/g, " ").includes(part), `“${part}” is missing in the file: ${text.slice(0, 300)}`);
@@ -167,7 +198,7 @@ try {
   });
   await step("write a note", { needs: ["install"], writes: true }, async () => {
     await command("file-explorer:new-file");
-    path = await hand.run(async () => { for (;;) { const found = (window as any).app.workspace.activeEditor?.file?.path; if (found) return found as string; await new Promise(done => setTimeout(done, 50)); } });
+    path = await until("the new note", () => hand.run(() => (window as any).app.workspace.activeEditor?.file?.path as string | undefined));
     await into("the note", ".workspace-leaf.mod-active .cm-content");
     for (const [i, line] of TYPED.entries()) { if (i) await hand.key(...ENTER); if (line) await hand.type(line); }
     await until("every word of the note on disk", async () => await disk() === NOTE);
@@ -177,6 +208,7 @@ try {
     await openBoard();
     await into("the field of the empty board", ".orbit-page-body input");
     await hand.type(FIRST);
+    const defaultDue = addDays(localDay(Date.now()), 7);
     await hand.key(...ENTER);
     await until("the first task", async () => (await holds()).tasks.length === 1);
     await press("List", ".orbit-page");
@@ -188,28 +220,33 @@ try {
     const [first, ...others] = (await holds()).tasks;
     assert.equal(others.length, 0, "Escape made a task");
     const task = first!.key, field = async (name: string) => (await call("task.get", { task })).fields[name];
-    await hand.reach("the name in the row", () => document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-name"));
+    await hand.reach("the name in the row", () => document.querySelector("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name"));
     await hand.until("the task as a dialog", () => document.querySelectorAll(".orbit-dialog .orbit-text").length > 1);
     await into("the description", ".orbit-dialog .orbit-text", 1);
     await hand.type(TEXT);
     await hand.key(...ESCAPE);
     await until("the description", async () => (await holds()).tasks[0]!["description"] === TEXT);
-    await press("no due date");
+    assert.equal(await field("due"), defaultDue);
+    const shown = formatDay(defaultDue, "en");
+    await hand.until("the new task is due in seven days", shownDue, shown);
+    await press(shown);
     await hand.reach("the 15th", () => [...document.querySelectorAll("[role=grid] [data-day$='-15']")].at(-1));
-    await until("the due day", async () => /-15$/.test(await field("due") ?? ""));
+    due = await until("the due day", async () => { const day = await field("due"); return typeof day === "string" && /-15$/.test(day) ? day : ""; });
+    await hand.until("the due day on screen", shownDue, formatDay(due, "en"));
     await press("Start");
     await until("in progress", async () => await field("status") === "in-progress");
     await press("Undo", "body");
     await until("todo again", async () => await field("status") === "todo");
     await press("Start");
     await until("in progress once more", async () => await field("status") === "in-progress");
+    await hand.until("the due day stays on screen", shownDue, formatDay(due, "en"));
     await look("3-task", ".orbit-dialog");
     await leave();
     await call("task.create", { title: CHILD, parent: task });
     const { tasks } = await call("task.create", { title: AFTER });
     await call("task.update", { tasks, set: { prerequisites: { add: [task] } } });
     await rows(3);
-    await hand.until("what waits says so", shows, ".orbit-list-line[data-kind=row]", "Waits for");
+    await hand.until("what waits says so", (title: string) => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]")].some(row => row.innerText.includes(title) && /Waits for|等/.test(row.innerText)), AFTER);
     await look("4-board", ".orbit-page");
   });
   await step("comments", { needs: ["write a note"] }, async () => {
@@ -218,11 +255,11 @@ try {
     for (const _ of [1, 2]) await hand.key(...ENTER, MOD);
     await hand.until("the comment", () => document.querySelector(".orbit-dialog [data-entry]"));
     await holds();
-    await thread(1, "");
+    await thread([COMMENT_SHOWN], "");
     await into("the reply", ".orbit-dialog .orbit-composer .cm-content");
     await hand.type(REPLY);
     await hand.key(...ENTER, MOD);
-    await thread(2, "");
+    await thread([COMMENT_SHOWN, REPLY_SHOWN], "");
     await look("5-thread", ".orbit-dialog");
     await press("Resolve");
     await hand.reach("the button “Reopen”", button, ".orbit-dialog", "Reopen");
@@ -230,13 +267,13 @@ try {
   });
   await step("an unsent reply", { needs: ["comments"] }, async () => {
     await openThread();
-    await thread(2, "");
+    await thread([COMMENT_SHOWN, REPLY_SHOWN], "");
     await into("the reply", ".orbit-dialog .orbit-composer .cm-content");
     await hand.type(UNSENT);
     await unsent(UNSENT);
     await leave();
     await openThread();
-    await thread(2, UNSENT);
+    await thread([COMMENT_SHOWN, REPLY_SHOWN], UNSENT);
   });
   await step("settings", { needs: ["install"] }, async () => {
     await setting();
@@ -252,9 +289,9 @@ try {
   });
   await step("export to PDF", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.until("the preview", () => document.querySelector(".orbit-pdf-dialog .sc canvas"));
-    await look("7-export", ".orbit-pdf-dialog");
+    await command("orbit:export.open");
+    await hand.until("the preview", () => document.querySelector(".orbit-dialog .orbit-export-page canvas"));
+    await look("7-export", ".orbit-dialog");
     const file = join(session.root, "note.pdf");
     await exported(file);
     complete(await hand.run(async file => {
@@ -267,26 +304,26 @@ try {
   });
   await step("export to Word", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.reach("Word", () => document.querySelector(".orbit-pdf-dialog .orbit-export-format button[data-id=docx]"));
+    await command("orbit:export.open");
+    await hand.reach("Word", () => [...document.querySelectorAll(".orbit-dialog [role=radio]")].find(one => one.textContent!.trim() === "Word"));
     const file = join(session.root, "note.docx");
-    await hand.until("what the file will hold", () => { const pane = document.querySelector<HTMLElement>(".orbit-pdf-dialog .orbit-word-pane"); return pane && !pane.hidden && !document.querySelector(".orbit-word-loading"); });
+    await hand.until("what the file will hold", () => document.querySelector(".orbit-dialog .orbit-export-sheet"));
     await exported(file);
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(file)));
     assert.deepEqual(errors, []);
     complete(collectText(xml.get("word/document.xml")!));
   });
   await step("export while a notice offers Undo", { needs: ["write a note", "tasks"] }, async () => {
-    const { tasks } = await call("task.create", { title: "Done just before the export, with a title so long that its notice is as high as the buttons below" }), task = tasks[0] as string;
+    const { tasks } = await call("task.create", { title: UNDO_TASK }), task = tasks[0] as string;
     await openNote(path);
     await call("detail.open", { item: task });
     await press("Done");
     await until("the task is done", async () => (await call("task.get", { task })).fields.status === "done");
     kept = await holds();
     await leave();
-    await hand.until("the notice with Undo", button, "body", "Undo");
-    await command("orbit:export.run");
-    await exported(join(session.root, "at-once.pdf"));
+    await hand.until("the notice with Undo", undoNotice, UNDO_TASK);
+    await command("orbit:export.open");
+    await exported(join(session.root, "at-once.pdf"), UNDO_TASK);
   });
 
   await step("close and open again", { needs: ["install"] }, async () => {
@@ -303,10 +340,11 @@ try {
   });
   await step("the tasks after the restart", { needs: ["tasks", "close and open again"] }, async () => {
     await openBoard();
-    for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, ".orbit-list-line[data-kind=row]", title);
+    for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, "[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]", title);
     await look("8-board-again", ".orbit-page");
-    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
+    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
+    await hand.until("the due day after restart", shownDue, formatDay(due, "en"));
     await look("9-task-again", ".orbit-dialog");
     await leave();
     await press("Columns", ".orbit-page");
@@ -314,13 +352,12 @@ try {
   });
   await step("the comments after the restart", { needs: ["comments", "close and open again"] }, async () => {
     await openThread();
-    await hand.until("both entries", () => document.querySelectorAll(".orbit-dialog [data-entry]").length === 2);
-    await hand.until("what was written", shows, ".orbit-dialog", "二次确认");
+    await thread([COMMENT_SHOWN, REPLY_SHOWN]);
     await look("10-thread-again", ".orbit-dialog");
   });
   await step("the unsent reply after the restart", { needs: ["an unsent reply", "close and open again"] }, async () => {
     await openThread();
-    await thread(2, UNSENT);
+    await thread([COMMENT_SHOWN, REPLY_SHOWN], UNSENT);
   });
   await step("the settings after the restart", { needs: ["settings", "close and open again"] }, async () => {
     await setting();
@@ -338,7 +375,7 @@ try {
     await stop(true);
     await start(false);
     await openThread();
-    await thread(2, UNSENT + MORE);
+    await thread([COMMENT_SHOWN, REPLY_SHOWN], UNSENT + MORE);
   });
 } finally {
   const { allPidsGone, allPortsClosed, dirGone } = await session.close();

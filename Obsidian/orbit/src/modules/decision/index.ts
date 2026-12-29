@@ -7,11 +7,14 @@ import { listView } from "./list.ts";
 import { page } from "./page.ts";
 import { reads, source } from "./read.ts";
 import { decisionReferences } from "./reference.ts";
+import { alarms } from "./poll.ts";
+import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
 export default implement(decisionModule, context => ({
+  alarms: alarms(context),
   operations: {
-    ...writes(context.device), ...reads(context),
+    ...writes(context.device, context.workspace.kind === "team"), ...reads(context),
     async openDecisions(_, { by }) {
       const ui = context.use(screens), open = () => ui.open(decisionList);
       if (!by.agent) { await open(); return { shown: "here" }; }
@@ -19,5 +22,8 @@ export default implement(decisionModule, context => ({
       return { shown: "offered" };
     },
   },
-  gives: { "decision.counted": countedDecisions, "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.reference": decisionReferences(context), "decision.ties": source },
+  gives: {
+    "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView,
+    "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
+  },
 }));

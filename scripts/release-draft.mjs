@@ -1,12 +1,38 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+  BUILD_FILES,
+  CHECKSUMS_FILE,
+  EDITIONS,
+  INSTALLER_BUNDLES,
+  INSTALLER_FILES,
+  RELEASE_DESCRIPTOR_FILE,
+} from "../Obsidian/installer/editions.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 }).trim();
+const ORBIT_TAG_PREFIX = EDITIONS.orbit.tagPrefix;
+const ORBIT_ID = EDITIONS.orbit.plugins[0];
+const VERSION_RE = /^0\.1\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/;
+const DESCRIPTOR_KEYS = Object.freeze([
+  "archive", "assets", "id", "minAppVersion", "name", "pluginFiles", "prerelease", "schema", "tag", "version",
+]);
+const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
+
+export function releaseVersion(tag) {
+  if (typeof tag !== "string" || !tag.startsWith(ORBIT_TAG_PREFIX)) {
+    throw new Error(`Expected a unified Orbit tag starting with ${ORBIT_TAG_PREFIX}`);
+  }
+  const version = tag.slice(ORBIT_TAG_PREFIX.length);
+  if (!VERSION_RE.test(version)) {
+    throw new Error(`Expected a unified Orbit version tag like ${ORBIT_TAG_PREFIX}0.1.0 or ${ORBIT_TAG_PREFIX}0.1.0-dev.24`);
+  }
+  return version;
+}
 
 export function releaseLine(tag) {
-  if (!/^0\.1\.(?:0|[1-9]\d*)(?:-dev\.[1-9]\d*)?$/.test(tag)) throw new Error("Expected a bare Orbit version tag");
-  return tag.includes("-dev.") ? "next" : "main";
+  return releaseVersion(tag).includes("-dev.") ? "next" : "main";
 }
 
 export function verifySource(tag, read = git) {
@@ -20,19 +46,88 @@ export function verifySource(tag, read = git) {
   }
 }
 
+const sha256Hex = data => createHash("sha256").update(data).digest("hex");
+
+function verifyFileMap(expected, actual, label) {
+  if (!expected || typeof expected !== "object" || Array.isArray(expected)) throw new Error(`Invalid ${label} in release.json`);
+  const keys = Object.keys(expected).sort();
+  const actualKeys = Object.keys(actual).sort();
+  if (JSON.stringify(keys) !== JSON.stringify(actualKeys)) throw new Error(`Mismatched ${label} entries in release.json`);
+  for (const key of keys) {
+    const item = expected[key];
+    if (
+      !item || typeof item !== "object" || Array.isArray(item)
+      || JSON.stringify(Object.keys(item).sort()) !== JSON.stringify(FILE_RECORD_KEYS)
+      || item.size !== actual[key].size || item.sha256 !== actual[key].sha256
+    ) {
+      throw new Error(`Mismatched ${label} digest for ${key} in release.json`);
+    }
+  }
+}
+
 export function verifyFiles(tag, folder) {
-  releaseLine(tag);
-  const required = new Set(["main.js", "manifest.json"]);
-  if (!lstatSync(folder).isDirectory()) throw new Error("Expected a new bundle directory");
-  for (const file of readdirSync(folder)) {
+  const version = releaseVersion(tag);
+  if (!lstatSync(folder).isDirectory()) throw new Error("Expected a release directory");
+  const entries = readdirSync(folder).sort();
+  const archive = `${ORBIT_ID}-${version}.zip`;
+  const required = new Set([
+    ...BUILD_FILES,
+    archive,
+    RELEASE_DESCRIPTOR_FILE,
+    CHECKSUMS_FILE,
+    ...INSTALLER_FILES,
+    ...Object.keys(INSTALLER_BUNDLES),
+  ]);
+  for (const file of entries) {
     const stat = lstatSync(join(folder, file));
-    if ((!required.delete(file) && file !== "styles.css") || !stat.isFile() || !stat.size) {
+    if (!required.delete(file) || !stat.isFile() || !stat.size) {
       throw new Error(`Unexpected, empty or linked asset: ${file}`);
     }
   }
   if (required.size) throw new Error(`Missing ${[...required].join(", ")}`);
-  const manifest = JSON.parse(readFileSync(join(folder, "manifest.json")));
-  if (manifest.id !== "orbit" || manifest.version !== tag) throw new Error("Wrong plugin or version in manifest");
+  const manifest = JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"));
+  if (
+    !manifest || typeof manifest !== "object" || Array.isArray(manifest)
+    || manifest.id !== ORBIT_ID || manifest.version !== version
+    || typeof manifest.name !== "string" || !manifest.name
+    || typeof manifest.minAppVersion !== "string" || !manifest.minAppVersion
+  ) {
+    throw new Error("Wrong plugin, version or metadata in manifest");
+  }
+  const digests = Object.fromEntries(
+    entries.filter(file => file !== CHECKSUMS_FILE).map(file => {
+      const data = readFileSync(join(folder, file));
+      return [file, { size: data.length, sha256: sha256Hex(data) }];
+    }),
+  );
+  const sumLines = readFileSync(join(folder, CHECKSUMS_FILE), "utf8").trimEnd().split("\n");
+  const listed = new Map();
+  for (const line of sumLines) {
+    const match = /^([0-9a-f]{64})  ([^\s/]+)$/.exec(line);
+    if (!match || listed.has(match[2])) throw new Error(`Invalid ${CHECKSUMS_FILE} line: ${line}`);
+    listed.set(match[2], match[1]);
+  }
+  if (listed.size !== Object.keys(digests).length) throw new Error(`${CHECKSUMS_FILE} file count mismatch`);
+  for (const [file, info] of Object.entries(digests)) {
+    if (listed.get(file) !== info.sha256) throw new Error(`${CHECKSUMS_FILE} mismatch for ${file}`);
+  }
+  const descriptor = JSON.parse(readFileSync(join(folder, RELEASE_DESCRIPTOR_FILE), "utf8"));
+  if (!descriptor || typeof descriptor !== "object" || Array.isArray(descriptor)) {
+    throw new Error("Invalid release.json object");
+  }
+  if (JSON.stringify(Object.keys(descriptor).sort()) !== JSON.stringify(DESCRIPTOR_KEYS)) {
+    throw new Error("Invalid release.json keys");
+  }
+  if (descriptor.schema !== 1) throw new Error("Invalid schema in release.json");
+  if (descriptor.id !== manifest.id) throw new Error("Invalid id in release.json");
+  if (descriptor.name !== manifest.name) throw new Error("Mismatched name in release.json");
+  if (descriptor.version !== version) throw new Error("Invalid version in release.json");
+  if (descriptor.tag !== tag) throw new Error("Invalid tag in release.json");
+  if (descriptor.minAppVersion !== manifest.minAppVersion) throw new Error("Mismatched minAppVersion in release.json");
+  if (descriptor.prerelease !== version.includes("-")) throw new Error("Invalid prerelease in release.json");
+  if (descriptor.archive !== archive) throw new Error("Invalid archive in release.json");
+  verifyFileMap(descriptor.pluginFiles, Object.fromEntries(BUILD_FILES.map(n => [n, digests[n]])), "pluginFiles");
+  verifyFileMap(descriptor.assets, Object.fromEntries(Object.entries(digests).filter(([n]) => n !== RELEASE_DESCRIPTOR_FILE)), "assets");
 }
 
 if (import.meta.main) {

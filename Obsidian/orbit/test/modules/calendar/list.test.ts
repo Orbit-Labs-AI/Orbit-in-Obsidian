@@ -32,10 +32,10 @@ test("a week holds what has a date in it, what is late while today is one of its
   const { project } = await call(createProject, { name: "Harbour guide" });
   await task("Order the maps", { due: on(-9), project });
   await task("Call the printer", { due: on(0) });
-  await task("Walk the quay", { start: on(2) });
+  await task("Walk the quay", { start: on(2), due: null });
   await task("Read the proofs", { due: on(5), start: on(1) });
   await task("Far away", { due: on(40) });
-  await task("Some day");
+  await task("Some day", { due: null });
   const canceled = await task("Give it up", { due: on(1) }), archived = await task("Put away", { due: on(1) });
   await call(cancelTask, { tasks: [canceled], reason: "" });
   await call(archiveTask, { tasks: [archived] });
@@ -77,7 +77,7 @@ test("the owner of a task moves it, its start only goes along where it would sta
 test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
   const hidden = new Set<string>(), access = contract({ id: "access", words: { zh: "权限", en: "Access" }, guards: true });
   const guard = { of: access, load: async () => ({ default: implement(access, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) };
-  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules, calendar, guard], "ada"));
+  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules.filter(m => m.of.id !== "access"), calendar, guard], "ada"));
   const { project } = await call(createProject, { name: "Secret harbour" }), parent = await task("Quiet plan", { project });
   await call(createTask, { title: "Buy rope", parent, due: on(1) });
   await task("Buy tar", { project, due: on(1) });

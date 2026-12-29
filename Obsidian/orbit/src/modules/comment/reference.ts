@@ -5,9 +5,8 @@ import {
 import { fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { moves } from "../../contracts/lifecycle.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
-import { Refusal, type By, type Context, type Eye, type Key, type Look, type Words } from "../../kernel/index.ts";
-import type { TargetPrivacy } from "../../shared/privacy.ts";
-import { matchesScope, type PrivacyCheck } from "./privacy.ts";
+import { Refusal, type By, type Context, type Eye, type Look, type Words } from "../../kernel/index.ts";
+import { matchesScope, type CurrentPrivacy, type PrivacyCheck } from "./privacy.ts";
 import { checkDeleteThreadRight, type AuthorCredit } from "./rules.ts";
 
 const stay = {
@@ -32,7 +31,7 @@ function scopeFits(
   look: Look,
   hasFiles: boolean,
   privacy?: PrivacyCheck,
-  currentPrivacy?: (on: Key, includeGone?: boolean) => TargetPrivacy,
+  currentPrivacy?: CurrentPrivacy,
   includeGone = false,
 ): boolean {
   if (hasFiles) {
@@ -40,7 +39,7 @@ function scopeFits(
     if (fileRow && fileRow.$.private !== row.$.private) return false;
   }
   if (currentPrivacy) {
-    const scope = currentPrivacy(row.on, includeGone);
+    const scope = currentPrivacy(row.on, includeGone ? "visibility" : "content", look);
     return scope !== "unknown" && matchesScope(scope, row);
   }
   if (privacy) {
@@ -67,7 +66,7 @@ function deletedByLifecycle(look: Look, row: Thread): boolean {
 export interface CommentReferenceOptions {
   readonly creditOf: (by: By) => AuthorCredit;
   readonly privacy?: PrivacyCheck | undefined;
-  readonly currentPrivacy?: ((on: Key, includeGone?: boolean) => TargetPrivacy) | undefined;
+  readonly currentPrivacy?: CurrentPrivacy | undefined;
 }
 
 export function commentReferences(context: Context, options: CommentReferenceOptions): References {
