@@ -11,7 +11,7 @@ import {
 import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Comment, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, CommentThreadRead, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -64,6 +64,7 @@ export interface PeerAdapter {
   quit(): Promise<{ gone: boolean; portClosed: boolean }>;
   ownsApp(): Promise<boolean>;
   person(): Promise<string>;
+  personId(): Promise<string>;
   pauseSync(): Promise<void>;
   resumeSync(): Promise<void>;
   syncOnce(): Promise<SyncSnapshot>;
@@ -257,6 +258,114 @@ export function parseCommentAuthorLabel(label: string, viewer: string): string {
   if (at) return at[1]!;
   if (/^(?:你|You)$/i.test(clean)) return viewer;
   return clean;
+}
+
+export interface PersonBadgePart {
+  readonly kind: "name" | "seal" | "orbit" | "more" | "other";
+  readonly text: string;
+  readonly hidden: boolean;
+}
+
+export interface ProbedCommentEntry {
+  readonly comment: string;
+  readonly parts: readonly PersonBadgePart[];
+  readonly words: string;
+}
+
+export interface VisibleCommentEntry {
+  readonly comment: string;
+  readonly author: string;
+  readonly words: string;
+}
+
+export interface CommentThreadSummary {
+  readonly thread: string;
+  readonly commentIds: readonly string[];
+}
+
+export interface ThreadOpen {
+  readonly thread: string;
+  readonly opened: boolean;
+  readonly error?: string;
+  readonly visible?: readonly VisibleCommentEntry[];
+}
+
+export function visiblePersonName(parts: readonly PersonBadgePart[]): string {
+  return parts
+    .filter(part => part.kind === "name" && !part.hidden)
+    .map(part => part.text.trim())
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+}
+
+export function parseProbedEntries(entries: readonly ProbedCommentEntry[], viewer: string): VisibleCommentEntry[] {
+  return entries.map(entry => ({
+    comment: entry.comment,
+    author: parseCommentAuthorLabel(visiblePersonName(entry.parts), viewer),
+    words: entry.words,
+  }));
+}
+
+export function collectCommentThreads(
+  threads: readonly CommentThreadSummary[],
+  initial: readonly VisibleCommentEntry[],
+  opens: readonly ThreadOpen[]
+): { shownComments: VisibleComment[]; commentThreads: CommentThreadRead[] } {
+  const commentThreads: CommentThreadRead[] = [];
+  const aggregated: VisibleComment[] = [];
+  const seen = new Set<string>();
+  const push = (entry: VisibleCommentEntry): void => {
+    if (entry.comment) {
+      if (seen.has(entry.comment)) return;
+      seen.add(entry.comment);
+    }
+    aggregated.push({ author: entry.author, words: entry.words });
+  };
+  for (const summary of threads) {
+    const initialHere = initial.filter(entry => summary.commentIds.includes(entry.comment));
+    const open = opens.find(entry => entry.thread === summary.thread);
+    const afterOpen = (open?.visible ?? []).filter(entry => summary.commentIds.includes(entry.comment));
+    const observedById = new Map<string, VisibleCommentEntry>();
+    for (const entry of [...initialHere, ...afterOpen]) if (!observedById.has(entry.comment)) observedById.set(entry.comment, entry);
+    const ordered = [
+      ...summary.commentIds.map(id => observedById.get(id)).filter((entry): entry is VisibleCommentEntry => Boolean(entry)),
+      ...[...observedById.values()].filter(entry => !summary.commentIds.includes(entry.comment)),
+    ];
+    for (const entry of ordered) push(entry);
+    commentThreads.push({
+      thread: summary.thread,
+      initiallyVisible: initialHere.length > 0,
+      opened: Boolean(open?.opened),
+      ...(open?.error ? { error: open.error } : {}),
+      missing: summary.commentIds.filter(id => !observedById.has(id)),
+      comments: ordered.map(entry => ({ author: entry.author, words: entry.words })),
+    });
+  }
+  const known = new Set(threads.flatMap(thread => [...thread.commentIds]));
+  for (const entry of initial) if (!known.has(entry.comment)) push(entry);
+  for (const open of opens) {
+    for (const entry of open.visible ?? []) if (!known.has(entry.comment)) push(entry);
+  }
+  return { shownComments: aggregated, commentThreads };
+}
+
+export async function readCommentThreads(input: {
+  threads: readonly CommentThreadSummary[];
+  initial: readonly VisibleCommentEntry[];
+  open: (thread: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  readVisible: (thread: CommentThreadSummary) => Promise<readonly VisibleCommentEntry[]>;
+}): Promise<{ shownComments: VisibleComment[]; commentThreads: CommentThreadRead[] }> {
+  const opens: ThreadOpen[] = [];
+  for (const summary of input.threads) {
+    const opened = await input.open(summary.thread);
+    if (!opened.ok) {
+      opens.push({ thread: summary.thread, opened: false, error: opened.error });
+      continue;
+    }
+    opens.push({ thread: summary.thread, opened: true, visible: await input.readVisible(summary) });
+  }
+  return collectCommentThreads(input.threads, input.initial, opens);
 }
 
 async function readVisibleNoteFromHost(host: Host, note: string): Promise<string> {
@@ -453,6 +562,10 @@ class Dev23Adapter implements PeerAdapter {
 
   async person(): Promise<string> {
     return (await actor(this.activeHost())) ?? "";
+  }
+
+  async personId(): Promise<string> {
+    return "";
   }
 
   async pauseSync(): Promise<void> {
@@ -1036,6 +1149,14 @@ export class OrbitAdapter implements PeerAdapter {
     return name || this.ctx.login;
   }
 
+  async personId(): Promise<string> {
+    if (!this.host) return "";
+    return this.activeHost().eval(() => {
+      const running = (window as unknown as { app?: { plugins?: { plugins?: { orbit?: { running?: { host?: { person?: { id?: string } } } } } } } }).app?.plugins?.plugins?.orbit?.running;
+      return running?.host?.person?.id ?? "";
+    });
+  }
+
   async pauseSync(): Promise<void> {
     this.recordGap({ capability: "pause", step: "pause", reason: ORBIT_CARRIER_GAPS.pause });
   }
@@ -1399,11 +1520,15 @@ export class OrbitAdapter implements PeerAdapter {
     };
   }
 
-  private async readOrbitComments(note: string): Promise<
-    | { available: true; threads: number; threadIds: string[]; comments: Comment[]; shownComments: VisibleComment[] }
+  private async probeOrbitComments(): Promise<
+    | {
+        available: true;
+        threads: Array<{ thread: string; on: string }>;
+        comments: Array<{ id: string; parent: string | null; thread: string | null; author: string; words: string }>;
+      }
     | { available: false; error: string }
   > {
-    const data = await this.activeHost().eval(async (rel: string, viewer: string) => {
+    return this.activeHost().eval(async (viewer: string) => {
       type CommentRow = {
         comment: string;
         thread: string | null;
@@ -1420,7 +1545,7 @@ export class OrbitAdapter implements PeerAdapter {
             load?: (col: unknown) => Promise<void>;
             lookUp?: { all: (col: unknown) => Iterable<unknown> };
           };
-          nameOf?: (person: string) => string;
+          me?: { nameOf?: (person: string) => string };
         };
       };
       const w = window as unknown as { app: { plugins: { plugins: { orbit?: { running?: Running } } } } };
@@ -1455,17 +1580,26 @@ export class OrbitAdapter implements PeerAdapter {
       const authorOf = (personId?: string): string => {
         if (!personId) return "";
         if (personId === myId) return myName;
-        const named = orbit.nameOf?.(personId);
-        return named || personId;
+        const named = orbit.me?.nameOf?.(personId);
+        return named && named !== personId ? named : personId;
       };
       const sortedComments = [...allComments].sort((a, b) => (a.$?.made?.at ?? "").localeCompare(b.$?.made?.at ?? ""));
-      const mappedComments = sortedComments.map(row => ({
-        id: row.comment,
-        parent: row.after ?? null,
-        author: authorOf(row.$?.made?.by?.person),
-        words: row.said?.text ?? "",
-      }));
+      return {
+        available: true as const,
+        threads: allThreads.map(t => ({ thread: t.thread, on: t.on ?? "" })),
+        comments: sortedComments.map(row => ({
+          id: row.comment,
+          parent: row.after ?? null,
+          thread: row.thread ?? null,
+          author: authorOf(row.$?.made?.by?.person),
+          words: row.said?.text ?? "",
+        })),
+      };
+    }, this.ctx.login);
+  }
 
+  private async probeVisibleComments(): Promise<VisibleCommentEntry[]> {
+    const raw = await this.activeHost().eval(() => {
       const isVisible = (el: Element | null): boolean => {
         if (!el || !el.isConnected) return false;
         let cur: Element | null = el;
@@ -1478,38 +1612,102 @@ export class OrbitAdapter implements PeerAdapter {
         const rects = el.getClientRects();
         return rects.length > 0 && [...rects].some(r => r.width > 0 && r.height > 0);
       };
-      const shownComments: { authorLabel: string; words: string }[] = [];
+      const visibleText = (root: Element | null): string => {
+        if (!root || !isVisible(root)) return "";
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const parts: string[] = [];
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          const text = node.nodeValue ?? "";
+          if (!text.length) continue;
+          const parent = node.parentElement;
+          if (!isVisible(parent)) continue;
+          parts.push(text);
+        }
+        return parts.join("").trim();
+      };
+      const partsOf = (who: Element | null): Array<{ kind: "name" | "seal" | "orbit" | "more" | "other"; text: string; hidden: boolean }> => {
+        if (!who) return [];
+        const mark = who.querySelector(".orbit-person-mark");
+        if (!mark) {
+          const name = visibleText(who);
+          return name ? [{ kind: "name", text: name, hidden: false }] : [];
+        }
+        return [...mark.children].map(child => {
+          const kind: "name" | "seal" | "orbit" | "more" | "other" = child.classList.contains("orbit-person-mark-seal") ? "seal"
+            : child.classList.contains("orbit-person-mark-orbit") ? "orbit"
+              : child.classList.contains("orbit-person-mark-more") ? "more"
+                : "name";
+          return { kind, text: (child.textContent ?? "").trim(), hidden: child.getAttribute("aria-hidden") === "true" || !isVisible(child) };
+        });
+      };
+      const out: Array<{
+        comment: string;
+        parts: Array<{ kind: "name" | "seal" | "orbit" | "more" | "other"; text: string; hidden: boolean }>;
+        words: string;
+      }> = [];
       for (const entry of document.querySelectorAll<HTMLElement>(".orbit-thread-entry")) {
         if (!isVisible(entry)) continue;
         const body = entry.querySelector<HTMLElement>(".orbit-thread-entry-body");
         const words = (body?.innerText || "").trim();
         if (!words) continue;
-        const who = entry.querySelector<HTMLElement>(".orbit-thread-who");
-        const authorLabel = (who?.innerText || "").trim();
-        shownComments.push({ authorLabel, words });
+        out.push({
+          comment: entry.getAttribute("data-entry") ?? "",
+          parts: partsOf(entry.querySelector(".orbit-thread-who")),
+          words,
+        });
       }
-      return {
-        available: true as const,
-        note: rel,
-        threads: allThreads.length,
-        threadIds: allThreads.map(t => t.thread),
-        comments: mappedComments,
-        shownComments,
-      };
-    }, note, this.ctx.login);
-    if (!data.available) return data;
-    return {
-      available: true,
-      threads: data.threads,
-      threadIds: data.threadIds,
-      comments: data.comments,
-      shownComments: data.shownComments.map(entry => ({
-        author: parseCommentAuthorLabel(entry.authorLabel, this.ctx.login),
-        words: entry.words,
-      })),
-    };
+      return out;
+    });
+    return parseProbedEntries(raw, this.ctx.login);
   }
 
+  private async waitForVisibleComments(summary: CommentThreadSummary): Promise<VisibleCommentEntry[]> {
+    if (!summary.commentIds.length) return this.probeVisibleComments();
+    const seen = await pollUntil(async () => {
+      const now = await this.probeVisibleComments();
+      const ids = new Set(now.map(entry => entry.comment));
+      return summary.commentIds.every(id => ids.has(id)) ? now : null;
+    }, { tries: 12, waitMs: 120 });
+    return seen ?? this.probeVisibleComments();
+  }
+
+  private async readOrbitComments(_note: string): Promise<
+    | {
+        available: true;
+        threads: number;
+        threadIds: string[];
+        comments: Comment[];
+        shownComments: VisibleComment[];
+        commentThreads: CommentThreadRead[];
+      }
+    | { available: false; error: string }
+  > {
+    const probe = await this.probeOrbitComments();
+    if (!probe.available) return probe;
+    const threads: CommentThreadSummary[] = probe.threads.map(thread => ({
+      thread: thread.thread,
+      commentIds: probe.comments.filter(comment => comment.thread === thread.thread).map(comment => comment.id),
+    }));
+    const initial = await this.probeVisibleComments();
+    const read = await readCommentThreads({
+      threads,
+      initial,
+      open: async thread => {
+        const res = await this.orbitRequest<{ shown?: string }>("comment.open", { thread });
+        return res.ok ? { ok: true as const } : { ok: false as const, error: res.error };
+      },
+      readVisible: summary => this.waitForVisibleComments(summary),
+    });
+    return {
+      available: true,
+      threads: threads.length,
+      threadIds: probe.threads.map(thread => thread.thread),
+      comments: probe.comments.map(({ id, parent, author, words }) => ({ id, parent, author, words })),
+      shownComments: read.shownComments,
+      commentThreads: read.commentThreads,
+    };
+  }
   private async readHeldNote(note: string): Promise<string | null> {
     const opened = await this.orbitRequest("sync.open");
     if (!opened.ok) {
@@ -1552,11 +1750,13 @@ export class OrbitAdapter implements PeerAdapter {
     if (clash) places.push({ place: `conflict:${note} (Sync page)`, words: clash, author: "", uiShown: true, press: "sync.open" });
     const comments = read.available ? read.comments : [];
     const shownComments = read.available ? read.shownComments : [];
+    const commentThreads = read.available ? read.commentThreads : undefined;
     return {
       threads: read.available ? read.threads : 0,
       comments,
       shown: shownComments.map(entry => entry.words),
       shownComments,
+      ...(commentThreads ? { commentThreads } : {}),
       note: text,
       noteShown,
       blame: [],
@@ -1583,7 +1783,7 @@ export class OrbitAdapter implements PeerAdapter {
         orbit?: {
           part: (id: string) => { of?: { collections?: Array<{ id: string }> } };
           store?: { load?: (col: unknown) => Promise<void>; lookUp?: { all: (col: unknown) => Iterable<unknown> } };
-          nameOf?: (person: string) => string;
+          me?: { nameOf?: (person: string) => string };
         };
       };
       const w = window as unknown as { app: { plugins: { plugins: { orbit?: { running?: Running } } } } };
@@ -1608,7 +1808,8 @@ export class OrbitAdapter implements PeerAdapter {
         const authorOf = (personId?: string): string => {
           if (!personId) return "";
           if (personId === myId) return myName;
-          return orbit.nameOf?.(personId) || personId;
+          const named = orbit.me?.nameOf?.(personId);
+          return named && named !== personId ? named : personId;
         };
         const records = rows
           .map(row => ({
@@ -1647,11 +1848,13 @@ export class OrbitAdapter implements PeerAdapter {
     this.recordGap({ capability: "note-authorship", step: "lookVault", reason: ORBIT_CARRIER_GAPS.noteAuthorship });
     const comments = commentsRead.available ? commentsRead.comments : [];
     const shownComments = commentsRead.available ? commentsRead.shownComments : [];
+    const commentThreads = commentsRead.available ? commentsRead.commentThreads : undefined;
     return {
       threads: commentsRead.available ? commentsRead.threads : 0,
       comments,
       shown: shownComments.map(entry => entry.words),
       shownComments,
+      ...(commentThreads ? { commentThreads } : {}),
       note: text,
       noteShown,
       blame: [],

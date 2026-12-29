@@ -2,6 +2,16 @@ import type { Page, PageId } from "../../contracts/config.ts";
 
 declare const ORBIT_USAGE: unknown;
 
+const archiveList: NonNullable<Page["advanced"]>[number] = {
+  "of": [
+    "lifecycle.archive-folder",
+    "lifecycle.archive-days",
+    "lifecycle.attachment-lists"
+  ],
+  "zh": "归档和附件清单",
+  "en": "archives and attachment lists"
+};
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -225,15 +235,7 @@ export const PAGES: readonly Page[] = [
         "zh": "文件怎样列出",
         "en": "how files are listed"
       },
-      {
-        "of": [
-          "lifecycle.archive-folder",
-          "lifecycle.archive-days",
-          "lifecycle.attachment-lists"
-        ],
-        "zh": "归档和附件清单",
-        "en": "archives and attachment lists"
-      },
+      archiveList,
       {
         "of": [
           "document.",
@@ -318,15 +320,7 @@ export const PAGES: readonly Page[] = [
         "zh": "读取哪些文件夹",
         "en": "which folders are read"
       },
-      {
-        "of": [
-          "lifecycle.archive-folder",
-          "lifecycle.archive-days",
-          "lifecycle.attachment-lists"
-        ],
-        "zh": "归档和附件清单",
-        "en": "archives and attachment lists"
-      },
+      archiveList,
       {
         "of": [
           "property.",

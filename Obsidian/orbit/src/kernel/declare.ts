@@ -290,8 +290,13 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
-  trash(path: string): Promise<void>;
+  move(from: string, to: string, options?: { readonly links: "stay"; readonly evidence?: string }): Promise<boolean>;
+  trashDestination?(): "vault" | "system" | "gone" | undefined;
+  trash(path: string, review?: {
+    readonly evidence: string;
+    readonly copy: string | null;
+    readonly goes: "vault" | "system" | "gone" | "unknown";
+  }): Promise<void>;
 }
 
 export const files: Service<Files> = service<Files>("files", {

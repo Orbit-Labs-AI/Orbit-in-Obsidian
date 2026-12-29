@@ -14,9 +14,12 @@ const loadFinds = () =>
 
 test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
+  const pages = fs.readFileSync(path.join(dataDir, "pages.jsonl"), "utf8").trim().split(/\r?\n/);
   assert.deepEqual(result.errors, []);
   assert.equal(result.summary.settings, loadRegister().length);
-  assert.equal(result.summary.pages, 11);
+  assert.ok(result.summary.settings >= 77);
+  assert.equal(result.summary.pages, pages.length);
+  assert.ok(result.summary.pages >= 11);
   assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 

@@ -12,7 +12,7 @@ import { checkDeleteThreadRight, type AuthorCredit } from "./rules.ts";
 const stay = {
   archive: { en: "Threads stay with the archived note.", zh: "讨论会随归档的笔记保留。" },
   open: { en: "Two versions of it wait for a choice.", zh: "有两个版本等待选择。" },
-  outdated: { en: "Something changed since the preview. Check it again.", zh: "预览之后内容有变化，请重新查看。" },
+  outdated: { en: "Something changed since the preview. Check it again.", zh: "预览之后内容已被修改，请重新查看。" },
   fallbackTitle: { en: "Thread", zh: "讨论" },
 };
 
