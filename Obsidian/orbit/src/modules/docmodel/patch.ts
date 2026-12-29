@@ -6,7 +6,7 @@ import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { dress, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
-import { asCandidates, candidatesFor, clip, HERE, spotText, unitAt } from "./prove.ts"
+import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
 export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
@@ -94,7 +94,8 @@ function insertion(tree: MarkdownTree, edit: number, spot: Spot | null, where: W
   const rows = first.kind === "row" && last.kind === "row" && isRows(text), tight = rows || (listed && first.kind === "item" && last.kind === "item"), path = rows ? pathOf(tree, first) : parentPath(tree, first)
   const under = last.kind === "row" && last.header ? tree.text.indexOf("\n", tree.locate(last).to + 1) : -1
   if (where !== "before") return put(last.kind !== "row" || !last.header ? tree.locate(last).to : under < 0 ? tree.text.length : under, tree.prefix(last), tight, path)
-  const { from } = tree.locate(first), prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
+  /** Properties count only on the first line, so nothing blank stays above the first block. */
+  const from = first === tree.roots[0] ? 0 : tree.locate(first).from, prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
   return { change: { from, to: from, insert: `${lead}${dress(text, prefix)}${tight ? "" : `\n${prefix.trimEnd()}`}\n${prefix}` }, start: from + lead.length, path }
 }
 
@@ -324,6 +325,8 @@ interface VerifyExtra {
   readonly steps?: readonly Step[]
   readonly prepareRaw?: PrepareRaw
   readonly editOf?: readonly number[]
+  /** No region of anybody else may come into being. */
+  readonly isSealed?: boolean
 }
 
 /** One shared verification function for `patch` and `write` alike: nothing is mutated before every check passes. */
@@ -353,6 +356,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   /** Every other module's region must still be recognised as the exact same region with its bytes and context. */
   for (const { guard, before } of guarded) {
     const nowRegions = [...guard.regions(after)]
+    if (extra.isSealed && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
     for (const { span, text, path } of before) {
       const mapped = span.from === span.to ? { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, 1) } : { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, -1) }
       const kept = nowRegions.find(r => r.from === mapped.from && r.to === mapped.to)
@@ -423,4 +427,21 @@ export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place
 
 /** Module raw writes pass through the exact same pre-commit verification as `patch`. */
 export const checked = (tree: MarkdownTree, changes: readonly Change[], guards: readonly Guard[], prepareRaw?: PrepareRaw): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } =>
-  verify(tree, changes, guards, prepareRaw ? { prepareRaw } : {})
+  verify(tree, changes, guards, { isSealed: true, ...(prepareRaw && { prepareRaw }) })
+
+const inWords = (tree: MarkdownTree) => unitsOf(tree).all.map(({ block }) => `${pathOf(tree, block)} ${tree.source(block)}`)
+/**
+ * What the changes do outside the regions of `own`, as edits that `plan` takes to the same blocks. null: they can't be said so.
+ * Inside is only what lies in one of these regions before and after. No edit may span a region of `others`.
+ */
+export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own: readonly Guard[], others: readonly Guard[] = []): readonly Edit[] | null {
+  const spans = own.flatMap(({ regions }) => [...regions(tree)]), regionOf = ({ from, to }: Change) => spans.find(span => span.from <= from && to <= span.to && (to > from || (span.from < from && from < span.to)))
+  const inner = changes.filter(change => regionOf(change)), moves = Edits.of(inner), kept = inner.length ? reparse(tree, inner) : tree, now = own.flatMap(({ regions }) => [...regions(kept)])
+  const isInside = inner.every(change => { const span = regionOf(change)!, from = moves.mapPos(span.from, -1), to = moves.mapPos(span.to, 1); return from === to || now.some(region => region.from === from && region.to === to) })
+  const outer = isInside ? changes.filter(change => !regionOf(change)) : changes
+  if (!outer.length) return []
+  const wanted = reparse(tree, outer)
+  if (wanted.text === tree.text) return []
+  const edits = wayBack(wanted, tree), said = edits.length ? plan(tree, edits, place => proveInSource(tree, place), others) : null
+  return said && !("refused" in said) && inWords(said.after).join("\0") === inWords(wanted).join("\0") ? edits : null
+}

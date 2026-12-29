@@ -7,6 +7,7 @@ import { registeredFiles, type FileKey } from "./document.ts";
 import { waiting } from "./inbox.ts";
 import { parts } from "./detail.ts";
 import { tasks } from "./task.ts";
+import { counted, units, type Metric } from "./metrics.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -125,7 +126,7 @@ export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined
   const hidden = row && hiddenBy(row, visible);
   const last = visible.at(-1)?.comment ?? null;
   const deletion = row && !hidden
-    ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
+    ? Object.entries(row.covered).filter(([, ids]) => ids.length).map(([device]) => look.wrote(threads, row.thread, "covered", device))
       .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
     : null;
   return {
@@ -284,7 +285,7 @@ export const setSelection = operation({
   input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
   output: shape({ selection: key("selection") }),
   writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
-  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"] },
+  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"], private: commentRefusals.private },
 });
 
 export const forgetSelection = operation({
@@ -477,6 +478,11 @@ export const commentPassages = point<Record<string, never>, CommentPassages>({
   eager: true,
 });
 
+const metrics: readonly Metric[] = [
+  { id: "comment.written", name: { zh: "评论", en: "Comments" }, unit: units.comments, how: { zh: "发出的评论和回复，算在发出的那一天和写它的人名下。删除的不算。", en: "Comments and replies that were sent, on that day and for whoever wrote them. Deleted ones don’t count." } },
+  { id: "comment.resolved", name: { zh: "解决的讨论", en: "Threads resolved" }, unit: units.threads, how: { zh: "现在是“已解决”的讨论，算在标为已解决的那一天。之后又有回复的不再算。", en: "Threads that are resolved now, on the day they were. One with a later reply no longer counts." } },
+];
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
@@ -487,6 +493,7 @@ export const commentModule = contract({
   points: [below, commentPassages],
   events: [deleted, restored],
   gives: [
+    give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",

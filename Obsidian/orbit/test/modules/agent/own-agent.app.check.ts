@@ -1,4 +1,4 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note | task | restart]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | passage | note | task | restart]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -133,6 +133,68 @@ const comment: Steps = [
     await hand.picture("5-undone");
   }],
 ];
+/** The one text that the model gets, as the provider received it. */
+const questionIn = (body: string): string => {
+  let found = "";
+  JSON.parse(body, (_, value: unknown) => { if (typeof value === "string" && value.includes("\nQuestion:\n")) found = value; return value; });
+  assert.ok(found, "no question in what was sent: " + body.slice(0, 600));
+  return found;
+};
+const inOrder = (text: string, parts: readonly string[]): void => {
+  let at = -1;
+  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text}`); at = next; }
+};
+const MARKED = "nine of them pay", passage: Steps = [
+  ["a question on marked words sends exactly these words as its subject, behind the question and before the note", async () => {
+    await hand.run(async (words: string) => {
+      const { app } = window as any;
+      await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      const { editor } = app.workspace.activeEditor, from = editor.getValue().indexOf(words);
+      editor.setSelection(editor.offsetToPos(from), editor.offsetToPos(from + words.length));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    }, MARKED);
+    await hand.until("the box with the marked words", (words: string) => document.querySelector<HTMLElement>('[role="dialog"] .orbit-thread-passage-text')?.innerText === words && !!document.activeElement?.classList.contains("cm-content"), MARKED);
+    await mention("is this right?");
+    await hand.until("the line", shows, " · on ");
+    await hand.picture("1-before-send");
+    await hand.press("send", "Comment");
+    asking = await next();
+    inOrder(questionIn(asking.body), ["is this right?", "The discussion above is about this passage.\nIn the note today: unchanged", `As it was chosen and as it stands now, under "Harbour fees":\n${MARKED}\n`, "Twelve boats lie in the harbour", "Question:\n"]);
+    asking.say("Yes, nine of them pay.");
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && !document.body.innerText.includes("Working"));
+    await hand.picture("2-answer");
+    await small("2-answer");
+  }],
+  ["once the words were typed over, the next question has both, with the standing that the thread itself shows", async () => {
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("closed", () => !document.querySelector('[role="dialog"]'));
+    await hand.run((words: string) => {
+      const { app } = window as any, { editor } = app.workspace.activeEditor, from = editor.getValue().indexOf(words);
+      editor.replaceRange("eleven of them pay", editor.offsetToPos(from), editor.offsetToPos(from + words.length));
+      editor.setCursor({ line: 0, ch: 0 });
+      app.commands.executeCommandById("orbit:comment.open-new");
+    }, MARKED);
+    await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("is this right?")));
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("is this right?")).at(-1)!.click(); });
+    const standing = () => document.querySelector<HTMLElement>('[role="dialog"] .orbit-thread-passage :is(.orbit-state-mark, .orbit-thread-passage-says)')?.innerText.trim() ?? "";
+    await hand.until("what became of the passage", standing);
+    const said = await hand.run(standing);
+    console.log("    the thread says: " + said);
+    await hand.picture("3-standing");
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mention("and now?");
+    await hand.press("reply", "Reply");
+    asking = await next();
+    inOrder(questionIn(asking.body), ["and now?", "In the note today: " + said, `As it was chosen, under "Harbour fees":\n${MARKED}\n`, "eleven of them pay", "Question:\n"]);
+    asking.say("Now it says eleven.");
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("Working"));
+    await hand.picture("3-changed");
+    await small("3-changed");
+  }],
+];
 const written = () => hand.run(() => (window as any).app.workspace.activeEditor.editor.getValue() as string);
 const reads = async (wanted: string) => {
   let is = "";
@@ -208,24 +270,31 @@ const note: Steps = [
     await hand.until("undo is offered", shows, "Undo the answer");
     await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Four", { line: 2, ch: 0 }, { line: 2, ch: "Two".length }); });
     await hand.press("undo", "Undo the answer");
-    await hand.until("refusal", shows, "Everything stays as it is");
+    await hand.until("refusal", shows, "The note was not changed.");
+    await hand.until("the refused Undo is gone", () => !document.body.innerText.includes("Undo the answer"));
     await reads(before.replace("Two", "Four") + "\n\nNine pay.");
     await hand.picture("6-untracked");
   }],
-  ["an answer that is cut inside an open code block writes nothing: its text stays, Insert is refused in words, and Copy takes all of it", async () => {
+  ["a cut code answer previews the closing line, copies the original and inserts and undoes the preview once", async () => {
     const open = "The fees:\n\n```js\nconst boats = 12;\nconst pay = ";
     await hand.run(() => { navigator.clipboard.writeText = async text => { (window as any).copied = text; }; });
     const cut = await askBelow("please show it as code."), before = await written();
     cut.say(open);
     cut.end({}, "MAX_TOKENS");
-    await hand.press("insert", "Insert partial answer below the paragraph");
-    await hand.until("the reason", shows, "It was not written; the answer is still kept for you");
+    const closed = open + "\n```";
+    await hand.until("the exact preview", (expected: string) => [...document.querySelectorAll(".orbit-agent-text")].some(box => box.textContent === expected), closed);
+    await hand.until("the insertion press", shows, "Insert partial answer below the paragraph");
     await hand.press("copy", "Copy the answer");
     await hand.until("what was copied", () => (window as any).copied !== undefined);
     assert.equal(await hand.run(() => (window as any).copied), open);
     await reads(before);
     await hand.picture("7-open-code");
     await small("7-open-code");
+    await hand.press("insert", "Insert partial answer below the paragraph");
+    await reads(before + "\n\n" + closed);
+    await hand.press("undo code", "Undo the answer");
+    await reads(before);
+    await hand.picture("8-code-undone");
   }],
 ];
 const BOX = ".orbit-dialog .orbit-composer .cm-content";
@@ -301,4 +370,4 @@ const restart: Steps = [
     await hand.picture("2-next-answer");
   }],
 ];
-await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, note, task, restart }[part as "comment" | "note" | "task" | "restart"]]);
+await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, passage, note, task, restart }[part as "comment" | "passage" | "note" | "task" | "restart"]]);

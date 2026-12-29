@@ -194,7 +194,7 @@ test("a team task and discussion are shared when their records say so", privacy,
 
 for (const who of ["asker", "recipient", "classifier"] as const) {
   test(`private notes stay local when the ${who} is not trusted`, privacy, async t => {
-    const env = await openHarness({ workspace: "team", classify: () => {
+    const env = await openHarness({ workspace: "team", shared: true, classify: () => {
       if (who === "classifier") throw new Error("offline");
       return "private";
     } });
@@ -206,6 +206,13 @@ for (const who of ["asker", "recipient", "classifier"] as const) {
     assert.doesNotMatch(JSON.stringify(packet), /Diary|salary/);
   });
 }
+
+test("a note in a team gets no key while nobody can say who sees it, so no question can name it", privacy, async t => {
+  const env = await openHarness({ workspace: "team", classify: () => "shared" });
+  t.after(env.close);
+  await assert.rejects(env.addNote("New.md", "Whose is this?"), (e: unknown) => e instanceof Refusal && e.code === "private");
+  assert.equal((await env.world.finish(env.bot.call(getFile, { path: "New.md" }))).out.is, "unknown");
+});
 
 test("an unreadable description is named, not silently cut at 4,000 characters", budget, async t => {
   const deny = new Set<string>(), env = await openHarness({ guard: guardFor(deny) });
@@ -237,13 +244,15 @@ test("a task, thread or comment key cannot bring deleted words into an agent pac
   const { me } = env.orbit;
   const task = (await env.call(createTask, { title: "Quay" })).out.tasks[0]!;
   const { thread, comment } = (await env.call(createComment, { on: { item: task }, text: "Hidden root" })).out;
-  const reply = (await env.call(replyTo, { thread, text: "Separate answer" })).out.comment;
+  const reply = (await env.call(replyTo, { thread, after: comment, text: "Separate answer" })).out.comment;
   const packet = async (key: Key) => (await env.pack(makeAsk("?", [item(key)]))).sources.map(source => source.text).join("\n");
   const revision = () => me.get(threads, thread)!.$.revision;
   assert.match(await packet(task), /Hidden root/);
+  assert.ok((await packet(thread)).includes("reply to " + comment));
   await env.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision()] });
   for (const key of [task, thread, comment, reply]) assert.doesNotMatch(await packet(key), /Hidden root/);
   assert.match(await packet(thread), /Separate answer/);
+  assert.ok(!(await packet(thread)).includes(comment), "the deleted parent's key must not reach the model");
   await env.call(deleteThread, { thread }, { expect: revision() });
   for (const key of [task, thread, comment, reply]) assert.doesNotMatch(await packet(key), /Hidden root|Separate answer/);
   await env.call(restoreComment, { comment }, { expect: env.orbit.store.lookUp.deleted(comments, comment)!.$.revision });
@@ -535,7 +544,7 @@ test("trashed tasks and odd addresses are omitted cleanly without leaking delete
 
 test("private task, project, binary attachment and thread on a private note never leak to another asker or another agent", privacy, async t => {
   const priv = new Set<string>(), hidden = new Set<string>();
-  const env = await openHarness({ workspace: "team", classify: k => priv.has(k) ? "private" : "shared", guard: guardFor(new Set(), hidden) });
+  const env = await openHarness({ workspace: "team", shared: true, classify: k => priv.has(k) ? "private" : "shared", guard: guardFor(new Set(), hidden) });
   t.after(env.close);
   const task = (await env.call(createTask, { title: "PRIVTASK", description: "PRIVDESC" })).out.tasks[0]!;
   const { project } = (await env.call(createProject, { name: "PRIVPROJ" })).out;

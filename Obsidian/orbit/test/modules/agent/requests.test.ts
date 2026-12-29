@@ -430,8 +430,7 @@ test("nothing begins after its latest start, however long the device takes to sa
 });
 
 test("the time that runs out while the agent gets its speaker keeps the program from beginning", { tags: ["agent.request"] }, async () => {
-  const ends = new Set<string>();
-  for (let left = 244; left <= 262; left++) {
+  const ends = new Set<string>(), start = async (left: number): Promise<boolean> => {
     const bench = new Bench(), host = bench.device.host(), { now } = host.clock;
     let looks = 0, began: number | null = null;
     const time = () => Math.floor(now()) + looks;
@@ -447,7 +446,11 @@ test("the time that runs out while the agent gets its speaker keeps the program 
     assert.deepEqual([state, why ?? null, bench.replies().length], began === null ? ["failed", "expired", 0] : ["answered", null, 1], `${left} ms left`);
     ends.add(state);
     await bench.device.close();
-  }
+    return began !== null;
+  };
+  let late = 0, inTime = 2_000;
+  while (inTime - late > 1) { const left = (late + inTime) >> 1; if (await start(left)) inTime = left; else late = left; }
+  for (let left = inTime - 9; left <= inTime + 9; left++) await start(left);
   assert.equal(ends.size, 2, "some were in time and some were not");
 });
 

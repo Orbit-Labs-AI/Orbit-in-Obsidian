@@ -194,6 +194,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
   const env = await openHarness({
     person: "alice",
     workspace: "team",
+    shared: true,
     guard: {
       may: () => ({ yes: true }),
       sees: (by, of, id) => {

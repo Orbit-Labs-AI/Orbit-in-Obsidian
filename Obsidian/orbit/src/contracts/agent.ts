@@ -1,9 +1,11 @@
 import {
-  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
+  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
-import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments, threads } from "./comment.ts";
+import { tasks } from "./task.ts";
+import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
@@ -164,12 +166,12 @@ export interface Handoff {
   readonly ask: Ask;
   readonly terms: Terms;
   readonly signal: AbortSignal;
-  readonly as: Speaker;
+  readonly as: Reader;
   unread(replies: number): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
-  terms(request: NewRequest, as: Speaker): Promise<Terms>;
+  terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
 /** `sends`: the operation by which the driver reaches a model. The rules of the agent are asked about it as well as those of the person, who starts it. */
@@ -199,9 +201,9 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [answers, requests],
-  reads: [comments, threads],
+  reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
+  operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
   points: [answering, belowAnswer, desk, drivers, requestsView],
   gives: [
     answerGift,
@@ -209,6 +211,7 @@ export const agentModule = contract({
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
+    settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],
 });
 

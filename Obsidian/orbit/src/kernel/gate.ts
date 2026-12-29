@@ -140,6 +140,7 @@ export class Gate {
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
   readonly #creations = new Map<string, number>();
+  readonly #confirming = new Map<string, { request: readonly unknown[]; done: Promise<Done<any>> }>();
   readonly #asking = new Set<string>();
   #waits(seal: string): boolean {
     const [at, , owner] = seal.split(".");
@@ -527,11 +528,27 @@ export class Gate {
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
+    const seal = !options.dry && operation.does !== "read" ? options.plan : undefined;
+    const request = seal ? [operation.id, caller.by, caller.via, caller.cause?.act, !!caller.own, input, options.key, options.expect, pressed] : undefined;
+    const pending = seal && this.#confirming.get(seal);
+    if (pending) {
+      if (!same(pending.request, request)) throw changedPlan();
+      const answer = await pending.done;
+      if (call.stopped) throw new Refusal("cancelled", "stopped");
+      return answer;
+    }
+    const done = this.#dispatch<O>(found.home, operation, input, caller, options, call, pressed);
+    if (!seal || !request) return done;
+    this.#confirming.set(seal, { request, done });
+    try { return await done; } finally { this.#confirming.delete(seal); }
+  }
+
+  async #dispatch<O>(home: Home, operation: Operation, input: unknown, caller: Caller, options: Options, call: Call<O, any>, pressed: boolean): Promise<Done<O>> {
     if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
-    if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
+    if (!options.key) return this.#run(home, operation, input, caller, options, call, undefined, undefined, pressed);
 
     const [key, sum] = await Promise.all([request(this.#store, caller.by, options.key), this.#store.hash(operation.shown ? [operation.id, input, options.plan ?? null] : [operation.id, input]), this.#store.indexAnswers()]);
-    if (operation.does === "read") return this.#run(found.home, operation, input, caller, options, call, key, sum, pressed);
+    if (operation.does === "read") return this.#run(home, operation, input, caller, options, call, key, sum, pressed);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
     const replay = async (done: Done<O>): Promise<Done<O>> => {
@@ -564,7 +581,7 @@ export class Gate {
       }
     }
     if (had) return replay({ out: had.out as O, act: had.act });
-    const done = this.#run<O>(found.home, operation, input, caller, options, call, key, sum, pressed);
+    const done = this.#run<O>(home, operation, input, caller, options, call, key, sum, pressed);
     if (options.dry) return done;
     this.#running.set(key, { operation, sum, done, run: caller.run });
     try { return await done; } finally { this.#running.delete(key); }

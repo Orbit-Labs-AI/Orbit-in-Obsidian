@@ -8,7 +8,7 @@ export interface Left { readonly isActive: boolean; readonly passage: string | n
 export type AllLeft = ReadonlyMap<RequestKey, Left>;
 
 const isOpen = ({ state }: RequestSeen, answer: KeptAnswer | undefined): boolean =>
-  isActive(state) || (answer ? answer.state === "kept" || answer.state === "writing" : state === "failed");
+  isActive(state) || (answer ? answer.state === "kept" || answer.state === "writing" || answer.state === "undoing" : state === "failed");
 const passageOf = (to?: KeptAnswer["to"]): string | null => to?.how === "below" || to?.how === "instead" ? to.was : null;
 
 /** The requests from this note that are at work, or ended without an answer in its place and weren't put away, wherever their question stands now. */

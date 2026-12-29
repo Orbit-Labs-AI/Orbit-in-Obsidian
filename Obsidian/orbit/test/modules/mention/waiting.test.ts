@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cannot } from "../../../src/contracts/agent.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
-import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
+import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
@@ -14,6 +14,7 @@ import { domHost } from "../../ui/dom-host.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
+import { documentEntry, sharedRegister } from "../document/harness.ts";
 
 const NOTE = "Notes/Harbour.md", NAME = "@AlphainO", ASK = `${NAME} how many boats pay?`;
 const around = (words: string): string => `# Harbour\n\nTwelve boats lie here.\n\n${words}\n\nThe end.\n`;
@@ -27,12 +28,12 @@ class Open extends Desk {
   refreshed = 0; unwatch = (): void => {};
   pressed = 0;
   list!: TriggerCode<Row>;
-  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }) {
+  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }, register = documentEntry) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
     super({ notes, more: [
       { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
-      { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+      register,
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     ] });
@@ -288,8 +289,13 @@ test("in a team a note without a lasting key is refused before anything is writt
   const note = await new Open(around(ASK), "team").open(), { from } = await note.pick();
   await note.press(from);
   assert.deepEqual([note.asked.length, note.stored(), note.waiting, note.panels.length, [...note.orbit.me.all(registeredFiles)].length], [0, 0, ["a"], 1, 0]);
+  await assert.rejects(note.soon(note.orbit.me.call(ensureFile, { path: NOTE })), { code: "private" });
+});
+
+test("in a team one asks in a note that has a lasting key, which it gets once it is known to be shared", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open(around(ASK), "team", undefined, sharedRegister).open();
   await note.soon(note.orbit.me.call(ensureFile, { path: NOTE }));
-  await note.press(from);
+  await note.press((await note.pick()).from);
   assert.equal(note.asked.length, 1);
 });
 

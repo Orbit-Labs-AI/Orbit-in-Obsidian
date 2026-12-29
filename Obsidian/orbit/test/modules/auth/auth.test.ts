@@ -579,9 +579,11 @@ test("an account and its revision mean one key for ever: neither the same words,
   ok(again.account !== first.account);
   await note();
   await it.remove(again.account);
-  const { plan } = await it.world.finish(it.orbit.me.call(createAccount, typed, { dry: true }));
+  let used: string | undefined;
   for (const key of [other, third]) {
-    const { account } = await it.call(createAccount, typed, { press: it.orbit.press(), plan: plan!.seal });
+    if (used) await rejects(it.call(createAccount, typed, { press: it.orbit.press(), plan: used }), code("plan-changed"));
+    const { plan } = await it.world.finish(it.orbit.me.call(createAccount, typed, { dry: true }));
+    const { account } = await it.call(createAccount, typed, { press: it.orbit.press(), plan: used = plan!.seal });
     strictEqual((await it.replace(account, key)).state, "ready");
     await note();
     await it.remove(account);
@@ -708,4 +710,13 @@ test("finish-removal refuses an account that is not being removed, even without 
   const row = it.orbit.me.get(accounts, account)!;
   await rejects(it.call(finishRemoval, { account }, { expect: row.$.revision }), code("gone"));
   strictEqual((await it.list()).length, 1);
+});
+
+test("the check of a new key runs for the person who entered it", { tags: ["auth.key-check"] }, async () => {
+  const it = await open(), entry = await it.entry(), asked: string[] = [], { caller, press } = it.by();
+  const person: Speaker = { ...caller, signal: caller.signal, by: caller.by, via: caller.via, became: caller.became.bind(caller), may: caller.may.bind(caller),
+    call: ((operation: AnyOperation, ...rest: [unknown]) => { asked.push(operation.id); return caller.call(operation, ...rest); }) as Speaker["call"] };
+  const { account } = await it.world.finish(entry.connect({ provider: "anthropic", label: "Work key", key: sampleKeys.anthropic }, { caller: person, press }));
+  await it.world.finish(entry.replace({ account, key: other }, { caller: person, press: it.by().press }));
+  deepStrictEqual(asked, [createAccount.id, checkAccount.id, updateAccount.id, checkAccount.id]);
 });

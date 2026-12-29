@@ -189,12 +189,30 @@ export default implement(documentModule, context => {
     }
   };
 
+  const privateMoveFor = (file: FileKey): PrivateMove | undefined => {
+    const row = index.rowOf(file);
+    if (!row || row.$.private || row.gone || index.keyOf(row.path, false) !== file) return;
+    const scope = privacy(row.path);
+    if (scope === "unknown") return;
+    const personal = index.privateFor(file, context);
+    if (scope === "private") {
+      if (personal || !findFileInfo(vault, row.path)) return;
+    } else {
+      const twin = personal && index.rowOf(personal);
+      if (!twin || privacy(twin.path) !== "shared" || twin.gone) return;
+      if (samePath(twin.path, row.path) && twin.sharedKeys.includes(file)) return;
+    }
+    return { file, to: row.path };
+  };
+
+  const pendingTwins = new Set<FileKey>();
   const pendingRestores = new Set<FileKey>();
   const scheduleRepairs = (touched: ReadonlySet<FileKey>): void => {
     for (const key of touched) {
       if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) pendingRestores.add(key);
+      if (privateMoveFor(key)) pendingTwins.add(key);
     }
-    if (!pendingRestores.size && !index.pendingAliasSyncFor(context.device).length) return;
+    if (!pendingRestores.size && !pendingTwins.size && !index.pendingAliasSyncFor(context.device).length) return;
     context.work.once("repair", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         syncIndexFromStore();
@@ -203,6 +221,9 @@ export default implement(documentModule, context => {
           if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
         }
         pendingRestores.clear();
+        const twins = [...pendingTwins].flatMap(key => privateMoveFor(key) ?? []);
+        pendingTwins.clear();
+        if (twins.length) await applyBatch(emptyPlan, speaker, twins);
         if (restored.length) await applyPlan({ ...emptyPlan, restored }, speaker);
         syncIndexFromStore();
         const merged = index.pendingAliasSyncFor(context.device);
@@ -346,6 +367,27 @@ export default implement(documentModule, context => {
     },
   };
 
+  const adoptPrivatePaths = (): void => {
+    if (!vault || !index.size) return;
+    context.work.once("private-paths", "soon", () =>
+      context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
+        syncIndexFromStore();
+        let visited = 0;
+        let batch: PrivateMove[] = [];
+        for (const row of context.all(registeredFiles, "shared")) {
+          if (++visited % 256 === 0) await context.work.breathe(speaker);
+          const move = privateMoveFor(row.file);
+          if (!move) continue;
+          batch.push(move);
+          if (batch.length === MAX_BATCH) {
+            await applyBatch(emptyPlan, speaker, batch);
+            batch = [];
+          }
+        }
+        if (batch.length) await applyBatch(emptyPlan, speaker, batch);
+      }));
+  };
+
   context.live(registeredFiles, {}, (rows, diff) => {
     const newest = context.newest(registeredFiles);
     if (!initialLiveSeen) {
@@ -423,6 +465,8 @@ export default implement(documentModule, context => {
   } else if (snapshotDirty) {
     scheduleSnapshot();
   }
+
+  adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();
@@ -556,11 +600,12 @@ export default implement(documentModule, context => {
 
       getFile(input, eye) {
         syncIndexFromStore();
+        const owner = eye.by.person === context.me && !eye.by.agent;
         const answerForKey = (key: FileKey): FileAnswer => {
           refreshKeyFromContext(key);
           const row = index.rowOf(key);
           if (row && privacy(row.path) === "unknown") return { is: "unknown", key, path: null };
-          const state = index.about(key, eye, vault);
+          const state = index.about(key, eye, vault, owner ? "owner" : "shared");
           if (state.is === "unknown") return { ...state, path: null };
           if (state.is !== "here") return state;
           const { file, ...here } = state;
@@ -573,7 +618,8 @@ export default implement(documentModule, context => {
         const clean = assertValidPath(input.path);
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
-        const found = originalAt(clean) ?? index.keyOf(clean, privacy(clean) === "private");
+        const mine = privacy(clean) === "private";
+        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (owner && mine ? index.keyOf(clean, false) : undefined);
         if (!found) return { is: "unknown", key: null, path: clean };
         const answer = answerForKey(found);
         return answer.is === "unknown" ? { is: "unknown", key: null, path: clean } : answer;
@@ -682,6 +728,7 @@ export default implement(documentModule, context => {
         for (const { file, to } of input.privateMoves ?? []) {
           const source = tx.need(registeredFiles, file);
           const path = to === null ? source.path : assertValidPath(to);
+          if (!source.$.private && to === source.path && !privateMoveFor(file)) continue;
           const existing = index.privateFor(file, tx);
           if (existing) writeGroupState(tx, existing, path, to === null, false, true);
           else requireScope(path, true);
