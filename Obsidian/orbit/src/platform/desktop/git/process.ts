@@ -238,7 +238,7 @@ export class GitProcess {
         if (code === null || !(options.ok ?? [0]).includes(code)) error ??= failure(stderr, args, code);
         if (error?.kind === "no-git" && !await stat(this.root).then(s => s.isDirectory(), () => false)) error = new GitError("not-repository");
         if (/^warning: ignoring broken ref|^error: (?:inflate|object .* is corrupt)/im.test(stderr)) error ??= new GitError("damaged");
-        if (inputFailed) error ??= new GitError("failed");
+        if (inputFailed || (stderr && (args.includes("check-ignore") || args.includes("check-attr")))) error ??= new GitError("failed");
         this.#release();
         resolve();
       });

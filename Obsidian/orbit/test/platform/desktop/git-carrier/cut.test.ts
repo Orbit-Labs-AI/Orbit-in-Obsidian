@@ -12,6 +12,29 @@ const killed = (side: Pick<Side, "root" | "device">, step: string, nth = 1) => n
   child.once("exit", (_, signal) => resolve(signal));
 });
 
+for (const step of ["displaced", "landed", "pushed"] as const) {
+  test("an edit made after a kill at " + step + " survives reopening", { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
+    const s = await shared(t, { "work.txt": "base" }), a = await s.add("A"), b = await s.add("B");
+    await Promise.all([a.now(), b.now()]);
+    await b.stop();
+    const writer = step === "pushed" ? b : a;
+    await writer.write("work.txt", "first edit");
+    if (step !== "pushed") await writer.now();
+    assert.equal(await killed(b, step), "SIGKILL");
+    await b.write("work.txt", "later edit");
+    const again = await s.open("B");
+    const state = await again.now();
+    assert.equal(await again.read("work.txt"), "later edit");
+    if (step === "displaced") {
+      assert.equal(state.phase, "stopped");
+      assert.equal(await s.there("work.txt"), "first edit");
+    } else {
+      assert.equal(state.phase, "settled");
+      assert.equal(await s.there("work.txt"), "later edit");
+    }
+  });
+}
+
 for (const [step, nth] of [["fetched", 1], ["written", 1], ["landed", 1], ["landed", 2], ["brought", 1], ["built", 1], ["pushed", 1], ["saved", 1], ["saved", 2]] as const) {
   test(`killed at ${step} ${nth}, the next start goes on and nobody loses a word`, { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
     const { add, open, there } = await shared(t, { "Plan.md": "one\n", "Old.md": "old\n", "Mine.md": "mine\n" });

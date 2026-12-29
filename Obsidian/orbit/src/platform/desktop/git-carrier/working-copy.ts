@@ -68,6 +68,7 @@ export class WorkingCopy {
     ]);
     if (unresolved) throw new Trouble("unfinished");
     const { branch, remote, author, signs, hooks, crlf } = settings;
+    if (this.#key && (this.#branch !== branch || this.head !== head || !remote)) return this.stop("moved");
     if (!branch) throw new Trouble("detached");
     if (!remote) throw new Trouble("no-remote");
     if (!head) throw new Trouble("no-branch");
@@ -87,7 +88,15 @@ export class WorkingCopy {
 
   async bind(follow: boolean, signal: AbortSignal) {
     const settings = await this.check(signal);
-    const stored = await readFile(this.#file, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return null; });
+    const read = (path: string) => readFile(path, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return null; });
+    const part = this.#file + ".part", staged = await read(part);
+    let stored = await read(this.#file);
+    if (staged !== null) {
+      if (!stored && staged.endsWith("}")) {
+        await rename(part, this.#file);
+        stored = staged;
+      } else await rm(part);
+    }
     const prior = stored ? JSON.parse(stored) : null;
     const binding = follow && (prior?.of !== this.#key || prior?.stop) ? null : prior;
     const prefix = "refs/orbit/" + this.#key + "/";
@@ -100,7 +109,7 @@ export class WorkingCopy {
       if (name.startsWith(this.#refs)) points.set(name.slice(this.#refs.length), oid);
       if (!binding && !follow && name.startsWith(prefix)) throw new Trouble("moved");
     }
-    if (binding) {
+    if (binding && (points.size || staged === null)) {
       for (const name of ["shared", "common", "local"] as const) {
         const oid = points.get(name);
         if (!oid) throw new Trouble("moved");
@@ -108,8 +117,7 @@ export class WorkingCopy {
       }
     } else {
       this.fresh = true;
-      await this.advance({ shared: this.head, common: this.head, local: this.head }, signal);
-      await this.save();
+      await this.save(signal);
     }
     return settings;
   }
@@ -128,14 +136,15 @@ export class WorkingCopy {
     throw new Trouble(why);
   }
 
-  async save() {
-    const part = this.#file + "." + randomUUID() + ".part";
+  async save(initial?: AbortSignal) {
+    const part = this.#file + ".part";
     try {
       const handle = await open(part, "wx", 0o600);
       try {
         await handle.writeFile(JSON.stringify({ of: this.#key, id: this.#refs, stop: this.#stop, removed: [...this.removed] }));
         await handle.sync();
       } finally { await handle.close(); }
+      if (initial) await this.advance({ shared: this.head, common: this.head, local: this.head }, initial);
       await rename(part, this.#file);
     } finally { await rm(part, { force: true }); }
   }

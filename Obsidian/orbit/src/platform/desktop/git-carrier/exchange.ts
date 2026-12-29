@@ -164,6 +164,14 @@ export class Exchange {
       if (first && copy.fresh && !here && this.#there.has(path)) { this.#apart.set(path, null); this.#dirty = true; }
       if (here === this.#checkout.get(path) && here !== this.#there.get(path) && !this.#apart.has(path)) this.held.set(path, "restored");
     }
+    if (first && !accepted && copy.head !== this.#tip) {
+      const paths = this.#list("out").filter(path => this.#there.has(path) && folder.files.has(path));
+      if (paths.length) for await (const commit of repo.history(this.#tip, { paths, after: copy.head, signal })) {
+        for (const diff of commit.diffs) for (const { path, before } of diff.changes) {
+          if (before === folder.files.get(path)?.oid) this.held.set(path, "restored");
+        }
+      }
+    }
     await this.#advance(tip, false, signal);
     await this.#save(signal);
   }
@@ -228,21 +236,24 @@ export class Exchange {
       if (why) this.held.set(path, why);
     }
     await this.#judge("coming", this.#list("in"), signal);
-    if (await this.#judge("going", this.#list("out"), signal)) await this.#judge("coming", this.#list("in"), signal);
+    if (await this.#judge("going", this.#list("out").concat(this.#list("clash")), signal)) await this.#judge("coming", this.#list("in"), signal);
     await this.#clashes(signal);
   }
 
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
     const { repo, folder, guard, copy, excludes } = this.#is;
     const [ignored, converted, remote] = await Promise.all([
-      repo.ignored(list, { signal, noIndex: true, excludes }, this.#rules),
+      repo.ignored(list, { signal, noIndex: true, excludes }, this.#rules).catch(error => {
+        if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
+        throw error;
+      }),
       repo.converted(list, signal), this.#attributes.size ? repo.converted(list, signal, this.#tip) : [],
     ]);
     const blocked = new Set(ignored);
     const files = list.map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path), gone = way === "going" ? !here : !there, version = way === "going" ? there : here;
       return {
-        path, gone, ignored: blocked.has(path), tracked: !!there,
+        path, gone, ignored: ignored && blocked.has(path), tracked: !!there,
         ...(gone && version && { version }), ...(gone && version && copy.removed.get(path) === version && { byOrbit: true as const }),
       };
     });
@@ -253,6 +264,7 @@ export class Exchange {
     }
     for (const path of list) if (!this.held.has(path)) {
       if (isPrivate(path)) this.held.set(path, "private");
+      else if (!ignored) this.held.set(path, "unknown");
       else if (blocked.has(path)) this.held.set(path, "excluded");
       else if (converted.has(path)) this.held.set(path, "type-off");
     }
@@ -300,10 +312,14 @@ export class Exchange {
 
   async #approved(paths: string[], signal: AbortSignal) {
     const { folder, repo, excludes } = this.#is;
-    const ignored = new Set(await repo.ignored(paths, { signal, noIndex: true, excludes }));
+    const [rules, converted] = await Promise.all([
+      repo.ignored(paths, { signal, noIndex: true, excludes }), repo.converted(paths, signal),
+    ]);
+    const ignored = new Set(rules);
     let ready = true;
     for (const path of paths) {
-      if (ignored.has(path)) { this.held.set(path, "excluded"); ready = false; }
+      if (converted.has(path)) { this.held.set(path, "type-off"); ready = false; }
+      else if (ignored.has(path)) { this.held.set(path, "excluded"); ready = false; }
       else if (this.#touched.has(path) || !await folder.unchanged(path)) { this.touch(path); ready = false; }
     }
     return ready;

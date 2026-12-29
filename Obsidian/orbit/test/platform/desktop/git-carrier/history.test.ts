@@ -74,6 +74,76 @@ test("a zero-filled canvas and a note stripped down to properties do not replace
   assert.equal(a.carrier.place("a.canvas")?.why, "emptied");
 });
 
+test("restoring an intermediate backup also keeps newer shared work", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  for (const words of ["intermediate", "latest"]) {
+    await a.write("Plan.md", words);
+    await a.now();
+  }
+  await a.stop();
+  await a.write("Plan.md", "intermediate");
+  const again = await s.open("A");
+  await again.now();
+  assert.equal(await s.there("Plan.md"), "latest");
+  assert.equal(await again.read("Plan.md"), "intermediate");
+  assert.equal(again.carrier.place("Plan.md")?.why, "restored");
+});
+
+test("a checkout after incoming bytes are prepared invalidates the landing", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t);
+  let active = false;
+  const a = await s.add("A", { async passed(step) {
+    if (active && step === "written") await a.git("switch", "-qc", "draft");
+  } });
+  const b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.write("Plan.md", "peer");
+  await b.now();
+  active = true;
+  assert.equal((await a.now()).phase, "stopped");
+  assert.equal(await a.read("Plan.md"), "one\n");
+});
+
+test("a warning from Git leaves ignore coverage unknown even for a tracked name", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  const s = await shared(t), side = await s.folder("A");
+  const seen: (boolean | null)[] = [];
+  await fs.symlink("absent", join(side.root, ".gitignore"));
+  const a = await s.open("A", { guard: { ...simpleGuard, async going(files, signal) {
+    for (const file of files) if (file.path === "Plan.md") seen.push(file.ignored);
+    return simpleGuard.going(files, signal);
+  } } });
+  await a.write("Plan.md", "local only");
+  await a.now();
+  assert.ok(seen.length);
+  assert.equal(seen.at(-1), null);
+  assert.equal(await s.there("Plan.md"), "one");
+});
+
+test("a partial failed scan cannot prove another edit or a deleted folder delivered", { tags: ["sync.delivery-status"] }, async t => {
+  const s = await shared(t, { "a.txt": "a", "b.txt": "b", "Sub/c.txt": "c" }), a = await s.add("A");
+  await a.now();
+  for (const path of ["a.txt", "b.txt"]) {
+    await a.write(path, "new");
+    a.carrier.touched(path);
+  }
+  await fs.rm(join(a.root, "Sub"), { recursive: true });
+  a.carrier.touched("Sub", { folder: true });
+  assert.equal(a.carrier.place("Sub/c.txt")?.at, "here");
+  const open = fs.open;
+  try {
+    fs.open = async (path, ...args) => {
+      if (path === join(a.root, "b.txt")) throw Object.assign(new Error("busy"), { code: "EACCES" });
+      return open(path, ...args);
+    };
+    syncBuiltinESMExports();
+    assert.ok((await a.now()).waiting >= 2);
+    assert.equal(a.carrier.place("a.txt")?.at, "here");
+  } finally { fs.open = open; syncBuiltinESMExports(); }
+  await a.now();
+  assert.deepEqual(await Promise.all(["a.txt", "b.txt", "Sub/c.txt"].map(s.there)), ["new", "new", null]);
+});
+
 test("unsupported names are held on every platform", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
   const s = await shared(t), a = await s.add("A");
   await a.now();
