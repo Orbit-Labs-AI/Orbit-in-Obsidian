@@ -38,6 +38,7 @@ import { isOpaqueId } from "../../shared/author.ts";
 import { fill } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { cardOperations } from "./card/index.ts";
+import { teamRules } from "./team/access.ts";
 import { folders, placed, planned, taken } from "./team/folders/keep.ts";
 import { folderSays } from "./team/folders/words.ts";
 import { changeGroup, dropGroup, makeGroup } from "./team/groups/change.ts";
@@ -396,6 +397,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of })),
       },
       gives: {
+        ...teamRules(context, now, me, maintains),
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
