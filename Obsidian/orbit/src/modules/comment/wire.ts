@@ -59,7 +59,7 @@ function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed:
     const mine = ++turn, item = items.find(item => matches(item.data));
     if (!item || item.code) return set(item?.code);
     if (now) { now = undefined; changed(undefined); }
-    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); else tell(); }, () => { if (mine === turn) set(undefined); });
+    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); }, () => { if (mine === turn) set(undefined); });
   });
   if (context.signal.aborted) tell();
   context.defer(() => { turn += 1; stop(); tell(); });
@@ -262,7 +262,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, registerReady: register.ready, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

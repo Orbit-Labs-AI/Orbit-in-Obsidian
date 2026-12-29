@@ -352,15 +352,18 @@ export interface ItemSource {
   entries(eye: Eye, scope: "all" | "shared", closed?: (path: string) => boolean): Iterable<Findable> | AsyncIterable<Findable>;
   watch(changed: () => void): Stop;
 }
-export function itemSource(context: Pick<Context, "live">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
+export function itemSource(context: Pick<Context, "live" | "newest">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
   return {
     entries,
     watch(changed) {
       const stop = tables.map(table => {
+        const before = context.newest(table);
         let first = true;
         return context.live(table, {}, () => {
-          if (!first) changed();
+          if (!first) return changed();
           first = false;
+          const now = context.newest(table);
+          if (before?.act !== now?.act || before?.read !== now?.read) changed();
         });
       });
       return () => { for (const end of stop) end(); };

@@ -29,6 +29,7 @@ export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
+  readonly registerReady?: Promise<void>;
   readonly currentPrivacy?: CurrentPrivacy;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
   readonly myIds?: (by: By) => Iterable<string>;
@@ -302,7 +303,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
-      "comment.found": foundComments(context, options.privacy),
+      "comment.found": foundComments(context, options.privacy, options.registerReady),
       "comment.counted": countedComments,
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),

@@ -57,6 +57,20 @@ test("only visible live comments about an allowed target reach search; thread an
   assert.equal((await read(foundComments(context))).length, 0);
 });
 
+test("a comment follows its canonical file and reports its latest visible edit", async () => {
+  const { people, read } = fixture();
+  const edited = "2026-03-01T00:00:00.000Z";
+  people.set(threads, [{ thread: "thread:1", on: "file:old", resolved: false, $, covered: {} }]);
+  people.set(registeredFiles, [
+    { file: "file:old", path: "Hidden/Old.md", sameAs: "file:new", gone: false, $ },
+    { file: "file:new", path: "Public.md", sameAs: null, gone: false, $ },
+  ]);
+  people.set(comments, [{ thread: "thread:1", comment: "comment:1", said: { text: "Updated" }, $: { ...$, last: { ...stamp, at: edited } } }]);
+  const [item] = await read(foundComments(context, () => "shared"));
+  assert.equal(item?.where, "Public.md");
+  assert.equal(item.changed, edited);
+});
+
 test("project names, long fields, decision options and decisions that were replaced remain searchable", async () => {
   const { people, read } = fixture();
   people.set(projects, [{ key: "project:a", name: "Fieldwork", formerNames: ["Old name"], archived: true, about: { length: 7 }, $ }]);
@@ -73,7 +87,7 @@ test("project names, long fields, decision options and decisions that were repla
 test("a long task description is fetched only for admitted IDs, in batches of 500", async () => {
   const { people, read, groups } = fixture();
   people.set(tasks, Array.from({ length: 1201 }, (_, n) => ({
-    key: "task:" + n, title: "Sample", status: "done", priority: "high", tags: ["field"], description: { length: 10 }, $,
+    key: "task:" + n, title: "Sample", status: "done", priority: "high", tags: ["field"], prerequisites: [], related: [], description: { length: 10 }, $,
   })));
   const rows = await read(foundTasks(context));
   assert.equal(rows.length, 1201);
