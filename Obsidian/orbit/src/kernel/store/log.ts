@@ -527,10 +527,12 @@ export class Log {
             for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
             break;
           }
-          await writeWhole(targetDisk, newName, newText);
+          await publish(targetDisk, newName, newText);
         } catch (error) {
-          await discard(targetDisk, newName);
-          for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+          for (const sum of writtenMarkers) {
+            if (error instanceof Refusal && error.code === "uncertain") this.#markers.add(sum);
+            else await this.#host.local.remove(ORIGIN + sum);
+          }
           throw error;
         } finally {
           this.personal.staging = prevStaging;
@@ -538,7 +540,7 @@ export class Log {
         const readBack = await targetDisk.read(newName);
         const verified = readBack !== undefined ? await this.decode(newName, readBack, true) : undefined;
         if (!verified || verified.warning || verified.text !== newText) {
-          await discard(targetDisk, newName);
+          if (readBack !== undefined && newText.startsWith(readBack)) await targetDisk.remove(newName);
           for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
           throw new Refusal("failed", "redacted log file verification failed");
         }
