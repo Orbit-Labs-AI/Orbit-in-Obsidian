@@ -263,8 +263,8 @@ describe("config settings pages in Chrome", () => {
         note: document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-note')?.textContent ?? "",
         reset: document.querySelector('[data-row-id="ui.language"] .orbit-setting-row-head button')?.textContent ?? "",
       }));
-      assert.ok(overrideRow.note.includes("团队建议：English"), overrideRow.note);
-      assert.ok(overrideRow.reset.includes("恢复为“English”"), overrideRow.reset);
+      assert.ok(overrideRow.note.includes("团队建议：英文"), overrideRow.note);
+      assert.ok(overrideRow.reset.includes("恢复为“英文”"), overrideRow.reset);
       await screen.click(await screen.at('[data-row-id="ui.language"] .orbit-setting-row-head button'));
       await screen.rest(120);
       assert.deepEqual(await screen.run(() => (window as any).refTest.standin.stats.updateCalls.at(-1)), {

@@ -155,6 +155,7 @@ export function createStatusBarHost(options: {
     render();
   };
 
+  const stopLanguage = ui?.host.language.subscribe(render);
   const stopItems = context.items(statusItems, items => { declared = items; sync(); });
   const stopSettings = context.settings([settingStatusBarEntries], () => { hiddenList = context.setting(settingStatusBarEntries); sync(); });
 
@@ -166,6 +167,7 @@ export function createStatusBarHost(options: {
       disposed = true;
       stopItems();
       stopSettings();
+      stopLanguage?.();
       for (const id of [...live.keys()]) stopEntry(id);
       lastSnapshot = { visible: [], overflow: [], hiddenCount: 0 };
       host?.clearStatusBar();

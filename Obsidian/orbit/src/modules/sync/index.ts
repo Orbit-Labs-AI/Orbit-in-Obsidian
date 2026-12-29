@@ -103,6 +103,6 @@ export default implement(syncModule, context => {
         return readStatus(file);
       },
     },
-    gives: { "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem(context.say({ zh: "zh", en: "en" }) === "zh" ? 0 : 1) },
+    gives: { "sync.page": page, "sync.state": drawGitState, "sync.status-item": statusItem },
   };
 });

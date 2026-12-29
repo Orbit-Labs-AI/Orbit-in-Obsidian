@@ -51,7 +51,7 @@ export const longestAnswer = setting({
     en: "Caps the maximum number of tokens (including reasoning) generated in a single answer, truncating and marking output at the limit. Lower model-specific caps still apply; set to 0 to let the model decide.",
   },
   words: [
-    { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
+    { zh: "输出长度 最大输出 Token 限制", en: "output length max tokens limit" },
     { zh: "回答写到一半就断了", en: "answer is cut off in the middle" },
   ],
   says: {

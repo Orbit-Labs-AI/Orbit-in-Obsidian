@@ -371,11 +371,17 @@ export default implement(layoutModule, (context, caller) => {
           show({ words: words ? inWords(words) : "" });
         };
         for (const kind of [deviceState, teamTemplate, tabHandoff]) stay.live(kind, {}, tell);
+        return ui?.host.language.subscribe(tell);
       },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
         textWidthShow = show;
-        show({ words: widthWords(currentTextWidth()) });
-        const cleanup = () => { if (textWidthShow === show) textWidthShow = null; };
+        const tell = () => show({ words: widthWords(currentTextWidth()) });
+        const stop = ui?.host.language.subscribe(tell);
+        if (!stop) tell();
+        const cleanup = () => {
+          stop?.();
+          if (textWidthShow === show) textWidthShow = null;
+        };
         stay.leaving(cleanup);
         return cleanup;
       },

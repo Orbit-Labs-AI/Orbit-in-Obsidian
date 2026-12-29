@@ -43,7 +43,7 @@ const words = {
   vault: ["Word 文件会保存在这个仓库里。PDF 要在电脑上的 Obsidian 中导出。", "The Word file will be saved in this vault. For a PDF, use Obsidian on a computer."],
   drawing: ["正在排版…", "Laying out the pages…"],
   reading: ["正在读取笔记…", "Reading the notes…"],
-  noLook: ["预览没有生成：{why}", "The preview could not be made: {why}"],
+  noLook: ["无法生成预览：{why}", "Could not generate preview: {why}"],
   again: ["重试", "Try again"],
 } satisfies Record<string, Words>;
 

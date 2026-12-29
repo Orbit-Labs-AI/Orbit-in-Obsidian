@@ -12,7 +12,9 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => !["ui", ...teamModules.map(({ of }) => of.id)].includes(of.id)), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const extra = [...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const drop = new Set([...extra, ...teamModules].map(({ of }) => of.id));
+const modules = [...own.filter(({ of }) => !drop.has(of.id)), ...extra];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -74,7 +76,7 @@ test("a feature that is only started draws no page again; one that is switched o
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
 
 test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", { tags: ["host.offline-default"] }, async () => {
-  const { world, orbit } = await open(), settings = ["ui.language", "telemetry.send"], begin = async () => (await world.finish(orbit.me.call(beginStart, { settings }))).out.show;
+  const { world, orbit } = await open(), settings = ["telemetry.send"], begin = async () => (await world.finish(orbit.me.call(beginStart, { settings }))).out.show;
   assert.deepEqual(here(orbit), { told: [], on: settings, shown: 1, seen: false });
   assert.equal(await begin(), true);
   assert.equal(await begin(), false);
@@ -104,7 +106,7 @@ test("a page without any setting is over too when it is closed, and agents may c
 });
 
 test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
-  const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
+  const setting = { first: 10, id: "telemetry.send", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
   const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
   const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
   for (const again of [false, true]) {
@@ -126,6 +128,6 @@ test("Features names what a person can do without, in its order; what lies benea
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
   const { orbit } = await open(), stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
   const all = modules.map(({ of }) => ({ id: of.id, name: of.name!, what: of.name!, state: "idle" as const, takes: [], settings: of.settings as never }));
-  assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["ui.language", "telemetry.send"]);
-  assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
+  assert.deepEqual(firstLines(stay, all, []).map(({ id }) => id), ["telemetry.send"]);
+  assert.deepEqual(firstLines(stay, all.map(one => one.id === "telemetry" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), []);
 });

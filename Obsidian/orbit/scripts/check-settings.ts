@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import { checkSettingWords } from "./registry/language.ts";
 import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
@@ -476,6 +477,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const coveredByRegister = new Map<string, string>();
 
   for (const { data: s, num } of register) {
+    checkSettingWords(s, `register.jsonl:${num} (${s.id})`, fail);
     const ctx = `register.jsonl:${num} (${s.id || "?"})`;
     if (!s.id || !/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(s.id)) fail(`${ctx}: invalid setting id`);
     if (seenIds.has(s.id)) fail(`${ctx}: duplicate setting id`);
@@ -628,6 +630,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   }
 
   for (const part of parts) {
+    checkSettingWords(part, `parts.jsonl (${part.id})`, fail);
     const ctx = `parts.jsonl (${part.id})`, place = groups.get(`${part.page}/${part.group}`);
     if (!place?.group.parts?.some((one: any) => one.part === part.id)) fail(`${ctx}: pages.jsonl doesn't have it in ${part.page}/${part.group}`);
     for (const field of ["why", "does"]) if (!part[field]?.trim()) fail(`${ctx}: missing ${field}`);
@@ -644,6 +647,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   for (const [at, { group, used }] of groups) if (!used && !group.parts) fail(`pages.jsonl: nothing stands in ${at}`);
   const settingsById = new Map(register.map(x => [x.data.id, x.data]));
   for (const page of pages) {
+    checkSettingWords(page, `pages.jsonl (${page.id})`, fail);
     if ((page.groups ?? []).some((g: any) => g.level === "advanced") !== Boolean(page.advanced?.length)) {
       fail(`pages.jsonl: ${page.id} doesn't say what waits in Advanced`);
     }

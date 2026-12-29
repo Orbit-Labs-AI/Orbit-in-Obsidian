@@ -6,6 +6,6 @@
 
 ## 选择怎样共享仓库
 
-打开 Obsidian 设置里的 Orbit，进入**同步与备份**。在每台电脑上，在**同步方式**里决定是否使用 Git。同一台设备可以使用 Obsidian Sync、Git、两者并用，或两者都不用；手机不运行 Git 同步。
+团队空间必须使用 Git。Obsidian Sync 只用于个人仓库。请用电脑同步团队空间，手机和平板不能运行 Git。
 
-Obsidian Sync 同步文件前不会询问 Orbit。即使同时开启了 Git 备份，也必须在 Obsidian Sync 自己的设置里排除所有私有文件夹。
+在每台电脑上打开 Obsidian 设置里的 Orbit，进入**同步与备份**，在**同步方式**里选择 Git。首次上传前，先[指定哪些文件夹不共享](lead-rules.zh-CN.md#保护文件和顶层文件夹)。
