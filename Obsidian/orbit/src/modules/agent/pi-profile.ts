@@ -1,8 +1,10 @@
 import { crewCannot, piCheck, piPlans, type PiPlan, type PiProfile, type PiSelection } from "../../contracts/crew.ts";
 import type { Processes } from "../../contracts/services.ts";
 import { digest, Refusal, type Context } from "../../kernel/index.ts";
+import { ownerId } from "../../shared/model/profiles.ts";
 
-export const piOwner = ({ device, me }: Pick<Context, "device" | "me">) => digest(JSON.stringify([device, me]));
+export const piOwner = ({ device, me, linked }: Pick<Context, "device" | "me" | "linked">) =>
+  digest(JSON.stringify([device, ownerId({ me, linked })]));
 export const piAccount = (notice: string) => `program:pi-${notice}`;
 export const planAt = (profile: PiProfile) => profile.plans[profile.slot - 1];
 export const folderFor = (owner: string, profile: PiProfile) =>

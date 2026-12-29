@@ -43,11 +43,11 @@ test("changing members on a shared device hides the previous member's server, pa
   it.here.host = () => ({ ...host(), profile: { prefix: "" } });
   it.here.setup = () => ({ ...setup(), person: "another" });
   await it.begin();
-  ok(!(await it.press(listWays, {})).out.ways.some(way => way.provider === server));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listWays, {}))).out.ways.some(way => way.provider === server));
   await rejects(it.press(checkServer, { server }), code("gone"));
   await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
   await rejects(it.remove(server), code("gone"));
-  ok(!(await it.press(listModels, {})).out.models.some(m => m.provider === server));
+  ok(!(await it.world.finish(it.here.orbit.me.call(listModels, {}))).out.models.some(m => m.provider === server));
   strictEqual((await it.ask()).choice, null);
   strictEqual((await it.ask({ work: "vectors" })).choice, null);
   deepStrictEqual((await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out.lines, []);
