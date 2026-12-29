@@ -287,7 +287,7 @@ Input, results and refusals are in the [notifications reference](../reference/no
 
 ## Activity (`activity`)
 
-Activity is one page that shows what has happened in the vault, newest first and day by day, and it asks for nothing and counts nothing. You open it with **Open Activity**; a link can open it with filters set, and **Open new activity on start** brings back an open tab after the next startup sync, in the background.
+Activity is one page that shows what has happened in the vault, newest first and day by day, and it asks for nothing and counts nothing. You open it with **Open Activity**; a link can open it with filters set. An Activity tab that was open when Obsidian closed is back at the next start with its filters, and takes no other tab's place.
 
 ### Read what happened
 
