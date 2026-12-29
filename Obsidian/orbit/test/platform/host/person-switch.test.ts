@@ -1228,7 +1228,7 @@ test("core-85: clearing solo local storage recovers person ID and Today tasks wi
     },
   });
   const ui = { host: env.host, lines: () => [] } as unknown as Screens;
-  await firstStart(ui, unclaimedMe, unclaimedStay.stay);
+  await firstStart(ui, unclaimedMe, unclaimedStay.stay, unclaimedStay.stay.form);
   assert.deepEqual(unclaimedCalls, []);
   assert.equal(env.dom.document.querySelectorAll("[role=dialog]").length, 0);
 
@@ -1267,7 +1267,7 @@ test("core-85: clearing solo local storage recovers person ID and Today tasks wi
       },
     },
   });
-  await firstStart(ui, postAdoptMe, postAdoptStay.stay);
+  await firstStart(ui, postAdoptMe, postAdoptStay.stay, postAdoptStay.stay.form);
   assert.deepEqual(postAdoptResults, [false]);
   assert.equal(env.dom.document.querySelectorAll("[role=dialog]").length, 0);
   await recovered.close();

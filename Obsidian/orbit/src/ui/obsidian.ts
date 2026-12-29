@@ -1,10 +1,12 @@
 import { signal } from "@preact/signals";
-import { Component, MarkdownRenderer, Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App, type Hotkey } from "obsidian";
+import { addIcon, removeIcon, Component, MarkdownRenderer, Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App, type Hotkey } from "obsidian";
 import { canRegisterPath } from "../contracts/document.ts";
 import { formatDeviceKey, type GuideDeviceHotkeys, type GuidePlatform } from "../shared/guide/index.ts";
 import type { Ground } from "./component.ts";
 import type { Clock, Keep } from "./draft.ts";
 import type { GuideHelp } from "./guide-help.ts";
+import { signs } from "./brand.ts";
+import { deviceWords } from "./unsent.ts";
 import type { Host } from "./host.ts";
 import { keyboardPx, watchInput } from "./layers.ts";
 import { px } from "./place.ts";
@@ -12,6 +14,19 @@ import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
+
+class BrandIcons {
+  #hosts = 0;
+
+  mount(life: Life): void {
+    if (this.#hosts++ === 0) for (const [name, drawing] of Object.entries(signs)) addIcon(name, drawing);
+    life.own(() => {
+      if (--this.#hosts === 0) for (const name of Object.keys(signs)) removeIcon(name);
+    });
+  }
+}
+
+const brands = new BrandIcons();
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
@@ -91,7 +106,10 @@ function deviceHotkeys(app: App): GuideDeviceHotkeys {
 export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
-  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
+  if (!life.ended) brands.mount(life);
+  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0)), css = signal(0);
+  const cssRef = app.workspace.on("css-change", () => { css.value += 1; });
+  life.own(() => app.workspace.offref(cssRef));
   const mobile = Platform.isMobile || Platform.isPhone || Platform.isTablet;
   if (mobile && !life.ended) watchNavbar(win, life);
   let typed = false;
@@ -114,6 +132,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    css,
     mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
     pageWarning: signal(null),
     *notes() {
@@ -138,6 +157,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
+    get unsent() { return deviceWords(app); },
     keep: vaultKeep(app, first.report),
     icon: name => getIcon(name),
     keys(win, alone, take) {

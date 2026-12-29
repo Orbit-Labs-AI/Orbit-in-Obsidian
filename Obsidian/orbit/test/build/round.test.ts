@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, readFileSync, symlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { cpSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { handOut, isGood, joinShares, report, shares, type Kept, type Round } from "../../scripts/test-round.ts";
@@ -17,6 +17,10 @@ async function round(t: TestContext, files: Record<string, string>, ...args: str
     .map(([name, source]) => [`Obsidian/orbit/${name.includes("/") || name.endsWith(".json") ? name : `test/${name}`}`, source])));
   const dir = join(root, "Obsidian/orbit");
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
+  for (const file of ["src/shared/guide/book.ts", "src/shared/model/routes.ts", "src/kernel/brand.ts"]) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    cpSync(own(file), join(dir, file));
+  }
   cpSync(own("../orbit-testkit/process-guard.mjs"), join(root, "Obsidian/orbit-testkit/process-guard.mjs"));
   symlinkSync(resolve(own("../../node_modules")), join(root, "node_modules"), "junction");
   for (const git of [["init", "-q"], ["add", "Obsidian"], ["-c", "user.name=Orbit", "-c", "user.email=orbit@example.invalid", "commit", "-qm", "x"]]) assert.equal(spawnSync("git", git, { cwd: root }).status, 0);

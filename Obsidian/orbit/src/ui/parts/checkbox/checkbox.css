@@ -18,8 +18,9 @@
     margin-block: calc((1.5em - var(--orbit-target)) / 2);
   }
 
+  /* It takes the room of what one sees, and the place to press reaches out evenly, so it stands in the middle of a narrow column. */
   .orbit-checkbox[data-compact] .orbit-checkbox-hit {
-    margin: 0;
+    margin: calc((16px - var(--orbit-target)) / 2);
   }
 
   .orbit-checkbox-input {
@@ -55,6 +56,12 @@
   .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
     border-color: var(--orbit-here);
     background: var(--orbit-here);
+  }
+
+  .orbit-checkbox[data-tone="quiet"][data-checked] .orbit-checkbox-box {
+    border-color: transparent;
+    background: var(--orbit-near);
+    color: var(--orbit-soft);
   }
 
   .orbit-checkbox[data-wrong] .orbit-checkbox-box {

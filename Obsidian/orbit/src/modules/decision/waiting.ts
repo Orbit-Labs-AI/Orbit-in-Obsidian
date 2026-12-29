@@ -6,7 +6,7 @@ import { digest, type Context } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { beginningOf, nextStage, stageOf } from "../../shared/due.ts";
-import { blocked, poll, showPoll } from "./poll.ts";
+import { blocked, personOf, poll, showPoll, type Who } from "./poll.ts";
 import { links } from "./read.ts";
 
 export const reminders = {
@@ -21,7 +21,7 @@ export const reminders = {
 const INLINE_MIN_OPTIONS = 2;
 const INLINE_MAX_OPTIONS = 6;
 
-export const waitingDecisions = (context: Context, notes?: DecisionNotes): WaitingSource => ({
+export const waitingDecisions = (context: Context, notes?: DecisionNotes, who?: Who): WaitingSource => ({
   read(eye) {
     const now = context.now(), today = localDay(now), me = eye.by.person, solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
@@ -29,8 +29,9 @@ export const waitingDecisions = (context: Context, notes?: DecisionNotes): Waiti
     for (const row of rows) {
       if ((notes ? notes.visible(row, eye).archived : row.archived) || row.$.private || after.has(row.key)) continue;
       const author = authorOf(row.$.made);
-      const from = author && (!solo || author.agent)
-        ? { person: author.person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) }
+      const person = solo ? author?.person : (personOf(row.$.made, who) || null);
+      const from = author && person && (!solo || author.agent)
+        ? { person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) }
         : null;
       if (blocked(row)) {
         const hold = classifyHold(row.$.open) ?? "conflict";
@@ -51,7 +52,7 @@ export const waitingDecisions = (context: Context, notes?: DecisionNotes): Waiti
         });
         continue;
       }
-      const current = solo ? null : poll(row, eye, now);
+      const current = solo ? null : poll(row, eye, now, who);
       if (current?.count.nextChangeAt) next = Math.min(next, current.count.nextChangeAt);
       const outcome = current ? current.outcome : standing(row);
       const again = outcome && (!current || current.owner === me) ? row.again : null;
@@ -75,7 +76,7 @@ export const waitingDecisions = (context: Context, notes?: DecisionNotes): Waiti
     if (stay.workspace.kind !== "team" || !one.revision || one.hold) return [];
     const row = stay.get(decisions, one.item as DecisionKey);
     if (!row || row.$.revision !== one.revision || (notes ? notes.visible(row, stay).archived : row.archived) || links(stay.all(decisions)).has(row.key)) return [];
-    const shown = showPoll(row, poll(row, stay, context.now()), stay.me, true);
+    const shown = showPoll(row, poll(row, stay, context.now(), who), stay.me, true);
     const item = { key: row.key, title: row.question, revision: row.$.revision };
     if (shown.reminder === "start") {
       return [{
@@ -97,13 +98,13 @@ export const waitingDecisions = (context: Context, notes?: DecisionNotes): Waiti
   },
 });
 
-export const progressDecisions = (context: Context, notes?: DecisionNotes): WaitingSource => ({
+export const progressDecisions = (context: Context, notes?: DecisionNotes, who?: Who): WaitingSource => ({
   read(eye) {
     const now = context.now(), solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
     for (const row of rows) {
       if ((notes ? notes.visible(row, eye).archived : row.archived) || row.$.private || after.has(row.key) || blocked(row)) continue;
-      const current = solo ? null : poll(row, eye, now);
+      const current = solo ? null : poll(row, eye, now, who);
       const outcome = current ? current.outcome : standing(row);
       if (!outcome) continue;
       const chosenLabels = outcome.chosen?.length
@@ -112,6 +113,7 @@ export const progressDecisions = (context: Context, notes?: DecisionNotes): Wait
       const summary = [...chosenLabels, ...(outcome.words ? [outcome.words] : [])].filter(Boolean).join(" / ");
       const stamp = eye.wrote(decisions, row.key, "outcome") ?? row.$.last;
       const author = authorOf(stamp);
+      const person = solo ? author?.person : (personOf(stamp, who) || null);
       entries.push({
         entry: `progress/decide/${row.key}`,
         round: digest(JSON.stringify([outcome.wording, outcome.options, outcome.words ?? ""])),
@@ -122,7 +124,7 @@ export const progressDecisions = (context: Context, notes?: DecisionNotes): Wait
         where: null,
         since: writtenAt(stamp),
         due: row.again ?? null,
-        from: author && (!solo || author.agent) ? { person: author.person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) } : null,
+        from: author && person && (!solo || author.agent) ? { person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) } : null,
         revision: row.$.revision.length <= 1_600 ? row.$.revision : null,
         private: row.$.private,
       });

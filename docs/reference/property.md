@@ -7,14 +7,15 @@ Reads, writes and tidies the properties at the head of a note after the workspac
 | Property | Value |
 | --- | --- |
 | Module | `property` |
-| Needs | [`document`](document.md), [`identity`](identity.md) |
+| Needs | [`access`](access.md), [`docmodel`](docmodel.md), [`document`](document.md) |
 | Availability | Can be switched off |
-| Platforms | 12 not stated |
+| Platforms | 11 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
+| `property.open` | Undo property tidying… | — | `property.open` | — |
 | `property.tidy` | Tidy the properties of this note | — | `property.tidy` | A note is open |
 
 ## Settings
@@ -33,8 +34,8 @@ Undoing the edit takes this back too.
 
 | Value | Sentence |
 | --- | --- |
-| `true` | When a note is created or edited, Orbit records the author and the date in its properties. |
-| `false` | When a note is created or edited, Orbit doesn't record the author or the date. |
+| `true` | When the body changes, Orbit records the author and date after you stop typing. |
+| `false` | When the body changes, Orbit doesn't record the author or date. |
 
 ### Properties of notes (`property.own-scheme`)
 
@@ -55,7 +56,7 @@ Without them, everything else in Orbit works on.
 
 ### Properties of shared notes (`property.team-scheme`)
 
-Holds for the whole team. Without them, everything else in Orbit works on.
+This setting applies to the whole team without affecting other features.
 
 | Property | Value |
 | --- | --- |
@@ -75,7 +76,7 @@ Holds for the whole team. Without them, everything else in Orbit works on.
 
 ### Go on tidying (`property.continue-tidy`)
 
-Goes on with a run that was stopped; what is done isn't done again.
+Goes on with a tidying that was stopped; what is done isn't done again.
 
 | Property | Value |
 | --- | --- |
@@ -87,16 +88,58 @@ Goes on with a run that was stopped; what is done isn't done again.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
-| `written` | `integer (0..1000000)` | Yes | — |
-| `left` | `array<object> (<= 500)` | Yes | — |
-| `more` | `integer (0..1000000)` | Yes | — |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `name` | `string (<= 1130)` | Yes | When and where, such as 2026-12-29 10:31 · Projects |
+| `at` | `date-time` | Yes | When it began |
+| `state` | `enum: writing \| done \| undoing \| undone` | Yes | — |
+| `notes` | `integer (0..1000000)` | Yes | How many notes it is about |
+| `left` | `integer (0..1000000)` | Yes | How many of them were left as they are |
+| `rows` | `array<object> (<= 500)` | Yes | The notes that were left, and why |
+| `next` | `integer (0..1000000) \| null` | Yes | There are more: pass it as after to property.get-run |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-properties` | This workspace writes no properties into notes |
+| `no-run` | This device doesn't know of this tidying |
+| `no-way-back` | The way back could not be saved, so no note was changed |
+| `not-yours` | Only a maintainer can tidy all notes |
+| `running` | Orbit is tidying already |
+
+### Record author and date (`property.credit`)
+
+Called by Orbit itself once the person has stopped writing: brings author and date up to what he has just typed, or back when he took it back. Without such an edit it writes nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `property.edit-credit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | Yes | — |
+| `added` | `date \| null` | Yes | — |
+| `updated` | `date \| null` | Yes | — |
+| `agents` | `array<string (<= 200)> (<= 500) \| null` | Yes | — |
+| `types` | `array<enum (12)> (<= 12) \| null` | Yes | — |
+| `people` | `object \| null` | Yes | Authors, owner and reviewers; null where the workspace keeps no people in its notes |
+| `unclear` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stand there and can't be read |
 
 #### Refusals
 
@@ -104,32 +147,10 @@ Goes on with a run that was stopped; what is done isn't done again.
 | --- | --- |
 | `changed` | This note changed a moment ago. Try again |
 | `left` | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
-| `look-again` | This look is over. Look again |
 | `no-note` | There is no such note |
 | `no-properties` | This workspace writes no properties into notes |
-| `no-way-back` | The way back could not be saved, so no note was changed |
-| `running` | Orbit is tidying already |
+| `nothing` | Nothing was named that should change |
 | `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
-
-### Drop a run (`property.delete-run`)
-
-Called by Orbit itself.
-
-| Property | Value |
-| --- | --- |
-| Kind | Silent device write |
-| Rights | Person or agent |
-| Feature | `property.undo` |
-
-#### Input
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
-
-#### Answer
-
-No output.
 
 ### Read the properties of a note (`property.get`)
 
@@ -156,9 +177,8 @@ Gives the properties that Orbit keeps; null means that one is missing or can't b
 | `updated` | `date \| null` | Yes | — |
 | `agents` | `array<string (<= 200)> (<= 500) \| null` | Yes | — |
 | `types` | `array<enum (12)> (<= 12) \| null` | Yes | — |
-| `authors` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
-| `owner` | `string (<= 80) \| null` | Yes | — |
-| `reviewers` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
+| `people` | `object \| null` | Yes | Authors, owner and reviewers; null where the workspace keeps no people in its notes |
+| `unclear` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stand there and can't be read |
 
 #### Refusals
 
@@ -176,6 +196,42 @@ Gives the properties that Orbit keeps; null means that one is missing or can't b
 }
 ```
 
+### Read a tidying run (`property.get-run`)
+
+Says how far a tidying got, and which notes it left as they are and why.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `property.undo` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `after` | `integer (0..1000000)` | No | next of the answer before |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `name` | `string (<= 1130)` | Yes | When and where, such as 2026-12-29 10:31 · Projects |
+| `at` | `date-time` | Yes | When it began |
+| `state` | `enum: writing \| done \| undoing \| undone` | Yes | — |
+| `notes` | `integer (0..1000000)` | Yes | How many notes it is about |
+| `left` | `integer (0..1000000)` | Yes | How many of them were left as they are |
+| `rows` | `array<object> (<= 500)` | Yes | The notes that were left, and why |
+| `next` | `integer (0..1000000) \| null` | Yes | There are more: pass it as after to property.get-run |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-run` | This device doesn't know of this tidying |
+
 ### Hand over a note (`property.hand-over`)
 
 Gives the note to another member. Only its owner or a maintainer can; without an owner an author can too. An agent never becomes the owner.
@@ -192,7 +248,7 @@ Gives the note to another member. Only its owner or a maintainer can; without an
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
 | `to` | `string (<= 80)` | Yes | — |
-| `from` | `string (<= 80) \| null` | Yes | — |
+| `from` | `string (<= 80) \| null` | Yes | The owner as it was read; null for nobody. One who can't be read isn't nobody: refused as unclear |
 
 #### Answer
 
@@ -203,9 +259,8 @@ Gives the note to another member. Only its owner or a maintainer can; without an
 | `updated` | `date \| null` | Yes | — |
 | `agents` | `array<string (<= 200)> (<= 500) \| null` | Yes | — |
 | `types` | `array<enum (12)> (<= 12) \| null` | Yes | — |
-| `authors` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
-| `owner` | `string (<= 80) \| null` | Yes | — |
-| `reviewers` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
+| `people` | `object \| null` | Yes | Authors, owner and reviewers; null where the workspace keeps no people in its notes |
+| `unclear` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stand there and can't be read |
 
 #### Refusals
 
@@ -217,11 +272,12 @@ Gives the note to another member. Only its owner or a maintainer can; without an
 | `no-person` | Nobody is known by that name. Choose a member |
 | `no-properties` | This workspace writes no properties into notes |
 | `not-yours` | Only the owner of this note or a maintainer can hand it over |
+| `nothing` | Nothing was named that should change |
 | `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 ### See what tidying would change (`property.list-changes`)
 
-Looks through the properties of all notes and lists what tidying would change, with the tags and own properties that could go. Writes nothing.
+Looks through the properties of all notes and lists what tidying would change, with the tags and own properties that could go. Writes nothing. To tidy, pass the choice of the answer to property.tidy-all as it is.
 
 | Property | Value |
 | --- | --- |
@@ -234,28 +290,27 @@ Looks through the properties of all notes and lists what tidying would change, w
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `folder` | `string (<= 1100)` | No | Only this folder; without it the whole vault |
-| `removeTags` | `array<string (<= 200)> (<= 500)` | No | Tags that go; without it those that are suggested, an empty list keeps all |
-| `removeProperties` | `array<string (<= 200)> (<= 500)` | No | Properties of the person's own that go; without it all stay |
-| `look` | `string (<= 40)` | No | Go on with an earlier look instead of reading the notes again |
-| `after` | `integer (0..1000000)` | No | — |
+| `removeTags` | `array<string (<= 200)> (<= 500)` | No | Tags that go; without it those that are suggested |
+| `removeProperties` | `array<string (<= 200)> (<= 500)` | No | Properties of the person's own that go; an empty list keeps all |
+| `look` | `string (<= 40)` | No | Go on with this look instead of reading the notes again; another choice makes another look |
+| `after` | `integer (0..1000000)` | No | next of the answer before |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `look` | `string (<= 40)` | Yes | Names this look; pass it on to property.tidy-all |
-| `notes` | `integer (0..1000000)` | Yes | — |
-| `changing` | `integer (0..1000000)` | Yes | — |
+| `choice` | `object` | Yes | — |
+| `notes` | `integer (0..1000000)` | Yes | How many notes were looked through |
 | `tags` | `array<object> (<= 5000)` | Yes | — |
 | `properties` | `array<object> (<= 5000)` | Yes | — |
 | `rows` | `array<object> (<= 500)` | Yes | — |
-| `next` | `integer (0..1000000) \| null` | Yes | — |
+| `next` | `integer (0..1000000) \| null` | Yes | Pass it as after to read on |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
-| `look-again` | This look is over. Look again |
+| `look-again` | This look is over, or the choice is another one than it showed. Look again |
 
 #### Example
 
@@ -267,9 +322,37 @@ Looks through the properties of all notes and lists what tidying would change, w
 }
 ```
 
-### Tidy the properties of notes… (`property.open`)
+### List the tidying runs (`property.list-runs`)
 
-Opens the window for tidying: look first, then choose, then change.
+Lists the last 50 tidyings of properties on this device, the newest first. Whoever goes on with one or takes it back finds it here.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `property.undo` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runs` | `array<object> (<= 50)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Undo property tidying… (`property.open`)
+
+Opens the tidying window. Set history to true to review past runs and choose one to undo.
 
 | Property | Value |
 | --- | --- |
@@ -279,11 +362,39 @@ Opens the window for tidying: look first, then choose, then change.
 
 #### Input
 
-No input.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `history` | `boolean` | No | Start with the most recent run |
 
 #### Answer
 
 No output.
+
+### Keep a handover (`property.save-handover`)
+
+Called by Orbit itself while it hands a note over; it only names which handover.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space |
+| Feature | `property.transfer-owner` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `handover` | `key(handover)` | Yes | Which handover |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | Only Orbit itself calls this |
 
 ### Keep a run (`property.save-run`)
 
@@ -292,21 +403,45 @@ Called by Orbit itself.
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person or agent |
+| Rights | Person only |
 | Feature | `property.undo` |
 
 #### Input
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `name` | `string (<= 1130)` | Yes | When and where, such as 2026-12-29 10:31 · Projects |
+| `original` | `date-time` | No | When Personal tidied these notes |
 | `state` | `enum: writing \| done \| undoing \| undone` | Yes | — |
-| `notes` | `integer (0..1000000)` | Yes | — |
-| `parts` | `array<object> (<= 1000)` | Yes | — |
+| `steps` | `array<object> (<= 1000000)` | Yes | — |
+| `stopped` | `boolean` | Yes | Stopped by a person, or tried once by Orbit itself: it doesn't go on by itself |
+| `single` | `boolean` | No | Only the active note was tidied |
 
 #### Answer
 
 No output.
+
+### Take over the tidying runs of the old version (`property.take-over`)
+
+Called by Orbit once after the switch: the last tidyings of Personal can still be taken back. Notes that were changed since are named.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `transfer.old-device` |
+| Feature | `property.undo` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `taken` | `integer (0..1000000)` | Yes | — |
+| `left` | `array<object> (<= 500)` | Yes | — |
 
 ### Tidy the properties of this note (`property.tidy`)
 
@@ -323,9 +458,9 @@ Brings old names, order and form into the workspace's own scheme. Missing values
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
-| `removeTags` | `array<string (<= 200)> (<= 500)` | No | Tags that go; without it those that are suggested, an empty list keeps all |
-| `removeProperties` | `array<string (<= 200)> (<= 500)` | No | Properties of the person's own that go; without it all stay |
 | `dryRun` | `boolean` | No | Check everything and write nothing |
+| `removeTags` | `array<string (<= 200)> (<= 500)` | No | Tags that go; without it all stay |
+| `removeProperties` | `array<string (<= 200)> (<= 500)` | No | Properties of the person's own that go; without it all stay |
 
 #### Answer
 
@@ -334,7 +469,10 @@ Brings old names, order and form into the workspace's own scheme. Missing values
 | `path` | `string (<= 1100)` | Yes | — |
 | `changes` | `array<object> (<= 500)` | Yes | — |
 | `kept` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stay because their value is not clear |
-| `refused` | `enum: duplicate \| unclear \| unreadable \| locked \| changed \| right \| null` | Yes | — |
+| `missing` | `array<string (<= 200)> (<= 500)` | Yes | Properties that the note lacks; they are told, never guessed |
+| `refused` | `enum (10) \| null` | Yes | — |
+| `stands` | `object` | No | What exactly is in the way, and in which line of the note |
+| `run` | `key(run)` | No | For property.undo-tidy; missing when nothing was changed |
 
 #### Refusals
 
@@ -344,11 +482,15 @@ Brings old names, order and form into the workspace's own scheme. Missing values
 | `left` | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
 | `no-note` | There is no such note |
 | `no-properties` | This workspace writes no properties into notes |
+| `no-way-back` | The way back could not be saved, so no note was changed |
+| `not-yours` | Tidying would change who can hand over the note. Ask a maintainer to tidy it in person. |
+| `nothing` | Nothing was named that should change |
+| `running` | Orbit is tidying already |
 | `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 ### Tidy the properties of all notes (`property.tidy-all`)
 
-Tidies what property.list-changes has shown. A note that changed since is left and named; property.undo-tidy takes it back. In a team a maintainer does it.
+Does what the choice of property.list-changes says, no more and no less. A note that was changed since is left and named; property.undo-tidy takes it back. One look is tidied once: asked again, it is finished. In a team a maintainer does it.
 
 | Property | Value |
 | --- | --- |
@@ -360,36 +502,38 @@ Tidies what property.list-changes has shown. A note that changed since is left a
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `look` | `string (<= 40)` | Yes | Which look |
+| `notes` | `integer (0..1000000)` | Yes | How many notes change |
 | `folder` | `string (<= 1100)` | No | Only this folder; without it the whole vault |
-| `removeTags` | `array<string (<= 200)> (<= 500)` | No | Tags that go; without it those that are suggested, an empty list keeps all |
-| `removeProperties` | `array<string (<= 200)> (<= 500)` | No | Properties of the person's own that go; without it all stay |
-| `look` | `string (<= 40)` | Yes | As property.list-changes gave it |
+| `removeTags` | `array<string (<= 200)> (<= 500)` | Yes | Tags that go; an empty list keeps all |
+| `removeProperties` | `array<string (<= 200)> (<= 500)` | Yes | Properties of the person's own that go; an empty list keeps all |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
-| `written` | `integer (0..1000000)` | Yes | — |
-| `left` | `array<object> (<= 500)` | Yes | — |
-| `more` | `integer (0..1000000)` | Yes | — |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `name` | `string (<= 1130)` | Yes | When and where, such as 2026-12-29 10:31 · Projects |
+| `at` | `date-time` | Yes | When it began |
+| `state` | `enum: writing \| done \| undoing \| undone` | Yes | — |
+| `notes` | `integer (0..1000000)` | Yes | How many notes it is about |
+| `left` | `integer (0..1000000)` | Yes | How many of them were left as they are |
+| `rows` | `array<object> (<= 500)` | Yes | The notes that were left, and why |
+| `next` | `integer (0..1000000) \| null` | Yes | There are more: pass it as after to property.get-run |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
-| `changed` | This note changed a moment ago. Try again |
-| `left` | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
-| `look-again` | This look is over. Look again |
-| `no-note` | There is no such note |
+| `look-again` | This look is over, or the choice is another one than it showed. Look again |
 | `no-properties` | This workspace writes no properties into notes |
 | `no-way-back` | The way back could not be saved, so no note was changed |
+| `not-yours` | Only a maintainer can tidy all notes |
 | `running` | Orbit is tidying already |
-| `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 ### Take back a tidying (`property.undo-tidy`)
 
-Gives notes the properties that they had before a run, one of the last 50. A note whose properties changed since is left and named.
+Gives notes the properties that they had before one of the last 50 tidyings, which has to be named. A note that was changed since is left and named.
 
 | Property | Value |
 | --- | --- |
@@ -401,30 +545,30 @@ Gives notes the properties that they had before a run, one of the last 50. A not
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | No | Which run, such as run:… |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `run` | `string (<= 80)` | Yes | Which run, such as run:… |
-| `written` | `integer (0..1000000)` | Yes | — |
-| `left` | `array<object> (<= 500)` | Yes | — |
-| `more` | `integer (0..1000000)` | Yes | — |
+| `run` | `key(run)` | Yes | Which tidying, from its answer or from property.list-runs |
+| `name` | `string (<= 1130)` | Yes | When and where, such as 2026-12-29 10:31 · Projects |
+| `at` | `date-time` | Yes | When it began |
+| `state` | `enum: writing \| done \| undoing \| undone` | Yes | — |
+| `notes` | `integer (0..1000000)` | Yes | How many notes it is about |
+| `left` | `integer (0..1000000)` | Yes | How many of them were left as they are |
+| `rows` | `array<object> (<= 500)` | Yes | The notes that were left, and why |
+| `next` | `integer (0..1000000) \| null` | Yes | There are more: pass it as after to property.get-run |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
-| `changed` | This note changed a moment ago. Try again |
-| `left` | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
-| `look-again` | This look is over. Look again |
-| `no-note` | There is no such note |
 | `no-properties` | This workspace writes no properties into notes |
+| `no-run` | This device doesn't know of this tidying |
 | `no-way-back` | The way back could not be saved, so no note was changed |
-| `nothing-to-undo` | There is no tidying to take back |
+| `not-yours` | Only a maintainer can tidy all notes |
 | `running` | Orbit is tidying already |
-| `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 ### Change properties of a note (`property.update`)
 
@@ -456,9 +600,8 @@ Changes the dates, the agents that worked on it and the kinds of note. Name only
 | `updated` | `date \| null` | Yes | — |
 | `agents` | `array<string (<= 200)> (<= 500) \| null` | Yes | — |
 | `types` | `array<enum (12)> (<= 12) \| null` | Yes | — |
-| `authors` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
-| `owner` | `string (<= 80) \| null` | Yes | — |
-| `reviewers` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
+| `people` | `object \| null` | Yes | Authors, owner and reviewers; null where the workspace keeps no people in its notes |
+| `unclear` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stand there and can't be read |
 
 #### Refusals
 
@@ -468,6 +611,7 @@ Changes the dates, the agents that worked on it and the kinds of note. Name only
 | `left` | Orbit leaves the properties of this file alone: it is no note, or a template, a drawing or in the archive |
 | `no-note` | There is no such note |
 | `no-properties` | This workspace writes no properties into notes |
+| `nothing` | Nothing was named that should change |
 | `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 #### Example
@@ -485,7 +629,7 @@ Changes the dates, the agents that worked on it and the kinds of note. Name only
 
 ### Change authors and reviewers (`property.update-people`)
 
-Adds or takes out authors and reviewers, counted from the list as it is then. An agent can be an author, never a reviewer.
+Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, written as agent, never a reviewer.
 
 | Property | Value |
 | --- | --- |
@@ -510,9 +654,8 @@ Adds or takes out authors and reviewers, counted from the list as it is then. An
 | `updated` | `date \| null` | Yes | — |
 | `agents` | `array<string (<= 200)> (<= 500) \| null` | Yes | — |
 | `types` | `array<enum (12)> (<= 12) \| null` | Yes | — |
-| `authors` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
-| `owner` | `string (<= 80) \| null` | Yes | — |
-| `reviewers` | `array<string (<= 80)> (<= 500) \| null` | Yes | — |
+| `people` | `object \| null` | Yes | Authors, owner and reviewers; null where the workspace keeps no people in its notes |
+| `unclear` | `array<string (<= 200)> (<= 500)` | Yes | Properties that stand there and can't be read |
 
 #### Refusals
 
@@ -523,6 +666,8 @@ Adds or takes out authors and reviewers, counted from the list as it is then. An
 | `no-note` | There is no such note |
 | `no-person` | Nobody is known by that name. Choose a member |
 | `no-properties` | This workspace writes no properties into notes |
+| `not-yours` | You cannot give yourself the right to hand over an unowned note by adding yourself as an author |
+| `nothing` | Nothing was named that should change |
 | `unclear` | It is not certain how the properties of this note are meant, so they stay as they are |
 
 ## Plain features

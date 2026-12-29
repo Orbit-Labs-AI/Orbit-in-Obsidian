@@ -9,7 +9,7 @@
 | 模块 | `document` |
 | 依赖 | [`docmodel`](docmodel.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 始终启用 |
-| 平台 | 10 未声明 |
+| 平台 | 9 全平台，1 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 

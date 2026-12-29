@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, list, LoadingState, table, TextField, Thread, Toolbar, UnfoldingAction, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, list, LoadingState, Schedule, table, TextField, Thread, Toolbar, UnfoldingAction, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -107,6 +107,11 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(InteractiveBlock, { kind: "approval", title: label });
   // @ts-expect-error interactive block with an unknown kind
   h(InteractiveBlock, { kind: "iframe", title: label });
+  h(Schedule, { label, place: "cal", items: [] });
+  // @ts-expect-error schedule label must be bilingual Words
+  h(Schedule, { label: "Calendar", place: "cal", items: [] });
+  // @ts-expect-error schedule mode must be month, week, or timeline
+  h(Schedule, { label, place: "cal", items: [], initialMode: "year" });
 
   confirm({ title: label, says: label, act: { label, onPress } });
   // @ts-expect-error a question that names nothing

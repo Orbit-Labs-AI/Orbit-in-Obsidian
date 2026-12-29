@@ -291,8 +291,8 @@ export const sendQuestion = operation({
 export const answerLength = setting({
   id: "alphaino.answer-length", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 10,
   type: one({ "as-needed": { zh: "按需要", en: "As needed" }, short: { zh: "简短", en: "Short" }, thorough: { zh: "详细", en: "Thorough" } }), normal: "as-needed",
-  name: { zh: "回答的长短", en: "Length of answers" },
-  what: { zh: "只是给 AlphainO 的要求，问题里写明的长短优先。", en: "Guidance for AlphainO; what the question itself asks for comes first." },
+  name: { zh: "回答详略程度", en: "Answer length" },
+  what: { zh: "为 AlphainO 设定默认回答长度（按需要、简短或详细）。若单次提问中明确指定了篇幅要求，以提问中的要求为准。", en: "Sets the default length for AlphainO's responses (As needed, Short, or Thorough). Explicit length instructions inside a question always take priority." },
   words: [
     { zh: "回答 长度 简短 详细 啰嗦", en: "answer length short long verbose" },
     { zh: "AlphainO 回答太长", en: "answers are too long" },
@@ -307,7 +307,7 @@ export const instructions = setting({
   id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "团队对话不发送个人说明。如果以前填过，请在这里重新输入。旧说明不会再使用，但可能仍在团队的共享历史中。", en: "Team chats omit these instructions. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history." },
+  what: { zh: "共享对话不会发送个人说明；旧说明已停用，但可能留在共享历史中，如需沿用请重新输入。", en: "Shared chats omit personal instructions; re-enter any earlier instructions, which are no longer used but may remain in shared history." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
@@ -319,10 +319,11 @@ export const instructions = setting({
 });
 
 export const enterSends = setting({
-  id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/answers", order: 40, type: flag(), normal: true,
-  name: { zh: "按回车发送", en: "Enter sends" },
-  what: { zh: "在对话中按回车发送，Shift 加回车换行；关闭后用 Mod 加回车发送。触屏键盘的回车始终换行。", en: "In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with Enter sends. On a touch keyboard Enter always makes a line." },
-  says: { on: { zh: "在对话中按回车{直接发送}。", en: "In a chat Enter {sends}." }, off: { zh: "在对话中按回车{换行}。", en: "In a chat Enter {makes a line}." } },
+  id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/chat", order: 10, type: flag(), normal: true,
+  name: { zh: "按回车键发送", en: "Enter key sends message" },
+  what: { zh: "开启后按回车发送、Shift 加回车换行，关闭后用 Mod 加回车发送；触屏键盘上的回车始终换行。", en: "When enabled, Enter sends and Shift with Enter starts a new line; otherwise use Mod with Enter to send, and on a touch keyboard Enter always starts a new line." },
+  words: [{ zh: "回车 发送 换行 对话 键盘", en: "enter send message line break chat keyboard" }],
+  says: { on: { zh: "在这台设备的对话中，按回车{发送消息}。", en: "On this device, Enter in a chat {sends the message}." }, off: { zh: "在这台设备的对话中，按回车{换行}。", en: "On this device, Enter in a chat {starts a new line}." } },
 });
 
 /** A passage that a question is about. `place` and `words` come from the handle of the question, so the mark is found again after an edit, a restart and in a pane that opens later. */
@@ -332,7 +333,7 @@ export interface AskedPassages { mark(passages: readonly AskedPassage[]): () => 
 
 /** Without an input: Obsidian writes that into the layout of the vault, and which private chat stands there is nobody else's business. The device remembers it. */
 export const chatView = view({
-  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit", place: "side", rank: 20,
+  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit-agent", place: "side", rank: 20,
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
@@ -355,7 +356,7 @@ export const alphainoModule = contract({
   },
   settings: [answerLength, enterSends, instructions],
   gives: [
-    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
+    way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent" }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
     chatView, driverGift,
     give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
@@ -365,6 +366,6 @@ export const alphainoModule = contract({
       data: { collections: [nexts.id], label: { en: "Next question attachments", zh: "下一个问题的附件" } },
     }),
     give(eraseDependents, { id: "alphaino.erase-turn-dependents", feature: "store.erase-private", data: { of: turns.id } }),
-    command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
+    command(openChat), command(openNew, { needs: "note", icon: "orbit-agent" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit-agent" }), sourcesGift,
   ],
 });

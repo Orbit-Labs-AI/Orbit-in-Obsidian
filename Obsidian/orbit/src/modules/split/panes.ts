@@ -1,0 +1,223 @@
+import type { FileSection, FolderEntry, PaneConfig, PaneId } from "../../contracts/split.ts";
+import { protectedPath } from "./hidden.ts";
+
+export const FOLDED_ROW_HEIGHT = 36;
+
+export function defaultPanes(workspaceKind: "solo" | "team", agentAvailable = true): readonly PaneConfig[] {
+  const pane = (id: PaneId, zh: string, en: string, order: number): PaneConfig => ({
+    id, name: { zh, en }, section: id === "agent" ? "agent" : "human", folders: [], order,
+    hidden: false, catchAll: id === "middle",
+  });
+  const team = workspaceKind === "team";
+  return [
+    pane("upper", "常用", "Pinned", 0),
+    pane("middle", team ? "团队资料" : "资料", team ? "Team" : "Files", 1),
+    ...agentAvailable ? [pane("agent", "Agent", "Agent", 2)] : [],
+  ];
+}
+
+export interface ResolvedPanes {
+  readonly all: readonly PaneConfig[];
+  readonly visible: readonly PaneConfig[];
+  readonly catchAllId: PaneId;
+  readonly forcedVisible: PaneId | null;
+  readonly hasAgentPane: boolean;
+  readonly agentPaneId: PaneId | null;
+  paneFor(path: string, section: FileSection, folder?: boolean): PaneId;
+}
+
+/**
+ * Computes effective visible panes and catch-all on read from split.panes and localHidden together.
+ * Invariant: every non-hidden file belongs to exact one visible pane on every device,
+ * even if a person hid one pane locally and a maintainer hid another for the team.
+ */
+export function resolvePanes(
+  configured: readonly PaneConfig[],
+  localHidden: Readonly<Record<string, boolean>> = {},
+  options: { readonly agentAvailable?: boolean; readonly twoLists?: boolean } = {},
+): ResolvedPanes {
+  const agent = options.agentAvailable ?? true;
+  const compare = (a: PaneConfig, b: PaneConfig) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const human = (p: PaneConfig) => p.section === "human";
+  const fallback = (panes: readonly PaneConfig[]) => panes.find(p => human(p) && p.catchAll) ?? panes.find(human);
+  const all = [...(configured.length ? configured : defaultPanes("solo", agent))].sort(compare);
+  const visible = all.filter(p => !p.hidden && !localHidden[p.id] && (human(p) || agent));
+  const marked = fallback(visible);
+  const catchAll = marked ?? fallback(all) ?? defaultPanes("solo", false)[0]!;
+  if (!marked && !visible.some(pane => pane.id === catchAll.id)) {
+    visible.push(catchAll);
+    visible.sort(compare);
+  }
+  const agentPaneId = visible.find(p => !human(p))?.id ?? null;
+  const shown = options.twoLists ? visible.filter(p => p.id === catchAll.id || p.id === agentPaneId) : visible;
+  const owners = { human: new Map<string, PaneId>(), agent: new Map<string, PaneId>() };
+  for (const pane of shown) {
+    const section = owners[pane.section];
+    for (const folder of pane.folders) {
+      const top = folder.path.split("/", 1)[0]!.toLowerCase();
+      if (top && !section.has(top)) section.set(top, pane.id);
+    }
+  }
+  return {
+    all, visible: shown, catchAllId: catchAll.id, forcedVisible: marked ? null : catchAll.id,
+    hasAgentPane: agentPaneId !== null, agentPaneId,
+    paneFor(path, section, folder = false) {
+      const slash = path.indexOf("/");
+      if (folder || slash >= 0) {
+        const owner = owners[section].get((slash < 0 ? path : path.slice(0, slash)).toLowerCase());
+        if (owner) return owner;
+      }
+      return section === "agent" && agentPaneId ? agentPaneId : catchAll.id;
+    },
+  };
+}
+
+export function canKeepCatchAll(
+  nextPanes: readonly PaneConfig[],
+  localHidden: Readonly<Record<string, boolean>> = {},
+): boolean {
+  return nextPanes.some(p => p.section === "human" && !p.hidden && !localHidden[p.id]);
+}
+
+export function adaptiveMinHeight(sidebarHeight: number, unfoldedCount: number): number {
+  const safeCount = Math.max(1, unfoldedCount);
+  return Math.max(FOLDED_ROW_HEIGHT, Math.min(140, Math.floor(sidebarHeight / safeCount)));
+}
+
+const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
+
+export function unfoldedSizes(grows: readonly number[], total: number): number[] {
+  const all = sum(grows);
+  return grows.map(value => (all > 0 ? (total * value) / all : 0));
+}
+
+export function toPercentWeights(sizes: readonly number[]): number[] | null {
+  const all = sum(sizes);
+  return all > 0 ? sizes.map(value => Math.min(99.99, Math.max(0.01, (100 * value) / all))) : null;
+}
+
+export function neighborOrder(folded: readonly boolean[], index: number): number[] {
+  const order: number[] = [];
+  for (let i = index + 1; i < folded.length; i += 1) if (!folded[i]) order.push(i);
+  for (let i = index - 1; i >= 0; i -= 1) if (!folded[i]) order.push(i);
+  return order;
+}
+
+export function receiverOf(index: number, folded: readonly boolean[]): number {
+  return neighborOrder(folded, index)[0] ?? -1;
+}
+
+export function visiblePaneSizes(input: {
+  readonly grows: readonly number[];
+  readonly folded: readonly boolean[];
+  readonly heads: readonly number[];
+  readonly total: number;
+}): number[] {
+  const { grows, folded, heads, total } = input;
+  const base = unfoldedSizes(grows, total);
+  const out = base.slice();
+  folded.forEach((isFolded, i) => {
+    if (!isFolded) return;
+    out[i] = heads[i] ?? FOLDED_ROW_HEIGHT;
+    const recv = receiverOf(i, folded);
+    if (recv >= 0) out[recv] = out[recv]! + base[i]! - out[i]!;
+  });
+  return out;
+}
+
+function takeFrom(sizes: number[], order: readonly number[], need: number, min: number): number {
+  let left = need;
+  let moved = 0;
+  for (const idx of order) {
+    if (left <= 0) break;
+    const take = Math.min(left, Math.max(0, sizes[idx]! - min));
+    sizes[idx] = sizes[idx]! - take;
+    left -= take;
+    moved += take;
+  }
+  return moved;
+}
+
+export function moveBoundary(input: {
+  readonly sizes: readonly number[];
+  readonly folded: readonly boolean[];
+  readonly index: number;
+  readonly delta: number;
+  readonly min?: number;
+}): number[] {
+  const { sizes, folded, index, delta } = input;
+  const unfoldedCount = folded.filter(f => !f).length;
+  const min = input.min ?? adaptiveMinHeight(sum(sizes), unfoldedCount);
+  const next = sizes.slice();
+  const before: number[] = [];
+  const after: number[] = [];
+  for (let i = index; i >= 0; i -= 1) if (!folded[i]) before.push(i);
+  for (let i = index + 1; i < sizes.length; i += 1) if (!folded[i]) after.push(i);
+  if (before.length && after.length && delta !== 0) {
+    const donor = delta > 0 ? after : before;
+    const target = delta > 0 ? before[0]! : after[0]!;
+    next[target] = next[target]! + takeFrom(next, donor, Math.abs(delta), min);
+  }
+  return next;
+}
+
+export function keyboardResizeDelta(key: string, shiftKey: boolean, totalHeight: number): number {
+  const step = shiftKey ? 48 : 16;
+  switch (key) {
+    case "ArrowUp": return -step;
+    case "ArrowDown": return step;
+    case "PageUp": return -Math.max(80, Math.round(totalHeight * 0.2));
+    case "PageDown": return Math.max(80, Math.round(totalHeight * 0.2));
+    case "Home": return -totalHeight;
+    case "End": return totalHeight;
+    default: return 0;
+  }
+}
+
+/**
+ * Collapses a multi-selection to its outermost items so a folder and its descendants
+ * are not processed twice in a batch action.
+ */
+export function outermostPaths(paths: readonly string[]): string[] {
+  const unique = [...new Set(paths.map(p => p.replace(/^\/+|\/+$/g, "")).filter(Boolean))];
+  unique.sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0));
+  const kept: string[] = [];
+  for (const path of unique) {
+    const low = path.toLowerCase();
+    const covered = kept.some(ancestor => {
+      const aLow = ancestor.toLowerCase();
+      return low === aLow || low.startsWith(`${aLow}/`);
+    });
+    if (!covered) kept.push(path);
+  }
+  return kept;
+}
+
+export function resolveNewItemFolder(input: {
+  readonly requestedFolder?: string;
+  readonly activeScope: string | null;
+  readonly paneFolders: readonly FolderEntry[];
+  readonly archiveFolder: string;
+  readonly configDir?: string;
+  readonly isProtected?: (path: string) => boolean;
+  readonly allowVaultRoot: boolean;
+  readonly currentMemberFolder?: string;
+  readonly fallback?: () => readonly string[];
+}): string | null {
+  const archiveLow = input.archiveFolder.replace(/^\/+|\/+$/g, "").toLowerCase();
+  const isBlocked = (folder: string): boolean => {
+    if (!folder) return !input.allowVaultRoot;
+    const low = folder.toLowerCase();
+    if (archiveLow && (low === archiveLow || low.startsWith(`${archiveLow}/`))) return true;
+    if (protectedPath(folder, input.configDir)) return true;
+    if (input.isProtected?.(folder)) return true;
+    return false;
+  };
+
+  for (const path of [input.requestedFolder, input.activeScope, ...input.paneFolders.map(f => f.path), input.currentMemberFolder]) {
+    const candidate = path?.replace(/^\/+|\/+$/g, "");
+    if (candidate && !isBlocked(candidate)) return candidate;
+  }
+  if (input.allowVaultRoot) return "";
+  return input.fallback?.().find(path => !isBlocked(path)) ?? null;
+}

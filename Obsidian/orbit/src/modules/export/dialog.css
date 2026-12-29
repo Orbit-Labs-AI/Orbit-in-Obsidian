@@ -94,18 +94,19 @@
     padding: 8px 24px 16px 0;
   }
 
-  .orbit-export-window .orbit-setting-line {
+  .orbit-export-window .orbit-setting-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 52%);
+    padding-block: 6px;
     align-items: center;
     gap: 12px;
   }
 
-  .orbit-export-window .orbit-setting-line-value {
+  .orbit-export-window .orbit-setting-row-control {
     display: grid;
     gap: 8px;
   }
 
-  .orbit-export-window .orbit-setting-line-label {
+  .orbit-export-window .orbit-setting-row-name {
     font-size: inherit;
     color: var(--orbit-ink);
   }
