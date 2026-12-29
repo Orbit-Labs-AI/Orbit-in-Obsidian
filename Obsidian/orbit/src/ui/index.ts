@@ -27,7 +27,7 @@ export { Diagram, type DiagramError } from "./parts/diagram/diagram.ts";
 export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/matter.ts";
 export { Diff } from "./parts/diff/diff.ts";
 export { applyDecisions, type Decision, type Passage } from "./parts/diff/engine.ts";
-export { Disclosure } from "./parts/disclosure/disclosure.ts";
+export { Disclosure, type Fold, type Opened } from "./parts/disclosure/disclosure.ts";
 export { columns, type ColumnsProps, type Lane, type Widths } from "./parts/columns/columns.ts";
 export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";
 export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
@@ -69,7 +69,7 @@ export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-cha
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { WindowSample, type WindowColors } from "./parts/window-sample/window-sample.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
-export type { From, Opens } from "./press.ts";
+export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
 export { asWritten, counted, fill, pair, type Language, type Words } from "./words.ts";

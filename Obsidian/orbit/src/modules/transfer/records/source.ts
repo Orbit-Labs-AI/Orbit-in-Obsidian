@@ -2,7 +2,7 @@ import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../.
 import { canonical, plain } from "../../../shared/old.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
-const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/;
+const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
 const unknown = { en: "No reader claims this kind of old record.", zh: "尚无模块接管此类旧记录。" };
@@ -46,13 +46,23 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && path === "Tools/obsidian/projects.json"))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (path === "Tools/obsidian/projects.json" || path === "Tools/obsidian/sync.json")))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });
       continue;
     }
-    const packed = edition === "team" && inStore && journal.exec(path.replace(team, ""));
+    const rel = edition === "team" && inStore ? path.replace(team, "") : "";
+    if (rel && admin.test(rel)) {
+      const text = await load(path);
+      if (text === undefined) continue;
+      let body: unknown;
+      try { body = JSON.parse(text); } catch { note({ is: "damaged", says: damaged, path, words: text }); continue; }
+      const event = plain(body) && typeof body.entity === "string" ? "admin:" + body.entity : undefined;
+      await add({ path, text, ...(event && { event }) }, true);
+      continue;
+    }
+    const packed = rel ? journal.exec(rel) : null;
     if (!packed) {
       if (!inStore || !path.endsWith("/README.md")) await add({ path }, inStore);
       continue;
@@ -108,7 +118,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
     async *files(accepts) {
       for (const entry of files) {
         await pause();
-        if (kind && !kind.accepts(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
+        if (kind && !kind.accepts(entry.path, entry.event) && !kind.inspects?.(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
         if (text === undefined) continue;
