@@ -641,3 +641,22 @@ test("long text full of scheme words, angle brackets and dashes is scanned in li
     ok(elapsed < 2000, "scanning " + text.length + " characters took " + elapsed.toFixed(1) + " ms");
   }
 });
+
+test("Windows backslash paths and encoded local URIs behind a scheme word are removed", { tags: ["export.redact"] }, () => {
+  const local = assertIdempotent([
+    "file:C:\\Users\\ann",
+    "file:\\\\Users\\ann",
+    "file:Users\\me\\Work",
+    "file:%2fUsers%2fme",
+    "file:%5cUsers%5cme",
+    "obsidian:open%3fvault=x",
+    "obsidian:open&quest;vault=x",
+    "vscode:file\\Users\\a",
+    "file:&sol;Users&sol;ann",
+    "file:&bsol;Users&bsol;ann",
+    "file:Users%2fme%zz",
+  ].join("\n"), undefined, "encoded local uris");
+  ok(!/file:|obsidian:|vscode:|Users|Work|ann/.test(local.text), local.text);
+  const prose = assertIdempotent("Scale app:name% to 50% and keep file:main.ts.", undefined, "prose with percent signs");
+  strictEqual(prose.text, "Scale app:name% to 50% and keep file:main.ts.");
+});

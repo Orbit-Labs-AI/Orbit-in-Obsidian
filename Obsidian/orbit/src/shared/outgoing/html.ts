@@ -2,7 +2,7 @@ import type { Span } from "../markdown/tree.ts";
 import type { Cut, FileRef, NoteRef, Ways } from "../outgoing.ts";
 import {
   MEDIA_TAGS, MENTION_BEFORE, PAIRED_MEDIA_TAGS, RESOURCE_TAGS, URL_ATTRS, WEB_SCHEME,
-  classifyTarget, commentWhat, findCloseTag, htmlTagAt, labelForRef, removed, sortedSpansOverlap, summary,
+  classifyTarget, commentWhat, decodeEntities, decodePct, findCloseTag, htmlTagAt, labelForRef, removed, sortedSpansOverlap, summary,
   trimTrailingPunctuation, wikiWords, type HtmlLimits, type HtmlTag,
 } from "./helpers.ts";
 
@@ -244,7 +244,15 @@ function stripPrivateUrlAttrs(tag: HtmlTag, addCut: (cut: Cut) => boolean, skipH
 }
 
 function bareLocalUri(raw: string): boolean {
+  let decoded = raw;
+  if (raw.includes("&") || raw.includes("%")) {
+    for (let round = 0; round < 5; round++) {
+      const next = decodeEntities(decoded).replace(/(?:%[\da-f]{2})+/gi, run => decodePct(run));
+      if (next === decoded) break;
+      decoded = next;
+    }
+  }
   const colon = raw.indexOf(":");
-  if (raw.lastIndexOf("/") > colon) return true;
-  return /^obsidian:/i.test(raw) && raw.lastIndexOf("?") > colon;
+  if (decoded.lastIndexOf("/") > colon || decoded.lastIndexOf("\\") > colon) return true;
+  return /^obsidian:/i.test(decoded) && decoded.lastIndexOf("?") > colon;
 }
