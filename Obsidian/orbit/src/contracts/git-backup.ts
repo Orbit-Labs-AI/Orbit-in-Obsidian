@@ -49,13 +49,13 @@ export const gitBackup = setting({
   at: "sync/method", order: 30,
   name: { en: "Back up with Git", zh: "用 Git 备份" },
   what: {
-    en: "Saves changes to your Git repository without bringing changes back. Use Obsidian Sync to keep devices in step, or work on this computer alone.",
-    zh: "把修改保存到 Git 仓库，不取回别处的修改。你可以用 Obsidian Sync 同步设备，也可以只在这台电脑上工作。",
+    en: "Saves changes to your Git repository without bringing changes back, while you sync with Obsidian Sync or work on this computer alone.",
+    zh: "把修改保存到 Git 仓库而不取回别处的修改，适合使用 Obsidian Sync 同步或只在这台电脑上工作。",
   },
   words: [{ en: "live backup GitHub history worktrees", zh: "实时备份 GitHub 历史 工作树" }],
   says: {
     on: { en: "This computer uses Git {for backup only}.", zh: "这台电脑上的 Git {只做备份}。" },
-    off: { en: "Separate Git backup is {off}.", zh: "这台电脑{未单独开启} Git 备份。" },
+    off: { en: "Separate Git backup is {off} on this computer.", zh: "这台电脑{未单独开启} Git 备份。" },
   },
 });
 
@@ -64,7 +64,12 @@ export const askGitHubFirst = setting({
   ...advanced, id: "git.ask-github-first", agent: "asks", feature: "git.ask-github", type: flag(), normal: false, for: "team", order: 20,
   when: { ...gitSync, workspace: "team" },
   name: { en: "Check GitHub before fetching", zh: "拉取前先问 GitHub" },
+  short: { zh: "拉取前先问 GitHub", en: "Ask GitHub before pulling" },
   what: { en: "When GitHub is connected, ask if the branch changed to avoid an unnecessary fetch.", zh: "已连接 GitHub 时，先问分支有没有变化，省去不必要的拉取。" },
+  words: [
+    { zh: "GitHub 省流量 轻量检查 拉取慢", en: "github head probe lightweight fetch bandwidth slow pull" },
+    { zh: "大仓库拉取太耗流量", en: "git fetch uses too much traffic" },
+  ],
   says: {
     on: { en: "Before fetching, Orbit {asks GitHub about changes}.", zh: "拉取前，Orbit {先问 GitHub 有没有更新}。" },
     off: { en: "Orbit {fetches without asking GitHub first}.", zh: "Orbit {直接拉取，不先问 GitHub}。" },
@@ -75,21 +80,31 @@ export const askGitHubFirst = setting({
 export const gitTeamDestination = setting({
   ...advanced, id: "git.team-destination", agent: "asks", feature: "git.live-backup", type: text(64), normal: "", for: "team", order: 25,
   when: { ...computer, workspace: "team", role: "maintainer" },
-  name: { en: "Team Git destination", zh: "团队 Git 备份位置" },
+  name: { en: "Approved Git destination", zh: "已批准的 Git 备份位置" },
+  short: { zh: "备份仓库指纹", en: "Backup repository fingerprint" },
+  words: [
+    { zh: "团队备份 仓库 远端地址 安全", en: "team backup repository remote address protection" },
+    { zh: "备份仓库不对", en: "wrong backup repository" },
+  ],
   says: {
-    none: { en: "The team has not yet {approved a backup repository}.", zh: "团队尚未{批准备份仓库}。" },
-    some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
+    none: { en: "This workspace has not yet {approved a backup repository}.", zh: "此工作空间尚未{批准备份仓库}。" },
+    some: { en: "The approved backup repository fingerprint is {<text>}.", zh: "已批准备份仓库的指纹是 {<text>}。" },
   },
   what: {
-    en: "Approving the repository in Git setup shares only its fingerprint; clearing it stops team backups.",
-    zh: "在 Git 设置中批准团队仓库后只会共享仓库指纹，清空指纹将暂停团队备份。",
+    en: "Approving the repository in Git setup shares only its fingerprint; clearing it pauses shared backups.",
+    zh: "在 Git 设置中批准备份仓库后只会共享仓库指纹，清空指纹将暂停共享备份。",
   },
 });
 
 export const gitBranch = setting({
   ...advanced, id: "git.branch", agent: "asks", feature: "git.fixed-branch", type: text(120), normal: "", for: "device", when: gitSync, order: 30,
   name: { en: "Synced Git branch", zh: "指定同步分支" },
-  what: { en: "Leave blank to pin the branch in use at first sync. Changing branches pauses sync.", zh: "留空则固定为首次同步时的分支。切到其他分支时暂停同步。" },
+  short: { zh: "同步的分支", en: "Synced branch" },
+  what: { en: "Leave blank to pin the branch in use at first sync; changing branches pauses sync.", zh: "留空则固定为首次同步时的分支，切到其他分支时暂停同步。" },
+  words: [
+    { zh: "分支 切换分支 停止同步", en: "branch main master checkout paused wrong branch" },
+    { zh: "同步暂停了 提示不在指定分支", en: "sync stopped because of branch mismatch" },
+  ],
   says: {
     none: { en: "This computer syncs {the branch in use at first sync}.", zh: "这台电脑同步{首次同步时的分支}。" },
     some: { en: "This computer syncs only {<text>}.", zh: "这台电脑只同步分支 {<text>}。" },
@@ -100,7 +115,12 @@ export const gitBranch = setting({
 export const gitInterval = setting({
   ...advanced, id: "git.check-interval", agent: "may", feature: "git.check-interval", type: whole(5, 120), normal: 10, for: "device", when: gitSync, order: 10,
   name: { en: "Remote check interval", zh: "检查远程仓库的间隔" },
+  short: { zh: "每隔多久检查", en: "Checks every" },
   what: { en: "While you work, shorter intervals bring changes in sooner.", zh: "工作时，间隔越短，别处的修改到得越快。" },
+  words: [
+    { zh: "频率 拉取 间隔 轮询 延迟 耗电", en: "interval fetch poll seconds delay frequency battery" },
+    { zh: "同步太慢 同步太频繁", en: "sync is too slow or checks too often" },
+  ],
   says: { some: { en: "While you work, this computer checks for updates every {<n> seconds}.", zh: "工作时，这台电脑每 {<n> 秒}检查一次更新。" } },
   replaces: [{ key: "team/orbit-sync/setting/fetchSeconds", read: (old: Json) =>
     typeof old === "number" && Number.isSafeInteger(old) ? Math.max(5, Math.min(old, 120)) : undefined }],
@@ -109,7 +129,12 @@ export const gitInterval = setting({
 export const gitProgram = setting({
   ...advanced, id: "git.program", agent: "asks", feature: "git.program", type: text(300), normal: "", for: "device", when: computer, order: 40, restarts: true,
   name: { en: "Git program", zh: "Git 程序路径" },
+  short: { zh: "Git 程序", en: "Git program" },
   what: { en: "Give a path only if Orbit cannot find Git or you want another version.", zh: "只在 Orbit 找不到 Git 或需要另一个版本时填写路径。" },
+  words: [
+    { zh: "路径 找不到 Git 安装 命令行", en: "git binary path executable not found unavailable" },
+    { zh: "提示 Git 不可用 找不到 Git", en: "git unavailable cannot find git" },
+  ],
   says: {
     none: { en: "This computer {finds Git automatically}.", zh: "这台电脑{自动查找 Git}。" },
     some: { en: "This computer uses Git at {<text>}.", zh: "这台电脑使用 {<text>} 这个 Git。" },
@@ -121,7 +146,12 @@ const runners = { orbit: { en: "Orbit", zh: "Orbit" }, "obsidian-git": { en: "Ob
 export const gitRunner = setting({
   ...advanced, id: "git.runner", agent: "asks", feature: "git.obsidian-git-handover", type: one(runners), normal: "orbit", for: "device", when: computer, order: 50,
   name: { en: "Who runs Git", zh: "由谁运行 Git" },
-  what: { en: "Only one plugin can run Git automatically. Switching back restores the previous timers.", zh: "只有一个插件能自动运行 Git。交回原插件时恢复之前的定时设置。" },
+  short: { zh: "由谁运行", en: "Run by" },
+  what: { en: "Only one plugin can run Git automatically, and switching back restores the previous timers.", zh: "只有一个插件能自动运行 Git，交回原插件时会恢复之前的定时设置。" },
+  words: [
+    { zh: "Obsidian Git 冲突 交回 第三方插件", en: "obsidian git plugin handover conflict runner" },
+    { zh: "想继续用 Obsidian Git", en: "keep using obsidian git plugin" },
+  ],
   says: {
     orbit: { en: "{Orbit} runs Git on this computer.", zh: "这台电脑由 {Orbit} 运行 Git。" },
     "obsidian-git": { en: "{Obsidian Git} runs Git on this computer.", zh: "这台电脑由 {Obsidian Git} 运行 Git。" },
@@ -333,8 +363,11 @@ export const gitParts = {
   },
   events: [receiptRecorded], signals: [backupChanged],
   gives: [
+    command(backUpNow, { when: computer }),
+    backupsPage,
     give(startsWithOrbit, { id: "git.boot", feature: "git.live-backup", data: null, when: computer }),
-    command(backUpNow, { when: computer }), backupsPage, command(openBackups), backupSummary,
+    command(openBackups),
+    backupSummary,
   ],
   skill: {
     en: "Read git.backup-status before git.backup-now. A backup receipt is not proof of sync. Only the person confirms a destination or changes local Git setup.",

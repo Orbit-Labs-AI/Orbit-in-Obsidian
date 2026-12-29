@@ -152,6 +152,25 @@ test("only the owner can enumerate trash and only for records the caller may see
   assert.deepEqual((await world.finish(orbit.as(helper, "agent").call(trash, {}))).out, ["visible"]);
 });
 
+test("undo skips a team-only deletion when a local deletion is available", { tags: ["ops.undo"] }, async () => {
+  const rows = collection({ id: "memo.rows", feature: "memo.add", key: { id: text(100) }, fields: { title: text(100) } });
+  const common = { feature: "memo.add", name: words("memo"), what: words("memo"), says: () => "memo", agent: "may", does: "write" } as const;
+  const create = operation({ ...common, id: "memo.create", input: shape({ title: text(100) }), writes: [writes(rows, { create: true })] });
+  const remove = operation({ ...common, id: "memo.remove", input: shape({ id: text(100) }), writes: [writes(rows, { delete: true })] });
+  const team = operation({ ...remove, id: "memo.team", when: { workspace: "team" } });
+  const of = contract({ id: "memo", collections: [rows], operations: { create, team, remove } });
+  const { world, device, me } = await start([{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    create(tx, input) { tx.create(rows, input); },
+    remove(tx, { id }) { tx.delete(rows, id); },
+    team(tx, { id }) { tx.delete(rows, id); },
+  } })) }) }]);
+  const { act } = await world.finish(me.call(create, { title: "local" }));
+  assert.equal(me.may(team).yes, false);
+  assert.equal((await world.finish(me.call(undo, { act: act! }))).out.undone, 1);
+  assert.equal([...me.all(rows)].length, 0);
+  await device.close();
+});
+
 test("R13 finishing by mistake can be undone", async () => {
   const { world, orbit, me, make } = await start(), key = await make();
   const { act } = await world.finish(me.call(finish, { id: key }));

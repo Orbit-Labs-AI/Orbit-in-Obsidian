@@ -23,7 +23,7 @@ type Settings = { readonly settings: readonly string[] };
 /** What is new to this device is shown twice at most: once, and once more if Obsidian ended while the page stood there. */
 export function begun(tx: Tx, { settings }: Settings) {
   const row = tx.get(start, "here"), untold = settings.filter(id => !row?.told.includes(id)), again = Boolean(row?.seen);
-  const same = untold.every(id => row?.on.includes(id)), show = again && !untold.length ? false : !same || (row?.shown ?? 0) < 2;
+  const same = untold.every(id => row?.on.includes(id)), show = !untold.length ? false : !same || (row?.shown ?? 0) < 2;
   if (!show) return { show, again, settings: [] };
   const shown = same && row ? row.shown + 1 : 1;
   if (row) tx.change(start, "here", { on: untold, shown }); else tx.create(start, { told: [], on: untold, shown }, { key: "here" });

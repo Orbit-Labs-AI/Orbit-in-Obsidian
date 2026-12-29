@@ -22,7 +22,7 @@ Keeps the devices of one vault in step and says truthfully where each file has a
 
 ## Settings
 
-### Keep the vault in step through Git (`sync.git`)
+### Sync this vault with Git (`sync.git`)
 
 On this computer, sends changes to the remote of the vault's Git repository and brings in those of others.
 

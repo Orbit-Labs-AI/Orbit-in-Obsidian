@@ -59,6 +59,7 @@
 {"id":"sync.pause","name":{"zh":"暂停同步","en":"Pause sync"},"when":"sync runs","replaces":["team/orbit-sync/command/pause-sync"]}
 {"id":"sync.resume","name":{"zh":"继续同步","en":"Resume sync"},"when":"sync is paused","replaces":["team/orbit-sync/command/resume-sync"]}
 {"id":"sync.run","name":{"zh":"立即同步","en":"Sync now"},"when":"this device syncs with Git","replaces":["team/orbit-sync/command/sync-now"]}
+{"id":"sync.show-conflicts","name":{"zh":"查看同步冲突","en":"Review sync conflicts"}}
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
 {"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
 {"id":"transfer.open","name":{"zh":"查看旧版插件","en":"Review legacy plugins"}}

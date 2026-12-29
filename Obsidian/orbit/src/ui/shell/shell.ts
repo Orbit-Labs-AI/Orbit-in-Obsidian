@@ -15,7 +15,7 @@ import { menu } from "../parts/menu/menu.ts";
 import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
-import type { Win } from "../life.ts";
+import type { Life, Win } from "../life.ts";
 import { fill, pair, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
@@ -26,7 +26,7 @@ import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
 import { WindowStatusBar } from "./status-bar.ts";
 import { Looks } from "./looks.ts";
-import { isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
+import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
 import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
@@ -37,7 +37,8 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 /** Puts on the screen of Obsidian what the modules declare, and takes it away with them. It knows none of them by name. */
 export class Shell extends Component {
   readonly statusBar = new WindowStatusBar();
-  readonly host: Host;
+  readonly #pluginHost: Host;
+  #session: { readonly life: Life; readonly host: Host; person: string | null; used: boolean };
   readonly #plugin: Plugin;
 
   readonly #ending = new AbortController();
@@ -83,16 +84,17 @@ export class Shell extends Component {
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
-    this.host = obsidianHost(plugin.app, {
+    this.#pluginHost = obsidianHost(plugin.app, {
       language, leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
-        if (isUnsaid(error)) console.error(error);
+        if (isUnsaid(error) && !isQuiet(error)) console.error(error);
         if (at) this.#refused(error, at);
       },
     });
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
-    this.#margins = new Margins(plugin.app, this.host, this.#sections);
+    this.#session = this.#makeSession();
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.#pluginHost.life, this.#sections));
+    this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
       write: async picture => { await this.#pictures?.write(picture); },
@@ -100,8 +102,8 @@ export class Shell extends Component {
       keepOnly: async of => { await this.#pictures?.keepOnly(of); },
     };
     this.#around = {
-      host: this.host,
-      looks: new Looks(this.host.keep),
+      host: this.#pluginHost,
+      looks: new Looks(this.#pluginHost.keep),
       pictures: {
         under: () => ({ build: this.#plugin.manifest.version, workspace: this.#plugin.app.vault.getName(), language: this.host.language.peek() }),
         storage,
@@ -113,6 +115,36 @@ export class Shell extends Component {
     };
   }
 
+  #makeSession(): { readonly life: Life; readonly host: Host; person: string | null; used: boolean } {
+    const base = this.#pluginHost;
+    const life = base.life.child();
+    const session: { readonly life: Life; host: Host; person: string | null; used: boolean } = {
+      life,
+      host: base,
+      person: null,
+      used: false,
+    };
+    const scope = (key: string) => {
+      if (!session.person) return key;
+      if (key.startsWith("draft:")) return `draft:${encodeURIComponent(session.person)}:${key.slice(6)}`;
+      if (key.startsWith("recent:")) return `recent:${encodeURIComponent(session.person)}:${key.slice(7)}`;
+      return key;
+    };
+    const host: Host = {
+      ...base,
+      life,
+      keep: {
+        read: key => base.keep.read(scope(key)),
+        write: (key, value) => base.keep.write(scope(key), value),
+      },
+      get home(): Ground { return { ...base.home, host, view: life }; },
+    };
+    session.host = host;
+    return session;
+  }
+
+  get host(): Host { return this.#session.host; }
+
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
@@ -123,40 +155,45 @@ export class Shell extends Component {
     return kind && orbit ? !unnamed(absence(orbit, module, what.when)) : kind;
   };
   /** The window in which the person is now. */
-  get here(): Ground { return { ...this.host.home, win: signal(activeWindow as Win) }; }
+  get here(): Ground { return { ...this.#session.host.home, win: signal(activeWindow as Win) }; }
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
-  get service() { return offer(screens, this.#screens); }
-  get #screens(): Screens {
+  #screensFor(session: { readonly life: Life; readonly host: Host; person: string | null; used: boolean }): Screens {
     const shell = this;
+    session.used = true;
     return {
-      host: this.host,
-      get here() { return shell.here; },
+      host: session.host,
+      get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
       stay: until => {
-        if (!shell.#running) throw notReady();
+        if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
       },
       pressed: this.pressed,
-      again: module => { if (shell.#running) retry(shell.#running, module); },
-      open: (what, input) => this.open(what, input),
+      again: module => { if (!session.life.ended && shell.#running) retry(shell.#running, module); },
+      open: (what, input) => session.life.ended ? Promise.reject(notReady()) : this.open(what, input),
       visible: view => {
+        if (session.life.ended) return false;
         const declared = this.#declared.get(view);
         if (!declared) return false;
         const type = (view.data as ViewData).type;
         return [typeOf(declared), ...type ? [type] : []].some(name =>
           this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
       },
-      lines: (at, about) => this.#lines(at, about),
-      noteTop: setup => noteTop(this.#plugin.app, this.host, this.host.life, setup),
-      noteMargin: setup => this.#margins.keep(setup),
+      lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
+      noteTop: setup => noteTop(this.#plugin.app, session.host, session.life, setup),
+      noteMargin: setup => session.life.ended ? () => {} : session.life.own(this.#margins.keep(setup)),
     };
   }
-  /** What a person's own act did not do, and nobody has taken the answer. */
-  readonly refused = (error: unknown) => { this.host.report(error, this.here); };
 
-  say(text: Words) { toast(this.host.home, { key: text[1], text, tone: "warn" }); }
+  serviceFor() { return offer(screens, this.#screensFor(this.#session)); }
+
+  get service() { return this.serviceFor(); }
+  /** What a person's own act did not do, and nobody has taken the answer. */
+  readonly refused = (error: unknown) => { this.#session.host.report(error, this.here); };
+
+  say(text: Words, action?: ToastSpec["action"]) { toast(this.host.home, { key: text[1], text, tone: "warn", ...(action && { action }) }); }
 
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
@@ -170,7 +207,7 @@ export class Shell extends Component {
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event), { what: pair(way.data.name ?? way.data.invokes.name), again: from => this.#press(way, undefined, from.event) }); });
-    const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
@@ -216,7 +253,7 @@ export class Shell extends Component {
     this.#unloading = true;
     this.#picturesWait.resolve(null);
     this.#attached?.abort();
-    this.#ending.abort();
+    this.#session.life.end(); this.#ending.abort();
   }
 
   setPictures(pictures: LastPictures | null) {
@@ -234,12 +271,14 @@ export class Shell extends Component {
   }
 
   /** The kernel runs, or runs again. */
-  attach(orbit: Orbit, layout: LayoutHost) {
-    this.detach();
+  attach(orbit: Orbit, layout?: LayoutHost) {
+    if (this.#running !== null || (this.#session.person !== null && this.#session.person !== orbit.person)) this.detach();
+    else if (this.#session.life.ended) this.#session = this.#makeSession();
+    this.#session.person = orbit.person;
     void this.#pictures?.keepOnly([...this.#openPictures]).catch(() => {});
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
-    this.statusBar.attach(stay, layout, this.#screens);
+    if (layout) this.statusBar.attach(stay, layout, this.#screensFor(this.#session));
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());
@@ -263,11 +302,15 @@ export class Shell extends Component {
   /** There is no kernel now; with words, because it could not open. */
   detach(why: Words | null = null) {
     this.#attached?.abort();
+    this.#attached = null;
+    const endSession = this.#running !== null || this.#session.person !== null || this.#session.used || why !== null;
+    if (endSession) this.#session.life.end();
     this.#waiting.value = 0;
     this.#orbit.value = why;
     this.#given.value = null;
     this.#ways.value = [];
     this.#broken.value = new Set();
+    if (endSession && !this.#pluginHost.life.ended) this.#session = this.#makeSession();
   }
 
   /** Shows a declared view or dialog, or brings it forward if it is open already. */
@@ -281,9 +324,10 @@ export class Shell extends Component {
     else this.#dialog(declared, found.value);
   }
 
-  readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
+  readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.#pluginHost, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
+    sessionHost: () => this.#session.host,
     restart: () => this.#restart?.(),
   }, this.pressed, place, declared, seat);
 
@@ -312,11 +356,11 @@ export class Shell extends Component {
   }
   /** A new vault shows no ribbon, but this bar: here all places can be reached from everywhere. */
   #entry(item: HTMLElement) {
-    const { life } = this.host, open = menu(() => [
+    const { life } = this.#pluginHost, open = menu(() => [
       ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), note: this.#waitingFor(one.what.id), section: "open", order, onPress: () => this.open(one.what) })),
       ...this.#lines("places"),
     ]);
-    const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life, event }); else this.refused(notReady()); };
+    const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life: this.#session.life, event }); else this.refused(notReady()); };
     item.setText("Orbit");
     item.addClass("mod-clickable");
     for (const [name, value] of Object.entries({ role: "button", tabindex: "0", "aria-haspopup": "menu" })) item.setAttribute(name, value);
@@ -385,7 +429,7 @@ export class Shell extends Component {
   }
   readonly #choose = (line: Line, event: Event) => {
     const { here } = this;
-    const run = (atEvent: Event) => line.onPress({ at: here.win.peek().document.body, ground: here, life: this.host.life, event: atEvent });
+    const run = (atEvent: Event) => line.onPress({ at: here.win.peek().document.body, ground: here, life: this.#session.life, event: atEvent });
     this.#told((async () => { await run(event); })(), { what: line.label, again: from => run(from.event) });
   };
 }
