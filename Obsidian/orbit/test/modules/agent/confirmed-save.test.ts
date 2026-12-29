@@ -4,15 +4,13 @@ import { cannot, createRequest, requests } from "../../../src/contracts/agent.ts
 import { Bench } from "./bench.ts";
 import { Desk } from "./desk.ts";
 
-const tags = ["agent.request", "agent.progress"];
-
 async function open(t: TestContext) {
   const bench = await new Bench().open();
   t.after(() => bench.device.close());
   return bench;
 }
 
-test("a slow save wakes only the approved question, even with newer previews and an open subscriber", { tags }, async t => {
+test("a slow save wakes only the approved question, even with newer previews and an open subscriber", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = await open(t), port = bench.port(), draft = bench.request({ words: "Count the boxes" });
   const seal = await bench.sealed(draft), shown: string[] = [], atStart: string[] = [];
   bench.orbit.me.live(requests, {}, rows => { if (rows[0]) shown.push(rows[0].state); });
@@ -45,7 +43,7 @@ test("a slow save wakes only the approved question, even with newer previews and
   equal(shown.at(-1), "answered");
 });
 
-test("a failed save cannot wake later when a corrected question with the same request key is saved", { tags }, async t => {
+test("a failed save cannot wake later when a corrected question with the same request key is saved", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = await open(t), draft = bench.request({ words: "Unsent version" });
   const seal = await bench.sealed(draft);
   bench.device.local.fails = 1;
@@ -57,7 +55,7 @@ test("a failed save cannot wake later when a corrected question with the same re
   deepStrictEqual(bench.program.runs.map(run => run.ask.words), [corrected.ask.words]);
 });
 
-test("an old window cannot spend another person's preview or consume the owner's right to send", { tags }, async t => {
+test("an old window cannot spend another person's preview or consume the owner's right to send", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = await open(t), draft = bench.request(), seal = await bench.sealed(draft);
   const other = bench.orbit.as({ person: "ben" }, "window");
   await rejects(bench.soon(other.call(createRequest, draft, { plan: seal, press: bench.orbit.press() })), { code: "not-trusted" });
@@ -67,7 +65,7 @@ test("an old window cannot spend another person's preview or consume the owner's
 });
 
 test("Stop from the first working notification cannot turn into an answer or another wake on replay", {
-  tags: [...tags, "agent.stop"],
+  tags: ["agent.request", "agent.progress", "agent.stop"],
 }, async t => {
   const bench = await open(t), port = bench.port(), sent = bench.request(), seal = await bench.sealed(sent);
   const key = sent.ask.request;
@@ -92,7 +90,7 @@ test("Stop from the first working notification cannot turn into an answer or ano
   equal(bench.program.runs.length, before);
 });
 
-test("the saved question reaches the agent before an immediate frame and is not replayed on restart", { tags }, async t => {
+test("the saved question reaches the agent before an immediate frame and is not replayed on restart", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = new Bench(), host = bench.device.host.bind(bench.device);
   bench.device.host = () => {
     const base = host();
@@ -113,7 +111,7 @@ test("the saved question reaches the agent before an immediate frame and is not 
   equal(bench.program.runs.length, 1);
 });
 
-test("a changed payer cannot use the earlier seal, but a fresh Send uses exactly the new terms", { tags }, async t => {
+test("a changed payer cannot use the earlier seal, but a fresh Send uses exactly the new terms", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = await open(t), draft = bench.request(), seal = await bench.sealed(draft);
   bench.program.current = { ...bench.program.current, account: "second-account", seal: "other-terms" };
   equal(await bench.soon(bench.port().create(draft, seal)), "plan-changed");
@@ -122,7 +120,7 @@ test("a changed payer cannot use the earlier seal, but a fresh Send uses exactly
   deepStrictEqual(bench.program.runs.map(run => ({ ...run.terms })), [bench.program.current]);
 });
 
-test("a spending refusal at Send creates no request and the next preview cannot wake it", { tags }, async t => {
+test("a spending refusal at Send creates no request and the next preview cannot wake it", { tags: ["agent.request", "agent.progress"] }, async t => {
   const bench = await open(t), draft = bench.request(), seal = await bench.sealed(draft), terms = bench.program.terms;
   bench.program.terms = async () => { throw cannot("limit"); };
   await rejects(bench.soon(bench.orbit.me.call(createRequest, draft, { plan: seal, press: bench.orbit.press() })), { code: "limit" });
@@ -131,7 +129,7 @@ test("a spending refusal at Send creates no request and the next preview cannot 
   deepStrictEqual([bench.rows().length, bench.program.runs.length], [0, 0]);
 });
 
-test("a request denied after preview cannot start at a later unrelated save", { tags }, async t => {
+test("a request denied after preview cannot start at a later unrelated save", { tags: ["agent.request", "agent.progress"] }, async t => {
   const desk = await new Desk().open(), draft = desk.request(), seal = await desk.sealed(draft);
   t.after(() => desk.device.close());
   desk.gate.may = ({ operation }) => operation.id === createRequest.id
