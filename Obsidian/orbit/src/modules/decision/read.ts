@@ -2,6 +2,7 @@ import {
   conclude, decisionModule, decisions, getDecision, reopenDecision, standing, wordingOf, startVote, vote, turned,
   type Decision, type DecisionKey, type DecisionState, type Outcome,
 } from "../../contracts/decision.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import { tasks, type Task, type TieSource } from "../../contracts/task.ts";
 import { Refusal, type Context, type Implementation, type Key, type Look } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
@@ -9,7 +10,7 @@ import { addDays, localDay } from "../../shared/day.ts";
 
 import type { DecisionNotes } from "./places.ts";
 import type { ProposalReads } from "./proposal.ts";
-import { poll, settled, showPoll } from "./poll.ts";
+import { personOf, poll, settled, showPoll, type Who } from "./poll.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
   result?.words ? [result.words] : result?.options.flatMap((id, at) => row.options.find(one => one.id === id)?.words ?? result.chosen?.[at] ?? []) ?? [];
@@ -26,9 +27,9 @@ export function links(rows: Iterable<Decision>) {
   return next;
 }
 
-function forIndex(look: Look, context: Context, notes: DecisionNotes): (key: string) => ReturnType<TieSource["read"]> {
+function forIndex(look: Look, context: Context, notes: DecisionNotes, who?: Who): (key: string) => ReturnType<TieSource["read"]> {
   let next: ReturnType<typeof links> | undefined;
-  const done = (row: Decision) => settled(row, look, context.now(), context.workspace.kind === "team");
+  const done = (row: Decision) => settled(row, look, context.now(), context.workspace.kind === "team", who);
   return key => {
     const first = key as DecisionKey, row = look.get(decisions, first);
     if (!row) return look.fate(decisions, first) === "deleted" ? { title: "", state: "canceled" } : undefined;
@@ -46,24 +47,26 @@ function forIndex(look: Look, context: Context, notes: DecisionNotes): (key: str
   };
 }
 
-export function source(context: Context, notes: DecisionNotes): TieSource {
+export function source(context: Context, notes: DecisionNotes, who?: Who): TieSource {
   const listeners = new Set<() => void>();
-  context.hear(turned, () => { for (const refresh of listeners) refresh(); });
+  const notify = () => { for (const refresh of listeners) refresh(); };
+  context.hear(turned, notify);
+  context.hear(identityChanged, notify);
   return {
     watch: (stay, refresh) => {
       const stop = stay.live(decisions, {}, refresh), end = notes.watch(refresh);
       listeners.add(refresh);
       return () => { stop(); end(); listeners.delete(refresh); };
     },
-    read: (key, look) => forIndex(look, context, notes)(key),
+    read: (key, look) => forIndex(look, context, notes, who)(key),
     related: (key, look) => notes.related.from(key, look),
-    forIndex: look => forIndex(look, context, notes),
+    forIndex: look => forIndex(look, context, notes, who),
   };
 }
 
 export const waiting = (look: Look, key: DecisionKey) => [...look.all(tasks)].filter(one => one.prerequisites.includes(key));
 
-export function reads(context: Context, receipts: ProposalReads, notes: DecisionNotes): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
+export function reads(context: Context, receipts: ProposalReads, notes: DecisionNotes, who?: Who): Pick<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions"> {
   const team = context.workspace.kind === "team";
   const due = (row: Decision) => !row.archived && !!row.again && row.again <= addDays(localDay(context.now()), 3);
   return {
@@ -73,12 +76,13 @@ export function reads(context: Context, receipts: ProposalReads, notes: Decision
       const row = notes.visible(stored, eye);
       const { question, options, points, closes, again, priority, archived, replaces, follows } = row;
       const named = (key: Key) => ({ key, title: eye.nameOf(key).slice(0, 300) });
-      const replacedBy = links(eye.all(decisions)).get(decision) ?? [], current = team ? poll(row, eye, context.now()) : null;
+      const replacedBy = links(eye.all(decisions)).get(decision) ?? [], current = team ? poll(row, eye, context.now(), who) : null;
       const state = replacedBy.length ? "replaced" : current?.state ?? stateOf(row, false);
       const pollData = current && showPoll(row, current, eye.by.person, !archived && !replacedBy.length);
       const outcome = current ? current.outcome : standing(row);
       const stamp = eye.wrote(decisions, decision, "outcome") ?? row.$.last;
-      const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
+      const author = authorOf(stamp), person = team ? (personOf(stamp, who) || null) : (author?.person ?? null);
+      const by = { person, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
       const proposal = !replacedBy.length && receipts.suggestion(row, current, eye);
       const related = new Set([...row.related, ...notes.related.from(decision, eye)]);
@@ -115,7 +119,7 @@ export function reads(context: Context, receipts: ProposalReads, notes: Decision
       const query = fold(search?.trim() ?? ""), keys = rows.map(row => row.key);
       const [background, reason] = query ? await Promise.all([eye.texts(decisions, keys, "background"), eye.texts(decisions, keys, "reason")]) : [];
       const found = rows.flatMap(row => {
-        const { key, question, priority, again, archived } = row, current = team ? poll(row, eye, context.now()) : null;
+        const { key, question, priority, again, archived } = row, current = team ? poll(row, eye, context.now(), who) : null;
         const state = next.has(key) ? "replaced" : current?.state ?? stateOf(row, false), reminder = current && !trash ? showPoll(row, current, eye.by.person, !archived && state !== "replaced").reminder : null, soon = !trash && (state === "decided" || state === "applied") && due(row);
         const closes = current?.closes ?? row.closes, outcome = answer(row, current ? current.outcome : standing(row));
         if (states && !states.includes(state) || onlyDue && !soon || query && ![question, ...row.options.map(o => o.words), ...outcome, background?.get(key), reason?.get(key)].some(s => s && fold(s).includes(query))) return [];

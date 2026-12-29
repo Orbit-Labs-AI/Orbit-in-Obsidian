@@ -2,7 +2,7 @@ import { decisionLimits, updateDecision, type Decision } from "../../contracts/d
 import type { Of, Stay } from "../../kernel/index.ts";
 import { EditableWord, fill, h, menu, pair, PickerList, PlainField, sentence, state, type Child, type PickerOption, type Words } from "../../ui/index.ts";
 import type { People } from "./people.ts";
-import { breakerOf } from "./poll.ts";
+import { breakerOf, ownerOf, type Who } from "./poll.ts";
 
 type Rules = NonNullable<Of<typeof updateDecision.input>["rules"]>;
 const words = {
@@ -11,7 +11,7 @@ const words = {
 } satisfies Record<string, Words>;
 
 /** How a draft will be voted on, as sentences whose words the owner changes; everybody else reads them. */
-export function rulesOf(stay: Stay, people: People, change: (rules: Rules, event?: Event) => unknown) {
+export function rulesOf(stay: Stay, people: People, change: (rules: Rules, event?: Event) => unknown, resolve?: Who) {
   const query = state(""), quorum = state("");
   const name = (person: string): Words => pair(people.name(person, stay)), listed = (person: string): Words => pair(people.listed(person, stay));
   const who = (label: Words, chosen: readonly string[], multiple: boolean, pick: (person: string, had: boolean, event: Event) => unknown) => (close: () => void): Child => h(PickerList, { spec: {
@@ -20,7 +20,7 @@ export function rulesOf(stay: Stay, people: People, change: (rules: Rules, event
     onSelect: ({ id }: PickerOption, event: Event) => { void pick(id, chosen.includes(id), event); if (!multiple) close(); },
   } });
   return (row: Decision, writes: boolean): Child => {
-    const breaker = breakerOf(row), least = row.quorum ?? 1, word = (label: Words, value: Words, change: unknown): Child | Words => writes ? h(EditableWord, { name: label, value, change: change as never }) : value;
+    const owner = ownerOf(row, resolve), breaker = breakerOf(row, resolve), least = row.quorum ?? 1, word = (label: Words, value: Words, change: unknown): Child | Words => writes ? h(EditableWord, { name: label, value, change: change as never }) : value;
     const either = (on: boolean, yes: Words, no: Words, rules: (on: boolean) => Rules) => ({ turn: menu([false, true].map(to => ({ id: String(to), label: to ? yes : no, checked: to === on, onPress: ({ event }) => { void change(rules(to), event); } }))) });
     const all = row.voters.map(listed), voters: Words = !all.length ? words.everyone : all.length < 4 ? [all.map(([zh]) => zh).join("、"), all.map(([, en]) => en).join(", ")] : fill(words.people, { n: all.length });
     return [
@@ -33,7 +33,7 @@ export function rulesOf(stay: Stay, people: People, change: (rules: Rules, event
           quorum.value = String(least);
           return h(PlainField, { label: words.quorum, kind: "number", place: "slip", min: 1, max: decisionLimits.atOnce, value: quorum, first: true, onCommit: async (typed: string, event: Event | undefined) => { await change({ quorum: Number(typed) || 1 }, event); close(); } });
         } }),
-        breaker: word(words.breaker, name(breaker), { slip: who(words.breaker, [breaker], false, (id, _had, event) => change({ tieBreaker: id === row.$.made.by?.person ? null : id }, event)) }),
+        breaker: word(words.breaker, name(breaker), { slip: who(words.breaker, [breaker], false, (id, _had, event) => change({ tieBreaker: id === owner ? null : id }, event)) }),
       }),
       sentence(["投票人{own}写别的答案，{needs}。", "Voters {own} write another answer, and {needs}."], {
         own: word(words.own, row.own ? words.may : words.not, either(row.own, words.may, words.not, own => ({ own }))),

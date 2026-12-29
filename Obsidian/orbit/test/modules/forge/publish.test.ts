@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { authModule } from "../../../src/contracts/auth.ts";
-import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
-import type { Account } from "../../../src/contracts/forge-act.ts";
+import { createComment, createIssue, reviewPull, type Account } from "../../../src/contracts/forge-act.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
-import { files, offer, Orbit, type FileInfo, type Files } from "../../../src/kernel/index.ts";
+import { files, offer, Orbit, updateSettings, type FileInfo, type Files } from "../../../src/kernel/index.ts";
 import { keyOf } from "../../../src/modules/forge/once.ts";
 import { fields } from "../../../src/contracts/editor.ts";
 import { openPublishWindow } from "../../../src/modules/forge/publish/window.ts";
@@ -153,10 +154,10 @@ class MemoryVault implements Files {
   async trash(path: string): Promise<void> { this.data.delete(path); }
 }
 
-async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub()) {
+async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub(), undecided = false) {
   const world = new World();
   const vault = new MemoryVault();
-  const mods = [...taskModules, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const mods = [...taskModules, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, mods, "alice");
   const secretStore = new Map<string, string>();
   const sec: Secrets = {
@@ -169,7 +170,12 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
       services: [offer(net, fake.controller.service), offer(secrets, sec), offer(files, vault)],
     }));
     await world.finish(device.orbit.caughtUp());
-    if (first) await asMaintainer(device.orbit, () => world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] })));
+    await world.finish(device.orbit.part("guard").start());
+    await world.finish(device.orbit.part("document").start());
+    if (first) await asMaintainer(device.orbit, async () => {
+      if (kind === "team" && !undecided) await world.finish(device.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
+      await world.finish(device.orbit.me.call(createProject, { name: "Docs", repositories: [repo] }));
+    });
   }
   await open(true);
   t.after(() => device.close());
@@ -185,6 +191,95 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   };
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
+
+test("risk-agent 1: forge.check-note and forge.publish-note must block notes with unknown privacy in an undecided team vault", { tags: ["forge.publish-guard"] }, async t => {
+  const { world, vault, device, fake, me, press, account } = await desk(t, "team", new FakeGitHub(), true);
+  const path = "UndecidedPrivate/roadmap.md";
+  vault.put(path, "# Confidential Roadmap\nAcquisition target: Acme");
+  let register: FileRegister | undefined;
+  const stop = me().items(fileRegister, all => { register = all[0]?.code; });
+  await world.run();
+  stop();
+  assert.equal(register?.privacy(path, me()), "unknown");
+  const before = fake.requests.length, count = fake.items.length;
+  const plan = (await world.finish(me().call(checkNote, { path, as: "issue" }))).out;
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: plan.file, path, as: "issue", repository: repo, title: plan.title, sum: plan.sum,
+  }, { key: keyOf(publishNote, [path, plan.sum], "unk"), press: press() })), { code: "stays-here" });
+  assert.equal(fake.items.length, count);
+  const agent = device.orbit.as({ person: "alice", agent: { id: "helper" } }, "tool");
+  for (const preview of [plan, (await world.finish(agent.call(checkNote, { path, as: "issue" }))).out]) {
+    assert.ok(preview.stops.includes("stays-here"));
+    assert.equal(preview.text, null);
+    assert.equal(preview.title, "");
+    assert.deepEqual(preview.files, []);
+  }
+  assert.equal(fake.requests.length, before);
+});
+
+test("a press cannot send missing or private files, nested embeds, linked names or GitHub replies", { tags: ["forge.publish-guard", "forge.comment"] }, async t => {
+  const { world, vault, me, fake, press, account } = await desk(t);
+  vault.put("doc.md", "# Ready\n![[chapter]]");
+  vault.put("chapter.md", "[[Diary/hidden]]");
+  vault.put("Diary/hidden.md", "Private chapter");
+  vault.put("Diary/chart.png", new Uint8Array([1]));
+  const before = fake.requests.length;
+  for (const ticked of [
+    { keep: [], along: [], notes: ["chapter"] },
+    { keep: [], along: [], notes: ["missing"] },
+    { keep: [], along: ["Diary/chart.png"], notes: [] },
+    { keep: [], along: ["missing.png"], notes: [] },
+  ]) {
+    const { out } = await world.finish(me().call(checkNote, { path: "doc.md", ticked }));
+    assert.ok(out.stops.includes("stays-here"));
+    assert.equal(out.text, null);
+  }
+  const target = { account: account(), repository: repo, number: 1 }, text = "See [[Diary/hidden]]";
+  await assert.rejects(world.finish(me().call(createComment, { ...target, text }, { press: press(), key: "private-comment" })), { code: "stays-here" });
+  await assert.rejects(world.finish(me().call(reviewPull, { ...target, text, seen: { head: "abc", base: "main" }, verdict: "comment" }, { press: press(), key: "private-review" })), { code: "stays-here" });
+  await assert.rejects(world.finish(me().call(createIssue, { account: account(), repository: repo, title: text, text: "Body" }, { press: press(), key: "private-issue" })), { code: "stays-here" });
+  assert.equal(fake.requests.length, before);
+});
+
+test("a file disappearing in the network queue blocks the first blob before dispatch", { tags: ["forge.publish-guard"] }, async t => {
+  const fake = new FakeGitHub();
+  const net = fake.controller.service, open = net.open.bind(net);
+  t.mock.method(net, "open", (request: Parameters<typeof open>[0], signal: AbortSignal) => {
+    if (request.url.endsWith("/git/blobs")) {
+      vault.del("chart.png");
+    }
+    return open(request, signal);
+  });
+  const { world, vault, me, press, account } = await desk(t, "solo", fake);
+  const path = "guide.md", ticked = { keep: [], notes: [], along: ["chart.png"] };
+  vault.put(path, "# Guide\n![[chart.png]]");
+  vault.put("chart.png", new Uint8Array([1, 2]));
+  const { out: plan } = await world.finish(me().call(checkNote, { path, as: "pull", ticked }));
+  assert.deepEqual(plan.stops, []);
+  assert.equal(plan.files.length, 2);
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), path, file: plan.file, as: "pull", repository: repo, ticked, sum: plan.sum,
+  }, { press: press(), key: "gone-before-blob" })), { code: "stays-here" });
+  assert.equal(vault.get("chart.png"), undefined);
+  assert.equal(fake.requests.some(request => request.path.endsWith("/git/blobs")), false);
+});
+
+test("a note disappearing during the final issue lookup cannot be sent", { tags: ["forge.publish-guard"] }, async t => {
+  const { world, vault, me, fake, press, account } = await desk(t, "solo");
+  const path = "guide.md";
+  vault.put(path, "# My guide\nDraft");
+  const { out: plan } = await world.finish(me().call(checkNote, { path, as: "issue" }));
+  assert.deepEqual(plan.stops, []);
+  const count = fake.items.length;
+  fake.intercept = (url, _, reply) => {
+    if (url.pathname.endsWith("/issues")) vault.del(path);
+    return reply;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), path, file: plan.file, as: "issue", repository: repo, sum: plan.sum,
+  }, { press: press(), key: "gone-before-post" })), { code: "stays-here" });
+  assert.equal(fake.items.length, count);
+});
 
 test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
@@ -267,6 +362,8 @@ test("publish as PR creates one commit, resumes cleanly across a dropped PR repl
 
 test("publish as issue creates and updates the same issue, flags changedThere, and keeps both concurrent records", { tags: ["forge.publish-issue", "forge.publish-record"] }, async t => {
   const { fake, world, vault, me, press, account } = await desk(t, "solo");
+  vault.put("Internal Note.md", "Internal guide");
+  vault.put("other.md", "Other");
   vault.put("bug.md", "# Bug Report\nSteps to reproduce with [[Internal Note|internal guide]] and [other](other.md).");
   const { out: { file } } = await world.finish(me().call(ensureFile, { path: "bug.md" }));
 
@@ -402,11 +499,11 @@ test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR ti
     title: "Release [[Private/secret-salary|Q4 plan]]",
     message: "Context [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
   }))).out;
-  assert.equal(linkPlan.title.includes("[["), false, "PR title must not keep raw wikilinks");
-  assert.equal(linkPlan.message.includes("[["), false, "PR message must not keep raw wikilinks");
-  assert.equal(linkPlan.message.includes("secret-salary"), false, "PR message must not leak raw private target path");
-  assert.ok(linkPlan.taken.some(row => row.kind === "vault-link"), "PR title/body internal links must produce a Q19 taken warning");
-  assert.ok(linkPlan.taken.some(row => row.kind === "embed"), "PR body embeds must produce a taken warning");
+  assert.ok(linkPlan.stops.includes("stays-here"));
+  assert.equal(linkPlan.title, "");
+  assert.equal(linkPlan.message, "");
+  assert.equal(fake.requests.length, reqsBeforePrivate);
+  vault.put("shared.md", "A shared note");
 
   await world.finish(me().call(recordPublication, {
     file, path: "note.md", host: "ghe.example.com", repository: repo, as: "issue", number: 1, login: "alice", sum: "a".repeat(64),
@@ -439,13 +536,15 @@ test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR ti
 
   const newPlan = (await world.finish(me().call(checkNote, {
     path: "note.md", as: "pull", to: "docs/new.md",
-    title: "Release [[Private/secret-salary|Q4 plan]]",
-    message: "Notes [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+    title: "Release [[shared|Q4 plan]]",
+    message: "Notes [[shared|hidden]] and ![[shared]]",
   }))).out;
+  assert.ok(newPlan.taken.some(row => row.kind === "vault-link"));
+  assert.ok(newPlan.taken.some(row => row.kind === "embed"));
   assert.equal(newPlan.left?.sameWords, false, "changed target path must not claim sameWords reuse of old Git tree");
   const movedRes = await world.finish(me().call(publishNote, {
     account: account(), file, path: "note.md", as: "pull", repository: repo,
-    to: "docs/new.md", title: newPlan.title, message: newPlan.message, sum: newPlan.sum,
+    to: "docs/new.md", title: "Release [[shared|Q4 plan]]", message: "Notes [[shared|hidden]] and ![[shared]]", sum: newPlan.sum,
   }, { key: "publish-new-path", press: press() }));
   assert.equal(movedRes.out.as, "pull");
   const prHeadSha = String((fake.pulls.get(movedRes.out.number)?.head as { sha?: string } | undefined)?.sha ?? "");

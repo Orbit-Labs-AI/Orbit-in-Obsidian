@@ -96,6 +96,13 @@ export async function undoWrite(send: Send, id: ActId, event: unknown, ports: Po
   return true;
 }
 
+export async function makeFromDraft(ports: Ports, send: Send, item: string, name: string, words: string, { by, input }: Act, event: unknown, key?: string) {
+  const actKey = key ?? await draftActKey(ports.stay, item, `add:${name}`, words, ports.random);
+  const prior = actKey && await ports.stay.became(by, actKey);
+  const { out } = prior && prior.is === "done" ? prior : await send({ by, input }, event, actKey ? { key: actKey } : undefined);
+  return { actKey, out };
+}
+
 export class Page {
   readonly key: Key;
   readonly data: ItemData;
@@ -206,18 +213,10 @@ export class Page {
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item, key?: string): Promise<boolean> {
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    const { act, made } = this.data.fields[name]!.make!, action = act(words);
     this.#clear(name);
     try {
-      const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
-      let out: unknown;
-      if (actKey) {
-        const outcome = await this.#ports.stay.became(by, actKey);
-        if (outcome.is === "done") out = outcome.out;
-        else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
-      } else {
-        ({ out } = await this.#send({ by, input }, event));
-      }
+      const { actKey, out } = await makeFromDraft(this.#ports, this.#send, this.key, name, words, action, event, key);
       return await this.change(name, (made as (out: unknown) => unknown)(out), event, seen, actKey ? `${actKey}:set` : undefined);
     } catch (error) { this.#fail(name, error); return false; }
   }

@@ -5,6 +5,7 @@ import {
   transport, type Transport,
 } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Context, type Name, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { meant } from "./said.ts";
 
 const day = 86_400_000;
 const pending = { zh: "还有修改没有同步完成，请检查同步页。", en: "Some changes are not in step. Check the sync page." };
@@ -112,8 +113,8 @@ export async function controls(context: Context, tell: () => void, carrier: () =
     if (byGit()) {
       const git = carrier();
       await git.now(signal);
-      const { phase, waiting, says, ownCommits } = git.state;
-      if (phase !== "settled" || waiting || ownCommits || [...git.held()].some(([, why]) => !["private", "excluded", "hidden"].includes(why))) return no(says ?? pending);
+      const { phase, waiting, says, ownCommits, apart } = git.state;
+      if (phase !== "settled" || waiting || apart || ownCommits || [...git.held()].some(([, why]) => !meant(why))) return no(says ?? pending);
       const after = snapshot();
       if (after.damaged || after.holds || after.paused || !byGit()) return no(pending);
     }

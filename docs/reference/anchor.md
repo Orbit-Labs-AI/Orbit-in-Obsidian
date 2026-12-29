@@ -74,6 +74,34 @@ Called by comment and task inside their own operations with what anchors.read ga
 }
 ```
 
+### Move anchors with their passage (`anchor.follow-move`)
+
+Updates positions only for verified moves, without notifying anyone.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `anchor.share-step` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `move` | `key(move)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (0..100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | No verified move is available. |
+
 ### Read the passage that is pointed at (`anchor.get-passage`)
 
 Gives what was read when somebody pointed there, what stands there now and whether the place is certain; up to a hundred at once.

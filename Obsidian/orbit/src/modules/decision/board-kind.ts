@@ -1,10 +1,11 @@
 import type { KindCode, KindRow, Value } from "../../contracts/board.ts";
 import type { Mark } from "../../contracts/detail.ts";
 import { decisions, decisionStates, standing, turned, type Decision, type DecisionState } from "../../contracts/decision.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import { priorities } from "../../contracts/task.ts";
 import type { Context, Look, Stay } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
-import { poll, showPoll } from "./poll.ts";
+import { poll, showPoll, type Who } from "./poll.ts";
 import { answer, links, stateOf } from "./read.ts";
 
 const TEAM_ORDER: readonly DecisionState[] = ["open", "tie", "unanswered", "counting", "draft", "incomplete", "decided", "applied", "replaced"];
@@ -20,11 +21,11 @@ function markOf(state: DecisionState, archived: boolean): Mark {
   return state === "draft" ? "backlog" : "in-progress";
 }
 
-function decisionRow(row: Decision, replaced: boolean, look: Look, context: Context, today: string): KindRow {
+function decisionRow(row: Decision, replaced: boolean, look: Look, context: Context, today: string, who?: Who): KindRow {
   const team = context.workspace.kind === "team";
   const now = context.now();
   const cutoff = addDays(today, RECENT_DAYS);
-  const current = team ? poll(row, look, now) : null;
+  const current = team ? poll(row, look, now, who) : null;
   const st: DecisionState = current ? current.state : stateOf(row, replaced);
   const out = current ? current.outcome : standing(row);
   const outWords = answer(row, out).join(", ");
@@ -61,20 +62,22 @@ function decisionRow(row: Decision, replaced: boolean, look: Look, context: Cont
   };
 }
 
-export function decisionBoardCode(context: Context): KindCode {
+export function decisionBoardCode(context: Context, who?: Who): KindCode {
   const turnedListeners = new WeakMap<Stay, Set<() => void>>();
   return {
     rows(look: Look, today: string): readonly KindRow[] {
       const all = [...look.all(decisions)];
       const next = links(all);
-      return all.map(row => decisionRow(row, Boolean(next.get(row.key)?.length), look, context, today));
+      return all.map(row => decisionRow(row, Boolean(next.get(row.key)?.length), look, context, today, who));
     },
     watch(stay: Stay, again: () => void) {
       let set = turnedListeners.get(stay);
       if (!set) {
         set = new Set();
         turnedListeners.set(stay, set);
-        stay.on(turned, () => { for (const fn of [...set!]) fn(); });
+        const notify = () => { for (const fn of [...set!]) fn(); };
+        stay.on(turned, notify);
+        stay.on(identityChanged, notify);
       }
       set.add(again);
       const stopLive = stay.live(decisions, {}, () => again());

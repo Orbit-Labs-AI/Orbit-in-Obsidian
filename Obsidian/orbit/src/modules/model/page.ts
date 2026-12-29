@@ -139,6 +139,10 @@ export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<t
   });
 }
 
+export const localRemoveName = (bytes: number, usedByOthers: boolean): Words => usedByOthers
+  ? { zh: "只移除我的选择（模型文件留给其他成员）", en: "Remove only my choice (model file kept for another member)" }
+  : { zh: `移除本机模型（释放 ${modelSize(bytes)}）`, en: `Remove local model (free ${modelSize(bytes)})` };
+
 function localLine(panel: LocalPanel): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
@@ -154,7 +158,7 @@ function localLine(panel: LocalPanel): Line {
   }];
   if (info?.sha && !progress) acts.push({
     by: manageLocal, input: { action: "remove", ticket: info.sha }, icon: "trash-2",
-    name: { zh: `移除本机模型（释放 ${modelSize(info.bytes)}）`, en: `Remove local model (free ${modelSize(info.bytes)})` },
+    name: localRemoveName(info.bytes, info.usedByOthers),
   });
   return { kind: "item", id: "model.local-search", icon: "search", name, beside, acts };
 }
