@@ -24,6 +24,10 @@
     background: var(--orbit-chosen);
   }
 
+  .orbit-filter-chip[data-tone]:is([data-on], [data-removable]) {
+    background: var(--orbit-near);
+  }
+
   .orbit-filter-chip[data-tone="crit"] { color: var(--orbit-crit); }
   .orbit-filter-chip[data-tone="warn"] { color: var(--orbit-warn); }
   .orbit-filter-chip[data-tone="ai"] { color: var(--orbit-ai); }

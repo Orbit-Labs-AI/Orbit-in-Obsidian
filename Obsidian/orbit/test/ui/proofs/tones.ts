@@ -22,9 +22,9 @@ const measure = (screen: Screen, old: boolean) => screen.run(async (TEXT: string
     document.body.style.cssText = Object.entries(values).map(([key, value]) => `${key}:${value}`).join(";");
     for (const { kind, probe } of surfaces) {
       const of = (value: string) => { probe.style.color = ""; probe.style.color = value; return getComputedStyle(probe).color; };
-      const page = of("var(--background-primary)"), ground = paint(page, of("var(--orbit-ground)")), near = paint(page, of("var(--orbit-ground)"), of("var(--orbit-near)"));
+      const page = of("var(--background-primary)"), ground = paint(page, of("var(--orbit-ground)")), near = paint(page, of("var(--orbit-ground)"), of("var(--orbit-near)")), touched = paint(page, of("var(--orbit-ground)"), of("var(--orbit-touched)")), chosen = paint(page, of("var(--orbit-ground)"), of("var(--orbit-chosen)"));
       const told = (name: string, value: number, need: number) => { least[name] = Math.min(least[name] ?? 99, value); if (value < need) low.push(`${theme} ${kind} ${name} ${value.toFixed(2)}`); };
-      for (const name of TEXT) { const tone = paint(of(`var(--orbit-${name})`)); told(name, contrast(tone, ground), 4.5); told(`${name} below a pointer`, contrast(tone, near), 4.5); }
+      for (const name of TEXT) { const tone = paint(of(`var(--orbit-${name})`)); told(name, contrast(tone, ground), 4.5); told(`${name} below a pointer`, contrast(tone, near), 4.5); told(`${name} on a flat button below a pointer`, contrast(tone, touched), 4.5); if (["ink", "soft", "here"].includes(name)) told(`${name} on what is chosen`, contrast(tone, chosen), 4.5); }
       told("the line below a word", contrast(paint(of("var(--orbit-pen)")), ground), 3);
       told("focus", contrast(paint(page, of("var(--orbit-focus)")), ground), 3);
     }

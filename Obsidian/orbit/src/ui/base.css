@@ -69,9 +69,9 @@
     --orbit-room-bottom: 0px;
     --orbit-room-left: 0px;
     --orbit-near: color-mix(in srgb, var(--text-normal) 4.5%, var(--orbit-ground));
-    /* The accent as a ground: below the pointer, and below what is chosen. */
-    --orbit-touched: color-mix(in oklab, var(--orbit-here) 8%, var(--orbit-ground));
-    --orbit-chosen: color-mix(in oklab, var(--orbit-here) 14%, var(--orbit-ground));
+    /* The accent as a ground. Below the pointer every tone can be read, below what is chosen ink, soft and the accent itself. */
+    --orbit-touched: color-mix(in oklab, var(--orbit-here) 6%, var(--orbit-ground));
+    --orbit-chosen: color-mix(in oklab, var(--orbit-here) 12%, var(--orbit-ground));
     --orbit-line: var(--background-modifier-border);
     --orbit-pen: color-mix(in oklab, var(--orbit-soft) 74%, var(--orbit-ground));
     --orbit-cover: var(--background-modifier-cover);
@@ -242,6 +242,13 @@
     min-block-size: var(--orbit-target);
     text-decoration: underline;
     cursor: pointer;
+  }
+
+  @media (pointer: coarse) {
+    .orbit[role="row"][data-kind="row"] {
+      -webkit-user-select: none;
+      user-select: none;
+    }
   }
 
   @media (hover: none) {
