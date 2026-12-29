@@ -23,6 +23,33 @@ function line(orbit: Orbit, via: string): { ask(message: object): void; answers:
   return { ask: message => port.onmessage!({ data: structuredClone(message) }), answers };
 }
 
+test("solo creation uses its invoked writer ahead of equally permitted alternatives, but never outranks may with asks", async () => {
+  const name = { en: "Review", zh: "审阅" }, fields = { title: text(40) };
+  const rows = collection({ id: "job.rows", feature: "job.add", key: { id: text(40) }, fields });
+  const base = { feature: "job.add", name, what: name, says: () => "review", does: "write", input: shape(fields),
+    writes: [writes(rows, { create: true, fields: ["title"] })] } as const;
+  const team = operation({ ...base, id: "job.give-back", agent: "may", when: { workspace: "team" } });
+  const guarded = operation({ ...base, id: "job.publish", agent: "may" });
+  const submit = operation({ ...base, id: "job.submit", agent: "may" });
+  const request = operation({ ...base, id: "job.request", agent: "asks" });
+  const of = contract({ id: "job", collections: [rows], operations: { team, guarded, submit, request } });
+  const access = contract({ id: "access", name, guards: true });
+  const { world, orbit } = await start(106, [
+    { of, load: async () => ({ default: implement(of, () => ({ operations: {
+      team() {}, guarded() {}, submit(tx, input) { tx.create(rows, input); }, request(tx, input) { tx.create(rows, input); },
+    } })) }) },
+    { of: access, load: async () => ({ default: implement(access, () => ({ guard: {
+      sees: () => true,
+      may: ({ operation }) => operation === guarded ? { yes: false, code: "not-allowed", says: name } : { yes: true },
+    } })) }) },
+  ]);
+  const agent = orbit.as({ person: "ada", agent: { id: "alphaino", model: "opus" } }, "agent");
+  await rejects(world.finish(agent.call(team, { title: "Return" })), { code: "off" });
+  await rejects(world.finish(agent.call(request, { title: "Request" })), { code: "not-allowed" });
+  await world.finish(agent.call(submit, { title: "Submit" }));
+  deepStrictEqual([...orbit.me.all(rows)].map(row => row.title), ["Submit"]);
+});
+
 test("the window, the command line and an agent's tool come through one gate and leave the same act", async () => {
   const { world, orbit } = await start(1);
   const input = { title: "Write the plan", due: "2027-01-15" };

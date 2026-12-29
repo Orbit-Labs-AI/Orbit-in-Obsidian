@@ -16,6 +16,10 @@ test("the settings register passes every rule with zero errors", () => {
   assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 
+test("ui-19: the device trust record is never offered as a single text setting", () => {
+  assert.equal(loadRegister().some(({ data }) => data.id === "guard.trusted-key"), false);
+});
+
 test("a search word cannot name a team for someone working alone", () => {
   const register = loadRegister(), row = register.find(({ data }) => data.id === "split.default-move-scope")!;
   row.data = { ...row.data, words: [{ zh: "文件", en: "team files" }] };

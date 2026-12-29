@@ -4,16 +4,20 @@ English | [简体中文](update.zh-CN.md)
 
 This page covers two tasks: updating an existing preview test vault to a newer preview build, and what to expect when moving from the former multi-plugin Team (`orbit-collab`) or Personal (`orbit-personal`) setups.
 
-> Do not downgrade after writing: once a newer build writes records into `Orbit/`, do not revert to an older preview package to keep writing. Older builds may not read records written by newer builds.
+> Do not downgrade after writing: once a newer build writes records into `Orbit-Ob/`, do not revert to an older preview package to keep writing. Older builds may not read records written by newer builds.
 
 ## Update between preview packages
 
-Replacing the three plugin files leaves your Markdown notes and the `Orbit/` record folder untouched. Make a copy of the test vault folder first if you want a full backup.
+Replacing the three plugin files leaves your Markdown notes and the `Orbit-Ob/` record folder untouched. Make a copy of the test vault folder first if you want a full backup.
 
 1. Quit Obsidian completely.
 2. Unpack the new zip archive to obtain the `orbit` folder (`main.js`, `manifest.json`, and `styles.css`).
 3. Replace those three files inside `<vault>/.obsidian/plugins/orbit/`. On macOS Finder press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> to show `.obsidian`; on Windows enable Hidden items in File Explorer; on Linux press <kbd>Ctrl</kbd>+<kbd>H</kbd>.
 4. Reopen Obsidian. If a small Orbit was updated (“Orbit 更新了”) dialog appears, press Start (“开始使用”) to apply the new appearance option or press <kbd>Esc</kbd> to keep your current appearance.
+
+When you reopen the vault, Orbit runs a one-time migration on this device. It copies only files it recognizes as Orbit records from `Orbit/` to `Orbit-Ob/`, keeping the originals in place as backups. It never renames the `Orbit/` folder or changes unrelated files. If the same path holds different files in the two folders, Orbit keeps both versions and asks you to compare them.
+
+If Orbit reports that private files remain in `Orbit/private/`, check that Git and shared sync exclude both private folders, then reload Orbit on a computer to retry.
 
 ### What stays intact (verified scope)
 
