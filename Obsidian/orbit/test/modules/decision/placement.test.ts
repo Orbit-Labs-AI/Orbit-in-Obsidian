@@ -17,7 +17,7 @@ test("one canonical decision block survives copying; old examples in comments an
   assert.deepEqual(locations(body).map(one => one.decision), [decision, "decision:other", decision]);
 });
 
-test("the whole card takes the quote, callout, or list text indentation without breaking the next line", { tags: ["decision.placement"] }, () => {
+test("the whole card takes the quote, callout, or list text indentation without breaking the next line", { tags: ["decision.place"] }, () => {
   for (const [before, label, marks] of [
     ["> [!note] Paper\n> Ask here\n> More", "here", "> "],
     ["> [!note] Paper\n> \n> More", "Paper\n> ", "> "],

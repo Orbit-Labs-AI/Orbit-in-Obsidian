@@ -4,11 +4,16 @@ import { createDecision, decisionModule, decisions, getDecision, decisionPlaces,
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
-import { desk, DELTA } from "../docmodel/desk.ts";
-import { type Module } from "../../../src/kernel/index.ts";
+import { desk, DELTA, Desk } from "../docmodel/desk.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Clock } from "./fixture.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import { updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { locations } from "../../../src/modules/decision/placement.ts";
 
 const modules: readonly Module[] = [
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
   { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
@@ -18,7 +23,6 @@ const before = "Which paper?\r\n- Smooth\r\n- Rough\r\n\r\nKeep these words.\r\n
 async function setup(raw = before) {
   const one = await desk({ [DELTA]: raw }, true, modules);
   await one.world.finish(one.orbit.part("document").start());
-  await one.world.finish(one.orbit.part("docmodel").start());
   await one.world.finish(one.orbit.part("decision").start());
   await one.world.run();
   const read = () => one.read({ file: DELTA });
@@ -36,12 +40,76 @@ test("a decision placed in a note follows its file key through a rename and rest
   assert.deepEqual((await places()).map(one => one.path), [DELTA]);
   await one.move(DELTA, "New.md");
   assert.deepEqual((await places()).map(one => one.path), ["New.md"]);
-  await one.move("New.md", DELTA);
+  await one.move("New.md", "Archive/New.md");
+  assert.equal((await one.finish(me.call(getDecision, { decision }))).archived, true);
+  assert.equal((await places())[0]!.state, "archived");
+  await one.move("Archive/New.md", DELTA);
   assert.equal((await one.finish(me.call(getDecision, { decision }))).archived, false);
 });
 
+test("two offline devices can place the same decision, and only the last closed note archives it across restart", { tags: ["decision.places"] }, async () => {
+  const world = new Clock(817), hub = new Hub(world);
+  class Team extends Desk {
+    override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Print" } }; }
+  }
+  const start = async (one: Team) => {
+    await one.open();
+    for (const id of ["guard", "document", "decision"]) await world.finish(one.orbit.part(id).start());
+    await world.finish(one.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
+    await world.run();
+  };
+  const guarded = [...modules, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }];
+  const a = new Team(world, undefined, true, guarded), b = new Team(world, undefined, true, guarded);
+  const first = "A.md", other = "B.md";
+  for (const one of [a, b]) {
+    one.pages.files.set(first, "One");
+    one.pages.files.set(other, "Two");
+    await start(one);
+  }
+  const { decisions: [decision] } = await a.finish(a.orbit.me.call(createDecision, { question: "Which press?" }));
+  assert.ok(decision);
+  const meet = async () => {
+    for (const device of [a, b, a, b]) await world.finish(hub.meet(device, "git"));
+    await world.run();
+  };
+  await meet();
+  const place = async (one: Team, path: string) => {
+    const since = (await one.read({ file: path })).version;
+    await one.finish(one.orbit.me.call(placeDecision, { decision, path, since, at: 0 }));
+  };
+  await place(a, first);
+  await place(b, other);
+  await meet();
+  for (const [one, source, path] of [[a, b, other], [b, a, first]] as const) {
+    one.pages.files.set(path, source.pages.files.get(path)!);
+    await one.fileChanged(path);
+  }
+  await meet();
+  const places = (one: Team) => one.finish(one.orbit.me.call(decisionPlaces, { decision }));
+  for (const one of [a, b]) assert.deepEqual((await places(one)).places.map(item => item.path).sort(), [first, other]);
+  const current = a.pages.files.get(first)!;
+  a.pages.files.delete(first);
+  await a.fileChanged(first, "deleted");
+  await world.run();
+  assert.equal((await places(a)).archived, false);
+  a.pages.files.delete(other);
+  await a.fileChanged(other, "deleted");
+  await world.run();
+  assert.equal((await places(a)).archived, true);
+  await a.close();
+  await start(a);
+  assert.equal((await places(a)).archived, true);
+  a.pages.files.set(first, current);
+  await a.fileChanged(first, "created");
+  await world.run();
+  assert.equal((await places(a)).archived, false);
+  await a.close();
+  await b.close();
+});
+
 test("turning a selected list into a decision and one Undo restores all original bytes", { tags: ["decision.quick"] }, async () => {
-  const { one, me, text, read } = await setup(), since = (await read()).version;
+  const { one, me, text, read } = await setup();
+  const since = (await read()).version;
   const normalized = before.replaceAll("\r\n", "\n");
   const made = await one.finish(me.call(quickDecision, { path: DELTA, at: normalized.indexOf("- Smooth"), end: normalized.indexOf("\n\n"), since }));
   assert.equal(made.shown, "placed");

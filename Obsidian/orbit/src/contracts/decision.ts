@@ -1,7 +1,10 @@
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting } from "./inbox.ts";
-import { fileKey } from "./document.ts";
+import { ensureFile, fileKey, registeredFiles } from "./document.ts";
+import { managedNotes } from "./docmodel.ts";
+import { triggers } from "./editor.ts";
+import { projects } from "./project.ts";
 import { clipboard } from "./services.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
@@ -295,6 +298,7 @@ const rules = {
   several: maybe(f.several), own: maybe(f.own), majority: maybe(f.majority), quorum: f.quorum, voters: maybe(f.voters), tieBreaker: f.tieBreaker,
 };
 const draftRules = maybe(shape({ ...rules, quorum: maybe(orNull(whole(1, 1_000))), tieBreaker: maybe(orNull(person)) }), { zh: "草稿的投票规则", en: "The voting rules for a draft" });
+const sourceNote = maybe(text(1_100, { zh: "来源笔记，在新建决策时才登记", en: "Source note, registered only when the decision is created" }));
 export const createDecision = operation({
   id: "decision.create", feature: "decision.create", does: "write", agent: "may",
   name: { zh: "记录问题", en: "Record a question" },
@@ -303,11 +307,11 @@ export const createDecision = operation({
     ...rules,
     question: f.question, options: maybe(list(newOption, limits.options, f.options.says)), background: maybe(text(limits.words, f.background.says)),
     closes: maybe(until, { zh: "日期或时刻；写日期就到那天结束", en: "A day or a moment; a day means its end" }), again: f.again, priority: maybe(f.priority),
-    related: maybe(f.related), follows: maybe(f.follows), replaces: maybe(f.replaces),
+    related: maybe(f.related), sourceNote, follows: maybe(f.follows), replaces: maybe(f.replaces),
     waiting: maybe(list(key("task"), limits.links, { zh: "哪些任务要等它决定", en: "Tasks that have to wait for it" })),
   }),
   output: written,
-  writes: [writes(decisions, { create: true })], with: [updateTask],
+  writes: [writes(decisions, { create: true })], with: [ensureFile, updateTask],
   refuses: refuses("untitled", "same-option", "decided"),
   says: ({ question }, language) => language === "zh" ? `新建决策“${question}”` : `New decision "${question}"`,
   replaces: ["team/orbit-decisions/operation/decision.create", "team/orbit-decisions/operation/decision.propose", "personal/orbit-personal/operation/choice.create"],
@@ -572,6 +576,9 @@ export const decisionItem = on.item({
     voted: on.field(maybe(whole(0, 1_000)), { name: { zh: "投票人数", en: "How many voted" }, in: "sentence", for: "team", unit: { one: { zh: "人", en: "person" }, many: { zh: "人", en: "people" } } }),
     closed: on.field(maybe(day()), { name: { zh: "哪天结束", en: "The day it ended" }, in: "sentence" }),
     again: on.field(f.again, { name: decisionFields.again, in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
+    related: on.field(f.related, { name: decisionFields.related, in: "facts" }),
+    sourceNote: on.field(sourceNote, { name: { zh: "来源笔记", en: "Source note" }, in: "facts" }),
+    voters: on.field(f.voters, { name: { zh: "投票人", en: "Voters" }, in: "facts", for: "team" }),
     priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
     reason: on.field(f.reason, { name: decisionFields.reason, in: "text", shown: "set", write: ({ key, revision }, reason) => act(updateDecision, { decision: key, set: { reason: String(reason ?? "") } }, [revision]) }),
@@ -609,6 +616,7 @@ export const decisionItem = on.item({
         chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),
       },
     }),
+    places: on.part({ name: { zh: "所在笔记", en: "Source notes" }, place: "folded", order: 205, as: "rows" }),
     related: on.part<Related extends Key<infer K> ? K : never>({
       name: decisionFields.related, place: "folded", order: 210, as: "rows",
       add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { related: { add: all.map(one => one.key) } } }, [revision]) },
@@ -698,23 +706,39 @@ export const undoPlacement = operation({
   says: (_, language) => language === "zh" ? "撤销插入决策" : "Undo decision insertion",
 });
 
-export const noteOperations = { placeDecision, copyDecision, decisionPlaces, quickDecision, requestDecision, undoPlacement };
+const cards = list(shape({ decision, at }), 500);
+export const placementIndex = collection({
+  id: "decision.placements", feature: "decision.places", name: { zh: "本机的决策位置", en: "Decision positions on this device" }, place: "device",
+  key: { key: key("placement") }, fields: { file: maybe(fileKey), cards },
+});
+export const keepPlacements = operation({
+  id: "decision.keep-placements", feature: "decision.places", does: "write", agent: "never", silent: true,
+  name: { zh: "记下决策位置", en: "Remember decision positions" },
+  what: { zh: "仅由决策模块在笔记发生变化时更新本机索引。", en: "Only the decision module updates this device’s index when a note changes." },
+  input: shape({ file: fileKey, cards }), writes: [writes(placementIndex, { create: true, fields: ["cards"] })],
+});
+export type NoteOperation = "placeDecision" | "copyDecision" | "decisionPlaces" | "quickDecision" | "requestDecision" | "undoPlacement" | "keepPlacements";
 
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisions, proposals], reads: [tasks],
-  operations: { ...noteOperations, applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  collections: [decisions, placementIndex, proposals], reads: [registeredFiles, projects, tasks],
+  operations: { applyDecision, archiveDecision, conclude, copyDecision, correctWording, createDecision, deleteDecision, getDecision, keepPlacements, listDecisions, objectToDecision, openDecisions, placeDecision, decisionPlaces, propose, quickDecision, reopenDecision, requestDecision, restoreDecision, reword, startVote, undoPlacement, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
+    way("menu", quickDecision, { id: "decision.from-list", at: "editor", group: "change", icon: "scale", when: { workspace: "solo" }, name: { zh: "把列表变成决策", en: "Turn into a decision" } }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
+    give(managedNotes, { id: "decision.notes", feature: "decision.place", data: {} }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    way("menu", requestDecision, { at: "editor", group: "open", icon: "scale" }),
+    give(triggers, { id: "decision.slash", feature: "decision.quick", data: { opens: "/", where: ["note"], order: 160 } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
+    { ...way("menu", quickDecision, { id: "decision.turn-into", at: "editor", group: "change", icon: "vote", when: { workspace: "team" }, name: { zh: "把列表变成投票", en: "Turn into a vote" } }), feature: "decision.start-end" },
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
   ],
   labels: { ...decisionFields, ...sides },

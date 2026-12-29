@@ -1,5 +1,5 @@
 import { decisionList, decisionModule } from "../../contracts/decision.ts";
-import { implement, Refusal } from "../../kernel/index.ts";
+import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
@@ -11,15 +11,17 @@ import { alarms } from "./poll.ts";
 import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
-const unavailable = (): never => { throw new Refusal("off", { en: "Decision blocks are not available here.", zh: "这里暂时无法使用决策块。" }); };
+import { DecisionNotes } from "./places.ts";
+import { noteActions } from "./notes.ts";
+import { slash } from "./quick.ts";
+
 export default implement(decisionModule, context => {
-  const receipts = new ProposalReads();
+  const receipts = new ProposalReads(), notes = new DecisionNotes(context);
   return {
     alarms: alarms(context),
     operations: {
-      ...writes(context, receipts), ...reads(context, receipts),
-      placeDecision: { run: unavailable }, copyDecision: { run: unavailable }, decisionPlaces: unavailable,
-      quickDecision: { run: unavailable }, requestDecision: { run: unavailable }, undoPlacement: { run: unavailable },
+      ...writes(context, receipts), ...reads(context, receipts, notes),
+      ...noteActions(context, notes),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -28,8 +30,9 @@ export default implement(decisionModule, context => {
       },
     },
     gives: {
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts), "decision.list": listView,
-      "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
+      "decision.notes": door => notes.attach(door), "decision.slash": slash(context, notes),
+      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts, notes), "decision.list": listView,
+      "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
   };
 });
