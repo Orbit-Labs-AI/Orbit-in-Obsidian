@@ -70,6 +70,19 @@ test("asking to edit creates one linked task per person and place without granti
   assert.equal([...bob.orbit.me.all(tasks)].length, 2);
 });
 
+test("two maintainers adding people to the same sentence keep both changes after meeting", { tags: ["access.change-rule"] }, async t => {
+  const { desks, meet, close } = await press(["alice", "bob"], { roles: ["alice", "bob"], proof: { alice: {}, bob: {} } });
+  t.after(close);
+  await desks.alice!.press(updateRule, { path: "Finance", edits: "owners" });
+  await meet();
+  await desks.alice!.press(updateRule, { path: "Finance", owners: { add: ["dan"] } });
+  await desks.bob!.press(updateRule, { path: "Finance", owners: { add: ["eve"] } });
+  await meet();
+  for (const one of Object.values(desks)) {
+    assert.deepEqual(one.reads.about("Finance/Budget.md")!.owners.map(entry => entry.person).sort(), ["dan", "eve"]);
+  }
+});
+
 test("a team reminder and an enforced refusal name the person in charge in both languages", { tags: ["access.check", "access.enforce"] }, async t => {
   let starts = 0;
   const directory = named(new Map([["dan", "Daniel Chen"]]), "alice", async () => { starts++; });
