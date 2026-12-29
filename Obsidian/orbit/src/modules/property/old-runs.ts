@@ -1,6 +1,6 @@
 import { HEAD, MOST, PATH, RUNS, runs, type RunKey, type SavedRun, type Step } from "../../contracts/property.ts";
 import { oldDevice, type Taken } from "../../contracts/transfer.ts";
-import type { MayRead } from "./look.ts";
+import { readVisibleFile, type MayRead } from "./look.ts";
 import { digest, files, type Caller, type Words } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Desk, TidyPart } from "./parts.ts";
@@ -35,7 +35,7 @@ export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: numb
     const leave = (what: string, why: Words) => { if (left.length < MOST) left.push({ what: what.slice(0, 300), why }); };
     /** What a note reads now, and below which head once the newer runs are taken back. */
     const standing = async (path: string) => {
-      if (!stands.has(path)) stands.set(path, vault.get(path) ? await vault.read(path).then(now => new FileText(now).text, () => null) : null);
+      if (!stands.has(path)) stands.set(path, vault.get(path) ? await readVisibleFile(vault, path, mayRead) : null);
       return stands.get(path)!;
     };
     for (const { at, notes } of old) {

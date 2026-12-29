@@ -1,4 +1,4 @@
-import { MOST, openTidy, reasons, tidyAll, tidyDialog, undoTidy, type Look, type NoteChange, type NoteRow, type Tidied } from "../../contracts/property.ts";
+import { MOST, openTidy, reasons, tidyAll, tidyDialog, tidySettingsName, undoTidy, type Look, type NoteChange, type NoteRow, type Tidied } from "../../contracts/property.ts";
 import { localRights } from "../../contracts/access.ts";
 import type { Context, Draw, Lines, Of, Screen, Stay } from "../../kernel/index.ts";
 import {
@@ -179,7 +179,7 @@ export function windowFor(context: Context) {
     notice?.close();
     mount(screen, stay, () => h(Sheet, { screen, stay, active, ui: context.use(screens) }));
   };
-  const maintenance: Lines = (_, show) => show([{ kind: "act", id: "property.tidy", act: { by: openTidy, input: {}, name: openTidy.name, icon: "list-checks" } }]);
+  const maintenance: Lines = (_, show) => show([{ kind: "act", id: "property.tidy", act: { by: openTidy, input: {}, name: tidySettingsName, icon: "list-checks" } }]);
   const open = async (input: Of<typeof openTidy.input>) => { await context.use(screens).open(tidyDialog, input); };
   let person: Stay | undefined;
   const finished = (result: Tidied) => {

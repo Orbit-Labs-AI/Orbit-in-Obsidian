@@ -34,7 +34,7 @@
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}
-{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
+{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"}}
 {"id":"property.open","name":{"zh":"撤销笔记属性整理…","en":"Undo property tidying…"},"when":"in a vault","replaces":["personal/orbit-personal/command/undo-normalize-document-properties"]}

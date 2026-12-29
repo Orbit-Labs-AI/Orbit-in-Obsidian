@@ -5,8 +5,7 @@ import { startsWithOrbit } from "../../contracts/config.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
 import type { Rec } from "../../kernel/index.ts";
-import { FileText } from "../../shared/markdown/text.ts";
-import { lookAgain, lookingAt, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
+import { lookAgain, lookingAt, readVisibleFile, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
 import { oldRuns } from "./old-runs.ts";
 import type { TidyPart } from "./parts.ts";
 import { bring, sideOf, stepOf, type Side } from "./steps.ts";
@@ -82,7 +81,7 @@ export const tidy: TidyPart = (desk, finishedRun) => {
   async function* whereabouts(gone: readonly Step[], to: Side, taken: ReadonlySet<string>, mayRead: MayRead): AsyncGenerator<Progress, ReadonlyMap<string, string>> {
     const vault = context.use(files), all = [...vault.all()].filter(({ path, folder }) => !folder && /\.md$/i.test(path) && !taken.has(path) && mayRead(path)), found = new Map<string, Readonly<{ [Of in Side]: string[] }>>(gone.map(({ path }) => [path, { before: [], after: [] }]));
     for (const [at, { path }] of all.entries()) {
-      const text = await vault.read(path).then(raw => new FileText(raw).text, () => null);
+      const text = await readVisibleFile(vault, path, mayRead);
       if (text !== null) for (const step of gone) { const side = sideOf(step, text); if (side) found.get(step.path)![side].push(path); }
       await context.work.breathe();
       if (at % 50 === 0) yield { done: at, of: all.length };

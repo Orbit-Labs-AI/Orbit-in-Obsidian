@@ -258,7 +258,7 @@ export const runs = collection({
   id: "property.runs", feature: "property.undo", name: { zh: "整理记录", en: "Tidying runs" }, place: "device", most: RUNS,
   key: { key: runKey }, shownAs: "name",
   fields: {
-    name: text(PATH + 30, { zh: "何时、在哪里，如 2026-12-29 10:31 · Projects", en: "When and where, such as 2026-12-29 10:31 · Projects" }),
+    name: text(PATH + 30, { zh: "何时、在哪里，如 2026-12-29 10:31 · 项目", en: "When and where, such as 2026-12-29 10:31 · Projects" }),
     original: maybe(moment({ zh: "个人版的整理时间", en: "When Personal tidied these notes" })),
     state: one({ writing: { zh: "进行中或中途停下", en: "At work, or stopped halfway" }, done: { zh: "已完成", en: "Done" }, undoing: { zh: "正在撤销，或撤销中途停下", en: "Being taken back, or stopped at it" }, undone: { zh: "已撤销", en: "Taken back" } }),
     steps: list(step, NOTES),
@@ -347,9 +347,10 @@ export const takeOver = operation({
   input: shape({}), output: taken, says: (_, language) => language === "zh" ? "接管旧版的属性整理记录" : "Take over the tidying runs of the old version",
 });
 const openOptions = shape({ history: maybe(flag({ zh: "从最近一次整理开始", en: "Start with the most recent run" })) });
+export const tidySettingsName = { zh: "整理笔记属性…", en: "Tidy the properties of notes…" };
 export const openTidy = operation({
   id: "property.open", feature: "property.normalize-all", does: "read", agent: "may",
-  name: { zh: "整理笔记属性…", en: "Tidy the properties of notes…" }, what: { zh: "打开整理窗口：先查看，再选择，然后修改。", en: "Opens the window for tidying: look first, then choose, then change." },
+  name: { zh: "撤销笔记属性整理…", en: "Undo property tidying…" }, what: { zh: "打开整理窗口。将 history 设为 true 可查看之前的整理并选择撤销。", en: "Opens the tidying window. Set history to true to review past runs and choose one to undo." },
   input: openOptions,
 });
 
@@ -408,13 +409,13 @@ export const propertyModule = contract({
       }
       return { yes: false, code: "not-allowed", says: { zh: "转交记录只能随笔记的转交更新。", en: "Only handing over the note can change its history." } };
     }),
+    settingsPart({ id: "property.maintenance", feature: "property.normalize-all", name: tidySettingsName, icon: "list-checks", at: "maintenance", order: 20 }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
+    command(openTidy, { input: { history: true }, icon: "history", replaces: ["personal/orbit-personal/command/undo-normalize-document-properties"] }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
     give(deviceTakers, { id: "property.take-over", feature: "property.undo", data: { name: runs.name!, take: takeOver } }),
     command(tidyNote, { icon: "list-checks", needs: "note", replaces: ["team/orbit-identity/command/normalize-document-properties", "personal/orbit-personal/command/normalize-document-properties"] }),
-    command(openTidy, { id: "property.open", name: { zh: "撤销笔记属性整理…", en: "Undo property tidying…" }, input: { history: true }, icon: "history", replaces: ["personal/orbit-personal/command/undo-normalize-document-properties"] }),
-    settingsPart({ id: "property.maintenance", feature: "property.normalize-all", name: openTidy.name, icon: "list-checks", at: "maintenance", order: 20 }),
     tidyDialog,
   ],
   skill: {

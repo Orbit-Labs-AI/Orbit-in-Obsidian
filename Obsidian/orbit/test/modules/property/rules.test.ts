@@ -5,6 +5,7 @@ import test from "node:test";
 import { readYaml } from "../../../src/shared/markdown/yaml.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { ownerNames } from "../../../src/modules/property/owner.ts";
+import { readVisibleFile } from "../../../src/modules/property/look.ts";
 import { emptyChoice, rules } from "../../../src/modules/property/rules.ts";
 import { bring, sideOf, stepOf } from "../../../src/modules/property/steps.ts";
 import type { Choice, NoteAt, Plan, Scheme } from "../../../src/modules/property/parts.ts";
@@ -16,6 +17,15 @@ const choice = (tags: readonly string[] = [], properties: readonly string[] = []
 const apply = (text: string, plan: Plan): string => plan.after + text.slice(plan.before.length);
 const headLines = (plan: Plan): string[] => plan.after ? plan.after.split(/\r\n?|\n/).slice(1, -2) : [];
 const tidy = (text: string, scheme: Scheme = "four", c: Choice = emptyChoice, path = "Notes/Delta.md") => rules.tidy({ path, text, scheme }, c);
+
+test("a file that becomes private during a read yields no snapshot and cannot be read again", { tags: ["property.normalize-all"] }, async () => {
+  let allowed = true, reads = 0;
+  const source = { async read() { reads++; allowed = false; return "secret"; } };
+  const mayRead = () => allowed;
+  assert.equal(await readVisibleFile(source, "Sea.md", mayRead), null);
+  assert.equal(await readVisibleFile(source, "Sea.base", mayRead), null);
+  assert.equal(reads, 1);
+});
 
 test("schemes govern what is read and written: none writes nothing, dates keeps only dates, four keeps no people, seven keeps all seven", { tags: ["property.model"] }, () => {
   const sample = {

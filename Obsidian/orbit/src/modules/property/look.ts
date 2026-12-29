@@ -1,7 +1,7 @@
 import { HEAD, listChanges, MOST } from "../../contracts/property.ts";
 import type { Choice, Look, NoteRow, Step } from "../../contracts/property.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
-import type { Caller, Eye, Implementation, Item, Look as Reader } from "../../kernel/index.ts";
+import type { Caller, Eye, Files, Implementation, Item, Look as Reader } from "../../kernel/index.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { propertyModule } from "../../contracts/property.ts";
@@ -41,6 +41,13 @@ export const lookAgain = () => new Refusal("look-again", listChanges.refuses["lo
 const isMissed = (key: string, named: ReadonlySet<string>) => key.split("/").some((_, at, parts) => named.has(parts.slice(0, at + 1).join("/")));
 
 export type MayRead = (path: string) => boolean;
+
+export async function readVisibleFile(source: Pick<Files, "read">, path: string, mayRead: MayRead): Promise<string | null> {
+  if (!mayRead(path)) return null;
+  const raw = await source.read(path).catch(() => null);
+  return raw !== null && mayRead(path) ? new FileText(raw).text : null;
+}
+
 export function lookingAt(desk: Desk) {
   const { context, rules } = desk, readings: Reading[] = [];
   let serial = 0;
@@ -94,7 +101,7 @@ export function lookingAt(desk: Desk) {
 
     for (let at = 0; at < all.length; at += TOGETHER) {
       signal.throwIfAborted();
-      const some = all.slice(at, at + TOGETHER), texts = await Promise.all(some.map(({ path }) => vault.read(path).then(raw => new FileText(raw).text, () => null)));
+      const some = all.slice(at, at + TOGETHER), texts = await Promise.all(some.map(({ path }) => readVisibleFile(vault, path, mayRead)));
       for (const [i, { path }] of some.entries()) { take(path, texts[i]!); await context.work.breathe(); }
       yield { done: at + some.length, of: all.length };
     }
