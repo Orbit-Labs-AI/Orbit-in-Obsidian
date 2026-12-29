@@ -6,6 +6,7 @@ import { byMember, counted, listMetrics, metricsModule, recounted, type Asked, t
 import { projectModule } from "../../../../src/contracts/project.ts";
 import { reviewModule } from "../../../../src/contracts/review.ts";
 import { release } from "../../../../src/contracts/services.ts";
+import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import { taskModule } from "../../../../src/contracts/task.ts";
 import { updateSettings, contract, give, implement, offer, Orbit, Refusal, views, type Day, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../../src/shared/day.ts";
@@ -22,7 +23,7 @@ const reviews = contract({
   gives: [give(counted, { id: "reviews.counted", feature: "metrics.team-facts", data: reviewModule.gives!.find(one => one.to === counted)!.data as { readonly metrics: readonly Metric[] } })],
 });
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") },
+  { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: anchorModule, load: () => import("../../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: decisionModule, load: () => import("../../../../src/modules/decision/index.ts") },
   { of: commentModule, load: async () => ({ default: (await import("../../../../src/modules/comment/index.ts")).createCommentModule({ privacy: () => "shared" }) }) }, { of: reviews, load: async () => ({ default: implement(reviews, () => ({ gives: { "reviews.counted": { read: () => [] } } })) }) }, { of: metricsModule, load: () => import("../../../../src/modules/metrics/index.ts") },
   { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../../src/modules/editor/index.ts") },
 ];

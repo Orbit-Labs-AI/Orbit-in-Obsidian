@@ -4,6 +4,7 @@ import { boardModule } from "../../../src/contracts/board.ts";
 import { copyLinkMenu, detailModule, items, type ItemCode, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, taskItem, taskModule, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Key, Module, Orbit } from "../../../src/kernel/index.ts";
 import { Rows } from "../../../src/modules/board/view/rows.ts";
@@ -23,7 +24,7 @@ import { Device as Member } from "./fixture.ts";
 
 const mods: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },

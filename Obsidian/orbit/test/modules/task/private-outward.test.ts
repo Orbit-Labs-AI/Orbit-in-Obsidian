@@ -31,7 +31,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
   const copied: string[] = [];
   const entries = new Map<string, AgentEntry>();
   const entryContract = contract({ id: "agent", name: { en: "Audit", zh: "审计" }, uses: [agentEntry] });
-  const baseMods: readonly Module[] = modules.filter(m => ["access", "guard", "project", "editor", "detail", "task", "board"].includes(m.of.id));
+  const baseMods: readonly Module[] = modules.filter(m => ["access", "anchor", "guard", "project", "editor", "detail", "task", "board"].includes(m.of.id));
   const makeDevice = (person: string) => {
     const pages = new MemoryPages();
     const auditAgentMod: Module = { of: entryContract, load: async () => ({ default: implement(entryContract, ctx => { entries.set(person, ctx.use(agentEntry)); return {}; }) }) };
@@ -190,7 +190,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
   const audited = new Set([
     "task.get", "task.get-description", "task.list", "task.list-deleted", "task.deleted-places",
     "task.write-page", "task.list-checkboxes", "task.checkboxes", "task.update-checkbox", "task.write-line",
-    "task.open-source", "task.check-line", "task.take-line", "task.make-note", "task.promote-checkbox",
+    "task.open-source", "task.from-selection", "task.check-line", "task.take-line", "task.make-note", "task.promote-checkbox",
     "project.list", "project.get",
     "board.open", "board.list", "board.list-views", "board.copy-link",
     "detail.open", "detail.open-new", "detail.copy-link", "detail.open-note", "detail.list-changes",

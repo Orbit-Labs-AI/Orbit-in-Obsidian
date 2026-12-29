@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createDecision, decisionModule, decisions, getDecision, decisionPlaces, placeDecision, quickDecision, undoPlacement } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, getTask, taskModule } from "../../../src/contracts/task.ts";
 import { desk, DELTA, Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -15,7 +16,7 @@ import { locations } from "../../../src/modules/decision/placement.ts";
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") },
