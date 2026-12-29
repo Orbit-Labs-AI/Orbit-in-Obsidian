@@ -20,7 +20,7 @@
 | [上下文（`context`）](#上下文context) | 按调用者的权限打包可引用、可核对版本的上下文。 | 能 | [在笔记里叫 Agent](../guide/ask-agent.zh-CN.md) |
 | [日志与状态（`logs`）](#日志与状态logs) | 显示发生过什么、一次 Agent 运行的经过和现在停着的事。 | 能 | [回看做过的事](../guide/done.zh-CN.md) |
 | [工具（`tool`）](#工具tool) | 让 Agent 查询用法并做可撤销的修改，需要人决定时合并问一次。 | 能 | [决定 Agent 能做什么](../guide/agents.zh-CN.md) |
-| [异地请求（`delivery`）](#异地请求delivery) | 把共享评论上的签名请求送到另一台设备，并记录回执。 | 能 | [请别人的 Agent 做事](../guide/others-agents.zh-CN.md) |
+| [异地请求（`delivery`）](#异地请求delivery) | 把共享评论或消息里的签名请求送到另一台设备，并记录回执。 | 能 | [请别人的 Agent 做事](../guide/others-agents.zh-CN.md) |
 
 开关在设置的**功能**页。停用模块会隐藏它的页面和命令，依赖它的模块也会停下，笔记和记录仍然保留。上下文和异地请求没有自己的页面。准备提问时你会接触上下文，共享评论下方则是异地请求的回执和按钮。
 
@@ -313,7 +313,7 @@ Agent 把一次回答的修改放进同一个 `tool.run-steps` 调用：独立�
 
 ## 异地请求（`delivery`）
 
-异地请求把共享评论上的签名请求送到指定设备上的 Agent，并经仓库同步方式带回签名回执（见[同步与备份](02-sync-history-security.zh-CN.md#同步与备份sync)）。它没有独立页面，见于共享评论下方，以及 **Agent** 设置**运行参数**里的**未接受的异地消息**（列出拒收消息，只计签名不符数而不显未核实发送人、不发回执）。步骤见[请别人的 Agent 做事](../guide/others-agents.zh-CN.md)。
+异地请求把共享评论或消息里的签名请求送到指定设备上的 Agent，并经仓库同步方式带回签名回执（见[同步与备份](02-sync-history-security.zh-CN.md#同步与备份sync)）。它没有独立页面，见于共享评论下方，以及 **Agent** 设置**运行参数**里的**未接受的异地消息**（列出拒收消息，只计签名不符数而不显未核实发送人、不发回执）。步骤见[请别人的 Agent 做事](../guide/others-agents.zh-CN.md)。
 
 例如在共享笔记里写[评论](05-collaboration-comments-messages.zh-CN.md#评论comment)，用 `@` 选对方 Agent 和设备，核对问题与付费方后点**发送请求**。他人请求只由内置 AlphainO 作答，外部程序只答你自己的已确认设备。签名记录只含评论引用、批准摘要、发送设备与密钥、时间和签名，不含笔记或评论正文，经 Git 或 Obsidian Sync 重复到达只算一次。请求只等指定设备，密钥限单一仓库，未确认设备（**确认设备**／**查看设备**）须先完成[身份](02-sync-history-security.zh-CN.md#身份identity)确认。
 

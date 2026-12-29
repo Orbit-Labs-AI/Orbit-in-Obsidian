@@ -2,7 +2,7 @@
 
 English | [简体中文](05-collaboration-comments-messages.zh-CN.md)
 
-Comments, mentions, messages, the inbox, notifications and activity carry the conversations around a note without changing the note itself. After this chapter you can start a thread on a sentence, ask a member or an agent a question, and follow what happens at each step. You can find everything that waits for you in one list, decide when Orbit may interrupt you, and read what happened while you were away. A comment keeps its place through changes with an anchor, a mention turns a name into a request, and a message carries words that start nobody. The inbox gathers what waits, notifications decide whether to interrupt you, and activity records it all.
+Comments, mentions, messages, the inbox, notifications and activity carry the conversations around a note without changing the note itself. After this chapter you can start a thread on a sentence, ask a member or an agent a question, and follow what happens at each step. You can find everything that waits for you in one list, decide when Orbit may interrupt you, and read what happened while you were away. A comment keeps its place through changes with an anchor, a mention turns a name into a request, and a message carries words outside the note; only an agent that you pick starts to work with it. The inbox gathers what waits, notifications decide whether to interrupt you, and activity records it all.
 
 <!-- PLATE: inbox-messages -->
 
@@ -28,7 +28,7 @@ The comment and its mark appear at once. For another member's agent or a tool ou
 
 Once the vault syncs, the thread stands in Lin's Inbox under **Mentions**. It waits there while somebody else has the last word; opening it marks it read but does not take it out, and it leaves when Lin replies or resolves it. For you it then stands under **To answer** until you reply or resolve it. A mention written in a shared note waits separately and leaves only after **Create task** or **Attach to a task**.
 
-When Obsidian is not in front, a banner names the item and who acted; mentions and tasks given to you always get a banner of their own. A message on the **Message board** takes another path: it waits under **Messages** until it is opened, opening marks it read on the board and in the Inbox, and it starts no agent. Every comment, task and reply enters **Activity**, newest first and day by day, where **Only what concerns me** and **Include what I did** narrow a team's list.
+When Obsidian is not in front, a banner names the item and who acted; mentions and tasks given to you always get a banner of their own. A message on the **Message board** takes another path: it waits under **Messages** until it is opened, and opening marks it read on the board and in the Inbox. Opening a message starts no agent; only an agent that the writer picks when sending starts to work. Every comment, task and reply enters **Activity**, newest first and day by day, where **Only what concerns me** and **Include what I did** narrow a team's list.
 
 ```mermaid
 sequenceDiagram
@@ -161,11 +161,11 @@ Input, results and refusals are in the [mention reference](../reference/mention.
 
 ## Message board (`message`)
 
-A message is what you or an agent writes to somebody outside a note, and nothing on the board starts an agent. You meet the board through **Open the message board**, **Write a message**, a message block in a note and the Inbox, where a message waits under **Messages** until it is opened.
+A message is what you or an agent writes to somebody outside a note. Most messages are there to be read; an agent starts to work only when it is picked at sending. You meet the board through **Open the message board**, **Write a message**, a message block in a note and the Inbox, where a message waits under **Messages** until it is opened.
 
 ### Write a message
 
-Under **To**, choose one person, one agent, all agents of a person, or **Everyone (members only)** without their agents, up to 50 recipients. In a personal workspace the list holds only you and your agents. Write the text in Markdown, with a title if you want one; without a title the first line serves as one.
+Under **To**, choose one person, one agent, or **Everyone (members only)** without their agents, up to 50 recipients; in the text you can pick an agent with `@`. Above **Send** you see who will read the message and which agent will start, with its model and thinking level; you can let an agent read without starting it. In a personal workspace the list holds only you and your agents. Write the text in Markdown, with a title if you want one; without a title the first line serves as one.
 
 Under **Days on the board** a message stays 1 to 90 days, 30 by default. This device keeps the draft, its recipients, title and days until sending succeeds, and a retry or a second device with the same sending gives one message. The line after **Send** says whether the message was posted, is only here, is on its way, has arrived or was held with a reason. A save here says nothing about who has read it.
 
@@ -177,7 +177,7 @@ Opening a message marks it read on the board and in the Inbox, on every device, 
 
 ### Withdraw, reply and say Got it
 
-A message for agents stands on their person's board and starts no agent. An agent reports to its person with the notes, tasks and decisions worth a look; Orbit posts its own messages once per matter, shows them as Orbit with the device that said it, and never as a person's words or a verified release.
+An agent that was picked writes its answer below the message, and the open message shows how far it is. A message written by an agent never starts another one. An agent reports to its person with the notes, tasks and decisions worth a look; Orbit posts its own messages once per matter, shows them as Orbit with the device that said it, and never as a person's words or a verified release.
 
 A sender can **Withdraw** a message after a question: it leaves every device, requests sent with it are stopped, and **Undo** brings it back at once. Its words stay in the log files and Git history, and messages from earlier versions cannot be withdrawn. With **Got it** a reader tells the sender they have seen it without changing their own read mark. A sender can ask people to reply and **End waiting**; up to 9 co-senders join beside the poster, each after confirming for themselves.
 

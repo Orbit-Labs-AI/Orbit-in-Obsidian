@@ -20,7 +20,7 @@ Five modules decide what a person sees in Orbit and how the first hour goes. The
 
 He Yu keeps the quadrat records of the intertidal station on a laptop of her own and has never used Orbit. After installation Orbit starts at once, leaves her theme alone and opens no welcome dialog. A quiet prompt in the corner offers Orbit's own look; **Try it** puts it on, and **Undo** would bring her theme back. She runs **Open the guide** from the command palette, and the guide opens with **First steps** at its top.
 
-She reads the list, then opens the board from the Orbit sign. The board has not been open on this device before, so a floating card points at the row of layouts under its title. It begins with **Switch the layout**, then **Search and filter**, **Display, group and sort**, **New task** and **Keep the views you use**. She is in a hurry and presses **Skip**. The card closes, and the board counts as seen on this device. In the afternoon she opens the guide again, expands **Module guides** and starts the guide of the board once more. The same card returns at its first step.
+She reads the list, then opens the board from the Orbit sign. The board has not been open on this device before, so a floating card points at the row of layouts under its title and explains the controls of the board one after another. She is in a hurry and skips the rest of the card. The card closes, and the board counts as seen on this device. In the afternoon she opens the guide again, expands **Module guides** and starts the guide of the board once more. The same card returns at its first step.
 
 Later she types "status bar too crowded" into the search box at the top of the settings. The result is **Status bar items**, which she changes in place: the entry she does not need leaves the bar and stays in the command palette. On the **Features** page she switches off GitHub and the split view, because she has no repository and prefers Obsidian's own file list. Their views and commands disappear, and her notes and records stay. Before she closes the laptop she drags the text width sign in the status bar and sets a wider text. That width belongs to this device, so her phone keeps the default.
 
@@ -38,7 +38,7 @@ sequenceDiagram
     P->>B: Open the board
     B->>C: First time on this device
     C-->>P: One control after another
-    P->>C: Skip
+    P->>C: Skips the rest of the card
     C-->>G: The board counts as seen
     P->>G: Start the guide of the board again
     G->>C: The card returns at its first step
@@ -200,7 +200,7 @@ This module handles two kinds of work. One is the guide: the pages you read insi
 
 ### The card on first entry
 
-The first time a module opens on this device, a floating card points at its main controls, one at a time. It shows the badge of the module, the count of the steps, the title, the words of the control it points at, and what the feature is for. **Next** and **Back** move through the steps and **Done** ends them. **Skip** or Escape closes the card, **Open guide** opens the page that explains the step, and **Turn off auto-guides** switches the cards off for this device.
+The first time a module opens on this device, a floating card points at its main controls, one at a time, and explains each one. You move through the steps one by one and can go back to an earlier one. Skipping closes the card at once. A button on the card opens the guide page that explains the step. The cards can be turned off on this device in one step, and the setting **Guide on first entry** on the **General** page under **Advanced settings** turns them on and off at any time.
 
 A step whose control is not on the screen is passed over, and so is a step that only applies to a team. When the card closes, the module counts as seen on this device. **Module guides** on the guide page starts any of them again, and **Reset all guides** clears the record, so that each card comes back the next time its module opens. The card does not start while the tour runs or a dialog is open.
 
@@ -209,28 +209,28 @@ A step whose control is not on the screen is passed over, and so is a step that 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/onboarding-trigger-flow-en-dark.svg">
-    <img src="../assets/readme/onboarding-trigger-flow-en-light.svg" alt="The first time the board is opened, a frame marks the layout buttons and a small card below says Switch the layout, with Next, Skip and an option not to show guides again. Every later time only the tasks are shown; the card can be opened again from the guide." width="100%">
+    <img src="../assets/readme/onboarding-trigger-flow-en-light.svg" alt="The first time the board is opened, a frame marks the layout buttons and a small card below explains the controls of the board step by step; it can be skipped, and every later time only the tasks are shown. The card can be started again from the guide." width="100%">
   </picture><br>
   <em>A guide card appears only the first time you enter a place, and you can skip it at any time.</em>
 </p>
 <!-- markdownlint-enable MD033 -->
 
-| Where it opens | What the card points at | Guide page |
+| Where it opens | What the guide shows | Guide page |
 | --- | --- | --- |
-| The board | **Switch the layout**, **Search and filter**, **Display, group and sort**, **New task**, **Keep the views you use** | [Arrange the board](../guide/board.md) |
-| The dialog of a task | **Title, state and priority**, **Due date and repeat**, **Subtasks and relations**, **Linked notes and links**, **Finish and archive** | [Keep track of tasks](../guide/tasks.md) |
-| The dependency graph of the board | **Open the dependency graph**, **Inspect one node**, **Link a prerequisite or subtask**, **Free arrangement and zoom** | [See what holds up what](../guide/plan.md) |
-| The comments sidebar | **Select words to comment**, **Write and mention with @**, **Margin and sidebar**, **Resolve a thread** | [Comment on a note](../guide/comment.md) |
-| The list of reviews | **See the review status**, **See what changed**, **Approve**, **Request changes**, **Ask for a review** in a team | [Have a note approved](../guide/review.md) |
-| The list of decisions | **Write the question and its options**, **Write the reason**, **Vote** in a team, **Decide** | [Settle a question](../guide/decide.md) |
-| The calendar | **Month and week**, **What is due**, **Move it to another day**, **Reminders** | [See your days](../guide/calendar.md) |
-| The export dialog | **Choose the format**, **Look at the preview**, **Link privacy**, **Export** | [Make a PDF, Word or Markdown file](../guide/export.md) |
-| The chat with AlphainO | **Ask**, **Name what it should read with @**, **See what the answer rests on**, **Model and length of answers**, **Undo what one answer changed** | [Talk with AlphainO](../guide/chat.md) |
-| Search | **Search in your own words**, **Narrow the results**, **Jump to the matching block**, **Status of the semantic index** | [Find something again](../guide/find.md) |
-| The memory page | **Browse what is remembered**, **Filter by dimension**, **Correct or forget**, **Where a memory may go** | [See what agents remember](../guide/memory.md) |
-| The inbox and the message board | **What waits for you**, **Deal with one item**, **Snooze and filter**, **Message board** | [See what waits for you](../guide/waiting.md) |
-| The file list | **Panes and drag and drop**, **Show or hide the agents' files**, **Manage panes**, **Insert blocks into a note** | [Arrange the file list](../guide/panes.md) |
-| The settings | **Find a setting in your own words**, **Switch modules on or off**, **Advanced options**, **Choose how devices stay in step** | [Make Orbit fit you](../guide/settings.md) |
+| The board | switch the layout, search and filter tasks, arrange and sort them, create a task and keep the views you use | [Arrange the board](../guide/board.md) |
+| The dialog of a task | edit the title, state and priority, set a due date and repeat, add subtasks and prerequisites, link notes, and finish or archive the task | [Keep track of tasks](../guide/tasks.md) |
+| The dependency graph of the board | open the dependency graph, inspect a node, link prerequisites and subtasks, and move and zoom the plane | [See what holds up what](../guide/plan.md) |
+| The comments sidebar | select words to comment, write and mention with @, switch between the margin and the sidebar, and resolve a thread | [Comment on a note](../guide/comment.md) |
+| The list of reviews | see the review status, see what changed, approve or request changes, and ask for a review in a team | [Have a note approved](../guide/review.md) |
+| The list of decisions | write the question and its options, add the reason, vote in a team and decide | [Settle a question](../guide/decide.md) |
+| The calendar | switch between month and week, open an item or add one on an empty day, move an item to another day and follow reminders | [See your days](../guide/calendar.md) |
+| The export dialog | choose the format, look at the preview, set how links are handled and export | [Make a PDF, Word or Markdown file](../guide/export.md) |
+| The chat with AlphainO | ask a question, name what it should read with @, see what the answer rests on, manage the chat and its model, and undo what one answer changed | [Talk with AlphainO](../guide/chat.md) |
+| Search | search in your own words, narrow the results, jump to the matching passage and read the status of the semantic index | [Find something again](../guide/find.md) |
+| The memory page | browse what is remembered, filter by what a memory is about, correct or forget an entry and see where a memory may go | [See what agents remember](../guide/memory.md) |
+| The inbox and the message board | see what waits for you, deal with one item, snooze it and write a message | [See what waits for you](../guide/waiting.md) |
+| The file list | work with panes and drag and drop, show or hide the agents' files, manage panes and insert blocks into a note | [Arrange the file list](../guide/panes.md) |
+| The settings | find a setting in your own words, switch modules on or off, open the advanced settings and choose how devices stay in step | [Make Orbit fit you](../guide/settings.md) |
 
 ### What needs attention
 

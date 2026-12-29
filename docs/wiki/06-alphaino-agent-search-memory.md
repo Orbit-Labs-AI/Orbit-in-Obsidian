@@ -20,7 +20,7 @@ After this chapter you can ask beside a note, check what leaves this device and 
 | [Context (`context`)](#context-context) | Packs a citable, version-checked packet for a request under the caller's rights. | Yes | [Ask an agent from a note](../guide/ask-agent.md) |
 | [Logs and state (`logs`)](#logs-and-state-logs) | Shows what happened, how one agent run went and what stands still now. | Yes | [See what was done](../guide/done.md) |
 | [Tools (`tool`)](#tools-tool) | Lets agents read how to work and make reversible changes with one combined ask. | Yes | [Decide what agents may do](../guide/agents.md) |
-| [Remote requests (`delivery`)](#remote-requests-delivery) | Carries a signed request about a shared comment to another device and tracks receipts. | Yes | [Ask somebody else's agent](../guide/others-agents.md) |
+| [Remote requests (`delivery`)](#remote-requests-delivery) | Carries a signed request from a shared comment or a message to another device and tracks receipts. | Yes | [Ask somebody else's agent](../guide/others-agents.md) |
 
 Switches live in **Features** in settings. Switching a module off hides its views and commands and stops modules that need it, while notes and records stay. Context and Remote requests have no page of their own. You meet context when a question is prepared, and remote requests under shared comments.
 
@@ -313,7 +313,7 @@ Input, results and refusals are in the [tool reference](../reference/tool.md).
 
 ## Remote requests (`delivery`)
 
-Remote requests carry a signed request about a shared comment to an agent on a chosen device and return signed receipts over the vault's sync carriers ([Sync](02-sync-history-security.md#sync-and-backup-sync)). It has no page of its own. Meet it under shared comments and in **Agents** settings under **Run limits** and **Remote messages not accepted**, which lists rejections and counts signature mismatches without naming unverified senders or sending receipts. Steps are in [Ask somebody else's agent](../guide/others-agents.md).
+Remote requests carry a signed request from a shared comment or a message to an agent on a chosen device and return signed receipts over the vault's sync carriers ([Sync](02-sync-history-security.md#sync-and-backup-sync)). It has no page of its own. Meet it under shared comments and in **Agents** settings under **Run limits** and **Remote messages not accepted**, which lists rejections and counts signature mismatches without naming unverified senders or sending receipts. Steps are in [Ask somebody else's agent](../guide/others-agents.md).
 
 For example, comment in a shared note ([Comments](05-collaboration-comments-messages.md#comments-comment)), pick a member's agent and device with `@`, confirm question and payer, and press **Send request**. Only built-in AlphainO answers other members; outside programs answer only on another verified device of yours. The signed record holds only comment reference, approved digest, sender device and key, time and signature—no note or comment text—and duplicates over Git or Obsidian Sync count once. Requests wait for the chosen device, keys belong to one vault, and unconfirmed devices (**Confirm device** / **Check device**) wait for [Identity](02-sync-history-security.md#identity-identity).
 

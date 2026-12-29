@@ -2,7 +2,7 @@ import { localRights, type SightRule } from "../../contracts/access.ts";
 import type { AnyCollection, By, Context, Contract } from "../../kernel/index.ts";
 import { known } from "./effects.ts";
 
-export function sightOf(context: Context) {
+export function sightOf(context: Context, registered?: ReadonlySet<AnyCollection>) {
   const rules = new Map<string, SightRule | null>();
   return {
     add(owner: Contract, rule: SightRule) {
@@ -12,8 +12,9 @@ export function sightOf(context: Context) {
     },
     reads(of: AnyCollection, forChanges: readonly AnyCollection[]) {
       const rule = rules.get(of.id);
-      if (!rule || !rule.reads.length) return forChanges;
-      return forChanges.length ? [...new Set([...rule.reads, ...forChanges])] : rule.reads;
+      const declared = rule ? (registered ? rule.reads.filter(col => registered.has(col)) : rule.reads) : [];
+      if (!declared.length) return forChanges;
+      return forChanges.length ? [...new Set([...declared, ...forChanges])] : declared;
     },
     sees(by: By, of: AnyCollection, key: string): boolean {
       const rule = rules.get(of.id);
@@ -23,6 +24,7 @@ export function sightOf(context: Context) {
       if (!row) return false;
       const other = (collection: AnyCollection, id: string) => {
         if ((collection !== of || id !== key) && !rule.reads.includes(collection)) throw new Error("Undeclared visibility dependency");
+        if (registered && !registered.has(collection)) return null;
         return known(context, collection, id);
       };
       return rule.may({ ...row, key, other }, {
