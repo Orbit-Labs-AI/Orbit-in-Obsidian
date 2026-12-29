@@ -1,5 +1,5 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
-import { Refusal } from "../../kernel/index.ts";
+import { Refusal, type Stay } from "../../kernel/index.ts";
 import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
 import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
@@ -114,7 +114,7 @@ export class Switch {
     return { raw, map };
   }
 
-  async awake() {
+  async awake(stay?: Stay) {
     const d = this.device, ids = this.installed();
     if (!ids.length || !d.desktop || !d.current()) return;
     const kept = await d.saved() ?? {};
@@ -127,7 +127,7 @@ export class Switch {
       }),
     );
     if (kept.sources && !readyPending) return;
-    const sources = kept.sources ?? await readSources(d, ids);
+    const old = kept.sources ? { sources: kept.sources, takeSettings: undefined } : await readSources(d, ids);
     const { raw, map } = await this.shortcuts();
     const { next, record, untranslatable } = translateHotkeys(map, available);
     const pendingKeys = untranslatable.filter(item => item.fate === "unavailable").map(item => item.oldFullId);
@@ -138,7 +138,8 @@ export class Switch {
       });
       await d.refreshKeys();
     }
-    const saved: Kept = { ...kept, sources };
+    if (stay) await old.takeSettings?.(stay);
+    const saved: Kept = { ...kept, sources: old.sources };
     if (pendingKeys.length) saved.pendingKeys = pendingKeys;
     else delete saved.pendingKeys;
     await d.save(saved);

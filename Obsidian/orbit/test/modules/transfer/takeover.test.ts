@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
-import { offer, Orbit } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { groupMinutes } from "../../../src/contracts/notify.ts";
+import { settingLayout } from "../../../src/contracts/split.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
 import { switchSummary } from "../../../src/modules/transfer/dialog.ts";
@@ -120,6 +122,49 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(d.puts.includes(path), false);
   });
   for (const [name, ids] of [["team-dev23", team], ["personal-0.0.12", personal]] as const) {
+    it(name + " keeps the notification interval and split choice on first awake without replacing newer choices", async () => {
+      const modules = [groupMinutes, settingLayout].map(setting => {
+        const id = setting.id.split(".")[0]!;
+        const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
+        return { of, load: async () => ({ default: implement(of, () => ({})) }) };
+      });
+      const person = ids === team ? "linwei" : "me";
+      for (const [saved, storage, expected, newer] of [
+        [{ splitActive: false, layout: "lists" }, {}, "single"],
+        [{ splitActive: true, layout: "lists" }, {}, "lists"],
+        [{ layout: "panes" }, { "split-explorer-off": '"1"' }, "single"],
+        [{ splitActive: false }, { "split-explorer-off": '"0"', "split-explorer-split-off": "1" }, "panes"],
+        [{ splitActive: false }, {}, "lists", true],
+      ] as const) {
+        const d = setup(ids), notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
+        d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
+        d.files.set(split, JSON.stringify(saved));
+        Object.assign(d.storage, storage);
+        await d.start().take();
+        const world = new World(24), device = new TestDevice(world, modules, person);
+        const orbit = await world.finish(Orbit.open(device.host(), modules, {
+          workspace: { kind: ids === team ? "team" : "solo", name: "Test" }, person, language: "en",
+        }));
+        try {
+          if (newer) {
+            await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [groupMinutes.id]: 30 } }));
+            await world.finish(orbit.me.call(updateSettings, { for: "device", set: { [settingLayout.id]: "lists" } }));
+            d.files.set(notify, "{damaged private data");
+            await assert.rejects(world.finish(d.start().awake(orbit.me)), { code: "unreadable" });
+            assert.equal((await d.machine.saved())?.sources, undefined);
+            d.files.set(notify, JSON.stringify({ foldMinutes: 75 }));
+          }
+          await world.finish(d.start().awake(orbit.me));
+          assert.deepEqual(
+            { minutes: orbit.me.setting(groupMinutes), layout: orbit.me.setting(settingLayout) },
+            { minutes: newer ? 30 : 75, layout: expected },
+          );
+          assert.equal(d.files.get(notify), JSON.stringify({ foldMinutes: 75 }));
+          assert.equal(d.files.get(split), JSON.stringify(saved));
+          assert.deepEqual(d.storage, storage);
+        } finally { await world.finish(orbit.close()); }
+      }
+    });
     it(name + " reads legacy settings and drafts on the first awake start only; old bytes stay", async () => {
       const d = setup(ids);
       const bundle = readStore(name + "-device-overlay");
