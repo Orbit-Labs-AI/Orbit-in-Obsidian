@@ -70,11 +70,11 @@ export interface ResolvedPicture {
   readonly says?: string;
 }
 
-export interface ResolvedMermaid {
+export interface ResolvedDiagram {
   readonly data: StillImageData;
   readonly width: number;
   readonly height: number;
-  readonly says?: string;
+  readonly says: string;
 }
 
 export interface NoteExportWays {
@@ -82,7 +82,6 @@ export interface NoteExportWays {
   readonly title?: string;
   readonly language?: StillLanguage;
   readonly today?: () => string;
-  readonly parseProperties?: (yaml: string) => Record<string, unknown> | null;
   readonly maxEmbedDepth?: number;
   readonly strictLineBreaks?: boolean;
   readonly note?: (
@@ -94,9 +93,9 @@ export interface NoteExportWays {
     readonly width?: number;
     readonly height?: number;
   }) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
-  readonly mermaid?: (
-    source: string,
-  ) => ResolvedMermaid | null | undefined | Promise<ResolvedMermaid | null | undefined>;
+  readonly diagram?: (language: string, source: string) => ResolvedDiagram | null | Promise<ResolvedDiagram | null>;
+  /** Gives a block that stands for a drawing which is made only once somebody sees it. */
+  readonly later?: (draw: () => Promise<Still>) => Still;
   readonly orbit?: (spec: {
     readonly info: string;
     readonly source: string;
@@ -115,7 +114,7 @@ export interface ConverterState {
   readonly maxEmbedDepth: number;
   readonly footnotes: StillFootnote[];
   readonly emittedFootnoteIds: Set<string>;
-  readonly referencedFootnotes: { id: string; block: Extract<Block, { kind: "footnote" }>; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
+  readonly referencedFootnotes: { index: number; id: string; block: Extract<Block, { kind: "footnote" }>; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
   inlineFootnoteSerial: number;
   headingSerial: number;
   embedSerial: number;
@@ -440,12 +439,14 @@ export async function renderInlineRange(
 
   const inlineFootnote = async (tok: Extract<Inline, { kind: "footnote" }>): Promise<StillRun> => {
     const id = "inline-" + ++state.inlineFootnoteSerial;
-    const inner = trimLine(await renderInside(tok.from + 2, tok.to - 1, {}));
+    const index = state.footnotes.length;
     state.emittedFootnoteIds.add(id);
-    state.footnotes.push({
+    state.footnotes.push({ id, blocks: [] });
+    const inner = trimLine(await renderInside(tok.from + 2, tok.to - 1, {}));
+    state.footnotes[index] = {
       id,
       blocks: [{ is: "paragraph", content: inner.length > 0 ? inner : [{ is: "text", text: tok.label }] }],
-    });
+    };
     return { is: "footnote", id };
   };
 
@@ -454,8 +455,11 @@ export async function renderInlineRange(
     const def = ctx.footnoteDefs.get(tok.label);
     if (!def) return makeTextRun(source, activeMarks);
     if (!state.emittedFootnoteIds.has(id)) {
+      const index = state.footnotes.length;
       state.emittedFootnoteIds.add(id);
+      state.footnotes.push({ id, blocks: [] });
       state.referencedFootnotes.push({
+        index,
         id,
         block: def,
         tree: ctx.tree,
@@ -508,8 +512,13 @@ export async function renderInlineRange(
     }
     const labelFrom = tok.from + 1;
     const inner = await renderInside(labelFrom, labelFrom + tok.label.length, activeMarks);
-    const fallback = EXTERNAL_URL_RE.test(address) ? address : stripVaultPath(decodeUriSafe(address));
-    flow.push(...linkRuns(ctx, state, address, title, inner.length > 0 ? inner : [makeTextRun(fallback, activeMarks)]));
+    const fallback = EXTERNAL_URL_RE.test(address)
+      ? address
+      : PRIVATE_SCHEME_RE.test(address)
+        ? privateAddressName(address)
+        : stripVaultPath(decodeUriSafe(address));
+    const runs = inner.length > 0 ? inner : fallback ? [makeTextRun(fallback, activeMarks)] : [];
+    flow.push(...linkRuns(ctx, state, address, title, runs));
   };
 
   let cursor = rangeFrom;

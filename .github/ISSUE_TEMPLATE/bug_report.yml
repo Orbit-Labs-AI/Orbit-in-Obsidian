@@ -1,5 +1,5 @@
 name: Bug report · 问题报告
-description: Describe a reproducible problem. 描述可复现的问题。
+description: Describe a reproducible problem in Orbit in Obsidian. 描述可复现的问题。
 labels: ["kind: fix"]
 body:
   - type: markdown
@@ -7,38 +7,44 @@ body:
       value: |
         Use English or Simplified Chinese. For security concerns, do not share details here; follow
         [.github/SECURITY.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/HEAD/.github/SECURITY.md).
-        请用英文或简体中文。涉及安全问题时，不要在这里披露详情；请参阅
+        请使用英文或简体中文。涉及安全问题时，请勿在此披露详情，请参阅
         [.github/SECURITY.md](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/HEAD/.github/SECURITY.md)。
   - type: input
     id: version
     attributes:
-      label: Orbit edition (Team, Personal, or unified), version, or commit · Orbit 版本（团队协作版、个人效率版或统一版）、版本号或提交
-      description: Check Settings → Community plugins. 请查看设置 → 第三方插件。
+      label: Orbit version or commit · Orbit 版本号或提交
+      description: Check Settings → Community plugins. 请查看 设置 → 第三方插件。
     validations:
       required: true
   - type: input
     id: environment
     attributes:
-      label: Obsidian and operating system versions · Obsidian 和操作系统版本
+      label: Obsidian version and platform · Obsidian 版本与平台
+      description: Include OS or device (macOS, Windows, Linux, iPhone, iPad). 请写明操作系统或设备（macOS、Windows、Linux、iPhone、iPad）。
     validations:
       required: true
   - type: dropdown
     id: sync
     attributes:
-      label: How the vault is synchronized · 知识库同步方式
+      label: How the vault is synchronized · 仓库同步方式
       options:
         - Git
         - Obsidian Sync
         - Both · 两者并用
-        - Neither · 都不用
+        - Neither · 均不使用
         - Other or unknown · 其他或不清楚
     validations:
       required: true
+  - type: input
+    id: area
+    attributes:
+      label: Affected view or feature (optional) · 受影响的视图或功能（可选）
+      description: "Example: board, comments, export, settings, AlphainO. 例如：看板、评论、导出、设置、AlphainO。"
   - type: textarea
     id: steps
     attributes:
       label: Reproduction steps · 复现步骤
-      description: Start with a synthetic vault and describe each step. 请从使用虚构数据的库开始，逐步说明操作。
+      description: Start from a synthetic vault and list each step. 请从虚构测试仓库开始，逐步说明操作。
     validations:
       required: true
   - type: textarea
@@ -59,12 +65,12 @@ body:
     attributes:
       label: Errors, screenshots, and redacted diagnostics (optional) · 错误信息、截图与脱敏诊断信息（可选）
       description: >-
-        Paste error messages, screenshots, or redacted diagnostics with names, paths, and private data removed.
-        粘贴错误信息、截图或脱敏后的诊断信息，并隐去姓名、路径与隐私数据。
+        Paste redacted error messages, screenshots, or diagnostics with paths and private data removed.
+        粘贴脱敏后的错误信息、截图或诊断信息，并隐去路径与隐私数据。
   - type: checkboxes
     id: privacy
     attributes:
       label: Privacy · 隐私
       options:
-        - label: I removed credentials, private notes and settings. 我已移除凭据、私人笔记和个人设置。
+        - label: I removed credentials, private notes, and personal settings. 我已移除凭据、私人笔记和个人设置。
           required: true

@@ -670,8 +670,14 @@ test("when one of two steps is lost, the surviving step proves only for the vers
   const onlyOlderStep = engine.stand(t3, v3, { ...kept, step: olderStep });
   assert.equal(onlyOlderStep.is, "here");
   assert.equal(textOf(t3, onlyOlderStep.at), copy);
-  assert.equal(onlyOlderStep.proven, true);
-  assert.ok(engine.targetOf(t3, v3, FILE, onlyOlderStep));
+  assert.equal(onlyOlderStep.proven, false);
+  assert.equal(engine.targetOf(t3, v3, FILE, onlyOlderStep), null);
+
+  const onlyOlderLocal = engine.stand(t3, v3, { ...kept, seen: olderStep });
+  assert.equal(onlyOlderLocal.is, "here");
+  assert.equal(textOf(t3, onlyOlderLocal.at), copy);
+  assert.equal(onlyOlderLocal.proven, true);
+  assert.ok(engine.targetOf(t3, v3, FILE, onlyOlderLocal));
 });
 
 test("disagreeing steps become unsure, agreeing proven step upgrades unproven seen, and fallback to older basis never writes", () => {
