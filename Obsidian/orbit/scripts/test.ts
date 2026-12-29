@@ -178,9 +178,18 @@ function changes(base: string) {
 
 if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   try {
-    const { values } = parseArgs({ args: process.argv.slice(3), options: { on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" } } });
+    const { values } = parseArgs({
+      args: process.argv.slice(3),
+      options: {
+        on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" },
+        "package-dir": { type: "string" }, shard: { type: "string" },
+      },
+    });
     const { runApps } = await import("./apps.ts");
-    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), { atOnce: Number(values["at-once"]), on: values.on, json: values.json });
+    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), {
+      atOnce: Number(values["at-once"]), on: values.on, json: values.json,
+      packageDir: values["package-dir"], shard: values.shard,
+    });
   } catch (error) {
     console.error(error);
     process.exitCode = 2;

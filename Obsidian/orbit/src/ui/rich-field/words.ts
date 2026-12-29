@@ -107,15 +107,15 @@ export const FIELD_WORDS = {
   waitingForAnswer: ["正在等待确认。", "Waiting for your answer."],
   changedWhileWriting: [
     "写作期间有人修改了这段文字。",
-    "Somebody changed this text while you were writing.",
+    "Someone else changed this text while you were writing.",
   ],
   changingRightNow: [
     "当前有人正在修改这段文字。",
-    "Somebody is changing it at this moment.",
+    "Someone else is editing this text right now.",
   ],
   changedMeanwhile: [
     "写作期间已被他人修改。",
-    "Somebody else changed it meanwhile.",
+    "Someone else changed this text in the meantime.",
   ],
   sentButNobodyAsked: [
     "已发送，但尚未向对方发起询问：",
