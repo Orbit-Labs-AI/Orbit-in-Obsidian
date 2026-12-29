@@ -178,6 +178,7 @@ export const reasons = {
   changed: { zh: "之后又有修改", en: "it was changed since" }, gone: { zh: "找不到这篇笔记", en: "the note is no longer there" },
   empty: { zh: "整理后笔记会变成空白", en: "nothing would be left of the note" }, right: { zh: "没有编辑权限", en: "you may not edit it" },
   alone: { zh: "按现在的设置，Orbit 不改这篇笔记", en: "Orbit leaves this note alone by the settings of now" },
+  newer: { zh: "之后又整理过", en: "The note was tidied again since" },
 } as const;
 const reason = one(reasons);
 const rowFields = {
@@ -285,6 +286,12 @@ export const getRun = operation({
 });
 
 const seven = [agents, authors, owner, reviewers, types, added, updated] as const;
+const running = {
+  running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" },
+  "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" },
+  "no-properties": refusals["no-properties"],
+  "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
+} as const;
 export const tidyNote = operation({
   id: "property.tidy", feature: "property.normalize-note", does: "reach", agent: "may", properties: seven,
   name: { zh: "整理这篇笔记的属性", en: "Tidy the properties of this note" },
@@ -294,16 +301,10 @@ export const tidyNote = operation({
     removeTags: maybe(list(tag, MOST, { zh: "去掉哪些标签；不写就都保留", en: "Tags that go; without it all stay" })),
     removeProperties: maybe(list(propertyName, MOST, { zh: "去掉哪些自设属性；不写就都保留", en: "Properties of the person's own that go; without it all stay" })),
   }),
-  output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: refusals,
+  output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: { ...refusals, running: running.running, "no-way-back": running["no-way-back"] },
   says: ({ path, ...more }, language) => (language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`) + removing(more, language),
   replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
 });
-const running = {
-  running: { zh: "正在整理，请稍候", en: "Orbit is tidying already" },
-  "no-way-back": { zh: "没能保存撤销所需的内容，因此没有修改任何笔记", en: "The way back could not be saved, so no note was changed" },
-  "no-properties": refusals["no-properties"],
-  "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
-} as const;
 const ofMany = { does: "reach", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
 export const tidyAll = operation({
   id: "property.tidy-all", feature: "property.normalize-all", ...ofMany,

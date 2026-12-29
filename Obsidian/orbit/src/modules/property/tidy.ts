@@ -29,6 +29,7 @@ function whyLeft(error: unknown): NonNullable<Step["left"]> {
 
 export const tidy: TidyPart = desk => {
   const { context, rules, notes } = desk, looks = lookingAt(desk), refuse = tidyAll.refuses;
+  const newestFirst = () => [...context.own.all(runs)].reverse();
   let isBusy = false;
 
   const nameOf = (place: string | undefined, at = context.now()) => {
@@ -46,25 +47,32 @@ export const tidy: TidyPart = desk => {
     return { run: key, name, at: $.made.at!, state, notes: steps.length, left: left.length, rows: left.slice(after, next), next: next < left.length ? next : null };
   }
 
-  async function* alone(work: () => AsyncGenerator<Progress, Tidied>): AsyncGenerator<Progress, Tidied> {
+  function start() {
     if (isBusy) throw new Refusal("running", refuse.running);
     isBusy = true;
+  }
+  async function* alone(work: () => AsyncGenerator<Progress, Tidied>): AsyncGenerator<Progress, Tidied> {
+    start();
     try { return yield* work(); } finally { isBusy = false; }
   }
 
   /** The way back is on the disk before the first note is touched, or no note is. */
-  async function begin(run: RunKey, name: string, state: Record["state"], steps: readonly Step[]): Promise<void> {
-    try { await keep(run, { name, state, steps, stopped: false }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
+  async function begin(run: RunKey, name: string, steps: readonly Step[]): Promise<void> {
+    try { await keep(run, { name, state: "writing", steps, stopped: false }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
   }
-  /** A note belongs to the newest run that read it as it was: an older one that never got to it, or whose change was undone, has no say in it any more. */
-  async function claim(run: RunKey, steps: readonly Step[]): Promise<void> {
-    const mine = new Map(steps.map(step => [step.path, step]));
-    for (const older of [...context.own.all(runs)]) {
-      if (older.key === run || older.state === "undone") continue;
-      const now = older.steps.map(step => { const own = mine.get(step.path); return own && !step.left && own.before === step.before && own.below === step.below ? { ...step, left: "changed" as const } : step; });
-      if (now.some((step, at) => step !== older.steps[at])) await keep(older.key, { ...older, steps: now });
+  async function newerSteps(run: Run) {
+    const byPath = new Map<string, Step[]>();
+    for (const newer of newestFirst()) {
+      if (newer.key === run.key) break;
+      for (const step of newer.steps) {
+        if (newer.state === "undone" ? !step.left : step.left) continue;
+        const matches = byPath.get(step.path);
+        if (matches) matches.push(step);
+        else byPath.set(step.path, [step]);
+      }
       await context.work.breathe();
     }
+    return ({ path, after, below }: Step) => byPath.get(path)?.some(step => step.after === after && step.below === below);
   }
 
   /** Where the notes are by now that somebody has moved or renamed: each is known by its whole text, and one that stands there twice is known by nothing. */
@@ -91,9 +99,10 @@ export const tidy: TidyPart = desk => {
     try {
       const door = await notes, after: Step[] = [];
       if (run.state !== state || run.stopped !== stopped) await keep(key, { name, state, steps, stopped });
-      if (to === "after") await claim(key, steps);
+      const newer = to === "before" ? await newerSteps(run) : null;
       const one = async (step: Step): Promise<Step["left"]> => {
         turn.signal.throwIfAborted();
+        if (newer?.(step)) return "newer";
         const isAlone = to === "after" && (desk.isLeftAlone(step.path) || desk.schemeOf(step.path) === "none");
         try {
           if (isAlone) return sideOf(step, (await door.read({ file: step.path }, turn)).text) === to ? undefined : "alone";
@@ -137,7 +146,7 @@ export const tidy: TidyPart = desk => {
   return {
     ...oldRuns(desk, nameOf, keep),
     listChanges: looks.listChanges,
-    listRuns: () => ({ runs: [...context.own.all(runs)].reverse().map(run => { const { rows: _, next: __, ...ran } = told(run); return ran; }) }),
+    listRuns: () => ({ runs: newestFirst().map(run => { const { rows: _, next: __, ...ran } = told(run); return ran; }) }),
     getRun: ({ run, after }) => told(kept(run), after),
     saveRun(tx, { run, ...values }) {
       const { state, steps, stopped } = values;
@@ -158,12 +167,25 @@ export const tidy: TidyPart = desk => {
       }
       if (dryRun || plan.before === plan.after) return row;
       const step = stepOf(path, text, plan), run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
-      await begin(run, name, "done", [step]);
-      await claim(run, [step]);
-      const leave = (left: NonNullable<Step["left"]>) => keep(run, { name, state: "done", steps: [{ ...step, left }], stopped: false });
-      const stood = await bring(door, step, "after", { operation: tidyNote, input, turn }).catch(async (error: unknown) => { if (!context.signal.aborted) await leave(whyLeft(error)); throw error; });
-      if (stood === null) { await leave("changed"); throw refused("changed"); }
-      return { ...row, run };
+      start();
+      try {
+        await begin(run, name, [step]);
+        let left: Step["left"], finished = false;
+        try {
+          const stood = await bring(door, step, "after", { operation: tidyNote, input, turn }).catch((error: unknown) => {
+            if (!turn.signal.aborted) left = whyLeft(error);
+            throw error;
+          });
+          if (stood === null) { left = "changed"; throw refused("changed"); }
+          finished = true;
+          return { ...row, run };
+        } finally {
+          if (!context.signal.aborted) {
+            const stopped = !finished && !left;
+            await keep(run, { name, state: stopped ? "writing" : "done", steps: [left ? { ...step, left } : step], stopped });
+          }
+        }
+      } finally { isBusy = false; }
     } },
     tidyAll: { async *run(input, turn) {
       const { look, notes: many, folder = null, removeTags, removeProperties } = input, run: RunKey = `run:${digest(JSON.stringify([look, many, folder, removeTags, removeProperties]))}`, before = context.own.get(runs, run);
@@ -175,7 +197,7 @@ export const tidy: TidyPart = desk => {
           const shown = looks.of(input), name = nameOf(input.folder);
           if (!shown) throw lookAgain();
           if (!shown.steps.length) return { run, name, at: new Date(context.now()).toISOString() as Tidied["at"], state: "done", notes: 0, left: 0, rows: [], next: null };
-          await begin(run, name, "writing", shown.steps);
+          await begin(run, name, shown.steps);
         }
         return yield* bringAll(kept(run), "after", { operation: tidyAll, input, turn });
       });

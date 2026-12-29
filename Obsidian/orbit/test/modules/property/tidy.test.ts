@@ -144,6 +144,62 @@ test("a note belongs to the newest run that tidied it: taking back an older one 
   await desk.close();
 });
 
+test("taking back an older run twice never restores a tag after a newer run wrote the same head over a different edit", { tags: ["property.undo"] }, async () => {
+  const desk = await new TidyDesk().start({ [SEA]: old("Sea", "tags: [draft]\n") });
+  const first = await desk.tidy({ removeTags: ["draft"] }), edited = "---\nupdated: 2026-12-28\nadded: 2026-12-28\n---\nSea";
+  assert.equal(desk.text(SEA), tidied("Sea"));
+  desk.pages.outside(SEA, edited);
+  const next = await desk.tidy();
+  assert.equal(next.notes, 1);
+  for (let i = 0; i < 2; i++) {
+    const out = await desk.done(desk.orbit.me.call(undoTidy, { run: first.run }));
+    assert.equal(desk.text(SEA), tidied("Sea"));
+    assert.deepEqual(out.rows, [{ path: SEA, why: "newer" }]);
+  }
+  await desk.done(desk.orbit.me.call(undoTidy, { run: next.run }));
+  assert.equal(desk.text(SEA), edited);
+  await desk.close();
+});
+
+test("taking back the latest edit releases the earlier step on the same note", { tags: ["property.undo"] }, async () => {
+  const original = old("Sea", "project: Delta\n"), desk = await new TidyDesk().start({ [SEA]: original });
+  const first = await desk.tidy(), after = desk.text(SEA), next = await desk.tidy({ removeProperties: ["project"] });
+  assert.notEqual(desk.text(SEA), after);
+  await desk.done(desk.orbit.me.call(undoTidy, { run: next.run }));
+  assert.equal(desk.text(SEA), after);
+  await desk.done(desk.orbit.me.call(undoTidy, { run: first.run }));
+  assert.equal(desk.text(SEA), original);
+  await desk.close();
+});
+
+test("a refused single note cannot prevent an earlier paused run from finishing", { tags: ["property.normalize-note", "property.normalize-all"] }, async () => {
+  const desk = await new TidyDesk().start(NOTES), { choice } = await desk.look(), call = desk.orbit.me.call(tidyAll, choice);
+  desk.pages.meanwhile = moment => { if (moment === "replaced") call.cancel(); };
+  await codeOf(desk, call);
+  desk.pages.meanwhile = () => {};
+  const [older] = desk.all(), path = Object.keys(NOTES).find(path => desk.text(path) === NOTES[path as keyof typeof NOTES])!;
+  desk.closed.add(path);
+  assert.notEqual(await codeOf(desk, desk.agent.call(tidyNote, { path }, { key: "refused" })), null);
+  assert.equal(desk.all().length, 2);
+  const continued = await desk.done(desk.orbit.me.call(continueTidy, { run: older!.key }));
+  assert.equal(continued.left, 0);
+  assert.deepEqual(textsOf(desk), TIDIED);
+  await desk.close();
+});
+
+test("a cancelled single note waits to be continued instead of claiming it was tidied", { tags: ["property.normalize-note"] }, async () => {
+  const desk = await new TidyDesk().start(NOTES), call = desk.orbit.me.call(tidyNote, { path: SEA });
+  desk.pages.meanwhile = moment => { if (moment === "decided") call.cancel(); };
+  assert.notEqual(await codeOf(desk, call), null);
+  desk.pages.meanwhile = () => {};
+  const [run] = desk.all();
+  assert.equal(desk.text(SEA), NOTES[SEA]);
+  assert.deepEqual([run!.state, run!.stopped], ["writing", true]);
+  await desk.done(desk.orbit.me.call(continueTidy, { run: run!.key }));
+  assert.equal(desk.text(SEA), TIDIED[SEA]);
+  await desk.close();
+});
+
 test("a tidied note is found again under another name or in another folder, but not if it stands there twice", { tags: ["property.undo"] }, async () => {
   const desk = await new TidyDesk().start(NOTES), { run } = await desk.tidy(), files = desk.pages.files;
   files.set("Archive/The coast.md", files.get(COAST)!);
