@@ -16,6 +16,7 @@ export interface Front {
 export const createMentionModule = (around: Around, front?: Front) => implement(mentionModule, context => {
   const only: Asker = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
   const asker: Asker = front ? {
+    terms: () => only.terms(),
     send: from => front.paying(from.key, from.press, () => only.send(from)),
     again: (key, signal, press) => front.paying(key, press, () => only.again(key, signal)),
     discard: key => only.discard(key),

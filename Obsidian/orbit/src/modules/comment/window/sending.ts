@@ -1,7 +1,7 @@
 import { refusals as agentRefusals } from "../../../contracts/agent.ts";
 import { commentOf, createComment, draftOf, replyTo, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { drafts, type ComposerOptions, type PickedItem } from "../../../contracts/editor.ts";
-import { choiceOf, recipients, stops, type Asker, type Handle, type Name, type Stopped, type Target } from "../../../contracts/mention.ts";
+import { choiceOf, recipients, stops, type Asker, type Handle, type Name, type Stopped, type Target, type TermsShown } from "../../../contracts/mention.ts";
 import type { Gesture, Json, Key, Name as Words, Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { reasonOf } from "./words.ts";
@@ -9,13 +9,14 @@ import { reasonOf } from "./words.ts";
 type Said = { readonly text: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[]; readonly comment: CommentKey };
 export type Writes = Pick<ComposerOptions, "draft" | "send">;
 
+export interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown }
 export interface Asks {
   readonly asker: Asker | null;
   fileOf(path: string): Promise<Key<"file">>;
-  press(): Gesture | undefined;
+  press(): Pressed;
   now(): number;
 }
-const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => undefined, now: () => 0 };
+const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => ({ press: undefined, terms: new Map() }), now: () => 0 };
 
 const other = { no: { zh: "你选择了返回，没有发送", en: "You went back; nothing was sent" }, closed: { zh: "窗口已关闭，没有发送", en: "The window was closed; nothing was sent" } };
 export function whyNot(why: string, dropped: readonly { readonly text: string }[] = []): Words {
@@ -46,13 +47,13 @@ export function aboutOf(comment: CommentKey, on: Key | null, names: readonly Nam
 }
 
 const carry = (stay: Stay, on: () => Key | null, asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
-  const { asker, fileOf } = asks, comment = commentOf(key), press = asks.press(), at = new Date(asks.now()).toISOString();
+  const { asker, fileOf } = asks, comment = commentOf(key), { press, terms } = asks.press(), at = new Date(asks.now()).toISOString();
   let left = false;
   const go = async (): Promise<Words | null> => {
     const names = await namesOf(picks, fileOf), leave = async (): Promise<void> => { left = true; await write({ text, names: names as unknown as Said["names"], comment }, key); };
     if (asker) {
       const { to, dropped } = recipients(picks, parse(text), null, lapsed);
-      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(comment, on(), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
+      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(comment, on(), names), answer: "reply", source: comment, at, signal: stay.signal, press, terms, leave });
       if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out.dropped);
     }
     if (!left) await leave();

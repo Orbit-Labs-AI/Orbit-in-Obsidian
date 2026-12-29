@@ -6,7 +6,7 @@ Turns an @ into an agent or a note, and hands what somebody asks to the module `
 
 **A name never asks.** Only an entry that was taken from the list and still stands in the text is asked, and only by a Send. The line above Send and the Send itself use the same `recipients()`, so they can't differ. One agent has one model and one thinking level, however often it is picked.
 
-**Nobody asks on terms that he hasn't seen.** The line shows what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. If one of them differs at Send, the line shows the new terms, and nothing is written or sent. A caller of `send()` without such a line isn't checked.
+**Nobody asks on terms that he hasn't seen.** The line shows what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. What counts is what stood there at the press: take `terms()` of the asker in the event itself, before anything is awaited, and hand it to `send()`. If one of them differs, or nothing stood there yet, the line shows the present terms, and nothing is written or sent.
 
 | File | What it does |
 | --- | --- |
@@ -20,6 +20,6 @@ Turns an @ into an agent or a note, and hands what somebody asks to the module `
 
 ## Asking from another box
 
-Take the asker from the point `mention.asking` and call `send()`. `leave()` writes your words, `source` is the key that they will have, and `press` is the person's own click or key. Pass `signal`, so that a closed window frees the sending. The comment window does this in [sending.ts](../comment/window/sending.ts).
+Take the asker from the point `mention.asking` and call `send()`. `leave()` writes your words, `source` is the key that they will have, `press` is the person's own click or key, and `terms` is what `terms()` said in that event. Pass `signal`, so that a closed window frees the sending. The comment window does this in [sending.ts](../comment/window/sending.ts).
 
 An agent can be asked once exactly one driver for it is at the point `agent.drivers`. Until then its name can be written, and a Send is only a Send.
