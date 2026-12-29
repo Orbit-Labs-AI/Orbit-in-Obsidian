@@ -14,7 +14,7 @@ import { modelTitle } from "../../../shared/model/levels.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import {
   AlertBar, derived, fill, h, state,
-  type Child, type Ground, type Host, type Life, type Live, type Surface, type ThreadAuthor, type Words,
+  type Child, type Ground, type Host, type KernelScreen, type Life, type Live, type Surface, type ThreadAuthor, type Words,
 } from "../../../ui/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
@@ -114,7 +114,7 @@ export interface CommentEnv {
 
 export function createCommentEnv(
   around: Around,
-  surface: Surface<any, Stay>,
+  surface: Surface<KernelScreen, Stay>,
   on: { value: Key | null; peek(): Key | null },
   embedded: boolean,
 ): CommentEnv {

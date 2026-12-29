@@ -106,7 +106,13 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
     return thread;
   };
   /** The team says which folder is private; before that nothing of it is shared. */
-  const share = async (folder: string) => { await h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } })); await settle(); };
+  const share = async (folder: string) => {
+    const before = me.role();
+    h.device.orbit.setRole("maintainer");
+    try { await h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } })); }
+    finally { h.device.orbit.setRole(before); }
+    await settle();
+  };
   /** Lin's device. What either of them does is with the other after they have met. */
   const lin = async () => {
     const hers: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }, modules = [hers, anchorStand];

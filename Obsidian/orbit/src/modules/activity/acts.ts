@@ -5,13 +5,13 @@ import { opens, seeing, type Things } from "./things.ts";
 
 const STEP = 100, STEPS = 5;
 /** Where several events fit one change, the state that was reached says more than the field that was changed, and that more than that something was. */
-const best = (fits: readonly Event<any>[]): Event<any> => fits.reduce((first, one) => Number(Boolean(one.to)) * 2 + Number(Boolean(one.fields)) > Number(Boolean(first.to)) * 2 + Number(Boolean(first.fields)) ? one : first);
+const best = (fits: readonly Event[]): Event => fits.reduce((first, one) => Number(Boolean(one.to)) * 2 + Number(Boolean(one.fields)) > Number(Boolean(first.to)) * 2 + Number(Boolean(first.fields)) ? one : first);
 /** Only the order by hand, or what else its owner calls quiet. */
-const quiet = ({ of }: Event<any>, change: Change): boolean => !change.made && Object.keys(change.set).every(path => (of.quiet as readonly string[] | undefined)?.includes(path.split("/", 1)[0]!));
+const quiet = ({ of }: Event, change: Change): boolean => !change.made && Object.keys(change.set).every(path => (of.quiet as readonly string[] | undefined)?.includes(path.split("/", 1)[0]!));
 
 /** What the acts of the log say, by the events that their modules have declared. */
 export const actsSource = (things: Things, device: string): HappenedSource => {
-  const lineOf = async (look: Eye, { act, fresh }: { readonly act: Act; readonly fresh: boolean }, change: Change, event: Event<any>, at: number): Promise<Happened> => {
+  const lineOf = async (look: Eye, { act, fresh }: { readonly act: Act; readonly fresh: boolean }, change: Change, event: Event, at: number): Promise<Happened> => {
     const seen = seeing(look), now = seen.get(event.of, change.id), row = now ?? await look.asOf(event.of, change.id as never, event.is === "deleted" ? change.seen.at(-1) ?? act.act : act.act) as typeof now;
     const by = things.by(act.by), here = act.device === device;
     return {
@@ -28,7 +28,7 @@ export const actsSource = (things: Things, device: string): HappenedSource => {
         const past = await look.past({ most: STEP, ...place && { before: place }, ...until && { until }, ...of && { records: of }, ...visit && { arrived: visit.arrived } });
         since = past.since;
         for (const one of past.acts) {
-          const { act } = one, told = new Map<Change, Event<any>[]>();
+          const { act } = one, told = new Map<Change, Event[]>();
           for (const { event, change } of one.happened) if (!change.old && things.tells(event) && !quiet(event, change)) told.set(change, [...told.get(change) ?? [], event]);
           // Whoever looked while there was nothing yet has seen nothing of all this.
           const fresh = one.fresh || visit?.arrived === "";

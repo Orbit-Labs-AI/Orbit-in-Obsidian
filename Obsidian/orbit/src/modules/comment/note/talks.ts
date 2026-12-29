@@ -1,7 +1,7 @@
 import type { ThreadKey } from "../../../contracts/comment.ts";
 import {
   fill, h, list, sentence, Time,
-  type Child, type Entries, type Fact, type Group, type RowStay, type ToolbarAction, type Words,
+  type Child, type Fact, type Group, type RowStay, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { words } from "../window/words.ts";
 
@@ -25,15 +25,6 @@ const facts: readonly Fact<Talk>[] = [
   { id: "count", name: words.replyCount, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
   { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at } }) => who && at ? sentence(words.lastBy, { who, when: h(Time, { at }) }) : who ?? (at && h(Time, { at })) },
 ];
-const rowOf: Pick<Entries<Talk>, "id" | "name" | "after" | "belongs" | "more" | "facts"> = {
-  id: ({ thread }) => thread,
-  name: ({ first }) => first,
-  after: ({ state }) => state ?? null,
-  belongs: ({ passage }) => passage ? fill(words.passage, { words: passage }) : null,
-  more: ({ said }) => said ?? null,
-  facts,
-};
-
 export interface TalksOptions<T extends Talk> {
   /** Under which name this device remembers what is unfolded. */
   readonly id: string;
@@ -49,4 +40,11 @@ export interface TalksOptions<T extends Talk> {
 
 /** The one drawing of threads in a list: in the dialog, in the details of an item and in the sidebar. */
 export const talks = <T extends Talk>({ id, label, rows, onOpen, ...more }: TalksOptions<T>): Child =>
-  list<T>({ ...rowOf as unknown as Pick<Entries<T>, keyof typeof rowOf>, label, place: "comment." + id, empty: words.bare, rows, onOpen, ...more });
+  list<T>({
+    id: ({ thread }) => thread,
+    name: ({ first }) => first,
+    after: ({ state }) => state ?? null,
+    belongs: ({ passage }) => passage ? fill(words.passage, { words: passage }) : null,
+    more: ({ said }) => said ?? null,
+    facts, label, place: "comment." + id, empty: words.bare, rows, onOpen, ...more,
+  });

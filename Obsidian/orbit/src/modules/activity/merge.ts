@@ -148,7 +148,7 @@ export function gathered(lines: readonly Listed[], weight: (line: Listed) => num
 }
 
 /** How much an event says about its item. A state that was reached says the most, as long as it holds; that somebody changed something says the least. */
-export const weigh = (events: ReadonlyMap<string, Event<any>>, look: Pick<Look, "get">) => ({ event: id, item }: Pick<Happened, "event" | "item">): number => {
+export const weigh = (events: ReadonlyMap<string, Event>, look: Pick<Look, "get">) => ({ event: id, item }: Pick<Happened, "event" | "item">): number => {
   const event = events.get(id);
   if (!event) return 1;
   if (event.to) {
