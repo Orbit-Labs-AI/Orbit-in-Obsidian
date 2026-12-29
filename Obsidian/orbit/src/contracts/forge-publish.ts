@@ -31,7 +31,7 @@ const wishes = {
   message: maybe(text(5_000, { zh: "拉取请求的说明", en: "The words of the pull request" })),
 };
 
-/** Why a note can't go out now. The first one that holds is shown with its way out. */
+/** Why a note can't go out now. All that hold are given, the one that a person can do something about first. */
 export const stops = {
   "signed-out": { zh: "请先连接 GitHub。", en: "Connect to GitHub first." },
   "no-note": { zh: "只能发布 Markdown 笔记。", en: "Only Markdown notes can be published." },
@@ -46,6 +46,10 @@ export const stops = {
 export type Stop = keyof typeof stops;
 const stop = one(Object.keys(stops) as [Stop, ...Stop[]]);
 
+/**
+ * `sum` covers what goes out and where: account, as, repository, base, title, message, text, ticked, each of `files` with its bytes
+ * and what stands there, and `into` with its head. The rest helps to choose; the branch may get another number at its end.
+ */
 export const plan = shape({
   file: fileKey, path, account: orNull(account), project: orNull(key("project")), repositories: list(repository, 50),
   as, repository: orNull(repository), base: orNull(ref), branch: orNull(ref), title: text(256), message: text(5_000), ticked,

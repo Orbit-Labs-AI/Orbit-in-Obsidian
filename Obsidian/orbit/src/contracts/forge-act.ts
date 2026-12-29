@@ -58,7 +58,7 @@ export const verdicts = {
 export const reviewPull = operation({
   ...person, id: "forge.review-pull", feature: "forge.review",
   name: { zh: "审阅拉取请求", en: "Review a pull request" },
-  what: { zh: "对屏幕上的那次提交给出结论。之后有新提交、换了目标分支或已关闭，就不发出。不能审阅自己的拉取请求。", en: "Give a verdict on the commit that is on the screen. Nothing is sent after a push, another target branch or closing. Nobody reviews his own pull request." },
+  what: { zh: "对屏幕上的那次提交给出结论。之后有新提交、换了目标分支或已关闭，就不发出。自己的拉取请求只能评论，不能给出结论。", en: "Give a verdict on the commit that is on the screen. Nothing is sent after a push, another target branch or closing. One’s own pull request can only be commented on." },
   input: shape({ ...target, seen, verdict: one(verdicts), text: words }), output: shape({ review: number }), says: says("审阅", "Review"),
   refuses: { ...refusals, own: { zh: "这是你自己的拉取请求。", en: "This is your own pull request." }, "no-words": { zh: "请写明要修改什么。", en: "Say what should change." } },
 });
