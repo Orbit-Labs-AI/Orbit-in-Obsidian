@@ -1,10 +1,14 @@
-import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
 import { identities, people } from "../../shared/held.ts";
+import { mayChangeProject, projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+
+function checkRepositories(names: readonly string[] = []) {
+  if (!names.every(repository)) throw new Refusal("invalid", { zh: "请按 owner/name 格式填写仓库。", en: "Use owner/name for each repository." });
+}
 
 function matches(rows: Project[], called: string) {
   const key = called.trim(), value = fold(called);
@@ -47,26 +51,21 @@ export default implement(projectModule, context => {
     const deleted = action === "restore";
     const row = deleted ? (tx.visible.deleted(projects, key) ? tx.deleted(projects, key) : undefined) : (tx.visible.get(projects, key) ? tx.get(projects, key) : undefined);
     if (!row) throw missing();
-    const rule = projectRights[action], roles = new Set(["member"]);
-    if (solo && context.me === tx.by.person) roles.add("maintains");
-    if (!row.lead) roles.add("unowned");
-    if (tx.by.person === lead(tx, row)) roles.add("leads");
-    const maker = authorOf(row.$.made);
-    if (maker && tx.by.person === who(maker.person, row.$.made)) roles.add("made");
-    const state = deleted ? "deleted" : row.archived ? "archived" : "live";
-    if (!rule.roles.some(role => roles.has(role))) throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
-    if (rule.state !== "any" && rule.state !== state) throw new Refusal("unavailable", { zh: "当前状态下不能执行此操作", en: "Not available in this state" });
+    const allowed = mayChangeProject(context, tx, row, action, deleted);
+    if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
     return row;
   }
 
-  return { gives: { "project.old": oldProjects(context) }, operations: {
+  return { gives: { "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    createProject(tx, { name, again, about, note, files }) {
+    createProject(tx, { name, again, about, note, files, repositories }) {
+      checkRepositories(repositories);
       checkName(tx, name, undefined, again);
-      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
+      return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], repositories: repositories ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
+      checkRepositories(set.repositories?.add);
       const { name, ...fields } = set;
       if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
       else {

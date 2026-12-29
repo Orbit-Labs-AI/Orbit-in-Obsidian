@@ -86,7 +86,7 @@ export const DateSlip = component({
   const activeDay = state<Day>(initialDay);
   const inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
   let dayTouched = false, timeTouched = false, repeatTouched = false;
   let lastSavedDate = start.savedDate, lastSavedTime = start.savedTime, lastSavedRepeat = start.savedRepeat;
 
@@ -546,7 +546,7 @@ export const DateField = component({
     return createElement("div", ui.at(undefined, { open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: true,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

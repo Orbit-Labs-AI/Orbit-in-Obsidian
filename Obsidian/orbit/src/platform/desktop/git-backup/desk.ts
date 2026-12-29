@@ -3,6 +3,7 @@ import type { Guard } from "../../../contracts/guard.ts";
 import { heldPage, heldReasons, stopCauses, type HeldWhy } from "../../../contracts/sync.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { preferredGit } from "./automation.ts";
 import { accepts, type BackupLoop, type GitCarrier, type GitCarrierOptions } from "../git-carrier/index.ts";
 import { explained, Trouble } from "../git-carrier/trouble.ts";
 import { historyBranch } from "./checkpoint.ts";
@@ -13,7 +14,7 @@ export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "progr
 }
 
 type Setup = (options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null) =>
-  Pick<GitDesk, "review" | "confirm"> & Pick<RecordHost, "approved">;
+  Pick<GitDesk, "review" | "confirm"> & Pick<RecordHost, "approved"> & { activate?(choice: GitChoice, signal: AbortSignal): Promise<void> };
 type Catalogue = (open: (signal: AbortSignal) => Promise<{ repo: GitRepository; binding: string | null }>) =>
   Pick<GitDesk, "worktrees" | "saves">;
 
@@ -40,10 +41,10 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
   let mode: AbortController | undefined;
   let state = off, receipt: SignedReceipt | null = null;
   let holds = new Map<string, HeldWhy>(), revision = 0;
-  const access = setup(options, () => choice, () => guard);
+  const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard);
   const browse = catalogue(async signal => {
     const deviceDir = await options.deviceDir();
-    const repo = await openGit(options.root, signal, { deviceDir, gitPath: choice?.program ?? "" });
+    const repo = await openGit(options.root, signal, { deviceDir, gitPath: await preferredGit(options, choice?.program) });
     try { return { repo, binding: await access.approved(repo, signal) }; }
     catch (error) { await repo.dispose(); throw error; }
   });
@@ -130,6 +131,12 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       }, { once: true });
       ready = ready.then(async () => {
         if (life.aborted) return;
+        try { await access.activate?.(next, life); }
+        catch (error) {
+          if (!life.aborted) { state = { ...off, ...stopped(error) }; changed(); }
+          return;
+        }
+        if (life.aborted) return;
         if (protect && accepts(next, "sync")) await carrier.configure(next);
         else if (protect && accepts(next, "backup")) {
           state = { ...off, phase: "working", cause: null, waiting: 1 };
@@ -147,9 +154,12 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       await carrier.recordNow(signal);
       return state;
     },
-    review: signal => access.review(signal),
-    async confirm(action, version, signal) {
-      const accepted = await access.confirm(action, version, signal);
+    review: (signal, maintainer) => access.review(signal, maintainer),
+    async confirm(action, version, signal, authorize, handback) {
+      const accepted = await access.confirm(action, version, signal, authorize, handback && (async () => {
+        await handback();
+        await ready;
+      }));
       if (accepted && choice?.backup) carrier.online();
       return accepted;
     },

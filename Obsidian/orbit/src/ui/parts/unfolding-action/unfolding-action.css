@@ -10,13 +10,18 @@
     padding-inline: var(--orbit-inset) 10px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    font-size: var(--orbit-text);
     white-space: nowrap;
     cursor: pointer;
   }
 
+  /* A sign alone stays quiet; with its word it is a button like any other. */
+  .orbit-unfolding-action[data-words="shown"] {
+    color: var(--orbit-here);
+  }
+
   .orbit-unfolding-action:is([data-words="unfold"], [data-words="shown"]):first-child {
-    margin-inline-start: calc(-1 * var(--orbit-inset));
+    margin-inline-start: max(-14px, calc(-1 * var(--orbit-inset)));
   }
 
   .orbit-unfolding-action[data-words="icon"] {
@@ -30,8 +35,8 @@
 
   .orbit-unfolding-action:is(:hover, [aria-expanded="true"], [aria-pressed="true"], [data-show-focus]:focus),
   .orbit-unfolding-action:focus-visible:not([data-quiet-focus]) {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
+    background: var(--orbit-touched);
+    color: var(--orbit-here);
   }
 
   .orbit-unfolding-action[data-tone="here"] {
@@ -39,12 +44,17 @@
     font-weight: 600;
   }
 
-  .orbit-unfolding-action[data-tone="danger"]:is(:hover, :focus-visible) {
+  .orbit-unfolding-action[data-tone="danger"]:is([data-words="shown"], :hover, :focus-visible) {
     color: var(--orbit-crit);
   }
 
   .orbit-unfolding-action:is([data-blocked], [aria-busy]) {
     cursor: default;
+  }
+
+  .orbit-unfolding-action[data-blocked]:is(*, :hover) {
+    background: none;
+    color: var(--orbit-soft);
   }
 
   .orbit-unfolding-action[data-blocked] > .orbit-icon {
@@ -69,6 +79,12 @@
     visibility: hidden;
   }
 
+  @media (hover: none) {
+    .orbit-unfolding-action[data-words="unfold"]:not([data-blocked], [data-tone="danger"]) {
+      color: var(--orbit-here);
+    }
+  }
+
   @media (hover: hover) {
     .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) {
       padding-inline: var(--orbit-inset);
@@ -83,7 +99,7 @@
       align-items: center;
       padding-inline: 4px 12px;
       border-radius: 0 var(--orbit-round) var(--orbit-round) 0;
-      background: var(--orbit-near);
+      background: var(--orbit-touched);
       translate: -100% 0;
       clip-path: inset(0 100% 0 0);
       transition: clip-path var(--orbit-quick) 60ms, translate 0s 220ms;

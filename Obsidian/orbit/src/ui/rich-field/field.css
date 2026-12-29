@@ -2,13 +2,16 @@
   .orbit-field {
     --orbit-field-max: min(45vh, 360px);
     min-width: 0;
-    border: 1px solid var(--background-modifier-border);
+    /* A soft ground and one line below it, which takes the accent while one writes. */
+    border: 1px solid transparent;
     border-radius: min(var(--input-radius), var(--radius-m));
-    background: var(--background-modifier-form-field);
+    background: linear-gradient(var(--orbit-line-below), var(--orbit-line-below)) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
+    --orbit-line-below: var(--orbit-edge, var(--background-modifier-border-hover));
+    --orbit-line-high: 1px;
   }
   .orbit-field:focus-within {
-    border-color: var(--background-modifier-border-focus);
-    box-shadow: inset 0 0 0 1px var(--background-modifier-border-focus);
+    --orbit-line-below: var(--orbit-here, var(--background-modifier-border-focus));
+    --orbit-line-high: 2px;
   }
   .orbit-field :is(.cm-editor, .cm-editor.cm-focused, .cm-content, .cm-content:focus, textarea, textarea:focus, textarea:focus-visible) {
     border: 0 !important;
@@ -258,7 +261,7 @@
     opacity: 1 !important;
     background: var(--orbit-near, var(--background-modifier-hover)) !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
-    box-shadow: inset 0 0 0 1px var(--orbit-line, var(--background-modifier-border)) !important;
+    box-shadow: none !important;
     cursor: default !important;
   }
   .orbit-writing-bar {
@@ -308,9 +311,9 @@
     margin-inline-start: 4px;
     padding: 1px 8px;
     min-height: 22px;
-    border: 1px solid var(--background-modifier-border);
+    border: 0;
     border-radius: var(--button-radius);
-    background: var(--background-secondary);
+    background: none;
     color: var(--text-accent) !important;
     font-family: var(--font-interface);
     font-size: var(--font-ui-smaller);
@@ -319,9 +322,7 @@
     cursor: pointer;
   }
   .orbit-note-pick-action:hover {
-    border-color: var(--background-modifier-border-hover);
     background: var(--background-modifier-hover);
-    color: var(--text-normal);
   }
   .orbit-note-pick-action:focus-visible {
     outline: 2px solid var(--background-modifier-border-focus);
@@ -376,6 +377,10 @@
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
   }
+  .orbit-note-mark-line[data-orbit-tone="muted"] {
+    outline: 1px dotted var(--text-faint);
+    outline-offset: -1px;
+  }
   .orbit-note-mark-line[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
@@ -413,40 +418,43 @@
   }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.25em;
-    margin-inline-start: 0.4em;
+    display: inline-block;
+    margin-inline-start: 4px;
+    padding: 0 4px;
     border-radius: var(--radius-s);
     color: var(--orbit-soft);
     font-family: var(--font-interface);
-    font-size: 0.8125em;
-    line-height: 1;
-    white-space: nowrap;
+    font-size: min(var(--font-ui-smaller), 0.75em);
+    line-height: var(--line-height-normal);
     vertical-align: baseline;
   }
-  .orbit-note-mark-badge-icon {
-    align-self: center;
+  .orbit-note-mark-badge-icon svg {
+    inline-size: 1em;
+    block-size: 1em;
+    vertical-align: -0.125em;
+    margin-inline-end: 0.25em;
   }
-  .orbit-note-mark-badge-icon > svg {
-    display: block;
-    inline-size: 1.125em;
-    block-size: 1.125em;
+  .orbit-note-mark-badge::after {
+    content: attr(data-orbit-text);
   }
+  .orbit-note-mark-badge[data-orbit-label]::after {
+    content: attr(data-orbit-text) / attr(data-orbit-label);
+  }
+  /* What can be pressed is flat, sign and word in the accent; what only states a fact stays quiet. */
   button.orbit-note-mark-badge {
+    color: var(--orbit-here);
     cursor: pointer;
   }
   button.orbit-note-mark-badge:hover {
-    color: var(--orbit-ink);
+    background: var(--background-modifier-hover);
   }
   button.orbit-note-mark-badge:focus-visible {
     outline: 2px solid var(--orbit-focus);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
   .orbit-note-panel {
     margin-block: 6px;
     padding: 8px 10px;
-    border: 1px solid var(--background-modifier-border);
     border-radius: var(--radius-m);
     background: var(--background-secondary);
     font-family: var(--font-interface);

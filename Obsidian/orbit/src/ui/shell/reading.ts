@@ -1,6 +1,6 @@
 import type { MarkdownPostProcessorContext } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
-import { drawnFrom } from "../../shared/markdown/shown.ts";
+import { drawnFrom, type Drawn } from "../../shared/markdown/shown.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 
@@ -8,10 +8,61 @@ import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-container, mjx-assistive-mml, .mod-header, .mod-footer";
 const WORDLESS = "img, video, audio, iframe, canvas, svg, .internal-embed, hr";
 
+export function guardBlock<A extends unknown[]>(draw: (...args: A) => void | Promise<void>, report: (error: unknown) => void) {
+  return (...args: A) => {
+    try {
+      const work = draw(...args);
+      if (work) return work.catch(report);
+    } catch (error) { report(error); }
+  };
+}
+
 /** Obsidian tells which lines a drawn section shows only while it draws, so the way to ask again is kept with each. */
 export class Sections {
   readonly #asked = new WeakMap<Element, MarkdownPostProcessorContext>();
   readonly hear = (element: HTMLElement, context: MarkdownPostProcessorContext) => { this.#asked.set(element, context); };
+
+  /** The note that was read last, with its tree and where its lines begin. */
+  #read: { readonly raw: string; readonly text: string; readonly tree: MarkdownTree; readonly lines: readonly number[] } | null = null;
+  readonly #known = new WeakMap<Element, { readonly tree: MarkdownTree; readonly drawing: string; readonly drawn: Drawn }>();
+
+  #reading(raw: string) {
+    if (this.#read?.raw === raw) return this.#read;
+    const { text } = new FileText(raw);
+    return this.#read = { raw, text, tree: parse(text), lines: [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)] };
+  }
+
+  lineOf(at: number, now: string): number {
+    const { lines } = this.#reading(now);
+    let low = 0, high = lines.length - 1;
+    while (low < high) { const middle = low + high + 1 >> 1; if (lines[middle]! <= at) low = middle; else high = middle - 1; }
+    return low;
+  }
+
+  /** Where in the window the row stands that shows this character, in a section that is drawn. */
+  rowOf(at: number, element: Element, now: string): number {
+    const { raw, text, tree, lines } = this.#reading(now), box = element.getBoundingClientRect(), info = this.#asked.get(element)?.getSectionInfo(element as HTMLElement);
+    if (!info || info.text !== raw) return box.top;
+    const section = { from: lines[info.lineStart]!, to: (lines[info.lineEnd + 1] ?? text.length + 1) - 1 };
+    const nodes: Text[] = [], walker = element.ownerDocument.createTreeWalker(element, 4);
+    let drawing = "";
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) if (!node.parentElement!.closest(NOT_OF_THE_NOTE)) { nodes.push(node); drawing += node.data; }
+    let known = this.#known.get(element);
+    if (known?.tree !== tree || known.drawing !== drawing) this.#known.set(element, known = { tree, drawing, drawn: drawnFrom(tree, section, drawing) });
+    let left = known.drawn.toDrawn(at, Math.min(at + 1, section.to))?.from;
+    if (left === undefined) return box.top;
+    for (const node of nodes) {
+      if (left < node.data.length) {
+        const range = element.ownerDocument.createRange();
+        range.setStart(node, left);
+        range.setEnd(node, left + 1);
+        const row = range.getBoundingClientRect();
+        return row.height ? row.top : box.top;
+      }
+      left -= node.data.length;
+    }
+    return box.top;
+  }
 
   #sectionsIn(range: Range): readonly HTMLElement[] {
     const at = (node: Node) => {
