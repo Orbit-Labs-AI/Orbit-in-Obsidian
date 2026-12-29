@@ -11,8 +11,12 @@ import { openLayer } from "../../src/ui/layers.ts";
 import { Life, type Win } from "../../src/ui/life.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { Button } from "../../src/ui/parts/button/button.ts";
+import { long } from "../../src/ui/long.ts";
 import { DateField } from "../../src/ui/parts/date-field/date-field.ts";
+import { formatRepeat, parseRepeat } from "../../src/ui/parts/date-field/calendar.ts";
 import { openDialog } from "../../src/ui/parts/dialog/matter.ts";
+import { LoadingState } from "../../src/ui/parts/loading-state/loading-state.ts";
+import { PickerList, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
 import { styles } from "./kit/serve.ts";
 import { presses } from "../../src/ui/shell/press.ts";
 import { refusals } from "../../src/ui/shell/refusal.ts";
@@ -242,4 +246,155 @@ test("unified stylesheet entry bundles all shared UI layers and component styles
   }
   const buildScript = readFileSync(join(orbit, "scripts/build.ts"), "utf8");
   assert.ok(buildScript.includes('styleEntry = "src/ui/styles.css"'));
+});
+
+test("long list virtualization slices large key lists with spacer heights and keeps focused items mounted", { tags: ["ui.chunked-lists"] }, () => {
+  const env = domHost();
+  try {
+    const keys = signal(Array.from({ length: 400 }, (_, i) => `row-${i}`));
+    const guess = signal(32);
+    const list = long({ life: env.life, ground: env.ground }, keys, { guess });
+    assert.equal(list.index("row-250"), 250);
+    assert.equal(list.top(10), 320);
+    const drawn = list.drawn(300);
+    assert.ok(drawn.some(entry => entry.index === 300), "focused off-screen row stays mounted");
+    assert.ok(list.span.value.to < 400, "does not mount all 400 rows at once");
+    assert.ok(list.span.value.below > 0, "below spacer accounts for unmounted tail rows");
+  } finally {
+    env.dispose();
+  }
+});
+
+test("picker list caps large option lists at 150 rows with type-to-filter and repeat schedules parse and format", { tags: ["ui.field-pickers"] }, async () => {
+  const env = domHost();
+  const prevDoc = globalThis.document;
+  (globalThis as unknown as { document: Document }).document = env.dom.document;
+  try {
+    const options: PickerOption[] = Array.from({ length: 200 }, (_, i) => ({
+      id: `item-${i}`,
+      label: [`条目 ${i}`, `Item ${i}`],
+    }));
+    const query = signal("");
+    const selected: string[] = [];
+    const place = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(place);
+    const mounted = mount(env.host, place, () =>
+      h(PickerList, {
+        spec: {
+          label: ["选择", "Pick"],
+          options,
+          kind: "notes",
+          workspace: "personal",
+          wakeableOnly: false,
+          multiple: true,
+          selectedIds: () => selected,
+          query,
+          showSearch: true,
+          inline: true,
+          onSelect: opt => { selected.push(opt.id); },
+          onClose: () => {},
+        },
+      }),
+    );
+    try {
+      env.flushFrames();
+      const rows = place.querySelectorAll('[role="option"]');
+      assert.ok(rows.length > 0 && rows.length <= 150, `virtualized within 150-row cap, got ${rows.length}`);
+      assert.ok(place.textContent?.includes("Showing 150 of 200"), "shows 150 of 200 cap notice");
+      query.value = "Item 199";
+      await new Promise(resolve => setTimeout(resolve, 0));
+      env.flushFrames();
+      const narrowed = place.querySelectorAll('[role="option"]');
+      assert.equal(narrowed.length, 1);
+      assert.ok(narrowed[0]!.textContent?.includes("Item 199"));
+      (narrowed[0] as HTMLElement).click();
+      assert.deepEqual(selected, ["item-199"]);
+    } finally {
+      mounted.end();
+    }
+    assert.deepEqual(parseRepeat("every 2 weeks"), { kind: "every", n: 2, unit: "weeks" });
+    assert.equal(formatRepeat("every 2 weeks", "en"), "Every 2 weeks");
+    assert.equal(formatRepeat("weekdays", "zh"), "每个工作日");
+  } finally {
+    (globalThis as unknown as { document: Document }).document = prevDoc;
+    env.dispose();
+  }
+});
+
+test("loading state paints skeleton on open, reports slow progress, and transitions to FailedState with Retry on timeout", { tags: ["ui.initial-view"] }, async () => {
+  const env = domHost();
+  try {
+    let retries = 0;
+    const place = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(place);
+    const mounted = mount(env.host, place, () =>
+      h(LoadingState, {
+        kind: "skeleton",
+        delay: 100,
+        slowAfter: 500,
+        deadline: 1000,
+        onRetry: () => { retries += 1; },
+      }),
+    );
+    try {
+      env.flushFrames();
+      assert.equal(place.querySelector(".orbit-loading-state")?.getAttribute("data-stage"), "grace");
+      const tick = async () => { await new Promise(resolve => setTimeout(resolve, 0)); env.flushFrames(); };
+      env.clock.pass(150);
+      await tick();
+      assert.equal(place.querySelector(".orbit-loading-state")?.getAttribute("data-stage"), "active");
+      assert.ok(place.querySelector(".orbit-loading-state-skeleton"), "renders skeleton");
+      env.clock.pass(400);
+      await tick();
+      assert.equal(place.querySelector(".orbit-loading-state")?.getAttribute("data-stage"), "slow");
+      env.clock.pass(500);
+      await tick();
+      assert.equal(place.querySelector(".orbit-loading-state")?.getAttribute("data-stage"), "timed-out");
+      const retryBtn = place.querySelector(".orbit-failed-state button") as HTMLButtonElement | null;
+      assert.ok(retryBtn, "timeout renders FailedState with Retry button");
+      retryBtn.click();
+      await tick();
+      assert.equal(retries, 1);
+      assert.equal(place.querySelector(".orbit-loading-state")?.getAttribute("data-stage"), "grace");
+    } finally {
+      mounted.end();
+    }
+  } finally {
+    env.dispose();
+  }
+});
+
+test("mounted orbit-root survives window adoption without remounting its component state", { tags: ["ui.move-window"] }, () => {
+  const env = domHost();
+  try {
+    let setupRuns = 0;
+    const Probe = component({
+      id: "move-probe",
+      name: ["探针", "Probe"],
+      purpose: ["探针", "Probe"],
+      props: {},
+      words: {},
+      role: "group",
+      keys: [],
+      states: { rest: ["平时", "At rest"] },
+    }, () => {
+      setupRuns += 1;
+      return () => createElement("span", { class: "orbit" }, `runs:${setupRuns}`);
+    });
+    const place = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(place);
+    const mounted = mount(env.host, place, () => h(Probe, {}));
+    try {
+      env.flushFrames();
+      assert.equal(setupRuns, 1);
+      mounted.element.dispatchEvent(new env.win.Event("orbit-moved"));
+      env.flushFrames();
+      assert.equal(setupRuns, 1, "adoption keeps component instance alive");
+      assert.equal(mounted.element.textContent, "runs:1");
+    } finally {
+      mounted.end();
+    }
+  } finally {
+    env.dispose();
+  }
 });
