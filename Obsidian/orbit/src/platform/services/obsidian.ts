@@ -62,6 +62,8 @@ import { createObsidianSplitHost } from "./split-host.ts";
 import { createMoveHost, createLinkHost } from "./split-moves.ts";
 import { linkHost, moveHost } from "../../contracts/split-moves.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { localNotes } from "../../contracts/document.ts";
+import { localNoteHost } from "./local-notes.ts";
 import { createObsidianTemplateHost } from "./templates.ts";
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
@@ -348,6 +350,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
       return { unrepaired: res.unrepaired.map(item => ({ path: item.path, original: item.original })) };
     },
   };
+  const templates = createObsidianTemplateHost(app);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer(obsidianSettings, { for: ({ signal }) => createObsidianSettings(app.vault, signal) }),
@@ -367,7 +370,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer(moveHost, createMoveHost(app)), offer(linkHost, createLinkHost(app)),
     offer<ListHost>(listHost, onScreen.host),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
-    offer<TemplateHost>(templateHost, createObsidianTemplateHost(app)),
+    offer<TemplateHost>(templateHost, templates),
+    offer(localNotes, localNoteHost(app.vault, borrowed.get("newMarkdown"), templates, error => attachedOrbit?.report("document.birth", error))),
   ];
   if (desktop) {
     const service = await (await import("../desktop/banners.ts")).obsidianBanners(app);

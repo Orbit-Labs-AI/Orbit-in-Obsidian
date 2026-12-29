@@ -54,6 +54,7 @@
 | [管理任务](guide/tasks.zh-CN.md) | 怎样记下要做的事，看清接下来做什么？ |
 | [安排看板的显示方式](guide/board.zh-CN.md) | 怎样得到需要的视图，并把它保存下来？ |
 | [看清任务之间的先后](guide/plan.zh-CN.md) | 先要做什么，全部什么时候能完成？ |
+| [按日期安排](guide/calendar.zh-CN.md) | 哪一天有什么事，怎样改到另一天？ |
 | [笔记里的任务](guide/note-tasks.zh-CN.md) | 怎样把笔记里的一行变成任务，并让两边保持一致？ |
 | [把一个项目放在一起](guide/projects.zh-CN.md) | 怎样把同一个目标的笔记、文件夹和任务归到一起？ |
 | [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |

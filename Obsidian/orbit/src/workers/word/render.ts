@@ -1,7 +1,8 @@
 import type { StillDocument } from "../../shared/still.ts";
 import type { StillPaperSize } from "../../shared/still-theme.ts";
 import type { WordExportResult } from "../../shared/word-export.ts";
-import { exportWord } from "./export.ts";
+import { buildWord } from "./export.ts";
+import { buildNoteHeading } from "./heading.ts";
 import { mergeTheme, themeForLanguage } from "./themes.ts";
 
 export async function renderStillToWordBytes(
@@ -18,5 +19,5 @@ export async function renderStillToWordBytes(
       differentFirstPage: false,
     },
   });
-  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
+  return buildWord(doc, { theme, ...(availableFonts && { availableFonts }) }, buildNoteHeading);
 }
