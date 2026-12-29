@@ -203,6 +203,7 @@
 | `reaction` | Reaction | 回应 | 在评论或消息下用表情作答。 | 表态 | 通用 |
 | `reading-view` | Reading view | 阅读视图 | Obsidian 中只读不改的笔记显示方式。 | — | 通用 |
 | `ready` | Ready | 可开始 | 指前置都已完成、开始日期已到、可以动手的任务。 | — | 通用 |
+| `rearrange` | Rearrange | 重组 | 把内容移到另一篇笔记、按小标题拆分笔记、合并笔记，并可以整个撤回。 | — | 通用 |
 | `reason` | Reason | 理由 | 投票、决策、取消或退回任务时说明的原因。 | — | 通用 |
 | `recent-search` | Recent search | 最近的搜索 | 这台设备上最近搜过的内容，搜索框空着时列出来。 | — | 通用 |
 | `recipient` | Recipient | 收件人 | 消息或请求发给谁。 | — | 通用 |

@@ -26,6 +26,7 @@
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 | [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
+| [查看团队做了什么](guide/team-done.zh-CN.md) | 我不在的时候发生了什么？ |
 
 ## 通用指南页面
 
@@ -64,6 +65,7 @@
 | [笔记里的任务](guide/note-tasks.zh-CN.md) | 怎样把笔记里的一行变成任务，并让两边保持一致？ |
 | [把一个项目放在一起](guide/projects.zh-CN.md) | 怎样把同一个目标的笔记、文件夹和任务归到一起？ |
 | [做决定](guide/decide.zh-CN.md) | 怎样比较几个办法，以后还知道当初为什么这样选？ |
+| [让事情自动进行](guide/automate.zh-CN.md) | 怎样设置自动进行的步骤或规则，怎样停下来？ |
 
 ### Agent
 
@@ -84,6 +86,8 @@
 | [找回以前写的内容](guide/find.zh-CN.md) | 我把它写在哪里了？ |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
+| [回看做过的事](guide/done.zh-CN.md) | 上周我和我的 Agent 做了什么？ |
+| [看懂统计数字](guide/numbers.zh-CN.md) | 我写了多少、完成了多少，每个数字是怎么算的？ |
 
 ### 文件和设备
 
