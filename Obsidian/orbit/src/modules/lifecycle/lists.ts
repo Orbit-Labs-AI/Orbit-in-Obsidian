@@ -4,6 +4,7 @@ import type { FileRegister } from "../../contracts/document.ts";
 import {
   archiveFolder,
   archiveOf,
+  attachmentListPathAllowed,
   attachmentLists,
   inArchive,
   listFinds,
@@ -38,7 +39,6 @@ export interface SyncListsResult {
 const SYNC_DELAY_MS = 200;
 const MAX_LIST_BYTES = 33_554_432;
 const MAX_LIST_ROWS = 100_000;
-const PROTECTED_ROOT = /^(?:orbit|collaboration|private|私人|私有)$/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -85,14 +85,7 @@ export function comparePathParts(a: string, b: string): number {
 }
 
 export function isValidListPath(raw: string): boolean {
-  const clean = normalizeVaultPath(raw);
-  if (!clean || clean.length > 1000 || !/\.json$/i.test(clean)) return false;
-  if (raw.includes("\\") || raw.startsWith("/")) return false;
-  const parts = clean.split("/");
-  if (parts.length < 2) return false;
-  if (parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
-  if (PROTECTED_ROOT.test(parts[0]!)) return false;
-  return true;
+  return attachmentListPathAllowed(raw);
 }
 
 export function buildForwarder(edges: readonly MoveEdge[]): (path: string) => string {

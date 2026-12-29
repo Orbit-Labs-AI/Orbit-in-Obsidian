@@ -37,22 +37,6 @@ Marks Chinese public holidays and adjusted workdays in the calendar view. Affect
 | `true` | The calendar marks Chinese holidays and the days worked instead. |
 | `false` | The calendar doesn't mark Chinese holidays. |
 
-### Reminder count in the status bar (`calendar.reminder-count`)
-
-Shows the number of unread reminders in the desktop status bar, where you can select it to open the Inbox.
-
-| Property | Value |
-| --- | --- |
-| Normal | `true` |
-| Type and limits | `boolean` |
-| Who may set it | Person (all devices) |
-| Level | Advanced |
-
-| Value | Sentence |
-| --- | --- |
-| `true` | Show the reminder count in the status bar. |
-| `false` | Hide the reminder count in the status bar. |
-
 ### Task due reminders (`calendar.reminders`)
 
 Sends daily reminders starting three days before a task's due date until the task is completed, canceled, or rescheduled.

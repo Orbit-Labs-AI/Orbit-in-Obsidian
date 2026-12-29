@@ -73,7 +73,7 @@ No output.
 
 ### Connect a program (`tool.create-access`)
 
-Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things, and asks before it changes anything.
+Lets a program on this computer work in this vault on your behalf. It reads what you can read, except private things. Changes that can be undone go ahead; everything else asks you first. You can have it ask first for more kinds of change, and disconnect it at any time.
 
 | Property | Value |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 English | [简体中文](delivery.zh-CN.md) | [Reference index](README.md)
 
-Ask an agent on one device to answer a shared comment and see its receipts.
+Ask an agent on one device to answer a shared comment or message and see its receipts.
 
 | Property | Value |
 | --- | --- |
@@ -15,7 +15,7 @@ Ask an agent on one device to answer a shared comment and see its receipts.
 
 ### Decide who can ask this agent (`delivery.allow`)
 
-Allows or declines requests from a trusted device. A null decision clears the device rule so the next request asks again. For a single request, choose allow or decline.
+Allows or declines requests from a trusted device for shared comments or messages. A null decision clears the device rule so the next request asks again. For a single request, choose allow or decline.
 
 | Property | Value |
 | --- | --- |
@@ -78,7 +78,7 @@ No output.
 
 ### Ask an agent on another device (`delivery.send`)
 
-Confirms the device and payer, then sends a request about a shared comment, without note text.
+Confirms the device and payer, then sends a request about a shared comment or message, without note text.
 
 | Property | Value |
 | --- | --- |
