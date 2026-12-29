@@ -103,17 +103,15 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
 
 export function linesOf(known: Known): readonly Line[] {
   const next = todo(known), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one]));
+  if (blocked && next) return [next];
   const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting;
   return [
     ...next ? [next] : [], ...sentences(known), ...accounts.map(one => rowOf(one, payers.get(one.account))),
-    ...blocked || offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
+    ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
   ];
 }
 
 export const drawAccounts: Lines = (stay: Stay, show) => {
-  if (!stay.may(status, {}).yes) return show([say("model.elsewhere",
-    "手机上还不能连接账号，也不能让 Agent 回答。请在电脑上连接；下面的要求在你所有的设备上都有效。",
-    "On a phone no account can be connected and no agent answers yet. Connect one on a computer; what you ask of answers below holds on all your devices.")]);
   const known: Partial<Record<keyof Known, unknown>> = {}, all = { now: status, kept: listKept, payers: listAccounts, models: listModels, usage: listUsage } satisfies Record<keyof Known, AnyOperation>;
   const names = Object.keys(all) as (keyof Known)[];
   for (const name of names) stay.answer(all[name] as Operation<Of<typeof status.input>, unknown, any>, {}, answer => {

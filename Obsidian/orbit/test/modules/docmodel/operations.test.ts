@@ -8,6 +8,7 @@ import type { Module } from "../../../src/kernel/index.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import type { Cut } from "../../kit/world/world.ts"
 import { DELTA, Desk, desk, deskWithRuns, onEngine, TEXT } from "./desk.ts"
+import { dice } from "../../shared/markdown/world.ts"
 import { Crash } from "./pages.ts"
 import type { Moment } from "./pages.ts"
 
@@ -33,6 +34,62 @@ test("an agent reads the outline, then one section, and changes what it has read
   const [origin] = one.pages.origins.slice(-1)
   assert.deepEqual(origin, { is: "orbit", by: { person: "ada", agent: { id: "alphaino" } }, module: "docmodel" })
   await one.close()
+})
+
+test("a cut place keeps the unseen end, also in a section, a row or the next page", { tags: ["docmodel.patch", "docmodel.read-by-places"] }, async () => {
+  for (const form of ["block", "section", "row", "after"]) {
+    const long = "start " + "河".repeat(290) + " hidden"
+    const body = form === "row" ? "| A | B |\n| - | - |\n| " + long + " | C |" : long
+    const text = (form === "section" ? "# Title\n\n" : form === "after" ? "Earlier\n\n" : "") + body + "\n"
+    const one = await desk({ [DELTA]: text })
+    const section = form === "section" ? (await one.finish(one.agent.call(getOutline, { file: DELTA }))).headings[0]!.at : undefined
+    const first = await one.read({ file: DELTA, ...(section && { at: section }), budget: 200 })
+    assert.equal(first.section, undefined)
+    const { version: since, blocks } = first.next ? await one.read({ file: DELTA, budget: 200, after: first.next }) : first
+    const { at, cut, text: shown } = blocks[0]!
+    assert.ok(cut && shown.includes("start") && !shown.includes("hidden"), form)
+    for (const edit of [{ do: "replace", at, text: "short" }, { do: "remove", at }, { do: "words", at, find: "hidden", text: "" }] as const) {
+      const no = await one.refused({ file: DELTA, since, edits: [edit] })
+      assert.match(no.says.en, /budget.*words/)
+      assert.match(no.says.zh, /budget.*words/)
+    }
+    if (section) {
+      await one.refused({ file: DELTA, since, edits: [{ do: "remove", at: section }] })
+      const full = await one.read({ file: DELTA, since, at: section })
+      assert.ok(full.section)
+      await one.patch({ file: DELTA, since, dryRun: true, edits: [{ do: "replace", at: full.section, text: "# Short" }] })
+    }
+    assert.equal(one.pages.files.get(DELTA), text)
+    const again = await one.read({ file: DELTA, at, since, budget: 1000 })
+    assert.equal(again.blocks[0]!.cut, undefined)
+    assert.ok(again.blocks[0]!.text.includes("hidden"))
+    assert.notEqual(at, again.blocks[0]!.at)
+    await one.patch({ file: DELTA, since, edits: [{ do: "words", at, find: "start", text: "begin" }] })
+    assert.equal(one.pages.files.get(DELTA), text.replace("start", "begin"))
+    await one.close()
+  }
+})
+
+test("one edit at a random budget never takes unseen characters", { tags: ["docmodel.patch", "docmodel.read-by-places"] }, async () => {
+  const d = dice(9030)
+  for (let i = 0; i < 40; i++) {
+    const budget = 200 + d.below(300)
+    const text = "River " + "河🌊".repeat(10 + d.below(210)) + " end\n"
+    const one = await desk({ [DELTA]: text })
+    const { blocks, version: since } = await one.read({ file: DELTA, budget })
+    const { at, text: seen } = blocks[0]!
+    const input = { file: DELTA, since, edits: [{ do: "replace", at, text: "Short" } as const] }
+    if (seen === text.trimEnd()) {
+      await one.patch(input)
+      assert.equal(one.pages.files.get(DELTA), "Short\n")
+    } else {
+      await one.refused(input)
+      assert.equal(one.pages.files.get(DELTA), text)
+      await one.patch({ file: DELTA, since, edits: [{ do: "insert", at, text: "After" }] })
+      assert.equal(one.pages.files.get(DELTA), text + "\nAfter\n")
+    }
+    await one.close()
+  }
 })
 
 test("a refusal says in words what stands there now, and with what it says the second try gets through", { tags: ["docmodel.patch"] }, async () => {
