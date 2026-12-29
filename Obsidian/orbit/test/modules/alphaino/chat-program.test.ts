@@ -1,6 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { createQuestion, readingOf, readings, turns, type Brought } from "../../../src/contracts/alphaino.ts";
+import { answerOf, createQuestion, getChat, readingOf, readings, turns, type Brought } from "../../../src/contracts/alphaino.ts";
 import { privateFiles } from "../../../src/contracts/services.ts";
 import { offer, updateSettings } from "../../../src/kernel/index.ts";
 import { forModel } from "../../../src/modules/alphaino/history.ts";
@@ -73,4 +73,47 @@ test("the model sees only the newest whole pairs that fit, without stray answers
   ] };
   deepStrictEqual(forModel(page, 7), { exchanges: [["q1", "a2"]], earlier: 10 });
   deepStrictEqual(forModel(page, 8), { exchanges: [["q0", "a0"], ["q1", "a2"]], earlier: 8 });
+});
+
+test("three questions get one private answer each, in order, with earlier exchanges once in every provider request", { tags: ["alphaino.live-answer", "alphaino.correct"] }, async t => {
+  const { lab, request, chat } = await written();
+  t.after(() => lab.device.close());
+  const { me } = lab.orbit;
+  lab.door.play = () => {};
+  const pending = [await lab.send(request)];
+  for (const words of ["second question", "third question"]) {
+    const { turn } = (await lab.soon(me.call(createQuestion, { chat, words }))).out;
+    pending.push(await lab.send(lab.request({ key: turn, words, about: [about(turn)] })));
+  }
+  for (let i = 0; i < 3; i++) {
+    await lab.until("the next sending", () => lab.door.sent.length === i + 1);
+    const send = lab.door.sent[i]!;
+    for (let j = 0; j < i; j++) {
+      for (const once of [pending[j]!.ask.words, "reply-" + j]) strictEqual(send.event.body.split(once).length, 2);
+    }
+    send.say("reply-" + i);
+    send.end();
+    await lab.ends(pending[i]!);
+    deepStrictEqual(lab.state(pending[i]!), ["answered", null]);
+  }
+  const read = await lab.soon(me.call(getChat, { chat }));
+  deepStrictEqual(read.out.turns.map(row => row.words), [words, "reply-0", "second question", "reply-1", "third question", "reply-2"]);
+  deepStrictEqual(lab.said(), []);
+});
+
+test("stopping an answer puts its partial words in the chat once; Go on sends them only with that question", { tags: ["alphaino.keep-unfinished", "agent.stop"] }, async t => {
+  const { lab, request, turn } = await written();
+  t.after(() => lab.device.close());
+  lab.door.play = sent => sent.say("It began");
+  await lab.send(request);
+  await lab.until("saved", () => lab.kept(request)?.text === "It began");
+  await lab.soon(lab.port().stop(request.ask.request));
+  await lab.pass();
+  const now = lab.orbit.me.get(turns, answerOf(request.ask.request));
+  deepStrictEqual([now?.after, now?.whole], [turn, false]);
+  lab.door.play = sent => { sent.say(" here."); sent.end(); };
+  const next = await lab.send(lab.request({ key: "go-on", words, about: [about(turn), about(request.ask.request, "chosen")] }));
+  await lab.ends(next);
+  strictEqual(lab.door.sent[1]?.event.body.split("It began").length, 2);
+  deepStrictEqual(lab.state(next), ["answered", null]);
 });

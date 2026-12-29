@@ -157,7 +157,7 @@ const questionIn = (body: string): string => {
 };
 const inOrder = (text: string, parts: readonly string[]): void => {
   let at = -1;
-  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text}`); at = next; }
+  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text.slice(Math.max(0, at), at + 650)}`); at = next; }
 };
 const MARKED = "nine of them pay", passage: Steps = [
   ["a question on marked words sends exactly these words as its subject, behind the question and before the note", async () => {

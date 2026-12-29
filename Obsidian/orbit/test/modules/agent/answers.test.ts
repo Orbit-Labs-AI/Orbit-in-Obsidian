@@ -109,17 +109,14 @@ test("a reply target deleted mid-answer or after Stop stays gone across restart,
   }
 });
 
-test("Stop keeps what had been said and writes nothing, also when the program goes on", { tags: ["agent.answer-in-note", "agent.stop"] }, async () => {
+test("Stop posts only the words already shown, even when the program goes on", { tags: ["agent.answer-in-note", "agent.stop"] }, async () => {
   const desk = await new Desk().open(), question = await desk.question(), gate = Promise.withResolvers<void>();
   desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say("Twelve la"); await gate.promise; draft.say(TEXT); return desk.end(draft); };
   const sent = await desk.ask(question);
   await desk.soon(desk.port().stop(sent.ask.request));
   gate.resolve();
   await desk.pass();
-  assert.deepEqual([desk.by(TEXT).length, desk.by("Twelve la").length, desk.state(sent)[0]], [0, 0, "stopped"]);
-  const view = await desk.look(sent);
-  assert.deepEqual([view.text, view.whole], ["Twelve la", false]);
-  await desk.place(sent, view.seen!);
+  assert.equal(desk.orbit.me.get(answers, sent.ask.request)?.whole, false);
   assert.deepEqual([desk.by("Twelve la").length, desk.state(sent)[0]], [1, "stopped"]);
 });
 
