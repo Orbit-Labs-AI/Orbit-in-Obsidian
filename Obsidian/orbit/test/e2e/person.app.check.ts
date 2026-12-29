@@ -63,7 +63,7 @@ const openNote = async (path: string) => {
   await hand.run(async path => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(path)); }, path);
   await hand.until("the note is open", path => (window as any).app.workspace.activeEditor?.file?.path === path, path);
 };
-const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector(".orbit-page")); };
+const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector("[data-type='orbit-board.main'] .orbit-page")); };
 const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]").length === count, count);
 const dueLabel = (day: string) => {
   const text = formatDay(day, "en");
@@ -243,7 +243,7 @@ try {
     const defaultDue = addDays(localDay(Date.now()), 7);
     await hand.key(...ENTER);
     await until("the first task", async () => (await holds()).tasks.length === 1);
-    await press("List", ".orbit-page");
+    await press("List", "[data-type='orbit-board.main']");
     await rows(1);
     await command("orbit:task.new");
     await hand.until("a new task", () => document.querySelector(".orbit-dialog")?.contains(document.activeElement));
@@ -279,7 +279,7 @@ try {
     await call("task.update", { tasks, set: { prerequisites: { add: [task] } } });
     await rows(3);
     await hand.until("what waits says so", (title: string) => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]")].some(row => row.innerText.includes(title) && /Waits for|等/.test(row.innerText)), AFTER);
-    await look("4-board", ".orbit-page");
+    await look("4-board", "[data-type='orbit-board.main'] .orbit-page");
   });
   await step("comments", { needs: ["write a note"] }, async () => {
     await comments(path);
@@ -397,14 +397,15 @@ try {
   });
   await step("the tasks after the restart", { needs: ["tasks", "close and open again"] }, async () => {
     await openBoard();
+    await press("List", "[data-type='orbit-board.main']");
     for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, "[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]", title);
-    await look("8-board-again", ".orbit-page");
+    await look("8-board-again", "[data-type='orbit-board.main'] .orbit-page");
     await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
     await hand.until("the due day after restart", shownDue, dueLabel(due));
     await look("9-task-again", ".orbit-dialog");
     await leave();
-    await press("Columns", ".orbit-page");
+    await press("Columns", "[data-type='orbit-board.main']");
     await hand.until("the subtask in its column", shows, ".orbit-columns", CHILD);
   });
   await step("the comments after the restart", { needs: ["comments", "close and open again"] }, async () => {
