@@ -32,7 +32,7 @@ export type LayerOptions = {
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
-const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
+const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
@@ -46,7 +46,8 @@ export function roomOf(win: Win): Box {
 
 const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
 const canFocus = (element: Element) => visible(element) && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled;
-export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element => element.tabIndex >= 0 && canFocus(element));
+export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element =>
+  (element.tabIndex >= 0 || !element.hasAttribute("tabindex") && element.isContentEditable && !element.parentElement?.isContentEditable) && canFocus(element));
 
 /** All layers of one window, of every view and module: one order, one Escape, one press outside. */
 class Stack {
