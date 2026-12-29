@@ -766,8 +766,7 @@ test("restoring a pre-rename snapshot keeps current paths in both stores and in 
 
 async function pairedSplit(seed: number, options: { bFile?: string; restricted?: boolean } = {}) {
   const world = new World(seed), hub = new Hub(world), workspace = { kind: "team" as const, name: "T" };
-  const teamSettings = (name: string) => !options.restricted || name === "ann";
-  const open = (person: string, legacy: string) => openSplit({ world, workspace, person, teamSettings, files: {
+  const open = (person: string, legacy: string) => openSplit({ world, workspace, person, maintainer: !options.restricted || person === "ann", files: {
     "Notes/x.md": "", "Drafts/y.md": "", ".split-explorer": legacy,
   } });
   const ann = await open("ann", "/Notes/x.md");
@@ -859,8 +858,8 @@ test("a rival pin or mark cannot strand the folder, and the next explicit choice
   assert.ok(!ben.orbit.me.get(panes, "default")!.alternatives?.length);
 });
 
-test("team changes check the caller's right to change team settings, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
-  const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" }, teamSettings: person => person === "alice" });
+test("team changes check the caller's role, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" } });
   const bob = orbit.as({ person: "bob" }, "window");
   const { snapshot } = (await world.finish(orbit.me.call(createSnapshot, { name: "initial" }))).out;
   const shared = { scope: "vault" as const, patterns: [{ pattern: "/Shared", target: "agent" as const, negated: false, foldersOnly: false }] };
@@ -892,15 +891,14 @@ test("team changes check the caller's right to change team settings, not who ope
 test("a member keeps local decisions and does not publish the old file or see a startup refusal", { tags: ["split.section-rules"] }, async () => {
   const files = { ".split-explorer": "/Drafts\nrecord: /Logs" };
   const world = new World(45), hub = new Hub(world), workspace = { kind: "team" as const, name: "T" };
-  const teamSettings = (person: string) => person === "ann";
-  const b = await openSplit({ files, world, workspace, teamSettings, person: "ben" });
+  const b = await openSplit({ files, world, workspace, maintainer: false, person: "ben" });
   const inspect = async (path: string) => (await world.finish(b.orbit.me.call(inspectPath, { path }))).out;
   assert.deepEqual(b.orbit.problems.map(p => String(p.error)), []);
   assert.equal(b.orbit.me.get(vaultRules, "default"), undefined);
   assert.equal((await inspect("Drafts/f.md")).section, "agent");
   await world.finish(b.orbit.me.call(switchSection, { paths: ["Drafts/f.md"], section: "human", scope: "device" }));
   await assert.rejects(world.finish(b.orbit.me.call(updatePane, { action: "hide", pane: "middle" })), (err: unknown) => err instanceof Error && /maintainer/i.test(err.message));
-  const a = await openSplit({ files, world, workspace, teamSettings, person: "ann" });
+  const a = await openSplit({ files, world, workspace, person: "ann" });
   for (const d of [a.dev, b.dev, a.dev, b.dev]) await world.finish(hub.meet(d, "git"));
   assert.equal(b.orbit.me.get(vaultRules, "default")?.$.made.by?.person, "ann");
   assert.equal((await inspect("Drafts/f.md")).section, "human");
@@ -909,26 +907,22 @@ test("a member keeps local decisions and does not publish the old file or see a 
 });
 
 test("solo setup never asks for team rights, even for shared rules, pane edits and restore", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
-  let asked = 0;
-  const { orbit, world } = await openSplit({ files: { ".split-explorer": "/Drafts" }, teamSettings: () => { asked++; return false; } });
+  const { orbit, world } = await openSplit({ files: { ".split-explorer": "/Drafts" } });
   await world.finish(orbit.me.call(updatePane, { action: "create", name: { zh: "资料", en: "Reference" } }));
   const snapshot = (await world.finish(orbit.me.call(createSnapshot, { name: "solo" }))).out.snapshot;
   await world.finish(orbit.me.call(updateRules, { scope: "vault", patterns: [] }));
   await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
   assert.equal((await world.finish(orbit.me.call(inspectPath, { path: "Drafts/f.md" }))).out.section, "agent");
   assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.length, 4);
-  assert.equal(asked, 0);
 });
 
-test("granting team settings rights publishes the local legacy file once", { tags: ["split.section-rules"] }, async () => {
-  let allowed = false;
+test("granting the maintainer role publishes the local legacy file once", { tags: ["split.section-rules"] }, async () => {
   const { orbit, world, mem } = await openSplit({
-    files: { ".split-explorer": "/Notes" }, workspace: { kind: "team", name: "T" }, teamSettings: () => allowed,
+    files: { ".split-explorer": "/Notes" }, workspace: { kind: "team", name: "T" }, maintainer: false,
   });
   assert.equal(orbit.me.get(vaultRules, "default"), undefined);
   mem.set(".split-explorer", "/Later");
-  allowed = true;
-  orbit.rightsChanged();
+  orbit.setRole("maintainer");
   await world.run(world.now + 300);
   const first = orbit.me.get(vaultRules, "default")!;
   assert.equal(first.legacy?.patterns[0]?.pattern, "/Notes");

@@ -2,7 +2,7 @@ import { accessModule, recordRule } from "../../../src/contracts/access.ts";
 import { panes, places, splitHost, splitModule, vaultRules, type SplitHostAdapter } from "../../../src/contracts/split.ts";
 import { pagePrivacy } from "../../../src/contracts/document.ts";
 import { guardModule, policyChanged } from "../../../src/contracts/guard.ts";
-import { contract, files, filesChanged, implement, offer, Orbit, updateSettings, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
+import { contract, files, filesChanged, implement, offer, Orbit, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const guardedSplit = {
@@ -74,7 +74,7 @@ export async function openSplit(options: {
   world?: World;
   device?: Device;
   privacy?: ((path: string) => "shared" | "private" | "unknown") | "actual" | "guarded";
-  teamSettings?: (person: string) => boolean;
+  maintainer?: boolean;
   person?: string;
 } = {}) {
   const world = options.device?.world ?? options.world ?? new World(10);
@@ -104,20 +104,6 @@ export async function openSplit(options: {
   };
   const mods = [accessMod, configured, emitterMod];
   if (privacy === "guarded") mods.push({ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
-  if (options.teamSettings) {
-    const rights = contract({ id: "test-team-permissions", guards: true });
-    mods.push({ of: rights, load: async () => ({ default: implement(rights, () => ({
-      guard: {
-        may({ by, operation, input }) {
-          if (operation === updateSettings && (input as { for?: string })?.for === "team" && !options.teamSettings!(by.person)) {
-            return { yes: false, code: "forbidden", says: { zh: "无权修改团队设置。", en: "Cannot change team settings." } };
-          }
-          return { yes: true };
-        },
-        sees() { return true; },
-      },
-    })) }) });
-  }
   const person = options.person ?? "alice";
   const isTeam = options.workspace?.kind === "team";
   const dev = options.device ?? new Device(world, mods, person);
@@ -126,7 +112,7 @@ export async function openSplit(options: {
     workspace: options.workspace ? { kind: options.workspace.kind, name: options.workspace.kind === "team" ? options.workspace.name : "Solo" } : { kind: "solo", name: "Solo" },
     services: [offer(files, mem.service), offer(splitHost, host)],
   }));
-  if (isTeam) orbit.setRole("maintainer");
+  if (isTeam && options.maintainer !== false) orbit.setRole("maintainer");
   await world.finish(orbit.part("split").start());
   await world.finish(orbit.part("test-files-emitter").start());
   await world.finish(orbit.settled);

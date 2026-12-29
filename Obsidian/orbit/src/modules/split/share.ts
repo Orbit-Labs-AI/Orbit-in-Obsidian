@@ -1,13 +1,21 @@
+import { localRights } from "../../contracts/access.ts";
 import type { pagePrivacy } from "../../contracts/document.ts";
 import {
   deviceRules, legacyShape, paneConfigShape, panes, places, applyLocalRules, vaultRules,
   type FileSection, type FolderEntry, type GlobRule, type PaneConfig, type PlaceEntry,
 } from "../../contracts/split.ts";
-import { digest, Refusal, type Act, type Change, type Difference, type Eye, type Rec, type Stamp, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type By, type Change, type Difference, type Eye, type Rec, type Stamp, type Tx } from "../../kernel/index.ts";
 import type { SplitEngine } from "./engine.ts";
 import { defaultPanes } from "./panes.ts";
 import { CONFLICT_MARKER, lineToGlobRule } from "./rules.ts";
 
+export const maintainerRefusal = {
+  code: "forbidden",
+  says: {
+    zh: "只有维护者可以更改团队共用的分栏和规则。",
+    en: "Only maintainers can change shared panes and rules.",
+  },
+} as const;
 export const privateRefusal = {
   code: "private-in-vault",
   says: { zh: "只有确认可共享的路径才能保存到仓库。", en: "Only paths confirmed as shared can be saved in the vault." },
@@ -79,6 +87,14 @@ export class ShareGate {
     this.#engine = engine;
     this.#privacy = privacy;
     this.team = engine.context.workspace.kind !== "solo";
+  }
+
+  canManage(by: By): boolean {
+    return !this.team || localRights(this.#engine.context, by).maintains;
+  }
+
+  requireMaintainer(by: By) {
+    if (!this.canManage(by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
   }
 
   isShared(raw: string): boolean {
@@ -211,6 +227,7 @@ export class ShareGate {
     let witness: Shared | undefined;
     const keys = new Set<string>();
     const wrote = (of: Shared, id: string) => {
+      if (!witness && !plan.following) this.requireMaintainer(tx.by);
       witness ??= of;
       if (of === witness) keys.add(id);
     };

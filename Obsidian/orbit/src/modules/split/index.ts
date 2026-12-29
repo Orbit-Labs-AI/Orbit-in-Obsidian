@@ -6,10 +6,10 @@ import {
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import type { MayChange } from "../../contracts/access.ts";
-import { digest, files, filesChanged, implement, key, Refusal, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
-import { mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
+import { maintainerRefusal, mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { previousSplit } from "./old.ts";
@@ -27,14 +27,7 @@ function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
   return context.has(svc) ? context.use(svc) : undefined;
 }
 
-const teamSettings = { for: "team", set: {} } as const;
-const maintainers = {
-  zh: "只有维护者可以更改团队共用的分栏和规则。",
-  en: "Only maintainers can change shared panes and rules.",
-};
-const denied = () => new Refusal("forbidden", maintainers);
-
-export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(splitModule, (context, owner) => {
+export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(splitModule, context => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   let guard: Guard | undefined;
@@ -88,16 +81,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   watchChanged(deviceState, "unified");
 
   const team = gate.team;
-  const canManage = (caller: Speaker) => !team || caller.may(updateSettings, teamSettings).yes;
-  const checkTeam = (tx: Tx) => {
-    if (!team) return;
-    try { tx.do(updateSettings, teamSettings); }
-    catch (error) {
-      if (error instanceof Refusal && ["forbidden", "not-allowed"].includes(error.code)) throw denied();
-      throw error;
-    }
-  };
-
   let retryOnGrant = false;
   let policyRun = false;
   const observed = new Set<string>();
@@ -110,7 +93,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     const available = !state?.legacyLines && vaultFiles && (vaultFiles.get(file) || await host?.hasLegacyRules?.());
     const text = available ? await vaultFiles.read(file) : null;
     const patterns = state?.legacyLines ?? (text ? takeoverLegacyRules(text).patterns : []);
-    const manage = canManage(caller);
+    const manage = gate.canManage(caller.by);
     engine.localLegacy = manage ? [] : patterns;
     if (manage && patterns.length) await caller.call(importRules, { scope: "vault", patterns });
     if (!state?.legacyLines || manage) await caller.call(importRules, { scope: "device", patterns });
@@ -123,7 +106,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
-    if (retryOnGrant && canManage(caller)) context.work.once("legacy", "soon", resume);
+    if (retryOnGrant && gate.canManage(caller.by)) context.work.once("legacy", "soon", resume);
   }));
 
   type Moves = Of<typeof followPaths.input>["moves"];
@@ -241,13 +224,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       if (pending) {
         const { snapshot } = pending;
         if (!context.get(snapshots, snapshot)) await caller.call(restoreStep, { snapshot, stage: "finish" });
-        else if (canManage(caller)) await caller.call(restoreSnapshot, { snapshot });
+        else if (gate.canManage(caller.by)) await caller.call(restoreSnapshot, { snapshot });
       }
     } finally {
-      retryOnGrant = !canManage(caller);
+      retryOnGrant = !gate.canManage(caller.by);
       await takeoverLegacy(caller);
       await moving.resume(caller);
-      if (team && canManage(caller) && !context.get(deviceState, context.device)?.teamMigrated) {
+      if (team && gate.canManage(caller.by) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
       }
     }
@@ -255,9 +238,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   const mayChangeShared = <C extends typeof panes | typeof places | typeof vaultRules>(col: C): MayChange<C> => (change, by) => {
     if (!team) return { yes: true };
-    if (by.restores && (col === panes || col === vaultRules) && (!by.maintains || !canManage(owner))) {
-      return { yes: false, code: "forbidden", says: maintainers };
-    }
+    if (by.restores && !by.maintains) return { yes: false, ...maintainerRefusal };
     const blocked = change.is === "create" ? gate.blockedRecord(col, change.key, change.set)
       : change.is === "restore" ? gate.blockedRecord(col, change.key, change.before)
       : change.is === "change" ? gate.blockedField(col, change.key, change.before, change.field, change.new)
@@ -268,13 +249,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   return {
     alarms: caller => context.work.run({ keys: ["legacy"], from: caller }, resume),
     may(asked) {
-      if (team && asked.by.person === context.me) {
+      if (team) {
         const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
         const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
           op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
           (op === updateRules || op === importRules || op === followPaths && asked.via !== "automatic") && input?.scope === "vault" ||
           op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
-        if (shared && !canManage(owner)) throw denied();
+        if (shared) gate.requireMaintainer(asked.by);
       }
       if (asked.operation === markKind) {
         if (!engine.resolve(context).hasAgentPane) {
@@ -321,7 +302,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       restoreStep: {
         ...review,
         do(tx, { snapshot, stage }) {
-          if (stage === "begin" || stage === "vault") checkTeam(tx);
           const rec = tx.get(snapshots, snapshot);
           const id = context.device;
           const state = tx.get(deviceState, id);
@@ -447,7 +427,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       followPaths: {
         ...review,
         do(tx, { scope, moves }) {
-          if (scope === "vault" && !observed.has(batch(moves))) checkTeam(tx);
+          if (scope === "vault" && (tx.via !== "automatic" || !observed.has(batch(moves)))) gate.requireMaintainer(tx.by);
           follow(engine, tx, scope, moves, policyRun);
           engine.markDirty();
           return {};
@@ -459,10 +439,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         do(tx, { patterns, scope }) {
           if (scope === "device") {
             engine.ensureDeviceState(tx);
-            tx.change(deviceState, context.device, { legacySource: canManage(owner) ? digest(JSON.stringify(patterns)) : null, legacyLines: patterns });
+            tx.change(deviceState, context.device, { legacySource: gate.canManage(tx.by) ? digest(JSON.stringify(patterns)) : null, legacyLines: patterns });
             return {};
           }
-          checkTeam(tx);
           const rules = tx.get(vaultRules, "default");
           const state = tx.get(deviceState, context.device);
           const current = rules && legacyUnion(rules);
@@ -545,7 +524,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
       moveDeviceRulesToVault: {
         async run(_input, caller) {
-          if (!canManage(caller)) throw denied();
+          gate.requireMaintainer(caller.by);
           const dRec = engine.readDeviceRules(caller);
           const { shared, kept } = gate.partitionDeviceRules(dRec);
           const sharedPlaceCount = Object.keys(shared.places).length;
@@ -666,7 +645,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
       restoreSnapshot: {
         async run({ snapshot }, caller) {
-          if (!canManage(caller)) throw denied();
+          gate.requireMaintainer(caller.by);
           const rec = caller.get(snapshots, snapshot);
           if (!rec) throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
           const { token } = (await caller.call(restoreStep, { snapshot, stage: "begin" })).out;
@@ -754,7 +733,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
             return { panes: current };
           }
 
-          checkTeam(tx);
           const localHidden = engine.readDeviceState(tx).localHidden;
 
           let next: PaneConfig[] = current.map(p => ({ ...p }));
@@ -824,7 +802,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           }
 
           if (scope === "vault") {
-            checkTeam(tx);
             const placeWrites = nextPlaces
               ? new Map<string, PlaceWrite>(Object.entries(nextPlaces).map(([path, entry]) => [path, {
                 ...(entry.section ? { section: entry.section } : {}),
