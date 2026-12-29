@@ -68,6 +68,8 @@ export function placesOf(context: Context): Places {
   let others: readonly Item<unknown, PlaceRule>[] = [];
   context.defer(context.items(placeRules, items => { others = items; changed(); }));
   context.defer(context.rights(() => { changed(); now(); }));
+  context.defer(context.live(places, {}, changed));
+  if (isTeam) context.defer(context.settings([enforceRules], changed));
 
   const said = new Map<string, NonNullable<typeof touches.data>>();
   context.modules(parts => {

@@ -1,6 +1,8 @@
 import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
+import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
+import { watchLocks } from "./lock.ts";
 import { effects } from "./effects.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
@@ -87,9 +89,10 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 
 export default implement(accessModule, context => {
   const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context), { may, refuses, operations } = changesOf(context, here, vault);
+  watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
     gives: { "access.places": may, "access.reads": here.reads },
-    operations: { ...operations, ...readsOf(context, here, vault) },
+    operations: { ...operations, ...readsOf(context, here, vault), askToEdit: askToEditHere(context, here, vault) },
   };
 });

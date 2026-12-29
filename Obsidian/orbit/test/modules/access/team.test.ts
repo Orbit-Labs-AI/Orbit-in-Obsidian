@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { askToEdit, checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
+import { tasks, cancelTask } from "../../../src/contracts/task.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { contract, give, implement, switchModule, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -18,10 +19,10 @@ const guardOf = (proof: Proof): Module => {
   const code: Maintainers = { maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "keepers.maintainers": code } })) }) };
 };
-async function press(people: readonly string[], { proof, roles = ["alice"] }: { proof?: Proof; roles?: readonly string[] } = {}) {
+async function press(people: readonly string[], { proof, roles = ["alice"], withTasks }: { proof?: Proof; roles?: readonly string[]; withTasks?: boolean } = {}) {
   const world = new World(), hub = new Hub(world), desks: Record<string, Home> = {};
   for (const person of people) {
-    const one = desks[person] = await home(VAULT, { person, team: true, world, ...(proof && { more: [guardOf(proof)] }) });
+    const one = desks[person] = await home(VAULT, { person, team: true, world, ...(withTasks && { only: ["access", "document", "docmodel", "guard", "project", "task", "editor", "detail"] }), ...(proof && { more: [guardOf(proof)] }) });
     if (roles.includes(person)) one.orbit.setRole("maintainer");
   }
   const meet = async () => { for (let round = 0; round < 2; round++) for (const one of Object.values(desks)) { await world.finish(one.orbit.store.log.settle()); await world.finish(hub.meet(one, "git")); await world.run(); } };
@@ -32,6 +33,36 @@ async function press(people: readonly string[], { proof, roles = ["alice"] }: { 
 const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
 const rule = { path: "Finance", edits: "chosen", editors: { add: ["bob"] }, owners: { add: ["dan"] } } as const;
 const may = async (one: Home, path = "Finance/Budget.md") => one.write(path, "me");
+
+test("asking to edit creates one linked task per person and place without granting a right, even after a second press", { tags: ["access.ask"] }, async t => {
+  const { desks, meet, close } = await press(["alice", "bob"], { proof: { alice: {} }, withTasks: true });
+  t.after(close);
+  const alice = desks.alice!, bob = desks.bob!, path = "Finance/Budget.md";
+  const ask = () => bob.press(askToEdit, { paths: [path], why: "Correct the total" });
+  await alice.press(updateRule, rule);
+  await enforce(alice);
+  await meet();
+  await assert.rejects(ask(), { code: "may-already" });
+  await alice.press(updateRule, { path: "Finance", edits: "owners" });
+  await meet();
+  const first = await ask(), [key] = first.out.tasks;
+  assert.equal(first.out.tasks.length, 1);
+  assert.deepEqual(first.out.open, []);
+  const row = bob.orbit.me.get(tasks, key!)!;
+  assert.deepEqual(row.assignees.map(one => one.person), ["dan"]);
+  assert.equal(row.askedBy, "bob");
+  assert.equal(row.files.length, 1);
+  assert.match((await bob.world.finish(bob.orbit.me.text(tasks, key!, "description"))).text, /Correct the total/);
+  assert.deepEqual((await ask()).out, { tasks: [], open: [key] });
+  assert.deepEqual((await bob.press(askToEdit, { paths: [row.files[0]!] })).out, { tasks: [], open: [key] });
+  assert.equal(await may(bob), "in-charge");
+  await bob.press(cancelTask, { tasks: [key!] }, { expect: row.$.revision });
+  const again = await ask();
+  assert.equal(again.out.tasks.length, 1);
+  assert.notEqual(again.out.tasks[0], key);
+  await meet();
+  assert.equal([...alice.orbit.me.all(tasks)].length, 2);
+});
 
 test("a team reminder and an enforced refusal name the person in charge in both languages", { tags: ["access.check", "access.enforce"] }, async t => {
   let starts = 0;
