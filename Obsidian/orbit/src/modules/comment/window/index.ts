@@ -10,7 +10,7 @@ import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, KeptAfterDelete, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
@@ -174,7 +174,7 @@ function windowOf(
     return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
-  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string; readonly you: boolean } => {
+  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string; readonly words: Words; readonly you: boolean } => {
     void identityTick.value;
     const reads: AuthorIdentity | undefined = identityNow.value ?? (identity?.byline ? {
       byline: wrote => {
@@ -198,7 +198,8 @@ function windowOf(
     const author: ThreadAuthor = named.kind === "agent"
       ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name };
-    return { author, label: say(authorLabel(named)), you: named.you };
+    const labelWords = authorLabel(named);
+    return { author, label: say(labelWords), words: labelWords, you: named.you };
   };
 
   const doRestore = async (kind: "comment" | "thread", row: CommentRow | ThreadRow) => {
@@ -460,21 +461,27 @@ function windowOf(
     const standing = standingOf(row).is, resolved = standing === "resolved";
     const page = about(row.on), target = page?.key ?? row.on, scope = page?.scope ?? privacy(target), writable = canWrite(row);
     const canPoint = writable && scope === "shared";
-    const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
-    const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
+    const deletedStamp = view.deletedBeforeReply;
+    const deleter = deletedStamp && whoOf(deletedStamp);
+    const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
     const endActions: Child[] = !canWrite(row, "visibility") ? [] : [
       ...(writable && standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
-      ...(checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null ? [h(UnfoldingAction, {
+      ...(canDeleteThread ? [h(UnfoldingAction, {
         key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
         onPress: menu([{
           id: "delete-thread", icon: "trash-2", label: words.deleteThread, section: "danger",
-          onPress: confirm({ title: confirmTitle, says: words.deleteSays, act: { label: words.deleteThread, onPress: () => doDelete("thread", row) }, tone: "danger" }),
+          onPress: () => doDelete("thread", row),
         }], { label: words.moreActions }),
       })] : []),
     ];
     return [
       h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back, canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
-      deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.you ? words.you : deleter.label }) }),
+      deleter && h(KeptAfterDelete, {
+        key: "deleted-before-reply",
+        who: deleter.words,
+        ...(deletedStamp?.at ? { at: deletedStamp.at } : {}),
+        ...(canDeleteThread ? { onDelete: () => doDelete("thread", row) } : {}),
+      }),
       !barrier.value && !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
         : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : scope === "private" ? keeping.formerlyShared : words.earlierLocation,

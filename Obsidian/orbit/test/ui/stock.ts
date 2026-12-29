@@ -45,6 +45,8 @@ import { examples as interactiveBlock } from "./parts/interactive-block/examples
 import { InteractiveBlock } from "../../src/ui/parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "../../src/ui/parts/item-link/item-link.ts";
+import { examples as keptAfterDelete } from "./parts/kept-after-delete/examples.ts";
+import { KeptAfterDelete } from "../../src/ui/parts/kept-after-delete/kept-after-delete.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "../../src/ui/parts/key-hint/key-hint.ts";
 import { examples as loadingState } from "./parts/loading-state/examples.ts";
@@ -138,6 +140,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Toast.declaration, examples: toast },
   { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
+  { group: "layers", declaration: KeptAfterDelete.declaration, examples: keptAfterDelete },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
