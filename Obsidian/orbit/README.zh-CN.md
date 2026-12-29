@@ -80,6 +80,10 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 
 点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
 
+## 本地按意思查找
+
+装有 `llama-embedding` 的电脑可在[模型和账号](../../docs/guide/models.zh-CN.md)中使用 Google 的 EmbeddingGemma 2 文本模型。下载前先查看许可和所需空间。搜索词和允许查找的段落只在本机处理。按文字查找无需下载。
+
 ## 从电脑发送请求
 
 在源码中的本包目录下运行 `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`。使用与构建时相同的 Node 版本，并启用 Obsidian 命令行。[宿主](src/platform/host/README.zh-CN.md#外部请求)会核对注册的仓库和已打开的仓库的实际路径。如果 Orbit 请你决定，在该仓库中回答。超时不代表修改失败。把返回的凭据交给 `--became` 查询，不要重复发送。

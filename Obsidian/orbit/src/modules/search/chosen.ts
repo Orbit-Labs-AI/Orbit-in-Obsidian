@@ -50,6 +50,7 @@ export class Chosen<Code> {
   #tell() {
     if (this.#terms === undefined || this.#code === undefined) return;
     const before = this.#now;
+    if (before && this.#terms?.seal === before.terms.seal && this.#code === before.code) return;
     this.#now = this.#terms && this.#code ? { terms: this.#terms, code: this.#code } : undefined;
     this.#settled.resolve();
     if (before?.terms.seal !== this.#now?.terms.seal || before?.code !== this.#now?.code || this.#isCleared) this.#changed(this.#now, this.#isCleared);
@@ -69,7 +70,8 @@ export class Chosen<Code> {
     const late = new AbortController(), timer = `search:${this.#work}:${++this.#serial}`, { work } = this.#context;
     work.after(ms, timer, () => late.abort());
     try {
-      return await ask(code, { seal: terms.seal, signal: AbortSignal.any([signal, late.signal]), leaves: () => this.#now?.terms.seal === terms.seal && !signal.aborted && leaves() });
+      const stop = AbortSignal.any([signal, late.signal]);
+      return await ask(code, { seal: terms.seal, signal: stop, leaves: () => this.#now?.terms.seal === terms.seal && this.#now?.code === code && !stop.aborted && leaves() });
     } finally { work.forget(timer); }
   }
 
