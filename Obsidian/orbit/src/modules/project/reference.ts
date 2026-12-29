@@ -9,8 +9,8 @@ import { authorOf } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 
 const deny = {
-  notAllowed: { zh: "无法更改这个项目", en: "You cannot change this project." },
-  unavailable: { zh: "当前状态下不能执行此操作", en: "Not available in this state" },
+  notAllowed: { zh: "没有权限修改这个项目。", en: "You cannot change this project." },
+  unavailable: { zh: "当前状态下无法执行这项操作。", en: "Not available in this state." },
 };
 
 export function mayChangeProject(
