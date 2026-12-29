@@ -564,13 +564,14 @@ export const start = collection({
   fields: { told: ids, on: ids, shown: count(0, 2), seen: maybe(moment()) },
 });
 
-const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", input: shape({ settings: ids }), writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
+const starts = { feature: "config.first-start", does: "write", silent: true, agent: "may", writes: [writes(start, { create: true, fields: ["told", "on", "shown", "seen"] })] } as const;
 
 export const beginStart = operation({
   ...starts,
   id: "config.begin-start",
   name: { zh: "开始首次启动", en: "Begin the first start" },
-  what: { zh: "判断这台设备还有哪些设置没在首页上说过；没关掉就退出时，只再显示一次。", en: "Says which settings this device has not yet been told of on the first page; if Obsidian ended before it was closed, it comes once more." },
+  what: { zh: "判断这台设备是首次启动还是还有未在首页说过的设置；没关掉就退出时，只再显示一次。", en: "Says whether this device is starting for the first time or has settings not yet told of on the first page; if Obsidian ended before it was closed, it comes once more." },
+  input: shape({ settings: ids, welcome: maybe(yesNo()) }),
   output: shape({ show: yesNo(), again: yesNo(), settings: ids }),
 });
 
@@ -579,6 +580,7 @@ export const finishStart = operation({
   id: "config.finish-start",
   name: { zh: "完成首次启动", en: "Finish the first start" },
   what: { zh: "记下关闭首页时上面有哪些设置；说过使用数据之后才会发送。", en: "Notes which settings stood on the first page when it was closed; usage data is sent only after it was told of." },
+  input: shape({ settings: ids }),
 });
 
 export const sharedObsidian = collection({
