@@ -34,24 +34,9 @@ export class ExportPdfModule {
     this.adapter = adapter;
     this.#memory = memory;
     this.engineHost = {
-      isMacOS: adapter.isMacOS,
+      ...adapter,
       cssCache: this.cssCache,
       getCssVersion: () => this.cssVersion,
-      desktop: () => adapter.desktop(),
-      getVaultName: () => adapter.getVaultName(),
-      getVaultConfig: key => adapter.getVaultConfig(key),
-      readNoteMarkdown: note => adapter.readNoteMarkdown(note),
-      getOpenNoteWidth: notePath => adapter.getOpenNoteWidth(notePath),
-      createRenderLifetime: () => adapter.createRenderLifetime(),
-      renderMarkdown: (md, container, sourcePath, lifetime) => adapter.renderMarkdown(md, container, sourcePath, lifetime),
-      finishRenderMath: () => adapter.finishRenderMath(),
-      parseFrontmatter: md => adapter.parseFrontmatter(md),
-      parseLinktext: linktext => adapter.parseLinktext(linktext),
-      resolveLink: (linkpath, sourcePath) => adapter.resolveLink(linkpath, sourcePath),
-      getPropertyType: (key, value) => adapter.getPropertyType(key, value),
-      setIcon: (el, icon) => adapter.setIcon(el, icon),
-      formatDateNow: () => adapter.formatDateNow(),
-      isAppDarkTheme: () => adapter.isAppDarkTheme(),
       t: createTranslator(() => adapter.getLanguage().startsWith("zh")),
     };
   }
@@ -88,7 +73,7 @@ export class ExportPdfModule {
       this.#check(job);
       await job.apply(options);
       this.#check(job);
-      const bytes = await job.printToBytes(options, false);
+      const bytes = await job.printToBytes(options);
       this.#check(job);
       return bytes;
     } finally {

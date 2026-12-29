@@ -152,34 +152,37 @@ export interface PdfJsLib {
 /** Draws one formula, in a line or on a line of its own. */
 export type Formula = (latex: string, block: boolean) => HTMLElement;
 
-export interface ExportHostAdapter {
+export interface PdfRenderHost {
   readonly isMacOS: boolean;
-  availability(): ExportAvailability;
   desktop(): Promise<PdfDesktopBackend | null>;
-  /** The language of Orbit. */
-  getLanguage(): string;
   getVaultName(): string;
   getVaultConfig(key: string): unknown;
+  readNoteMarkdown(note: ExportNoteRef): Promise<string>;
+  getOpenNoteWidth(notePath: string): number | null;
+  createRenderLifetime(): ExportRenderLifetime;
+  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
+  finishRenderMath(): Promise<void>;
+  parseFrontmatter(markdown: string): Record<string, unknown> | null;
+  parseLinktext(linktext: string): { path: string; subpath: string };
+  resolveLink(linkpath: string, sourcePath: string): string | null;
+  getPropertyType(key: string, value: unknown): { type: string; icon?: string } | null;
+  setIcon(el: HTMLElement, icon: string): void;
+  formatDateNow(): { date: string; time: string };
+  isAppDarkTheme(): boolean;
+}
+
+export interface ExportHostAdapter extends PdfRenderHost {
+  availability(): ExportAvailability;
+  /** The language of Orbit. */
+  getLanguage(): string;
   /** What this plugin's file and that of the old plugin still say; the newer one counts. */
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
   onCssChange(handler: () => void): () => void;
   getNoteByPath(notePath: string): ExportNoteRef | null;
   listNotesInFolder(folderPath: string): ExportNoteRef[];
-  readNoteMarkdown(note: ExportNoteRef): Promise<string>;
-  getOpenNoteWidth(notePath: string): number | null;
-  createRenderLifetime(): ExportRenderLifetime;
-  renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string, lifetime: ExportRenderLifetime): Promise<void>;
-  finishRenderMath(): Promise<void>;
   formulas(): Promise<Formula>;
-  parseFrontmatter(markdown: string): Record<string, unknown> | null;
-  parseLinktext(linktext: string): { path: string; subpath: string };
-  resolveLink(linkpath: string, sourcePath: string): string | null;
-  getPropertyType(key: string, value: unknown): { type: string; icon?: string } | null;
-  setIcon(el: HTMLElement, icon: string): void;
   loadPdfJs(): Promise<PdfJsLib>;
-  formatDateNow(): { date: string; time: string };
-  isAppDarkTheme(): boolean;
 }
 
 const PHONE_REASON = Object.freeze({

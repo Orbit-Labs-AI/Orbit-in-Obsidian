@@ -63,10 +63,6 @@ export function mm(value: number): string {
   return String(Math.round(value * 1000) / 1000) + "mm";
 }
 
-export function normH(value: unknown): string {
-  return String(value || "").replace(/[#|^:%[\]]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
 export function dirOf(url: unknown): string {
   const clean = String(url || "").split(/[?#]/)[0] ?? "";
   return clean.slice(0, clean.lastIndexOf("/") + 1);
