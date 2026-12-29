@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { Refusal } from "../../kernel/index.ts";
-import type { ProcessOpenCommand } from "../services/contract.ts";
+import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;

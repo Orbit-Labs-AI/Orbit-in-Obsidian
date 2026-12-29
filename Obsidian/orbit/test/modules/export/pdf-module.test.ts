@@ -75,7 +75,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
     }
   });
 
-  it("exports one PDF per note without overwriting case-colliding files, reports failures, and stops when requested", async () => {
+  it("exports one PDF per note without overwriting case-colliding files, reports failures, and stops when requested", { tags: ["export.pdf-batch"] }, async () => {
     const world = await createMockPdfWorld({
       files: NOTES,
       existingOutFiles: { "/out/one.pdf": "annotated", "/out/Two.pdf": "older" },
@@ -114,7 +114,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
     }
   });
 
-  it("supports quickExport with last options, remembers lastDir, and opens file when openAfterExport is enabled", async () => {
+  it("supports quickExport with last options, remembers lastDir, and opens file when openAfterExport is enabled", { tags: ["export.pdf-quick"] }, async () => {
     const world = await createMockPdfWorld({
       files: NOTES,
       saveDialog: async () => "/exports/One.pdf",
@@ -198,7 +198,7 @@ describe("ExportPdfModule lifecycle, menus, batch export, and platform gating", 
     }
   });
 
-  it("accepts a TFile-like note object without kind='note' in exportFile and exportToBytes", async () => {
+  it("accepts a TFile-like note object without kind='note' in exportFile and exportToBytes", { tags: ["export.pdf-quick"] }, async () => {
     const world = await createMockPdfWorld({ files: NOTES });
     try {
       await world.module.start();

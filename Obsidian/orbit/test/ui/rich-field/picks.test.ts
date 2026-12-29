@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { history, isolateHistory, redo, undo } from "@codemirror/commands";
-import { EditorState, Text } from "@codemirror/state";
-import { addPicks, dropPicks, lapsedOf, picked, pickIntact, picksOf, pickStands, repicked } from "../../../src/ui/rich-field/picks.ts";
+import { history, isolateHistory, moveLineDown, moveLineUp, redo, undo } from "@codemirror/commands";
+import { EditorState, Text, Transaction, type TransactionSpec } from "@codemirror/state";
+import {
+  addPicks,
+  dropPicks,
+  lapsedOf,
+  picked,
+  pickIntact,
+  picksOf,
+  pickStands,
+  repicked,
+  retiredPicks,
+} from "../../../src/ui/rich-field/picks.ts";
+import { remapAllPicks } from "../../../src/ui/rich-field/remap.ts";
 import type { Picked } from "../../../src/ui/rich-field/types.ts";
 
 function makePick(id: string, text: string, from: number): Picked {
@@ -168,8 +179,32 @@ test("random edit sequences preserve pick invariants across inserts, deletes, pa
   }
 });
 
-test("escaped, commented, or boundary-invalidated picks move to lapsed with their range and count again when restored", () => {
+test("pickStands: whole links count beside letters but lapse on odd backslashes or unescaped !, while bare names keep boundary rules", () => {
   const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
+  const wiki = "[[Bob]]";
+  for (const target of [link, wiki]) {
+    for (const [before, after, expected] of [
+      ["", "", true],
+      ["请", "看", true],
+      ["ask", "", true],
+      ["", "x", true],
+      ["_", "_", true],
+      ["\\\\", "", true],
+      ["\\!", "", true],
+      ["\\", "", false],
+      ["\\\\\\", "", false],
+      ["!", "", false],
+      ["\\\\!", "", false],
+    ] as const) {
+      const doc = Text.of([`${before}${target}${after}`]);
+      assert.equal(
+        pickStands(doc, makePick("p", target, before.length)),
+        expected,
+        `${before}${target}${after}`,
+      );
+    }
+  }
+
   const pick = makePick("p1", link, 0);
   let state = EditorState.create({ doc: link, extensions: [history(), picked] });
   state = state.update({ effects: addPicks.of([pick]) }).state;
@@ -184,22 +219,107 @@ test("escaped, commented, or boundary-invalidated picks move to lapsed with thei
   assert.deepEqual(picksOf(state), [pick]);
   assert.equal(lapsedOf(state).length, 0);
 
-  state = state.update({
-    changes: [{ from: 0, insert: "<!--" }, { from: link.length, insert: "-->" }],
-    userEvent: "input.type",
-  }).state;
+  state = state.update({ changes: { from: 0, insert: "!" }, userEvent: "input.type" }).state;
   assert.equal(picksOf(state).length, 0);
-  assert.deepEqual(lapsedOf(state), [{ ...pick, from: 4, to: 4 + link.length }]);
+  assert.deepEqual(lapsedOf(state), [{ ...pick, from: 1, to: 1 + link.length }]);
 
-  state = state.update({
-    changes: [{ from: 0, to: 4 }, { from: 4 + link.length, to: 4 + link.length + 3 }],
-    userEvent: "delete",
-  }).state;
+  state = state.update({ changes: { from: 0, to: 1 }, userEvent: "delete.backward" }).state;
   assert.deepEqual(picksOf(state), [pick]);
   assert.equal(lapsedOf(state).length, 0);
+
+  const bare = makePick("b1", "@AlphainO", 0);
+  let bareState = EditorState.create({ doc: "@AlphainO", extensions: [picked] });
+  bareState = bareState.update({ effects: addPicks.of([bare]) }).state;
+  bareState = bareState.update({
+    changes: [{ from: 0, insert: "<!--" }, { from: 9, insert: "-->" }],
+    userEvent: "input.type",
+  }).state;
+  assert.equal(picksOf(bareState).length, 0);
+  assert.deepEqual(lapsedOf(bareState), [{ ...bare, from: 4, to: 13 }]);
 });
 
-test("paste or drop over a picked name ends it even with identical text, while typing or pasting beside it does not", () => {
+test("editor line moves and whole-table rewrites keep a pick on a unique match and lapse it on multiple matches", () => {
+  const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
+  const runCmd = (cmd: typeof moveLineUp, s: EditorState): EditorState => {
+    let next = s;
+    cmd({ state: s, dispatch(tr) { next = tr.state; } });
+    return next;
+  };
+  const runUndo = (s: EditorState): EditorState => {
+    let next = s;
+    undo({ state: s, dispatch(tr) { next = tr.state; } });
+    return next;
+  };
+  const runRedo = (s: EditorState): EditorState => {
+    let next = s;
+    redo({ state: s, dispatch(tr) { next = tr.state; } });
+    return next;
+  };
+
+  let twoLines = EditorState.create({ doc: `${link} please\nsecond`, extensions: [history(), picked] });
+  twoLines = twoLines.update({
+    effects: addPicks.of([makePick("p1", link, 0)]),
+    selection: { anchor: link.length + 9 },
+  }).state;
+  const movedNeighbour = runCmd(moveLineUp, twoLines);
+  assert.equal(movedNeighbour.doc.toString(), `second\n${link} please`);
+  assert.equal(picksOf(movedNeighbour).length, 1);
+  assert.equal(picksOf(movedNeighbour)[0]?.from, 7);
+  assert.equal(lapsedOf(movedNeighbour).length, 0);
+
+  const movedBack = runCmd(moveLineDown, movedNeighbour.update({ selection: { anchor: 0 } }).state);
+  assert.equal(movedBack.doc.toString(), `${link} please\nsecond`);
+  assert.equal(picksOf(movedBack).length, 1);
+  assert.equal(picksOf(movedBack)[0]?.from, 0);
+
+  const tableBefore = `| a |\n| - |\n| ${link} |\n| x |`;
+  const tableAfter = `| a |\n| - |\n| x |\n| ${link} |`;
+  let table = EditorState.create({ doc: tableBefore, extensions: [history(), picked] });
+  table = table.update({ effects: addPicks.of([makePick("p1", link, tableBefore.indexOf(link))]) }).state;
+  const tableMoved = table.update({
+    changes: { from: 0, to: tableBefore.length, insert: tableAfter },
+    userEvent: "input",
+  }).state;
+  assert.equal(picksOf(tableMoved).length, 1);
+  assert.equal(picksOf(tableMoved)[0]?.from, tableAfter.indexOf(link));
+  assert.equal(lapsedOf(tableMoved).length, 0);
+
+  const tableColBefore = `| a |\n| - |\n| ${link} |`;
+  const tableColAfter = `| a |  |\n| - | - |\n| ${link} |  |`;
+  let tableCol = EditorState.create({ doc: tableColBefore, extensions: [history(), picked] });
+  tableCol = tableCol.update({ effects: addPicks.of([makePick("p1", link, tableColBefore.indexOf(link))]) }).state;
+  const tableColMoved = tableCol.update({
+    changes: { from: 0, to: tableColBefore.length, insert: tableColAfter },
+    userEvent: "input",
+  }).state;
+  assert.equal(picksOf(tableColMoved).length, 1);
+  assert.equal(picksOf(tableColMoved)[0]?.from, tableColAfter.indexOf(link));
+
+  let dup = EditorState.create({ doc: `x ${link} y`, extensions: [history(), picked] });
+  dup = dup.update({ effects: addPicks.of([makePick("p1", link, 2)]), annotations: isolateHistory.of("full") }).state;
+  const duplicated = dup.update({
+    changes: { from: 0, to: dup.doc.length, insert: `a ${link} and ${link} b` },
+    userEvent: "input",
+    annotations: isolateHistory.of("full"),
+  }).state;
+  assert.equal(picksOf(duplicated).length, 0);
+  assert.equal(lapsedOf(duplicated).length, 1);
+  assert.equal(lapsedOf(duplicated)[0]?.id, "p1");
+  const afterMoreTyping = duplicated.update({
+    changes: { from: duplicated.doc.length, insert: " more" },
+    userEvent: "input.type",
+  }).state;
+  assert.equal(picksOf(afterMoreTyping).length, 0);
+  assert.equal(lapsedOf(afterMoreTyping).length, 1);
+  const dupUndone = runUndo(duplicated);
+  assert.equal(picksOf(dupUndone).length, 1);
+  assert.equal(lapsedOf(dupUndone).length, 0);
+  const dupRedone = runRedo(dupUndone);
+  assert.equal(picksOf(dupRedone).length, 0);
+  assert.equal(lapsedOf(dupRedone).length, 1);
+});
+
+test("dragging a picked name with move.drop makes it lapsed at its new place and never wakes it, while dragging beside it preserves it", () => {
   const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
   const runUndo = (s: EditorState): EditorState => {
     let next = s;
@@ -212,7 +332,60 @@ test("paste or drop over a picked name ends it even with identical text, while t
     return next;
   };
 
-  for (const event of ["input.paste", "input.drop", "move.drop"] as const) {
+  let state = EditorState.create({ doc: `${link} x`, extensions: [history(), picked] });
+  state = state.update({ effects: addPicks.of([makePick("p1", link, 0)]), annotations: isolateHistory.of("full") }).state;
+
+  const dragged = state.update({
+    changes: [{ from: 0, to: link.length }, { from: link.length + 2, insert: link }],
+    userEvent: "move.drop",
+    annotations: isolateHistory.of("full"),
+  }).state;
+  assert.equal(dragged.doc.toString(), ` x${link}`);
+  assert.equal(picksOf(dragged).length, 0);
+  assert.equal(lapsedOf(dragged).length, 1);
+  assert.equal(lapsedOf(dragged)[0]?.from, 2);
+  assert.equal(lapsedOf(dragged)[0]?.to, 2 + link.length);
+
+  const afterTyping = dragged.update({ changes: { from: 0, insert: "hi" }, userEvent: "input.type" }).state;
+  assert.equal(picksOf(afterTyping).length, 0);
+  assert.equal(lapsedOf(afterTyping).length, 1);
+  assert.equal(lapsedOf(afterTyping)[0]?.from, 4);
+
+  const undone = runUndo(dragged);
+  assert.equal(picksOf(undone).length, 1);
+  assert.equal(picksOf(undone)[0]?.from, 0);
+  assert.equal(lapsedOf(undone).length, 0);
+
+  const redone = runRedo(undone);
+  assert.equal(picksOf(redone).length, 0);
+  assert.equal(lapsedOf(redone).length, 1);
+  assert.equal(lapsedOf(redone)[0]?.from, 2);
+
+  let beside = EditorState.create({ doc: `foo ${link} end`, extensions: [history(), picked] });
+  beside = beside.update({ effects: addPicks.of([makePick("p1", link, 4)]) }).state;
+  const movedBeside = beside.update({
+    changes: [{ from: 0, to: 3 }, { from: beside.doc.length, insert: "foo" }],
+    userEvent: "move.drop",
+  }).state;
+  assert.equal(picksOf(movedBeside).length, 1);
+  assert.equal(picksOf(movedBeside)[0]?.from, 1);
+  assert.equal(lapsedOf(movedBeside).length, 0);
+});
+
+test("paste or external drop over a picked name ends it even with identical text, while typing or pasting beside it does not", () => {
+  const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
+  const runUndo = (s: EditorState): EditorState => {
+    let next = s;
+    undo({ state: s, dispatch(tr) { next = tr.state; } });
+    return next;
+  };
+  const runRedo = (s: EditorState): EditorState => {
+    let next = s;
+    redo({ state: s, dispatch(tr) { next = tr.state; } });
+    return next;
+  };
+
+  for (const event of ["input.paste", "input.drop"] as const) {
     const doc = `hi ${link} end`;
     const from = 3;
     const to = from + link.length;
@@ -325,103 +498,285 @@ test("undo and redo restore exact counts, lapsed, and gone states across delete,
   assert.equal(picksOf(revalued)[0]?.value, pick.value);
   revalued = runRedo(revalued);
   assert.equal(picksOf(revalued)[0]?.value, "agent:AlphainO/opus");
+
+  const untickedPick = makePick("p-untick", "@Bob", 0);
+  let unticked = EditorState.create({ doc: "", extensions: [history(), picked] });
+  unticked = unticked.update({
+    changes: { from: 0, insert: "@Bob " },
+    effects: addPicks.of([untickedPick]),
+    annotations: isolateHistory.of("full"),
+  }).state;
+  unticked = unticked.update({
+    effects: addPicks.of([{ ...untickedPick, value: "agent:Bob/opus" }]),
+    annotations: isolateHistory.of("full"),
+  }).state;
+  unticked = unticked.update({
+    effects: dropPicks.of([untickedPick]),
+    userEvent: "set",
+    annotations: [Transaction.addToHistory.of(false)],
+  }).state;
+  assert.equal(picksOf(unticked).length, 0);
+  const afterUndo = runUndo(unticked);
+  assert.equal(picksOf(afterUndo).length, 0);
+  assert.equal(lapsedOf(afterUndo).length, 0);
+
+  let droppedInHistory = EditorState.create({ doc: "@Bob ", extensions: [history(), picked] });
+  droppedInHistory = droppedInHistory.update({
+    effects: addPicks.of([untickedPick]),
+    annotations: isolateHistory.of("full"),
+  }).state;
+  droppedInHistory = droppedInHistory.update({
+    effects: dropPicks.of([untickedPick]),
+    annotations: isolateHistory.of("full"),
+  }).state;
+  assert.equal(picksOf(droppedInHistory).length, 0);
+  const afterDropUndo = runUndo(droppedInHistory);
+  assert.equal(picksOf(afterDropUndo).length, 0);
+  assert.equal(lapsedOf(afterDropUndo).length, 0);
 });
 
-test("random run: every pick stays in exactly one of counts, lapsed, or gone across escape, comment, wrap, paste, delete, undo and redo", () => {
+test("random run: independent model predicts exact counts, lapsed, and gone across edits, drags, line moves, table rewrites, undo, redo and reopen", () => {
+  type ModelToken = { readonly s: string; readonly id?: string; readonly forced?: boolean };
+  const BEF = /[A-Za-z0-9_@/\\.+-]/;
+  const AFT = /^[A-Za-z0-9_-]/;
+  const BARE = "@Bob";
+  const LINK = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
+  const words = ["\\", "!", "\\\\", "%%", "`", "<code>", "</code>", " ", "x", "请", "\n", "<!--", "-->", "_", "."];
+  const quiet = { userEvent: "set", annotations: [Transaction.addToHistory.of(false)] };
+
   let seed = 0x2468ace1;
-  const nextInt = (max: number): number => {
+  const rnd = (n: number): number => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed % max;
+    return Math.floor((seed / 4294967296) * n);
   };
-  const link = "[@Bob@AlphainO](orbit://agent/gh-bob/alphaino)";
-  const wrappers: ReadonlyArray<readonly [string, string]> = [
-    ["\\", ""],
-    ["<!--", "-->"],
-    ["`", "`"],
-    ["<code>", "</code>"],
-    ['<span title="', '">x</span>'],
-    ["> ", ""],
-    ["foo", ""],
-    ["", "x"],
-  ];
+  const texts = (tokens: readonly ModelToken[]): string => tokens.map(x => x.s).join("");
+  const oddBackslashes = (doc: string, pos: number): boolean => {
+    let count = 0;
+    while (pos > count && doc[pos - 1 - count] === "\\") count++;
+    return (count & 1) === 1;
+  };
+  const modelExpect = (tokens: readonly ModelToken[]): string => {
+    const doc = texts(tokens);
+    let at = 0;
+    const c: string[] = [];
+    const l: string[] = [];
+    for (const tok of tokens) {
+      if (tok.id) {
+        let stands: boolean;
+        if (tok.forced) {
+          stands = false;
+        } else if (tok.s.startsWith("[") && tok.s.endsWith(")")) {
+          const prev = at > 0 ? doc[at - 1] : "";
+          if (prev === "\\") stands = !oddBackslashes(doc, at);
+          else if (prev === "!") stands = oddBackslashes(doc, at - 1);
+          else stands = true;
+        } else {
+          const b = at > 0 ? doc[at - 1]! : "";
+          const a = doc.slice(at + tok.s.length, at + tok.s.length + 1);
+          stands = !((b && BEF.test(b)) || AFT.test(a));
+        }
+        (stands ? c : l).push(`${tok.id}@${at}`);
+      }
+      at += tok.s.length;
+    }
+    return `${c.sort().join(",")}| ${l.sort().join(",")}`;
+  };
+  const got = (s: EditorState): string =>
+    `${picksOf(s).map(p => `${p.id}@${p.from}`).sort().join(",")}| ${lapsedOf(s).map(p => `${p.id}@${p.from}`).sort().join(",")}`;
 
-  let state = EditorState.create({ doc: `start ${link} end`, extensions: [history(), picked] });
-  const knownIds = new Set<string>(["p0"]);
-  state = state.update({ effects: addPicks.of([makePick("p0", link, 6)]) }).state;
-
-  const assertThreeStates = (step: number, s: EditorState) => {
-    const active = picksOf(s);
-    const lapsed = lapsedOf(s);
-    const activeIds = new Set(active.map(p => p.id));
-    const lapsedIds = new Set(lapsed.map(p => p.id));
-    assert.equal(activeIds.size, active.length, `step ${step}: duplicate active ids`);
-    assert.equal(lapsedIds.size, lapsed.length, `step ${step}: duplicate lapsed ids`);
-    for (const id of knownIds) {
-      const inActive = activeIds.has(id) ? 1 : 0;
-      const inLapsed = lapsedIds.has(id) ? 1 : 0;
-      const isGone = !inActive && !inLapsed ? 1 : 0;
-      assert.equal(inActive + inLapsed + isGone, 1, `step ${step}: id ${id} not in exactly one state`);
+  const splitLines = (tokens: readonly ModelToken[]): ModelToken[][] => {
+    const lines: ModelToken[][] = [[]];
+    for (const tok of tokens) {
+      if (tok.s === "\n") lines.push([]);
+      else lines[lines.length - 1]!.push(tok);
     }
-    for (const p of active) {
-      assert.equal(pickStands(s.doc, p), true, `step ${step}: active pick must stand`);
-      assert.equal(s.doc.sliceString(p.from, p.to), p.text, `step ${step}: active text mismatch`);
+    return lines;
+  };
+  const joinLines = (lines: readonly (readonly ModelToken[])[]): ModelToken[] => {
+    const out: ModelToken[] = [];
+    for (let idx = 0; idx < lines.length; idx++) {
+      if (idx > 0) out.push({ s: "\n" });
+      out.push(...lines[idx]!);
     }
-    for (const p of lapsed) {
-      assert.equal(pickIntact(s.doc, p), true, `step ${step}: lapsed pick must be intact`);
-      assert.equal(pickStands(s.doc, p), false, `step ${step}: lapsed pick must not stand`);
-    }
+    return out;
   };
 
-  assertThreeStates(0, state);
+  let lineMoves = 0;
+  let tableRewrites = 0;
+  let drags = 0;
 
-  for (let step = 1; step <= 600; step++) {
-    const tracked = [...picksOf(state), ...lapsedOf(state)];
-    const op = nextInt(8);
-    if (op === 0 && tracked.length) {
-      const target = tracked[nextInt(tracked.length)]!;
-      const [before, after] = wrappers[nextInt(wrappers.length)]!;
-      const changes = [
-        ...(before ? [{ from: target.from, insert: before }] : []),
-        ...(after ? [{ from: target.to, insert: after }] : []),
-      ];
-      state = state.update({ changes, userEvent: "input.type" }).state;
-    } else if (op === 1 && tracked.length) {
-      const target = tracked[nextInt(tracked.length)]!;
-      const event = nextInt(3) === 0 ? "input.drop" : nextInt(2) === 0 ? "move.drop" : "input.paste";
-      const insert = nextInt(2) === 0 ? target.text : "replaced";
-      state = state.update({ changes: { from: target.from, to: target.to, insert }, userEvent: event }).state;
-      assert.equal(picksOf(state).some(p => p.id === target.id), false, `step ${step}: paste must retire active`);
-      assert.equal(lapsedOf(state).some(p => p.id === target.id), false, `step ${step}: paste must retire lapsed`);
-    } else if (op === 2 && tracked.length) {
-      const target = tracked[nextInt(tracked.length)]!;
-      state = state.update({ changes: { from: target.from, to: target.to }, userEvent: "delete" }).state;
-      assert.equal(picksOf(state).some(p => p.id === target.id), false, `step ${step}: delete must retire active`);
-      assert.equal(lapsedOf(state).some(p => p.id === target.id), false, `step ${step}: delete must retire lapsed`);
-    } else if (op === 3 && state.doc.length > 0) {
-      const a = nextInt(state.doc.length);
-      const b = Math.min(state.doc.length, a + 1 + nextInt(Math.min(8, state.doc.length - a)));
-      state = state.update({ changes: { from: a, to: b }, userEvent: "delete" }).state;
-    } else if (op === 4) {
-      const at = nextInt(state.doc.length + 1);
-      const text = nextInt(2) === 0 ? link : "@AlphainO";
-      const id = `p${step}`;
-      knownIds.add(id);
-      const prefix = at > 0 ? " " : "";
-      state = state.update({
-        changes: { from: at, insert: `${prefix}${text} ` },
-        effects: addPicks.of([makePick(id, text, at + prefix.length)]),
-        userEvent: "input.complete",
-      }).state;
-    } else if (op === 5) {
-      const at = nextInt(state.doc.length + 1);
-      const insert = [" ", "\\", "<!--", "-->", "<code>", "</code>", "a", "\n"][nextInt(8)]!;
-      const event = nextInt(2) === 0 ? "input.type" : "input.paste";
-      state = state.update({ changes: { from: at, insert }, userEvent: event }).state;
-    } else if (op === 6) {
-      undo({ state, dispatch(tr) { state = tr.state; } });
-    } else {
-      redo({ state, dispatch(tr) { state = tr.state; } });
+  for (let run = 0; run < 150; run++) {
+    let t: ModelToken[] = [{ s: "a" }, { s: " " }, { s: "\n" }, { s: "b" }];
+    let n = 0;
+    let A = EditorState.create({ doc: texts(t), extensions: [history({ newGroupDelay: 0 }), picked] });
+    let B = EditorState.create({ doc: texts(t), extensions: [picked] });
+    const past: ModelToken[][] = [];
+    const future: ModelToken[][] = [];
+
+    const mirrorFrom = (tr: Transaction): void => {
+      const eff = [...tr.effects.filter(e => e.is(addPicks) || e.is(dropPicks)), ...retiredPicks(tr)];
+      B = B.update({ changes: tr.changes, effects: eff, ...quiet }).state;
+    };
+    const apply = (spec: TransactionSpec): void => {
+      const tr = A.update(spec);
+      A = tr.state;
+      mirrorFrom(tr);
+    };
+
+    for (let step = 0; step < 50; step++) {
+      let label = "";
+      const i = rnd(t.length + 1);
+      const at = texts(t.slice(0, i)).length;
+      const op = rnd(12);
+      const prev = t;
+      const ids = t.map((x, j) => (x.id ? j : -1)).filter(j => j >= 0);
+      const iso = { annotations: isolateHistory.of("full") };
+
+      if (op === 0) {
+        const id = `p${++n}`;
+        const s = rnd(2) === 0 ? BARE : LINK;
+        t = [...t.slice(0, i), { s, id }, ...t.slice(i)];
+        label = "pick";
+        apply({
+          changes: { from: at, insert: s },
+          effects: addPicks.of([makePick(id, s, at)]),
+          userEvent: "input.complete",
+          ...iso,
+        });
+      } else if (op <= 2) {
+        const w = words[rnd(words.length)]!;
+        t = [...t.slice(0, i), { s: w }, ...t.slice(i)];
+        label = `type ${w}`;
+        apply({ changes: { from: at, insert: w }, userEvent: "input.type", ...iso });
+      } else if (op === 3 && t.length) {
+        const j = Math.min(t.length, i + 1 + rnd(2));
+        if (j === i) continue;
+        const to = texts(t.slice(0, j)).length;
+        if (to === at) continue;
+        t = [...t.slice(0, i), ...t.slice(j)];
+        label = "delete";
+        apply({ changes: { from: at, to }, userEvent: "delete", ...iso });
+      } else if (op === 4 && ids.length) {
+        const j = ids[rnd(ids.length)]!;
+        const tok = t[j]!;
+        const f = texts(t.slice(0, j)).length;
+        t = t.map((x, q) => (q === j ? { s: tok.s } : x));
+        label = "paste same";
+        apply({ changes: { from: f, to: f + tok.s.length, insert: tok.s }, userEvent: "input.paste", ...iso });
+      } else if (op === 5) {
+        const s = rnd(2) === 0 ? BARE : LINK;
+        t = [...t.slice(0, i), { s }, ...t.slice(i)];
+        label = "paste beside";
+        apply({ changes: { from: at, insert: s }, userEvent: "input.paste", ...iso });
+      } else if (op === 6 && ids.length) {
+        const j = ids[rnd(ids.length)]!;
+        const dest = rnd(t.length + 1);
+        if (dest === j || dest === j + 1) continue;
+        const tok = t[j]!;
+        const f = texts(t.slice(0, j)).length;
+        const d = texts(t.slice(0, dest)).length;
+        const movedTok: ModelToken = { s: tok.s, id: tok.id!, forced: true };
+        const without = [...t.slice(0, j), ...t.slice(j + 1)];
+        const insertIdx = dest > j ? dest - 1 : dest;
+        t = [...without.slice(0, insertIdx), movedTok, ...without.slice(insertIdx)];
+        label = "drag";
+        drags++;
+        apply({
+          changes: [{ from: f, to: f + tok.s.length }, { from: d, insert: tok.s }],
+          userEvent: "move.drop",
+          ...iso,
+        });
+      } else if (op === 7) {
+        const lines = splitLines(t);
+        if (lines.length < 2) continue;
+        const up = rnd(2) === 0;
+        const lineIdx = up ? 1 + rnd(lines.length - 1) : rnd(lines.length - 1);
+        const targetIdx = up ? lineIdx - 1 : lineIdx + 1;
+        const neighbourText = texts(lines[targetIdx]!);
+        const dupInNeighbour = lines[targetIdx]!.some(
+          tok => tok.id && neighbourText.indexOf(tok.s) !== neighbourText.lastIndexOf(tok.s),
+        );
+        if (dupInNeighbour) continue;
+        const lineObj = A.doc.line(lineIdx + 1);
+        A = A.update({ selection: { anchor: lineObj.from }, annotations: isolateHistory.of("full") }).state;
+        let movedTr: Transaction | undefined;
+        (up ? moveLineUp : moveLineDown)({
+          state: A,
+          dispatch(tr) {
+            movedTr = tr;
+          },
+        });
+        if (!movedTr || !movedTr.docChanged) continue;
+        movedTr = A.update({ changes: movedTr.changes, userEvent: "move.line", ...iso });
+        const swapped = [...lines];
+        const tmp = swapped[lineIdx]!;
+        swapped[lineIdx] = swapped[targetIdx]!;
+        swapped[targetIdx] = tmp;
+        t = joinLines(swapped);
+        A = movedTr.state;
+        mirrorFrom(movedTr);
+        label = up ? "moveLineUp" : "moveLineDown";
+        lineMoves++;
+      } else if (op === 8) {
+        const lines = splitLines(t);
+        if (lines.length < 2) continue;
+        const fullDoc = texts(t);
+        const hasDupPick = t.some(tok => tok.id && fullDoc.indexOf(tok.s) !== fullDoc.lastIndexOf(tok.s));
+        if (hasDupPick) continue;
+        const nextLines = lines.map((line, idx) =>
+          idx === 0 ? [{ s: "| " }, ...line, { s: " |" }] : [{ s: "| " }, ...line, { s: " |  |" }],
+        );
+        const last = nextLines.pop()!;
+        nextLines.unshift(last);
+        const nextTokens = joinLines(nextLines);
+        if (texts(nextTokens) === A.doc.toString()) continue;
+        t = nextTokens;
+        label = "table rewrite";
+        tableRewrites++;
+        apply({ changes: { from: 0, to: A.doc.length, insert: texts(t) }, userEvent: "input", ...iso });
+      } else if (op === 9) {
+        if (!past.length) continue;
+        future.push(t);
+        t = past.pop()!;
+        label = "undo";
+        let tr: Transaction | undefined;
+        undo({ state: A, dispatch(x) { tr = x; } });
+        assert.ok(tr, `run ${run} step ${step}: expected undo transaction`);
+        A = tr.state;
+        mirrorFrom(tr);
+      } else if (op === 10) {
+        if (!future.length) continue;
+        past.push(t);
+        t = future.pop()!;
+        label = "redo";
+        let tr: Transaction | undefined;
+        redo({ state: A, dispatch(x) { tr = x; } });
+        assert.ok(tr, `run ${run} step ${step}: expected redo transaction`);
+        A = tr.state;
+        mirrorFrom(tr);
+      } else if (op === 11) {
+        if (t.some(tok => tok.forced)) continue;
+        const r = remapAllPicks(A.doc.toString(), A.doc.toString(), [...picksOf(A), ...lapsedOf(A)]);
+        B = EditorState.create({ doc: A.doc, extensions: [picked] }).update({
+          effects: addPicks.of([...r.picks, ...r.lapsed]),
+        }).state;
+        label = "reopen B";
+      }
+
+      if (op <= 8 && label) {
+        past.push(prev);
+        future.length = 0;
+      }
+
+      assert.equal(A.doc.toString(), texts(t), `run ${run} step ${step} (${label}): A doc`);
+      assert.equal(B.doc.toString(), texts(t), `run ${run} step ${step} (${label}): B doc`);
+      const exp = modelExpect(t);
+      assert.equal(got(A), exp, `run ${run} step ${step} (${label}): A picks on ${JSON.stringify(A.doc.toString())}`);
+      assert.equal(got(B), exp, `run ${run} step ${step} (${label}): B picks on ${JSON.stringify(B.doc.toString())}`);
     }
-    assertThreeStates(step, state);
   }
+
+  assert.ok(lineMoves > 100, `expected line moves, got ${lineMoves}`);
+  assert.ok(tableRewrites > 100, `expected table rewrites, got ${tableRewrites}`);
+  assert.ok(drags > 100, `expected drags, got ${drags}`);
 });

@@ -1,7 +1,7 @@
 import type { App, EventRef } from "obsidian";
 import type { Clock, Language } from "../../kernel/index.ts";
 import type { BorrowedReport } from "../borrowed.ts";
-import { surroundingsChanged, type Surroundings } from "./contract.ts";
+import { surroundingsChanged, type Surroundings } from "../../contracts/services.ts";
 
 export function sameSurroundings(a: Surroundings, b: Surroundings): boolean {
   return a.language === b.language

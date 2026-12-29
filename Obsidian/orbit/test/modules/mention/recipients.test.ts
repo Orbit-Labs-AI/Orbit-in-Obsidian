@@ -59,15 +59,16 @@ test("whatever signs a name has, what Orbit writes for him reads back as him, an
 
 test("the same link pasted names him and asks nobody", () => {
   const tree = parse(`${link} is that right?`);
+  assert.equal(recipients.length, 4);
   assert.deepEqual(read(tree, names, look).names.map(({ target: one }) => one), [target(bob)]);
-  assert.deepEqual(recipients([], tree), { to: [], dropped: [] });
+  assert.deepEqual(recipients([], tree, null, []), { to: [], dropped: [] });
   assert.deepEqual(recipients([], tree, own, []).to, [own]);
 });
 
 test("a pick that stands in code, a quotation or other protected syntax asks nobody, says so, and the chat's own agent doesn't step in", () => {
   for (const name of [link, "@{Bob@AlphainO}", "@AlphainO"]) {
     for (const [before, after] of [["`", "`"], ["`see ", " there`"], ["```\n", "\n```"], ["> ", ""], ["> - ", ""], ["%%", "%%"], ["$", "$"], ["$$\n", "\n$$"], ["\\", ""], ["![", "](x.png)"], ["[[", "]]"], ["---\nby: ", "\n---\n"], ["<!-- ", " -->"],
-      ["<code>", "</code>"], ["<CODE class=\"x\">see ", "</CODE>"], ["<code>", ""], ["<span title=\"", "\">x</span>"], ["<span title='", "'>x</span>"], ["<img alt=\"", "\">"], ["<kbd>", "</kbd>"], ["<br> <span hidden><b>x</b> ", "</span>"], ["x <!-- a > b ", " -->"]] as const) {
+      ["<code>", "</code>"], ["<CODE class=\"x\">see ", "</CODE>"], ["<pre>", "</pre>"], ["<span title=\"", "\">x</span>"], ["<span title='", "'>x</span>"], ["<img alt=\"", "\">"], ["x <img alt=\"", "\">"], ["x <!-- a > b ", " -->"]] as const) {
       const one = picked(bob, name, before, after);
       assert.deepEqual(chosen(one, own), { to: [], dropped: 1 }, JSON.stringify(before + name + after));
     }
@@ -98,9 +99,23 @@ test("a chat gives its own agent with no @, with a pasted one, or when the picke
   assert.deepEqual(chosen(picked(bob, name), own), { to: ["gh-bob"], dropped: 0 });
 });
 
-test("HTML that is over, or that is only written about, leaves a pick alone", () => {
-  for (const [before, after] of [["<b>x</b> ", " ?"], ["<br>", ""], ["<br/> ", " <i>y</i>"], ["<code>x</code> ", " <kbd>K</kbd>"], ["`<code>` ", " `</code>`"], ["a < b ", " c > d"], ["\\<code>", ""], ["x <!-- <code> --> ", ""]] as const)
-    assert.deepEqual(chosen(picked(bob, link, before, after), own), { to: ["gh-bob"], dropped: 0 }, before);
+test("angle-bracket links and visible inline HTML leave a picked name asking", () => {
+  for (const name of [link, "@{Bob@AlphainO}", "@AlphainO"]) {
+    for (const [before, after] of [
+      ["[my note](<my note.md>) ", ""],
+      ["[doc](<https://example.com/a (b)>) ", ""],
+      ["[[<draft>]] ", ""],
+      ["<input type=\"text\"> ", ""],
+      ["<span>", "</span>"],
+      ["<u>", "</u>"],
+      ["<kbd>", "</kbd>"],
+      ["<b>x</b> ", " ?"],
+      ["<br> ", ""],
+      ["<code>x</code> ", ""],
+    ] as const) {
+      assert.deepEqual(chosen(picked(bob, name, before, after), own), { to: ["gh-bob"], dropped: 0 }, JSON.stringify(before + name + after));
+    }
+  }
 });
 
 test("a pick that the field lost asks nobody else in its place, unless the same agent is picked once more", () => {
@@ -116,7 +131,7 @@ test("people, groups, everyone and things are picked and never asked; a pick tha
   const tree = parse("@x"), things: Target[] = [{ to: "person", person: "gh-bob" }, { to: "group", group: "g1" }, { to: "everyone" }, { to: "tool", tool: "exa" }, { to: "item", item: "task:t-1" }];
   assert.deepEqual(recipients(things.map(one => pick(one, "@x", 0)), tree, own, []), { to: [own], dropped: [] });
   for (const value of ["{", "null", "[]", '{"target":{"to":"agent"}}']) assert.equal(recipients([{ ...pick(target(bob), "@x", 0), value }], tree, own, []).dropped.length, 1, value);
-  assert.deepEqual(recipients([{ ...pick(target(bob), "@x", 0), trigger: "editor.text" }], tree), { to: [], dropped: [] });
+  assert.deepEqual(recipients([{ ...pick(target(bob), "@x", 0), trigger: "editor.text" }], tree, null, []), { to: [], dropped: [] });
 });
 
 const says = (over: Partial<Instruction> = {}): Instruction => ({

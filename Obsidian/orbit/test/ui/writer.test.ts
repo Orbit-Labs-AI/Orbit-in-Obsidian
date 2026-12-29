@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { signal } from "@preact/signals";
+import { Writer, type Unsaved } from "../../src/ui/writer.ts";
+import { fakeClock, fakeKeep } from "./fakes.ts";
+
+const calm = () => new Promise<void>(done => { setImmediate(done); });
+
+/** A value with its owner, who hears what is stored, and a person who types into its field. */
+function world({ clears = false, after = 0, keep = true } = {}) {
+  const value = signal("s0"), clock = fakeClock(), device = keep ? fakeKeep() : undefined, log: string[] = [], pending: { value: string; done(): void; refuse(): void }[] = [], told: (Unsaved | null)[] = [];
+  let checked = (_: string) => {};
+  const way = {
+    clears, may: (text: string) => !text.startsWith("bad"), left: (why: Unsaved | null) => { told.push(why); },
+    save: (text: string) => new Promise<void>((done, fail) => { checked(text); log.push(text); pending.push({ value: text, done, refuse: () => { fail(new Error("refused")); } }); }),
+  };
+  const open = () => Writer.open(value, way, device, clock);
+  const answer = async (how: "ok" | "no" | "unheard" = "ok") => {
+    const one = pending.shift()!;
+    if (how === "no") one.refuse(); else { if (how === "ok" && !clears) value.value = one.value; one.done(); }
+    await calm();
+  };
+  return { value, clock, log, pending, told, open, answer, type: (writer: Writer, text: string) => { writer.type(text, after); }, onSend: (check: typeof checked) => { checked = check; } };
+}
+
+test("at most one save is on its way; what is typed meanwhile waits, and only its newest state goes out", async () => {
+  const { value, log, pending, open, answer, type } = world(), writer = open();
+  type(writer, "one");
+  writer.ask();
+  for (const text of ["two", "three", "four"]) { type(writer, text); writer.ask(); }
+  assert.deepEqual([log, pending.length, writer.words.peek()], [["one"], 1, "four"]);
+  await answer();
+  assert.deepEqual(log, ["one", "four"]);
+  await answer("unheard");
+  assert.deepEqual([value.peek(), writer.words.edit.peek()], ["four", null], "an owner who says nothing is told what is stored");
+  writer.close();
+});
+
+test("what waits goes only over the value that our own save has left; else nothing is sent until the person decides", async () => {
+  for (const shown of [true, false]) for (const how of ["ok", "no", "unheard"] as const) for (const back of [false, true]) {
+    const { value, log, open, answer, type } = world(), writer = open(), where = JSON.stringify({ shown, how, back });
+    type(writer, "one");
+    writer.ask();
+    type(writer, "two");
+    if (shown) writer.ask(); else writer.close();
+    if (how === "ok") value.value = "one";
+    value.value = "theirs";
+    if (back) value.value = how === "no" ? "theirs again" : "s0";
+    const theirs = value.peek();
+    await answer(how === "ok" ? "unheard" : how);
+    assert.deepEqual([log, value.peek()], [["one"], theirs], where);
+    const again = shown ? writer : open();
+    assert.deepEqual([again.words.peek(), again.words.overtaken.peek(), again.words.stored.peek()], ["two", true, theirs], where);
+    again.ask(true);
+    assert.deepEqual(log, ["one"], where);
+    again.insist();
+    again.ask();
+    await answer();
+    assert.deepEqual([log, value.peek()], [["one", "two"], "two"], where);
+    again.close();
+  }
+});
+
+test("words that the person keeps over a newer value while they are on their way are stored over it", async () => {
+  const { value, log, open, answer, type } = world(), writer = open();
+  type(writer, "mine");
+  writer.ask();
+  value.value = "mine";
+  value.value = "theirs";
+  writer.insist();
+  writer.ask();
+  await answer("unheard");
+  await answer();
+  assert.deepEqual([log, value.peek()], [["mine", "mine"], "mine"]);
+  writer.close();
+});
+
+test("giving up holds from the press down: nothing is sent before the release, and no older value is written back", async () => {
+  for (const how of ["ok", "no"] as const) for (const decides of [true, false]) {
+    const { value, clock, log, open, answer, type } = world({ after: 400 }), writer = open(), where = JSON.stringify({ how, decides });
+    type(writer, "one");
+    writer.ask();
+    type(writer, "two");
+    clock.pass(399);
+    writer.press();
+    clock.pass(5_000);
+    await answer(how);
+    writer.ask();
+    assert.deepEqual(log, ["one"], where);
+    if (decides) writer.giveUp(); else writer.release();
+    clock.pass(5_000);
+    if (!decides) await answer();
+    writer.ask();
+    writer.close();
+    await calm();
+    assert.deepEqual([log, value.peek(), writer.words.peek(), writer.failure.peek()], decides ? [["one"], how === "ok" ? "one" : "s0", value.peek(), null] : [["one", "two"], "two", "two", null], where);
+  }
+});
+
+test("a field that is gone stores what waits, or says once why it could not, and its words are there again", async () => {
+  for (const keep of [true, false]) for (const [why, text, begins] of [["refused", "two", "ok"], ["overtaken", "two", "ok"], ["unfit", "bad", "ok"], ["refused", "two", "no"]] as const) {
+    const { value, told, open, answer, type, log } = world({ keep }), writer = open(), where = JSON.stringify({ keep, why, begins });
+    type(writer, "one");
+    writer.ask();
+    type(writer, text);
+    writer.close();
+    assert.equal(told.at(-1), null, where);
+    if (why === "overtaken") { value.value = "one"; value.value = "theirs"; await answer("unheard"); } else await answer(begins);
+    if (why === "refused") { assert.deepEqual(log, ["one", "two"], where); await answer("no"); }
+    assert.equal(told.at(-1), why, where);
+    const again = open();
+    assert.deepEqual([again.words.peek(), again.failure.peek() !== null], [text, why === "refused"], where);
+    if (why === "refused") { const sent = log.length; again.close(); assert.deepEqual([log.length, open() === again], [sent, true], "closing sends nothing again that was refused"); }
+    again.giveUp();
+    again.close();
+    assert.deepEqual([open().words.peek(), told.at(-1)], [value.peek(), null], where);
+  }
+});
+
+test("closing and opening again joins the save on its way, and nothing is sent twice", async () => {
+  const { value, log, open, answer, type } = world(), first = open();
+  type(first, "one");
+  first.close();
+  const second = open();
+  assert.deepEqual([second === first, second.words.peek()], [true, "one"]);
+  second.close();
+  const third = open();
+  type(third, "one and more");
+  third.close();
+  open().close();
+  assert.deepEqual(log, ["one"]);
+  await answer();
+  await answer();
+  assert.deepEqual([log, value.peek()], [["one", "one and more"], "one and more"]);
+  assert.notEqual(open(), first, "nothing is held once all is stored");
+});
+
+test("a refused save and one that does not answer leave the words with the reason, and refused words are not sent again by themselves", async () => {
+  const { value, clock, log, told, open, answer, type } = world(), writer = open();
+  type(writer, "one");
+  writer.ask();
+  writer.ask();
+  await answer("no");
+  assert.deepEqual([log, writer.words.peek(), (writer.failure.peek()!.error as Error).message], [["one"], "one", "refused"]);
+  writer.ask();
+  assert.deepEqual([log, writer.failure.peek()], [["one", "one"], null]);
+  clock.pass(10_000);
+  assert.deepEqual([writer.silent.peek(), writer.words.peek()], [true, "one"]);
+  writer.close();
+  assert.equal(told.at(-1), "silent");
+  assert.equal(open().silent.peek(), true);
+  await answer();
+  assert.deepEqual([writer.silent.peek(), value.peek(), log.length], [false, "one", 2]);
+});
+
+test("a place whose words go elsewhere is empty after each of them, also for what was typed meanwhile", async () => {
+  const { value, log, open, answer, type } = world({ clears: true });
+  value.value = "";
+  const writer = open();
+  type(writer, "one");
+  writer.ask();
+  await answer();
+  assert.deepEqual([writer.words.peek(), writer.words.edit.peek()], ["", null]);
+  type(writer, "two");
+  writer.ask();
+  type(writer, "three");
+  await answer();
+  assert.deepEqual([writer.words.peek(), writer.words.overtaken.peek()], ["three", false]);
+  writer.ask();
+  type(writer, "four");
+  writer.giveUp();
+  await answer("no");
+  assert.deepEqual([log, writer.words.peek(), value.peek()], [["one", "two", "three"], "", ""]);
+  writer.close();
+});
+
+test("without a save every letter is stored at once, and giving up brings back what stood before", () => {
+  const value = signal("s0"), clock = fakeClock(), told: (Unsaved | null)[] = [], open = () => Writer.open(value, { may: text => !text.startsWith("bad"), left: why => { told.push(why); } }, undefined, clock), writer = open();
+  for (const text of ["a", "ab", "", "abc"]) { writer.type(text); assert.equal(value.peek(), text); }
+  writer.type("bad");
+  assert.deepEqual([value.peek(), writer.words.peek()], ["abc", "bad"]);
+  writer.giveUp();
+  assert.deepEqual([value.peek(), writer.words.peek()], ["s0", "s0"]);
+  writer.type("b");
+  writer.ask();
+  writer.giveUp();
+  assert.equal(value.peek(), "b", "what one has left is stored");
+  writer.type("c");
+  value.value = "theirs";
+  assert.deepEqual([writer.words.peek(), writer.words.overtaken.peek()], ["c", true]);
+  writer.insist();
+  assert.equal(value.peek(), "c");
+  writer.close();
+  assert.deepEqual([value.peek(), told.at(-1)], ["c", null]);
+});
+
+/** Numbers that look random and are the same in every run. */
+const dice = (seed: number) => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 2 ** 32; };
+const DOES = ["type", "type", "type", "type back", "type the same", "type nonsense", "Enter", "leave", "Escape", "clear", "default", "press", "release", "decide", "keep mine", "answer", "answer", "answer", "answer unheard", "land", "refuse", "refuse", "foreign", "foreign", "a moment", "long silence", "close", "close", "open", "open"] as const;
+type Does = typeof DOES[number];
+
+/**
+ * A person, a store and somebody else in any order. What he wants and has seen is written down here from what he does and
+ * what the store tells, and never read from the writer.
+ */
+async function live(seed: number, steps: number) {
+  const roll = dice(seed), after = roll() < 0.5 ? 0 : 400, { value, clock, log, pending, told, open, answer, type, onSend } = world({ after, keep: roll() < 0.5 }), done: string[] = [];
+  let writer = open(), shown = true, pressed = false, entering = false, closing = false, serial = 0, sentAt = 0, landed = false, typed = false, news = false;
+  /** A save of his was taken while others wrote, and nobody has told yet which came last: then also what he types back is an edit of his. */
+  let loose = false;
+  /** His words, null when he has none; whether somebody has written since he saw what they stand on; whether he has chosen them over that. */
+  let words: string | null = null, unseen = false, chosen = false, refused = false, accepted: string | null = null, lost: string | null = null;
+  /** A save that breaks a rule must not pass for one that is refused. */
+  let broken: unknown = null;
+  const none = () => { words = null; unseen = chosen = refused = false; };
+  const say = (rule: string) => `${rule}\nseed ${seed}: ${done.join(", ")}\nsent ${log.join(" ")}; stored ${value.peek()}; his words ${words}`;
+  const allowed = (text: string) => {
+    assert.equal(pending.length, 0, say("1: two saves on their way"));
+    assert.ok(!pressed, say("3: sent between press and release"));
+    assert.equal(text, words ?? (entering ? value.peek() : null), say("1 and 3: not his newest words, or given up"));
+    assert.ok(!unseen, say("2: sent over what somebody else has written since"));
+    assert.ok(!(closing && refused && text === lost), say("6: refused words sent again by closing"));
+    if (!entering && !chosen) assert.notEqual(text, accepted, say("5: sent twice"));
+    assert.ok(!text.startsWith("bad"), say("sent although it does not fit"));
+    refused = false;
+    landed = news = false;
+    sentAt = clock.now();
+    typed = words !== null;
+  };
+  onSend(text => { try { allowed(text); } catch (error) { broken ??= error; } });
+  const land = () => { const { value: text } = pending[0]!; landed = true; value.value = accepted = text; unseen = chosen = false; };
+  const does: Record<Does, () => unknown> = {
+    type: () => { words ??= ""; type(writer, words = `w${++serial}`); refused = false; },
+    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; words = value.peek(); type(writer, words); refused = false; },
+    "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { words = pending[0].value; type(writer, words); refused = false; } },
+    "type nonsense": () => { type(writer, words = `bad${++serial}`); refused = false; },
+    Enter: () => { entering = true; writer.ask(true); entering = false; },
+    leave: () => { writer.ask(); },
+    Escape: () => { none(); writer.giveUp(); },
+    clear: () => { words = ""; refused = false; type(writer, ""); writer.ask(); },
+    default: () => { none(); writer.giveUp(); accepted = null; news = true; value.value = `d${++serial}`; },
+    press: () => { pressed = true; writer.press(); },
+    release: () => { if (pressed) { pressed = false; writer.release(); } },
+    decide: () => { if (pressed) { none(); writer.giveUp(); pressed = false; } },
+    "keep mine": () => { if (unseen) { unseen = false; chosen = true; writer.insist(); } },
+    answer: async () => { if (!pending[0]) return; if (!landed) land(); await taken(); },
+    "answer unheard": async () => { if (pending[0]) await taken(); },
+    land: () => { if (pending[0] && !landed) land(); },
+    refuse: async () => { if (!pending[0] || landed) return; if (words !== null) refused = true; lost = pending[0].value; await answer("no"); },
+    foreign: () => { value.value = `f${++serial}`; accepted = null; news = true; if (words !== null) { unseen = true; chosen = false; } },
+    "a moment": () => { clock.pass(450); },
+    "long silence": () => { clock.pass(10_000); },
+    close: () => { shown = pressed = false; closing = true; writer.close(); closing = false; },
+    open: () => { writer = open(); shown = true; },
+  };
+  const taken = async () => {
+    const { value: text } = pending[0]!;
+    accepted = news ? null : text;
+    loose = news && !landed;
+    if (words === text && !chosen) none();
+    refused = false;
+    await answer("unheard");
+  };
+  const holds = () => {
+    if (words !== null && words === value.peek() && !pending.length) none();
+    if (shown) assert.equal(writer.words.peek(), words ?? value.peek(), say("the field shows something else"));
+    assert.ok(pending.length <= 1, say("1: two saves on their way"));
+    if (words !== null && unseen && (shown || pending.length)) assert.ok(writer.words.overtaken.peek(), say("2: he is not asked"));
+    if (words !== null && refused && !pending.length) assert.ok(writer.failure.peek(), say("6: refused without a reason"));
+    if (pending.length) assert.equal(writer.silent.peek(), clock.now() - sentAt >= 10_000, say("6: silence is not said"));
+    const why = told.at(-1);
+    if (!shown && !pending.length) assert.equal(why, words === null ? null : words.startsWith("bad") && !refused && !unseen ? "unfit" : why && why, say("4: dropped in silence"));
+    if (!shown && words !== null && (!pending.length || writer.silent.peek())) assert.ok(why, say("4: dropped in silence"));
+  };
+  const act = async (one: Does) => { done.push(one); await does[one](); await calm(); if (broken) throw broken; holds(); };
+  for (let step = 0; step < steps; step += 1) {
+    const one = DOES[Math.floor(roll() * DOES.length)]!;
+    /** What Enter sends again without a word of his own is nobody's edit, so what others write meanwhile is not told apart from it. */
+    if (pending.length && !typed && (one === "foreign" || one === "default")) continue;
+    if (one === "open" ? shown : ["answer", "answer unheard", "land", "refuse", "foreign", "a moment", "long silence"].includes(one) ? false : !shown || pressed && !["type", "type back", "type nonsense", "release", "decide", "close"].includes(one)) continue;
+    await act(one);
+  }
+  if (!shown) await act("open");
+  await act("release");
+  for (let turn = 0; turn < 4; turn += 1) { await act("answer"); await act("keep mine"); await act("leave"); }
+  assert.ok(words === null || String(words).startsWith("bad"), say("his words are not stored in the end"));
+  await act("close");
+  assert.equal(clock.waiting(), 0, say("something still runs"));
+  return done.length;
+}
+
+test("the six sentences hold for a person, a store and somebody else in any order", async () => {
+  let steps = 0;
+  for (let seed = 0; seed < 6_000; seed += 1) steps += await live(seed, 40);
+  assert.ok(steps > 100_000, `only ${steps} steps`);
+});
