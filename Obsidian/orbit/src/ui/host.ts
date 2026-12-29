@@ -5,7 +5,10 @@ import type { Clock, Keep } from "./draft.ts";
 import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { Room } from "./parts/margin/layout.ts";
+import type { MarginContent } from "./parts/margin/margin.ts";
 import type { Line } from "./parts/menu/lines.ts";
+import type { From } from "./press.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
 
@@ -83,28 +86,6 @@ export interface Notes {
   show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
 }
 
-/** One card beside the text of a note. */
-export interface MarginCard {
-  readonly id: string;
-  /** Where its words begin in the text as it stands when the content is given, counted as in `Picked`; the strip takes it along while somebody types. null: it speaks of the whole note and stands at the top. */
-  readonly at: number | null;
-  /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
-  readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" };
-  readonly draw: () => Child;
-}
-/** All that stands beside one open note. */
-export interface MarginContent {
-  readonly cards: readonly MarginCard[];
-  /** The line above the cards. */
-  readonly head: () => Child;
-  /** Below the cards, such as those whose words are nowhere in the text. */
-  readonly foot?: () => Child;
-  /** This card stands exactly at its words, and the others make room. */
-  readonly first: string | null;
-  readonly width: number;
-  /** Only marks stand there. The text never moves unless this turns false, and that takes a press of the person. */
-  readonly collapsed: boolean;
-}
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
 export interface NoteMargin {
   readonly path: Live<string>;
@@ -112,17 +93,18 @@ export interface NoteMargin {
    * `free`: cards stand beside the text as it is. `moves`: the text has to make room for them, so only the person opens them.
    * `none`: a narrow pane or a phone, where nothing but marks fits.
    */
-  readonly room: Live<"free" | "moves" | "none">;
+  readonly room: Live<Room>;
   readonly ground: Ground;
   readonly life: Life;
   /** Somebody points at the strip or works in it. */
   readonly inUse: Live<boolean>;
+  /** Brings the words of this card into the window. */
   scrollTo(card: string): void;
 }
 export interface MarginOwner {
   readonly content: Live<MarginContent | null>;
-  /** A press on a mark, with the place where a slip may open. */
-  onMark(card: string, at: HTMLElement): void;
+  /** A press on a card or a mark, with the place where a slip may open; null when the person turns back to the text. */
+  onOpen(card: string | null, from: From): void;
   onWidth(width: number): void;
 }
 
@@ -147,7 +129,7 @@ export interface Screens {
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
-  /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. */
+  /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. One module has it at a time. */
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }
 declare module "../kernel/declare.ts" {

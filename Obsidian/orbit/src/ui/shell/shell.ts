@@ -12,10 +12,12 @@ import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
 import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
+import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Win } from "../life.ts";
 import { fill, pair, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
-import { noteTops, openNote } from "./note.ts";
+import { Margins } from "./margin.ts";
+import { noteTop, openNote } from "./note.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -61,7 +63,7 @@ export class Shell extends Component {
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
-  readonly #noteTop: ReturnType<typeof noteTops>;
+  readonly #margins: Margins;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"]) {
@@ -79,7 +81,7 @@ export class Shell extends Component {
       },
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
-    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
+    this.#margins = new Margins(plugin.app, this.host, this.#sections);
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, places: (declared, leaf) => this.#placesFor(declared.what.id, leaf) };
   }
 
@@ -118,13 +120,23 @@ export class Shell extends Component {
           this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
       },
       lines: (at, about) => this.#lines(at, about),
-      noteTop: setup => this.#noteTop(setup),
+      noteTop: setup => noteTop(this.#plugin.app, this.host, this.host.life, setup),
+      noteMargin: setup => this.#margins.keep(setup),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };
 
   say(text: Words) { toast(this.host.home, { key: text[1], text, tone: "warn" }); }
+
+  sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
+    const message = toast(this.host.home, {
+      text, action, lasting: !!action,
+      note: { title: path, onOpen: () => this.#notes.show(path) },
+    });
+    if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
+    return message.open;
+  }
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
@@ -140,7 +152,7 @@ export class Shell extends Component {
         shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
-    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerEditorExtension([caretSource(editorInfoField), this.#margins.extension]);
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     this.#plugin.registerMarkdownPostProcessor((root, context) => {
       if (context.getSectionInfo(root)) renderedMarks(app, root, true);
