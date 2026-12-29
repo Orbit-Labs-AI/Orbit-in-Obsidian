@@ -61,14 +61,13 @@ function mountInbox(world: World, device: Device, dom: ReturnType<typeof domHost
   const end = new AbortController();
   const stay = device.orbit.stay(device.orbit.me, end.signal);
   const context = {
-    ...device.orbit,
-    workspace: device.orbit.workspace,
-    device: device.orbit.device,
+    workspace: stay.workspace,
+    device: device.orbit.store.device,
     now: () => world.now,
-    use: (svc: unknown) => svc === fields ? fakeFields : device.orbit.use(svc as any),
+    use: (svc: unknown) => { if (svc === fields) return fakeFields; throw new Error(`unexpected service ${String(svc)}`); },
   } as any;
   const screen = { el, signal: end.signal, host: dom.host, title: () => {}, pressed: () => device.orbit.press(), close: () => end.abort() } as any;
-  const stop = page(context)(screen, stay);
+  const stop: unknown = page(context)(screen, stay);
   return { el, end, stay, unmount: () => { if (typeof stop === "function") stop(); end.abort(); el.remove(); } };
 }
 

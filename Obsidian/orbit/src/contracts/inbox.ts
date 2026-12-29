@@ -189,10 +189,10 @@ export const reports = collection({
     summary: text(200),
     paths: list(text(1_024), 20),
     tasks: list(text<Key>(256), 20),
-    at: moment(),
+    at: maybe(moment()),
     person: text(80),
-    agent: orNull(text(80)),
-    model: maybe(orNull(text(80))),
+    agent: maybe(text(80)),
+    model: maybe(text(80)),
   },
 });
 
@@ -345,11 +345,11 @@ export const inboxModule = contract({
   operations: { countPanels, countWaiting, listWaiting, openInbox, reportWork, ring, saveSnapshot, updateEntries },
   points: [waiting, progress],
   gives: [
-    give(waiting, { id: "inbox.reports", feature: "inbox.agent-report", data: {} }),
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
     command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
       "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
+    give(waiting, { id: "inbox.reports", feature: "inbox.agent-report", data: {} }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
   ],
   skill: {

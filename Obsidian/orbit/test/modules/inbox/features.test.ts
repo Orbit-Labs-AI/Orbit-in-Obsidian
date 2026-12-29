@@ -192,9 +192,9 @@ test("inbox.held-rows surfaces unreadable, pending and conflicting tasks and dec
   assert.ok(holdLine("newer", false).en.toLowerCase().includes("update orbit"));
 
   const world = new World(209), hub = new Hub(world);
-  const alice1 = new InTeam(world, [...baseModules], "alice", "laptop");
-  const alice2 = new InTeam(world, [...baseModules], "alice", "desktop");
-  const bob = new InTeam(world, [...baseModules], "bob", "phone");
+  const alice1 = new InTeam(world, [...baseModules], "alice");
+  const alice2 = new InTeam(world, [...baseModules], "alice");
+  const bob = new InTeam(world, [...baseModules], "bob");
   await alice1.open(); await alice2.open(); await bob.open();
   await world.finish(alice1.orbit.part("inbox").start());
   await world.finish(alice2.orbit.part("inbox").start());

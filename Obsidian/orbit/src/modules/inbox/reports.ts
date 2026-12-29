@@ -63,7 +63,7 @@ export function waitingReports(context: Context): WaitingSource {
       const me = look.by.person;
       const rows = [...look.all(reports)]
         .filter(row => solo || row.person === me)
-        .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.report < b.report ? -1 : 1))
+        .sort((a, b) => ((a.at ?? "") < (b.at ?? "") ? 1 : (a.at ?? "") > (b.at ?? "") ? -1 : a.report < b.report ? -1 : 1))
         .slice(0, MAX_REPORTS);
       const entries: Found[] = rows.map(row => {
         const firstPath = row.paths[0] ?? null;
@@ -75,17 +75,18 @@ export function waitingReports(context: Context): WaitingSource {
         if (row.paths.length) linkParts.push(...row.paths);
         if (row.tasks.length) linkParts.push(...row.tasks.map(k => look.nameOf(k) || k));
         const line = linkParts.length ? clip(linkParts.join(" · "), limits.line) : null;
+        const at = row.at ?? row.$.made.at;
         return {
           entry: `report/${row.report}`,
-          round: row.at,
+          round: at,
           kind: "message",
           item: firstTask ?? row.report,
           title: clip(row.summary, limits.title),
           line,
           where,
-          since: row.at,
+          since: at,
           due: null,
-          from: { person: row.person, agent: row.agent, ...(row.model ? { model: row.model } : {}) },
+          from: { person: row.person, agent: row.agent ?? null, ...(row.model ? { model: row.model } : {}) },
           revision: row.$.revision,
           private: true,
           links: { paths: row.paths, tasks: row.tasks },

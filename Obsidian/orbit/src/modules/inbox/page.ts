@@ -126,7 +126,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
     life.on(el, "scroll", () => {
       const box = scrollerOf();
       if (box && box.scrollTop <= SCROLL_BANNER_PX && newArrivals.peek() > 0) newArrivals.value = 0;
-    }, true);
+    }, { capture: true });
 
     const guarded = async (work: () => PromiseLike<unknown>, keepFocusEntry?: string) => {
       problem.value = null;
