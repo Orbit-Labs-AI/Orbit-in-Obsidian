@@ -253,6 +253,7 @@ test("ending a run invalidates its question before approval and prevents a secon
   const seal = (await world.finish(run1.call(paidOp, { to: "alice" }, { dry: true, key: "k1" }))).plan!.seal;
   await assert.rejects(world.finish(run1.call(paidOp, { to: "alice" }, { key: "k1", plan: seal })), { code: "ask-first" });
   const q = [...orbit.me.all(questions)][0]!;
+  await assert.rejects(world.finish(run1.call(agree, { question: q.key }, { press: orbit.press() })), { code: "person-only" });
   stop1.abort();
   await assert.rejects(world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() })), { code: "plan-changed" });
   const run2 = entry.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
@@ -396,12 +397,9 @@ test("agents can undo module switches while task, comment and direct configurati
   await world.finish(run.call(submitTask, { tasks: [tid], report: "Ready" }, { expect: rev1 }));
   await world.finish(orbit.me.call(finishTask, { tasks: [tid] }, { expect: orbit.me.get(tasks, tid)!.$.revision, press: orbit.press() }));
   const revDone = orbit.me.get(tasks, tid)!.$.revision;
-  await assert.rejects(world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone })), { code: "ask-first" });
-  const q = [...orbit.me.all(questions)][0]!;
-  await assert.rejects(world.finish(run.call(agree, { question: q.key }, { press: orbit.press() })), { code: "person-only" });
-  await world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() }));
-  const reopened = await world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone, plan: q.plan.seal }));
-  await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "not-allowed" });
+  await assert.rejects(world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone })), { code: "person-only" });
+  assert.equal([...orbit.me.all(questions)].length, 0);
+  assert.equal(orbit.me.get(tasks, tid)!.$.revision, revDone);
   const agentTask = await world.finish(run.call(createTask, { title: "Agent work" }));
   assert.equal((await world.finish(orbit.me.call(undo, { act: agentTask.act! }))).out.undone, 1);
   await assert.rejects(world.finish(run.call(undo, { act: made.act! })), { code: "person-only" });
