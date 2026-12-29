@@ -12,7 +12,8 @@ const TABLE = "| Name | Paid | Sent |\n| --- | --- | --- |\n| Bill | no |  |\n";
 const TABLE_TREE = parse(TABLE);
 const CELL_AT = placeOf(TABLE_TREE, "file:table", spotOf([unitsOf(TABLE_TREE).all.at(-1)!.block.children[2]!])).slice("file:table".length);
 
-const [part, shots] = process.argv.slice(2);
+export const appParts = ["grow", "stop", "restart", "task", "decide", "hidden", "given"] as const;
+const [part = appParts[0], shots] = process.argv.slice(2);
 const session = await openOrbitApp({ name: `seen-${part}`, deadlineMs: 90_000, seedFiles: { "Notes/Harbour.md": "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n", "Notes/Table.md": TABLE } });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "stand-in.modules.ts"));
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "seen-"));

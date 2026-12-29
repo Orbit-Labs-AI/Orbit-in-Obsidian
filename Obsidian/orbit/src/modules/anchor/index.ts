@@ -1,3 +1,5 @@
+import { oldPassages } from "./old.ts";
+import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
   anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, setSeen, setStep, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
@@ -60,8 +62,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
         const state = await notes.current(entry.file);
         if (!entry.active || entry.token !== token || context.signal.aborted) return;
         const map = new Map<AnchorKey, Shown>();
-        for (const row of context.all(passages)) {
-          if (!row.file || !notes.same(row.file, entry.file)) continue;
+        for (const row of notes.passagesOf(entry.file)) {
           const choices = choicesOf(row, context.wrote(passages, row.key, "chosen"));
           const was = projectWas(row);
           if (state.is !== "here") {
@@ -266,6 +267,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
     return {
       operations: {
+        importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
         createAnchor(tx, { file, read, anchor }) {
           requireShared(file, createAnchor.refuses.private, tx.visible);
           const placeFile = fileOfPlace(read.place);
@@ -362,7 +364,10 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
         },
       },
-      gives: { "anchor.anchors": anchorsApi },
+      gives: {
+        "anchor.old-passages": oldPassages(context),
+        "anchor.anchors": anchorsApi,
+      },
     };
   });
 }

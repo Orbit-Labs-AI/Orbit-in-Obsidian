@@ -7,6 +7,9 @@ import type { Line } from "./parts/menu/lines.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
 
+/** The name under which Obsidian's layout keeps a view that is declared with this ID. */
+export const viewType = (id: string) => `orbit-${id}`;
+
 export type Front = {
   readonly elements: readonly Element[];
   /** The controls of the program that no tag and no role gives away, as a selector. */
