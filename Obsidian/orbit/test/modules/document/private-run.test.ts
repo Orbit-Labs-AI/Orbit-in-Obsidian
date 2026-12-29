@@ -64,8 +64,8 @@ test("an unregistered private path is visible and counts as a read in the owner'
 test("every file lookup requires a caller, including alias comparisons", { tags: ["document.move-tracking"] }, async t => {
   const { register, orbit, world, path } = await desk(t);
   const { file } = (await world.finish(orbit.me.call(ensureFile, { path }))).out;
-  const needsCaller: { [K in Exclude<keyof FileRegister, "watch">]: Parameters<FileRegister[K]> extends Required<Parameters<FileRegister[K]>> ? true : false } = {
-    privacy: true, keyOf: true, about: true, canonical: true, keysOf: true, same: true,
+  const needsCaller: { [K in Exclude<keyof FileRegister, "watch">]: Parameters<NonNullable<FileRegister[K]>> extends Required<Parameters<NonNullable<FileRegister[K]>>> ? true : false } = {
+    startupMoves: true, privacy: true, keyOf: true, about: true, canonical: true, keysOf: true, same: true,
   };
   assert.equal(register.same(file, register.canonical(file, orbit.me), orbit.me), needsCaller.same);
   assert.throws(() => Reflect.apply(register.privacy, register, [path]), TypeError);
