@@ -27,6 +27,8 @@ The owner sees shared and private records in one view. Follow the [private recor
 
 Build a shared index from the module’s `context`, which reads as this device’s person even during an agent call. The run still records any private read. Use the operation’s `eye` or `tx.visible` to check what the caller may see before returning a result. Use `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
 
+`items` and `modules` show the current declarations immediately without waiting for another module to start. Later changes wait for a frame. A read of an unopened collection is recorded in `orbit.problems` even if the caller catches the refusal.
+
 `live` follows rows and `answer` follows a read operation. After a failure, a write to any record observed since the last success or a new subscription retries the read. Success replaces the observed set. Draw synchronously and use the callback’s caller for automatic actions. A service bound to a caller by `context.use(service, from)` lasts only as long as that caller, so do not keep it for a later click. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.
 
 In a read operation, `eye.deletedOf(tasks)` lists the caller’s visible trash in creation order for a collection the module owns. A deleted record stays in the trash with an `incomplete` question while an edit waits for a missing act. Restore it with `tx.restore(tasks, key)` and no other field change on that record. If a parent must be reopened, do that first.
