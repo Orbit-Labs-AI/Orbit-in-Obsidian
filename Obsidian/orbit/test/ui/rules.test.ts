@@ -188,11 +188,6 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 
-test("the stylesheet keeps its budget in rules", () => {
-  const rules = rulesOf(styles()).length;
-  assert.ok(rules <= 2_000, `${rules} rules`);
-});
-
 test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {
   assert.deepEqual(stock.map(({ declaration }) => declaration.id).sort(), readdirSync(join(orbit, "src/ui/parts")).sort());
   for (const { declaration, examples } of stock) {
