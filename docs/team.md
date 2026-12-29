@@ -4,7 +4,7 @@ English | [简体中文](team.zh-CN.md)
 
 A team workspace in Orbit in Obsidian runs in the same plugin (`orbit`) that one person uses alone. When a vault holds team records, Orbit enters team mode automatically; people in the vault share tasks, discussions, decisions, and policies while each person keeps their own private work and keys. This handbook explains how to run a shared space day to day. Administering the source repository on GitHub is separate and is covered in [Maintainers](maintainers.md) and [GOVERNANCE.md](../GOVERNANCE.md).
 
-> Preview safety: test team spaces only in an isolated vault with synthetic content. Team sync requires Git on a computer, and removing a device in Orbit stops agent requests after sync without revoking its GitHub access or erasing its local clone.
+> Team workspaces work in this preview but have not been proven with a real team. Try them only in a test vault with invented content, and read the [release notes](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before you share a real vault. Team sync needs Git on the computer. When you remove a device in Orbit, its agent requests stop after the next sync, but its GitHub access and its local copy of the vault remain and have to be dealt with separately.
 
 <!-- guide:start -->
 ## Start here
