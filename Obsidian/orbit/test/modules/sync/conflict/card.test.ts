@@ -81,18 +81,33 @@ test("one comparison offers whole alternatives, never a choice per hunk; repeate
     second: { ...first.issue.second, words: "Wednesday" + middle + "Evening" },
   } }];
   await s.draw();
-  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 1);
+  assert.equal(s.el.querySelectorAll(".orbit-diff").length, 2);
   assert.equal(s.el.querySelectorAll(".orbit-diff button").length, 0);
   assert.ok(s.el.querySelector(".orbit-diff summary"));
   const hold = Promise.withResolvers<void>();
   s.model.save = hold.promise;
-  s.press("Keep second");
-  s.press("Keep first");
+  s.press("Use Bo's version");
+  s.press("Use my version");
   await s.settle();
   assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "second" }]);
   hold.resolve();
   await s.settle();
   assert.equal(s.model.closed, 1);
+});
+
+test("two versions are equals: each stands under whose it is, with its own words and its own button, and none is filled or crossed out", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t);
+  await s.draw();
+  assert.equal(s.model.title, "Two versions of “Plan”");
+  const read = [...s.el.querySelectorAll<HTMLElement>(".orbit-pair-half")].map(one => [
+    one.querySelector(".orbit-pair-head")!.textContent, one.querySelector(".orbit-diff-text")!.textContent, [...one.querySelectorAll("mark")].map(mark => mark.textContent), [...one.querySelectorAll("button")].map(button => [button.textContent, button.dataset["tone"]]),
+  ]);
+  assert.deepEqual(read.map(([who]) => who).map(who => /Phone|Tablet/.exec(String(who))?.[0]), ["Phone", "Tablet"]);
+  assert.deepEqual(read.map(one => one.slice(1)), [["Meet Tuesday", ["Tuesday"], [["Use my version", "quiet"]]], ["Meet Wednesday", ["Wednesday"], [["Use Bo's version", "quiet"]]]]);
+  s.model.rows = [{ ...question(), issue: { ...question().issue, second: { ...question().issue.second, by: { ...by, device: "Tablet" } } } }];
+  s.refresh(); await s.settle();
+  s.press("Use Phone's version"); await s.settle();
+  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "first" }]);
 });
 
 test("a stale answer reloads the reviewed versions and never repeats a choice by itself", { tags: ["sync.conflict-card"] }, async t => {
@@ -125,7 +140,7 @@ test("a slow read cannot replace a newer denial, and the denied card cannot be a
   await s.settle();
   assert.equal(s.model.reads, 2);
   assert.match(s.el.textContent!, /No permission/);
-  assert.doesNotMatch(s.el.textContent!, /Keep first/);
+  assert.doesNotMatch(s.el.textContent!, /Use my version/);
   s.press("Try again");
   await s.settle();
   assert.equal(s.model.reads, 3);
