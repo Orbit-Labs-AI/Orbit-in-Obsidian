@@ -33,7 +33,7 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
   const check = (path: string, origin?: Origin) => {
     if (excluded(assertVaultPath(path, { configDir }), origin)) throw new Refusal("forbidden", {
       en: "Orbit leaves this folder alone unless you ask for a change.",
-      zh: "除非你明确要求，否则 Orbit 不会改动此文件夹。",
+      zh: "除非你明确要求，否则 Orbit 不会修改此文件夹。",
     });
   };
   return {

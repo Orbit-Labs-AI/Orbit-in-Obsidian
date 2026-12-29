@@ -53,7 +53,7 @@ const says = {
   property: { zh: "无法完整读取笔记属性，未导入这篇笔记中的任务和复选框。原文附在这里。", en: "Some note properties could not be read. No tasks or checkboxes were imported from this note. The original text is attached." },
   id: { zh: "这篇笔记里的任务编号已损坏，任务未导入；笔记保持原样。", en: "The ID of the task in this note is damaged, so the task wasn't taken over. The note stays as it is." },
   name: { zh: "这篇笔记里的任务编号已损坏，已改用旧版 Orbit 会给它的编号。原编号附在这里。", en: "The ID of the task in this note is damaged. It has the ID that the old Orbit would give it; the damaged one stands here." },
-  conflict: { zh: "这一页留有未解决的 Git 冲突。两边的内容都已读取，笔记保持原样。", en: "This note holds an unsettled Git conflict. Both sides were read, and the note stays as it is." },
+  conflict: { zh: "这篇笔记留有未解决的 Git 冲突。两边的内容都已读取，笔记保持原样。", en: "This note holds an unsettled Git conflict. Both sides were read, and the note stays as it is." },
   rights: { zh: "两个版本的任务归属或编辑权限不一致，未导入这篇笔记中的任务和复选框。两个版本的原文附在这里。", en: "The versions disagree on who asked or who may edit. No tasks or checkboxes were imported from this note. Both versions are attached." },
   people: { zh: "无法确定这里指的是谁，没有交给任何人。原文附在这里。", en: "It isn't clear who is meant here, so nobody was given the task or a right to it. The words stand here as they were." },
 } as const;
