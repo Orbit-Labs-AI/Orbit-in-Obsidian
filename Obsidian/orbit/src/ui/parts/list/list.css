@@ -267,7 +267,7 @@
     }
 
     @container orbit (inline-size >= 860px) {
-      .orbit-page-body .orbit-list[data-picks] {
+      .orbit-page-body .orbit-list:is([data-picks], :has(.orbit-checkbox)) {
         --orbit-pick: 0px;
       }
 
