@@ -41,6 +41,7 @@ test("a restore keeps the current file first, even when another edit wins or the
   await host.keep(path, encode("original"), "carrier");
   const id = (await host.list(0)).versions[0]!.id;
   strictEqual(atob((await host.show(id, 2)).base64), "iginal");
+  strictEqual((await host.show(id, 0)).text, "original");
   ignored = true;
   await rejects(host.restore(id, signal), { code: "forbidden" });
   ignored = false;
@@ -58,6 +59,31 @@ test("a restore keeps the current file first, even when another edit wins or the
   const files = await host.list(0);
   const copies = await Promise.all(files.versions.filter(v => v.reason === "restore").map(v => host.show(v.id, 0)));
   deepStrictEqual(copies.map(c => atob(c.base64)).sort(), ["later", "present"]);
+});
+
+test("a multi-part binary version returns to a missing file and can replace a different binary", { tags: ["guard.kept-versions"] }, async () => {
+  const { local } = profile(), world = new World(), path = "file.bin", signal = new AbortController().signal;
+  const original = new Uint8Array(49155).fill(255), file = { path };
+  let disk: Uint8Array | undefined;
+  const write = async (_target: unknown, bytes: ArrayBuffer) => { disk = new Uint8Array(bytes); };
+  const app = { vault: {
+    getFileByPath: () => disk ? file : null, createBinary: write, modifyBinary: write,
+    adapter: { exists: async () => !!disk, readBinary: async () => disk!.slice().buffer },
+  } } as unknown as App;
+  const host = protection(app, () => local, () => world.now, () => false);
+  await host.keep(path, original, "carrier");
+  const id = (await host.list(0)).versions[0]!.id;
+  const chunk = await host.show(id, 0);
+  strictEqual(chunk.text, null);
+  strictEqual(atob(chunk.base64).length, 49152);
+  strictEqual(atob((await host.show(id, 49152)).base64).length, 3);
+  await host.restore(id, signal);
+  deepStrictEqual(disk, original);
+  disk = first;
+  await host.restore(id, signal);
+  deepStrictEqual(disk, original);
+  const kept = (await host.list(0)).versions.find(v => v.reason === "restore")!;
+  deepStrictEqual((await readVersion(local, kept.id, world.now)).bytes, first);
 });
 
 test("a restart keeps the exact bytes for thirty days, with no copy on a second device", { tags: ["guard.kept-versions"] }, async () => {

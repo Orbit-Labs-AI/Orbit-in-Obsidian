@@ -33,27 +33,27 @@ async function inventory(local: Local, now: number, list: boolean) {
 }
 
 export async function keepVersion(local: Local, path: string, previous: Uint8Array, reason: Version["reason"], now: number, limit = room): Promise<void> {
-  const bytes = new Uint8Array(previous);
+  const bytes = previous.byteLength, snapshot = bytes <= limit ? new Blob([new Uint8Array(previous)]) : null;
   try {
     await lock(async () => {
       const { usage, remove } = await inventory(local, now, false);
-      if (usage.used + bytes.length > limit || usage.count >= 20_000) throw new Refusal("full", {
+      if (!snapshot || usage.used + bytes > limit || usage.count >= 20_000) throw new Refusal("full", {
         en: "There is no room for another 30-day copy. This file has not been replaced.",
         zh: "没有足够空间再保留一份 30 天的副本。此文件尚未替换。",
-      }, { path, needed: bytes.length, available: limit - usage.used });
+      }, { path, needed: bytes, available: limit - usage.used });
       const id = now + "-" + crypto.randomUUID();
-      const info: Version = { id, path, at: new Date(now).toISOString(), reason, bytes: bytes.length };
-      usage.used += bytes.length;
+      const info: Version = { id, path, at: new Date(now).toISOString(), reason, bytes };
+      usage.used += bytes;
       usage.count++;
       usage.oldest = Math.min(usage.oldest, now);
-      await local.write(new Map<string, unknown>([[index + id, info], [body + id, bytes], [total, usage]]), remove);
+      await local.write(new Map<string, unknown>([[index + id, info], [body + id, snapshot], [total, usage]]), remove);
     });
   } catch (error) {
     if (error instanceof Refusal) throw error;
     throw new Refusal("full", {
       en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
       zh: "无法在本机保留副本。请检查可用空间后重试。文件尚未替换。",
-    }, { path, needed: bytes.length, cause: error instanceof Error ? error.name : "storage" });
+    }, { path, needed: bytes, cause: error instanceof Error ? error.name : "storage" });
   }
 }
 
@@ -67,10 +67,11 @@ export function listVersions(local: Local, now: number, offset = 0) {
   });
 }
 
-export async function readVersion(local: Local, id: string, now: number) {
+export async function readVersion(local: Local, id: string, now: number, offset?: number) {
   if (!/^\d+-[a-f0-9-]{36}$/.test(id) || Number(id.split("-")[0]) + lifetime <= now) throw missing();
   const values = await local.read([index + id, body + id]);
   const info = values.get(index + id) as Version | undefined, bytes = values.get(body + id);
-  if (info?.id !== id || !(bytes instanceof Uint8Array) || bytes.length !== info.bytes) throw missing();
-  return { info, bytes };
+  if (info?.id !== id || !(bytes instanceof Blob) || bytes.size !== info.bytes) throw missing();
+  const piece = offset === undefined ? bytes : bytes.slice(offset, offset + 49152);
+  return { info, bytes: new Uint8Array(await piece.arrayBuffer()) };
 }

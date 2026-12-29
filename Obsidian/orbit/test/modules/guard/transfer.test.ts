@@ -63,7 +63,7 @@ test("incoming files ignore note exclusions but wait for a durable copy; reading
   const { guard, orbit } = await open(t, "solo", world, undefined, "me", {
     async keep(file, bytes, why) { calls.push([file, bytes[0], why].join(":")); },
     async list() { return { count: 1, used: 1, limit: 9, versions: [info] }; },
-    async show(id, offset) { calls.push(id); return { info, offset, base64: "YQ==" }; },
+    async show(id, offset) { calls.push(id); return { info, offset, base64: "YQ==", text: "a" }; },
     async restore(id) { calls.push(id); return info; },
   });
   await guard.beforeWrite(path, Uint8Array.of(97), "carrier");

@@ -112,7 +112,7 @@ const version = shape({
 });
 export type Version = Of<typeof version>;
 const keptList = shape({ versions: list(version, 100), count, used: count, limit: count });
-const keptCopy = shape({ info: version, offset: count, base64: text(65536) });
+const keptCopy = shape({ info: version, offset: count, base64: text(65536), text: orNull(text(49152)) });
 export interface KeptVersions {
   keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<void>;
   list(offset: number): Promise<Of<typeof keptList>>;
@@ -132,7 +132,7 @@ export const listKept = operation({
 export const showKept = operation({
   ...kept, id: "guard.show-version", does: "read",
   name: { zh: "查看保留版本", en: "Show a kept version" },
-  what: { zh: "从指定字节开始，以 Base64 读取最多 49152 个字节。", en: "Read up to 49152 bytes as Base64, starting at the given byte offset." },
+  what: { zh: "从指定字节开始，最多读取 49152 个字节，返回原文预览和 Base64。", en: "Read up to 49152 bytes from the given offset as Base64, with a text preview when available." },
   input: shape({ id: versionId, offset: maybe(count) }), output: keptCopy,
 });
 export const restoreKept = operation({
@@ -202,7 +202,7 @@ export const setupFolder = {
 export const guardModule = contract({
   id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  operations: { decideDeletions, guardStatus, listKept, restoreKept, showKept },
+  operations: { decideDeletions, listKept, restoreKept, showKept, guardStatus },
   reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],
   gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
 });

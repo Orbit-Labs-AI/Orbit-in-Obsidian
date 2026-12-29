@@ -34,13 +34,13 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
     keep: (path, bytes, reason) => keepVersion(local(), path, bytes, reason, now()),
     list: offset => listVersions(local(), now(), offset),
     async show(id, offset) {
-      const { info, bytes } = await readVersion(local(), id, now());
-      const part = bytes.subarray(offset, offset + 49152);
+      const { info, bytes: part } = await readVersion(local(), id, now(), offset);
       let raw = "";
       for (let i = 0; i < part.length; i += 8192) raw += String.fromCharCode(...part.subarray(i, i + 8192));
-      return { info, offset, base64: btoa(raw) };
+      const preview = new TextDecoder().decode(part);
+      return { info, offset, base64: btoa(raw), text: /[\0\ufffd]/.test(preview) ? null : preview };
     },
-    async restore(id, signal) {
+    restore: (id, signal) => navigator.locks.request("orbit:restore", { signal }, async () => {
       const store = local(), { info, bytes } = await readVersion(store, id, now());
       const path: string = info.path;
       const config = ["community-plugins.json", "hotkeys.json"].some(name => path === vault.configDir + "/" + name);
@@ -83,6 +83,6 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
         await vault.modifyBinary(existing, new Uint8Array(bytes).buffer);
       }
       return info;
-    },
+    }),
   };
 }
