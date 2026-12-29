@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, runJournal, tryAgain,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, isResumable, moveRequest, requestEnded, requests, runJournal, tryAgain,
   type AgentChangeRequest, type AskBackInput, type Driver, type DriverData, type Handoff, type Permit, type RecordedRun, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
@@ -16,7 +16,6 @@ const PREVIEWS = 128, FAILED_ASKS = 64, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const AUTO_RETRY_WHYS: ReadonlySet<Why> = new Set(["interrupted", "stream-cut", "unavailable"]);
-const RESUMABLE_FAIL_WHYS: ReadonlySet<Why> = new Set(["interrupted", "unsent", "stream-cut", "time", "unavailable"]);
 const ANY_END_IS_HEARD = Promise.resolve();
 export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
@@ -179,12 +178,20 @@ export class Runs {
     return isActive(to) ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0, cost, hadStep }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null, markStep?: true): Promise<void> {
-    const mark = `${run}/${to}`;
+  #move({ request, run, unread = 0, cost, hadStep }: Pick<Run, "request" | "run"> & Partial<Run>, to: "working" | "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+    return this.#commitMove({ request, run, to, why, answer, unread, ...cost && { cost }, ...hadStep && { hadStep } });
+  }
+
+  async #commitMove(input: Of<typeof moveRequest.input>): Promise<void> {
+    const mark = `${input.run}/${input.to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost }, ...(markStep || hadStep ? { hadStep: true } : {}) }); }); }
-      catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
+      for (;;) try {
+        await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => { await caller.call(moveRequest, input); });
+        return;
+      } catch (error) {
+        if (!(error instanceof Refusal && error.code === "stale")) throw error;
+      }
     } finally { this.#moving.delete(mark); }
   }
 
@@ -192,7 +199,7 @@ export class Runs {
     if (live.hadStep) return;
     live.hadStep = true;
     if (live.ended || live.stop.signal.aborted || this.#context.signal.aborted) return;
-    try { await this.#move(live, "working", null, null, true); }
+    try { await this.#move(live, "working"); }
     catch (error) { if (!(error instanceof Refusal && error.code === "over")) throw error; }
   }
 
@@ -257,42 +264,32 @@ export class Runs {
     const { ask } = asked;
     if (!isWhole(ask) || ask.asker !== this.#context.me || ask.to.person !== this.#context.me) return false;
     if (isPast(until, this.#context.now()) || !this.hasAgent(ask.to.agent)) return false;
-    const current = this.#context.get(requests, live.request);
-    if (!current || current.state !== "working" || current.run !== live.run || current.hadStep || (current.attempt ?? 1) >= 2) return false;
+    const canRetry = (): boolean => {
+      const row = this.#context.get(requests, live.request);
+      return row?.state === "working" && row.run === live.run && !row.hadStep && (row.attempt ?? 1) < 2;
+    };
+    if (!canRetry()) return false;
     let fresh: Terms;
     try {
       fresh = await this.terms({ ask, until }, this.#context.signal);
     } catch {
       return false;
     }
-    if (this.#context.signal.aborted || !this.#context.setting(tryAgain)) return false;
-    const latest = this.#context.get(requests, live.request);
-    if (!latest || latest.state !== "working" || latest.run !== live.run || latest.hadStep || (latest.attempt ?? 1) >= 2) return false;
-    const attempt = (latest.attempt ?? 1) + 1;
+    if (this.#context.signal.aborted || !this.#context.setting(tryAgain) || !canRetry()) return false;
+    const attempt = 2;
     const planned = this.#context.now();
     const nextRun = this.#runOf({ ask, until }, planned, attempt);
     this.#asked.set(nextRun, { ask, planned, terms: fresh, attempt });
-    const mark = `${live.run}/waiting`;
-    this.#moving.add(mark);
     try {
-      for (;;) try {
-        await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
-          await caller.call(moveRequest, {
-            request: live.request, run: live.run, to: "waiting", why: null, answer: null, unread: 0,
-            session: this.session, nextRun, terms: fresh, attempt, hadStep: false,
-          });
-        });
-        return true;
-      } catch (error) {
-        if (error instanceof Refusal && error.code === "stale") continue;
-        this.#asked.delete(nextRun);
-        return false;
-      }
-    } catch {
+      await this.#commitMove({
+        request: live.request, run: live.run, to: "waiting", why: null, answer: null, unread: 0,
+        session: this.session, nextRun, terms: fresh, attempt, hadStep: false,
+      });
+      return true;
+    } catch (error) {
       this.#asked.delete(nextRun);
+      if (!(error instanceof Refusal) && !this.#context.signal.aborted) this.#report(error);
       return false;
-    } finally {
-      this.#moving.delete(mark);
     }
   }
 
@@ -329,9 +326,8 @@ export class Runs {
     live.stop.abort();
     if (!retried) {
       await this.#end(live, finalWhy);
-      if (!open.aborted && asked && !asked.permit && RESUMABLE_FAIL_WHYS.has(finalWhy) && this.#context.get(requests, request)?.state === "failed") {
-        this.#rememberFailedAsk(asked.ask);
-      }
+      const failed = !open.aborted && asked && !asked.permit && this.#context.get(requests, request);
+      if (failed && failed.state === "failed" && isResumable(failed, this.session)) this.#rememberFailedAsk(asked.ask);
     }
     this.#journal?.({ ...record, ended: this.#context.now() });
     this.#live = undefined;

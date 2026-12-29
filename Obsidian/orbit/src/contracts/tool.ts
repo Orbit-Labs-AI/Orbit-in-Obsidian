@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, dialog, either, flag, give, json, key, list, maybe, moment, number, one, operation, orNull, point, questions, service, settingsPart, shape, text, whole, writes,
-  type AnyOperation, type Contract, type Json, type Name, type Of, type Rec, type Service, type Speaker,
+  type AnyOperation, type Json, type Name, type Of, type Rec, type Service, type Speaker,
 } from "../kernel/index.ts";
 import { agentModule, belowAnswer } from "./agent.ts";
 import { patchNote } from "./docmodel.ts";
