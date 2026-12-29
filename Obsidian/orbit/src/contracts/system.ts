@@ -24,3 +24,4 @@ const level = one({
 export const diagnosticFields = shape({ step, level, ms: maybe(whole(0, 86_400_000)), count: maybe(whole(0, 2_147_483_647)) });
 export type Diagnostic = Of<typeof diagnosticFields>;
 export const diagnostic = signal<Diagnostic>({ id: "system.diagnostic", feature: log, name: { zh: "本机诊断事件", en: "Device diagnostic" } });
+export const declarations = [] as const;
