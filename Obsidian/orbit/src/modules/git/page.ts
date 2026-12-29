@@ -137,19 +137,6 @@ export const backupSummaryLines: Lines = (stay, show) => {
   return () => {};
 };
 
-function historySection<T>(
-  id: "saves" | "worktrees", heading: Words, label: Words, rows: readonly T[],
-  columns: Pick<Parameters<typeof list<T>>[0], "id" | "name" | "more">,
-  empty: { reason: Words; detail: Words },
-) {
-  return {
-    id, says: fill(heading, { count: rows.length }),
-    draw: () => rows.length
-      ? list({ label, place: `git.${id}`, rows, ...columns, facts: [], empty: null })
-      : h(EmptyState, empty),
-  };
-}
-
 export const page: Draw = (screen, stay) => {
   mount(screen, stay, surface => {
     surface.title(title);
@@ -279,34 +266,64 @@ export const page: Draw = (screen, stay) => {
         : [];
 
       const folds = [
-        historySection("saves", ["已保存的版本（{count}）", "Saved states ({count})"], ["已保存的版本", "Saved states"], saves.value?.entries ?? [], {
-          id: row => row.commit,
-          name: row => row.title,
-          more: row => fill(
-            row.confirmed ? ["{branch} · 已确认 · {commit} · {at}", "{branch} · Confirmed · {commit} · {at}"] : ["{branch} · 仅本机 · {commit} · {at}", "{branch} · Local only · {commit} · {at}"],
-            { branch: row.branch, commit: row.commit.slice(0, 8), at: row.at },
-          ),
-        }, {
-          reason: ["尚无已保存的版本", "No saved states yet"],
-          detail: ["完成首次备份后，这里会列出每个版本与确认状态。", "Backup commits and their confirmation status will appear here after the first save."],
-        }),
-        historySection("worktrees", ["工作树（{count}）", "Worktrees ({count})"], ["工作树", "Worktrees"], worktrees.value?.entries ?? [], {
-          id: row => row.folder,
-          name: row => row.folder,
-          more: row => fill(
-            row.here
-              ? ["{branch} · 当前仓库", "{branch} · This vault"]
-              : row.locked
-                ? ["{branch} · 已锁定", "{branch} · Locked"]
-                : row.bare
-                  ? ["{branch} · 裸仓库", "{branch} · Bare"]
-                  : ["{branch} · 副本", "{branch} · Checkout"],
-            { branch: row.branch ?? "HEAD" },
-          ),
-        }, {
-          reason: ["没有检测到其他工作树", "No worktrees found"],
-          detail: ["连接 Git 工作副本后，这里会只读展示所有工作树。", "Connect a Git working copy to inspect worktrees here read-only."],
-        }),
+        {
+          id: "saves",
+          says: fill(["已保存的版本（{count}）", "Saved states ({count})"], { count: saves.value?.entries.length ?? 0 }),
+          draw: () => {
+            const rows = saves.value?.entries ?? [];
+            if (!rows.length) {
+              return h(EmptyState, {
+                reason: ["尚无已保存的版本", "No saved states yet"],
+                detail: ["完成首次备份后，这里会列出每个版本与确认状态。", "Backup commits and their confirmation status will appear here after the first save."],
+              });
+            }
+            return list({
+              label: ["已保存的版本", "Saved states"],
+              place: "git.saves",
+              rows,
+              id: row => row.commit,
+              name: row => row.title,
+              facts: [],
+              more: row => fill(
+                row.confirmed ? ["{branch} · 已确认 · {commit} · {at}", "{branch} · Confirmed · {commit} · {at}"] : ["{branch} · 仅本机 · {commit} · {at}", "{branch} · Local only · {commit} · {at}"],
+                { branch: row.branch, commit: row.commit.slice(0, 8), at: row.at },
+              ),
+              empty: null,
+            });
+          },
+        },
+        {
+          id: "worktrees",
+          says: fill(["工作树（{count}）", "Worktrees ({count})"], { count: worktrees.value?.entries.length ?? 0 }),
+          draw: () => {
+            const rows = worktrees.value?.entries ?? [];
+            if (!rows.length) {
+              return h(EmptyState, {
+                reason: ["没有检测到其他工作树", "No worktrees found"],
+                detail: ["连接 Git 工作副本后，这里会只读展示所有工作树。", "Connect a Git working copy to inspect worktrees here read-only."],
+              });
+            }
+            return list({
+              label: ["工作树", "Worktrees"],
+              place: "git.worktrees",
+              rows,
+              id: row => row.folder,
+              name: row => row.folder,
+              facts: [],
+              more: row => fill(
+                row.here
+                  ? ["{branch} · 当前仓库", "{branch} · This vault"]
+                  : row.locked
+                    ? ["{branch} · 已锁定", "{branch} · Locked"]
+                    : row.bare
+                      ? ["{branch} · 裸仓库", "{branch} · Bare"]
+                      : ["{branch} · 副本", "{branch} · Checkout"],
+                { branch: row.branch ?? "HEAD" },
+              ),
+              empty: null,
+            });
+          },
+        },
         ...(local.held > 0
           ? [{
               id: "holds",
