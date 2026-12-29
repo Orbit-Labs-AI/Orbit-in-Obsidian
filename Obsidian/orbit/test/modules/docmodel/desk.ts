@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { StateEffect } from "@codemirror/state"
 import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
-import { documentModule } from "../../../src/contracts/document.ts"
+import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
 import { agentEntry, contract, files, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { AgentEntry, Call, Context, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
 import { noteLayer } from "../../../src/ui/note-layer/index.ts"
@@ -73,11 +73,18 @@ export async function deskWithRuns(texts?: Readonly<Record<string, string>>, mor
   await one.world.finish(one.orbit.part("docmodel").start())
   await one.world.run()
   type Bounds = Parameters<AgentEntry["open"]>[0]["bounds"]
-  const bounded = (id: string, may: (asked: Parameters<Bounds>[0]) => boolean) => {
+  const bounded = (id: string, may: (asked: Parameters<Bounds>[0]) => boolean, answer?: Parameters<AgentEntry["open"]>[0]["answer"]) => {
     const stop = new AbortController()
     const bounds: Bounds = asked => may(asked) ? { yes: true } : { yes: false, code: "not-allowed", says: { en: asked.operation.id, zh: asked.operation.id } }
-    return { stop, speaker: entry.open({ from: one.orbit.me, agent: { id }, signal: stop.signal, bounds }) }
+    return { stop, speaker: entry.open({ from: one.orbit.me, agent: { id }, signal: stop.signal, bounds, ...(answer && { answer }) }) }
   }
   const run = (id: string, allows: readonly Operation<any, any>[] = [getBlocks, patchNote]) => bounded(id, ({ operation }) => allows.includes(operation))
-  return { one, run, bounded, answers: answers! }
+  return { one, run, bounded, answers: answers!, entry }
+}
+
+export async function registered(one: Desk, path: string) {
+  const { out: { file } } = await one.world.finish(one.orbit.me.call(ensureFile, { path }))
+  await one.world.finish(one.orbit.still())
+  const row = one.orbit.me.get(registeredFiles, file)!
+  return { file, hide() { one.orbit.store.table(registeredFiles).rows.get(file)!.shown = { ...row, $: { ...row.$, private: true } } } }
 }

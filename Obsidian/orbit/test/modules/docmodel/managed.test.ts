@@ -5,7 +5,7 @@ import type { ManagedNotes, ManagedWrite, NoteText } from "../../../src/contract
 import { contract, flag, give, implement, operation, Refusal, shape, switchModule, text } from "../../../src/kernel/index.ts"
 import type { Module, Speaker } from "../../../src/kernel/index.ts"
 import type { Cut } from "../../kit/world/world.ts"
-import { DELTA, Desk, desk as openDesk, deskWithRuns, onEngine, TEXT } from "./desk.ts"
+import { DELTA, Desk, desk as openDesk, deskWithRuns, onEngine, registered, TEXT } from "./desk.ts"
 import { Crash } from "./pages.ts"
 
 const words = (id: string) => ({ en: id, zh: id })
@@ -51,6 +51,23 @@ async function refused(one: Desk, call: Promise<unknown>): Promise<string> {
   assert.ok(why instanceof Refusal, String(why))
   return why.code
 }
+
+for (const way of ["before", "read", "make", "wrote"] as const) test(`a module sees no private text or undo through a shared run: hidden at ${way}`, { tags: ["docmodel.managed-regions"] }, async t => {
+  const { one, notes, bounded } = await start()
+  t.after(() => one.close())
+  const { file, hide } = await registered(one, DELTA), turn = bounded("ao", () => true, { at: "comment:shared" }).speaker
+  const seen: string[] = []
+  if (way === "before") hide()
+  one.pages.meanwhile = moment => { if (moment === (way === "wrote" ? "replaced" : "read")) hide() }
+  if (way === "before" || way === "read") assert.equal(await refused(one, notes.read({ file }, turn)), "no-note")
+  if (way !== "read") assert.equal(await refused(one, notes.write(asTask({ file, make: now => { seen.push(now.text); return swap("Anna", "Bo")(now) } }), forWork(turn))), "no-note")
+  assert.deepEqual(seen, way === "wrote" ? [TEXT] : [])
+  if (way === "before") {
+    assert.equal(one.pages.origins.length, 0)
+    const own = bounded("ao", () => true, { at: "own-chat" }).speaker
+    assert.equal((await one.world.finish(notes.read({ file: DELTA }, own))).text, TEXT)
+  }
+})
 
 test("a module changes one line of a note at the text of the moment: words that are not saved stay, every other byte too, in one step of undo", { tags: ["docmodel.managed-regions"] }, async () => {
   const raw = TEXT.replaceAll("\n", "\r\n"), { one, notes } = await start({ [DELTA]: raw }), pane = one.pages.open(DELTA), me = one.orbit.me
