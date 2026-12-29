@@ -33,7 +33,7 @@ export function createInserter(context: Context, known: KnownItems, getManaged: 
         undo: "own step",
         make(now) {
           if (now.version !== note.version) throw new Refusal("changed", { zh: "笔记已变动，未插入条目。", en: "The note changed. Nothing was inserted." });
-          return [{ ...where, insert: markdown }];
+          return [{ ...where, insert: now.text[where.from - 1] === "!" ? " " + markdown : markdown }];
         },
       },
       { operation: openPicker, input: { path }, turn },

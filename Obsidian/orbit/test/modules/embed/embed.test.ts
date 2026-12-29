@@ -275,6 +275,11 @@ test("inserting an item respects block IDs and refuses code or a note changed du
     return result;
   }
   const link = "[Check tide](obsidian://orbit?task=t1)";
+  const afterBang = await insert("Done!¦");
+  assert.equal(afterBang, "Done! " + link);
+  assert.equal(findItemLinks(parse(afterBang))[0]?.item, "task:t1");
+  assert.equal(await insert("First\\¦\nNext"), "First" + link + "\\\nNext");
+  assert.equal(await insert("First\\\\\\¦\nNext"), "First\\\\" + link + "\\\nNext");
   assert.equal(await insert("High water ^bank¦\n"), "High water" + link + " ^bank\n");
   assert.equal(await insert("¦# Harbour"), "# Harbour" + link);
   assert.equal(await insert("See [Tide](htt¦ps://sea.test) now"), "See [Tide](https://sea.test)" + link + " now");

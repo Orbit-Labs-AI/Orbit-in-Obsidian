@@ -4,11 +4,14 @@ import type { Inline, MarkdownTree, Span } from "./tree.ts"
 
 const ASCII_PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/
 
-function splitsEscape(text: string, at: number): boolean {
-  if (at <= 0 || at >= text.length || !ASCII_PUNCT.test(text[at]!)) return false
+function oddBackslashesBefore(text: string, at: number): boolean {
   let slashes = 0
   while (at > slashes && text[at - 1 - slashes] === "\\") slashes++
   return (slashes & 1) === 1
+}
+
+function splitsEscape(text: string, at: number): boolean {
+  return at < text.length && ASCII_PUNCT.test(text[at]!) && oddBackslashesBefore(text, at)
 }
 
 function delimiterWidth(part: Inline): number {
@@ -66,6 +69,7 @@ export function insertion(tree: MarkdownTree, from: number, to = from): Span | n
   }
 
   let at = from <= left || from > right ? right : from
+  if (at === right && oddBackslashesBefore(text, at)) at--
   for (let changed = true; changed; ) {
     changed = false
     if (splitsEscape(text, at)) { at += 1; changed = true }

@@ -21,6 +21,8 @@ test("cite.set keeps block IDs and the syntax around the cursor intact", { tags:
     return apply(text, append(note, [work], "plain", "", where));
   };
   for (const [before, expected] of [
+    ["First\\¦\nNext", "First¦\\\nNext"],
+    ["First\\\\¦\nNext", "First\\\\¦\nNext"],
     ["The tide turns. ^bank", "The tide turns.¦ ^bank"],
     ["The tide turns. ^ba¦nk\n\nMore", "The tide turns.¦ ^bank\n\nMore"],
     ["¦# Title ###", "# Title¦ ###"],
