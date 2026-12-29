@@ -370,7 +370,7 @@
     flex-wrap: nowrap;
   }
 
-  .orbit-columns-path .orbit-path-item:first-child {
+  .orbit-columns-path .orbit-path-item:first-child:not(:last-child) {
     flex: none;
     max-inline-size: 45%;
   }
@@ -383,9 +383,12 @@
     flex: none;
   }
 
+  .orbit-columns-full-word {
+    color: var(--orbit-here);
+  }
+
   .orbit-columns-full-word,
   .orbit-columns-foot[data-more] {
-    color: var(--orbit-here);
     cursor: pointer;
   }
 
