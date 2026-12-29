@@ -177,7 +177,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     const isProgress = () => of.peek() === "progress";
     const actions = (one: Listed): readonly ToolbarAction[] => {
       const source = sourceOf(one), read: ToolbarAction = { id: "read", icon: one.read ? "circle-dot" : "check", label: one.read ? words.unread : words.read, onPress: () => set([one], { read: !one.read }) };
-      const excerptAction: readonly ToolbarAction[] = one.line
+      const excerptAction: readonly ToolbarAction[] = one.line && !view.more(one)
         ? [{ id: "excerpt", icon: expanded.value.has(one.entry) ? "chevron-up" : "chevron-down", label: expanded.value.has(one.entry) ? words.collapse : words.expand, onPress: () => toggleExcerpt(one.entry) }]
         : [];
       if (one.hold) {
@@ -269,7 +269,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry;
     const belongs = (one: Listed) => one.kind === "due" && one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway();
     const more = (one: Listed) => view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
-    const again = { label: words.again, onPress: () => { problem.value = null; dismissedMissing.value = null; turn.value++; } };
+    const again = { label: words.again, onPress: () => { dismissedMissing.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
       ? h(EmptyState, { reason: words.noFit, kind: "filtered", primary: { label: words.clear, onPress: () => { search.value = ""; } } })

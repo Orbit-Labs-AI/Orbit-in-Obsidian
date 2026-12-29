@@ -194,6 +194,8 @@ test("inbox.diagnostics names failed sources above the list with retry and dismi
   await world.finish(device.orbit.me.call(updateEntries, { entries: [{ entry: "answer/thread:ok", round: "r1" }], set: { away: true } }));
   mounted.unmount();
   const away = mountInbox(world, device, dom, makeFields().service);
+  assert.equal(away.el.querySelector(".orbit-page-beside")?.textContent, "Updating…");
+  assert.equal(away.el.querySelectorAll(".orbit-alert-bar").length, 0);
   await settle(world, dom);
   const tab = [...away.el.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(one => one.textContent?.includes("Put away"))!;
   assert.equal(tab.querySelector(".orbit-segmented-count")?.textContent?.trim(), "1");
@@ -203,7 +205,7 @@ test("inbox.diagnostics names failed sources above the list with retry and dismi
   assert.equal(away.el.querySelectorAll(".orbit-alert-bar").length, 1, "missing source outranks settlement");
   away.el.querySelector<HTMLButtonElement>(".orbit-alert-bar .orbit-unfolding-action")!.click();
   await settle(world, dom);
-  const settled = away.el.querySelector<HTMLElement>(".orbit-alert-bar-text");
+  const settled = away.el.querySelector<HTMLElement>(".orbit-alert-bar-text[data-brief]");
   assert.ok(settled?.textContent?.includes(title));
   assert.equal(settled!.title, settled!.textContent, "the two-line summary has the complete title");
   away.unmount();
