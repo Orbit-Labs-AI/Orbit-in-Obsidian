@@ -180,6 +180,7 @@ export type JoiningPort = CarrierPort & { readonly join?: JoinConflicts };
 export interface ConflictFiles {
   connect(join: JoinConflicts, changed: () => void): () => void;
   local(signal: AbortSignal): Promise<readonly string[]>;
+  syncCopy?(path: string): boolean;
   inspect(path: string, by: By, signal: AbortSignal): Promise<ConflictVersion>;
   preserve(path: string, version: ConflictVersion, signal: AbortSignal): Promise<Of<typeof copy>>;
   replace(path: string, seen: ConflictVersion, next: Uint8Array | null, by: By, signal: AbortSignal): Promise<boolean>;

@@ -1,3 +1,5 @@
+import type { Guard } from "../../contracts/guard.ts";
+import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
@@ -5,6 +7,7 @@ import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contr
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
 import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
+import { Written, type Edited } from "./withdraw.ts";
 
 export interface ManagedPane {
   readonly pane: Pane;
@@ -14,6 +17,8 @@ export interface ManagedPane {
   holds(path: string): boolean;
   isComposing(): boolean;
   apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): boolean;
+  /** As if it had never been written. false: not everything was seen, and nothing has changed. */
+  withdraw(written: Written): boolean;
   markSaved?(raw: string, plainText: string): void;
   markDirty?(): void;
   waitComposeEnd?(signal: AbortSignal): Promise<void>;
@@ -25,10 +30,17 @@ export interface LooseWords {
   saved?(whole: string): void;
 }
 
+export interface NoteLanding {
+  readonly guard: Pick<Guard, "beforeWrite">;
+  install(ready: () => boolean): Promise<void>;
+}
+
 export interface PagesHostAdapter {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
+  readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly requiresLanding?: boolean;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -36,8 +48,8 @@ export interface PagesHostAdapter {
   exists(path: string): Promise<boolean>;
   read(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array | null>;
-  writeBytes(path: string, bytes: Uint8Array | null): Promise<void>;
-  process(path: string, origin: Origin, work: (found: string) => string | null): Promise<void>;
+  writeBytes(path: string, bytes: Uint8Array | null, install?: () => Promise<void>): Promise<void>;
+  process(path: string, origin: Origin, work: (found: string) => string | null, ownBase?: string): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
   looseOf(path: string): readonly LooseWords[];
   departing(path: string): readonly LooseWords[];
@@ -62,15 +74,19 @@ interface Page {
   path: string;
   gone: boolean;
   turn: object | undefined;
+  /** What was changed in each editor since the turn that is writing began. */
+  written: ReadonlyMap<Pane, Written> | undefined;
   readonly leaving: Set<Leaving>;
   composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
   base: string | undefined;
+  joined?: boolean;
+  superseded?: boolean;
   closing: LooseWords[];
   torn: TornWrite | undefined;
   waiting: Origin | undefined;
   turning: boolean;
   told: boolean;
-  readonly kept: Map<string, { readonly id: string; readonly other: string }>;
+  readonly kept: Map<string, { readonly id: string; readonly other: string; readonly draft?: boolean }>;
   readonly settled: Set<string>;
   readonly outlived: Set<string>;
   users: number;
@@ -202,6 +218,12 @@ export class PagesEngine {
     this.#pushHistory(pane, text);
   }
 
+  /** Every change of an editor, also Orbit's own. */
+  onPaneChanged(path: string, pane: Pane, edited: Edited): void {
+    const page = this.#known(path);
+    page?.written?.get(pane)?.add(edited, page.turning);
+  }
+
   onPaneEdited(path: string, pane: Pane, text: string, typed: boolean, isComposing: boolean, before?: () => string): void {
     const clean = isValidPagePath(path);
     if (!clean || this.isInTurn(clean)) return;
@@ -218,7 +240,10 @@ export class PagesEngine {
     this.#paneTick.set(pane, ++this.#tick);
     this.#pushHistory(pane, text);
     page.composed = isComposing ? { pane, typed: isTyped } : undefined;
-    if (!isComposing) this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+    if (!isComposing) {
+      this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+      this.#clearDrafts(page);
+    }
   }
 
   onCompositionEnd(path: string): void {
@@ -227,6 +252,7 @@ export class PagesEngine {
     const { composed } = page;
     page.composed = undefined;
     if (composed) this.#rest.schedule(page.path, this.#paneKnown.get(composed.pane)!, composed.typed ? TYPED : OTHER, false);
+    this.#clearDrafts(page);
     for (const wake of [...page.wakes]) wake();
     const origin = page.waiting;
     page.waiting = undefined;
@@ -286,6 +312,8 @@ export class PagesEngine {
     const page = this.#pages.get(cleanFrom);
     if (page) {
       this.#pages.delete(cleanFrom);
+      const replaced = this.#pages.get(cleanTo);
+      if (replaced && replaced !== page) replaced.superseded = true;
       page.path = cleanTo;
       this.#pages.set(cleanTo, page);
     }
@@ -330,6 +358,12 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
+        if (this.#adapter.protection?.excluded(page.path)) {
+          const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
+          const step = work({ raw, panes: [] });
+          if (step.write !== null) this.#adapter.protection.check(page.path);
+          return step.then(false);
+        }
         const done = panes.length
           ? await this.#turnOpen(page, disk, panes, origin, work, ended)
           : this.#wordsOf(page).length ? undefined : await this.#turnClosed(page, disk, origin, work, ended);
@@ -376,6 +410,7 @@ export class PagesEngine {
     const before = plan.text;
     const own = new Map<ManagedPane, string>();
     const outcome: Write = { is: "ended" };
+    const written = page.written = new Map(panes.map(({ pane }) => [pane, new Written(pane.state)]));
     let step: PageWork<T>;
     let target: string;
     try {
@@ -389,7 +424,7 @@ export class PagesEngine {
       const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
-        this.#undo(page, before, own, origin);
+        await this.#undo(page, before, own, written, origin);
         return { answer: () => null };
       }
       for (const item of panes) own.set(item, target);
@@ -407,31 +442,41 @@ export class PagesEngine {
       });
       if (outcome.is === "written") {
         page.base = this.#adapter.panesOf(page.path).length ? write : undefined;
+        page.joined = false;
         for (const item of panes) item.markSaved?.(write, target);
         this.#rest.markSaved(page.path, target);
       }
+      if (outcome.is === "ended") {
+        await this.#undo(page, before, own, written, origin);
+        return { answer: () => null };
+      }
     } catch (error) {
-      this.#undo(page, before, own, origin);
+      await this.#undo(page, before, own, written, origin);
       throw error;
     } finally {
-      page.turn = undefined;
-    }
-    if (outcome.is === "ended") {
-      this.#undo(page, before, own, origin);
-      return { answer: () => null };
+      page.turn = page.written = undefined;
     }
     if (outcome.is === "changed") for (const item of panes) item.markDirty?.();
     if (this.#rest.latest(page.path) === target) this.#rest.flush(page.path);
     return { answer: () => step.then(outcome.is === "written") };
   }
 
-  #undo(page: Page, before: string, own: ReadonlyMap<ManagedPane, string>, origin: Origin): void {
+  /** Takes out what this turn has written, as soon as no character is being composed there. */
+  async #undo(page: Page, before: string, own: ReadonlyMap<ManagedPane, string>, written: ReadonlyMap<Pane, Written>, origin: Origin): Promise<void> {
+    await this.#waitNotComposing(page, this.#adapter.signal);
+    page.written = undefined;
     let left: string | undefined;
     for (const [item, mine] of own) {
       if (!item.holds(page.path)) continue;
-      const now = item.text();
-      const next = takeBack(before, mine, now);
-      if (next !== now) this.#show(page, [item], next, "orbit.abort");
+      page.turning = true;
+      const isOut = item.withdraw(written.get(item.pane)!);
+      page.turning = false;
+      if (isOut) this.#seen(item.pane, item.text());
+      else {
+        const now = item.text();
+        const next = takeBack(before, mine, now);
+        if (next !== now) this.#show(page, [item], next, "orbit.abort");
+      }
       left ??= item.text();
     }
     for (const words of page.leaving) {
@@ -465,23 +510,73 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
-  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null): Promise<boolean> {
+  async moving(paths: readonly string[], move: (ready: () => boolean) => Promise<void>): Promise<void> {
+    const names = [...new Set(paths)].sort();
+    const checks: (() => boolean)[] = [];
+    const reserve = async (at: number): Promise<void> => {
+      if (at === names.length) return move(() => checks.every(check => check()));
+      const path = names[at]!;
+      if (isValidPagePath(path) !== path) return;
+      await this.#on(path, async page => {
+        if (page.gone || page.path !== path || this.#adapter.signal.aborted || this.#adapter.panesOf(path).some(item => item.isComposing())) return;
+        const drafts = this.#unsaved(page);
+        checks.push(() => page.superseded ? !drafts.length && !this.#adapter.signal.aborted : this.#ready(page, drafts));
+        await this.#keepDrafts(page, drafts);
+        await reserve(at + 1);
+      });
+    };
+    await reserve(0);
+  }
+
+  #ready(page: Page, drafts: readonly LooseWords[]): boolean {
+    if (page.gone || this.#adapter.signal.aborted || this.#adapter.panesOf(page.path).some(item => item.isComposing())) return false;
+    const latest = this.#unsaved(page);
+    return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+  }
+
+  async #keepDrafts(page: Page, drafts: readonly LooseWords[]): Promise<void> {
+    for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text, true);
+  }
+
+  #clearDrafts(page: Page): void {
+    if (this.#unsaved(page).length) return;
+    for (const [key, entry] of [...page.kept]) {
+      if (!entry.draft) continue;
+      page.kept.delete(key);
+      void this.#adapter.clashes.remove(entry.id).catch(() => {});
+    }
+  }
+
+  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
-    const { signal } = this.#adapter;
-    if (!clean || signal.aborted) return false;
+    const { signal, protection } = this.#adapter;
+    if (!clean || signal.aborted || this.#adapter.requiresLanding && !landing) return false;
     return await this.#on(clean, async page => {
-      if (!await this.#waitNotComposing(page, signal)) return false;
-      if (!this.#adapter.panesOf(page.path).length && this.#wordsOf(page).length && !await this.#save(page)) return false;
-      const found = await this.#adapter.readBytes(page.path);
-      const panes = this.#adapter.panesOf(page.path);
-      if (page.gone || signal.aborted || !isSeen(found) || panes.some(item => item.isComposing())) return false;
+      const panes = this.#adapter.panesOf(clean);
+      if (panes.some(item => item.isComposing())) return false;
+      if (!panes.length && this.#wordsOf(page).length && !await this.#save(page)) return false;
+      const found = await this.#adapter.readBytes(clean);
+      if (!isSeen(found)) return false;
       const now = found && new TextDecoder().decode(found);
       const next = bytes && new TextDecoder().decode(bytes);
-      const plan = this.#plan(page, next ?? now ?? "", panes);
-      if (plan.clashes.length || (next === null && (page.leaving.size || plan.text !== plain(now ?? "")))) return false;
-      if (now !== null) this.#rest.seedKnown(page.path, plain(now));
-      await this.#adapter.writeBytes(page.path, bytes);
-      if (next !== null && !page.gone) this.#take(page, next, CARRIER);
+      const current = this.#adapter.panesOf(clean);
+      if (page.gone || page.path !== clean || signal.aborted || current.some(item => item.isComposing())) return false;
+      const plan = this.#plan(page, next ?? now ?? "", current);
+      const drafts = this.#unsaved(page);
+      if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
+      const ready = () => page.path === clean && this.#ready(page, drafts);
+      if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
+      else if (found && protection) await protection.keep(clean, found, "carrier");
+      if (landing && drafts.length) {
+        if (!ready()) return false;
+        await this.#keepDrafts(page, drafts);
+      }
+      if (found && (landing || protection) || landing && drafts.length) {
+        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+      }
+      if (now !== null) this.#rest.seedKnown(clean, plain(now));
+      await this.#adapter.writeBytes(clean, bytes, landing && (() => landing.install(ready)));
+      if (next !== null && !page.gone && page.path === clean) this.#take(page, next, CARRIER);
       return true;
     });
   }
@@ -515,11 +610,12 @@ export class PagesEngine {
     return false;
   }
 
-  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
+  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string, draft = false): Promise<void> {
     for (const [key, clash] of open) {
+      if (whole === undefined) await this.#adapter.protection?.keep(page.path, new TextEncoder().encode(clash.ours), "merge");
       const id = page.kept.get(key)?.id ?? crypto.randomUUID();
       await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
-      page.kept.set(key, { id, other: clash.theirs });
+      page.kept.set(key, { id, other: clash.theirs, ...(draft ? { draft: true } : {}) });
     }
   }
 
@@ -548,6 +644,7 @@ export class PagesEngine {
   async #saved(page: Page, plan: Plan, raw: string): Promise<void> {
     const panes = this.#adapter.panesOf(page.path);
     page.base = panes.length ? raw : undefined;
+    page.joined = false;
     page.closing = [];
     for (const words of plan.loose) words.saved?.(plan.text);
     for (const item of panes) item.markSaved?.(raw, plan.text);
@@ -598,6 +695,7 @@ export class PagesEngine {
     const told = this.#rest.latest(page.path) ?? panes[0]?.text() ?? plan.loose[0]?.base ?? null;
     if (panes.length) {
       if (!this.#show(page, panes, plan.text, "orbit.sync")) return false;
+      if (page.base !== disk && plan.text !== plain(disk)) page.joined = true;
       page.base = disk;
       page.closing = [];
       for (const key of clashKeys(plan.clashes).keys()) page.settled.add(key);
@@ -687,7 +785,7 @@ export class PagesEngine {
         if (wanted === null || wanted === found) return null;
         page.torn = { bom, was: recover(page, found), wanted };
         return inMark(wanted, bom);
-      });
+      }, origin === OTHER && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
       page.torn = undefined;
       return true;
     } catch (error) {
@@ -750,7 +848,7 @@ export class PagesEngine {
   #page(path: string): Page {
     let page = this.#pages.get(path);
     if (!page) {
-      page = { path, gone: false, turn: undefined, leaving: new Set(), composed: undefined, base: undefined, closing: [], torn: undefined, waiting: undefined, turning: false, told: false, kept: new Map(), settled: new Set(), outlived: new Set(), users: 0, tail: Promise.resolve(), wakes: new Set() };
+      page = { path, gone: false, turn: undefined, written: undefined, leaving: new Set(), composed: undefined, base: undefined, closing: [], torn: undefined, waiting: undefined, turning: false, told: false, kept: new Map(), settled: new Set(), outlived: new Set(), users: 0, tail: Promise.resolve(), wakes: new Set() };
       this.#pages.set(path, page);
     }
     return page;
@@ -774,6 +872,7 @@ export class PagesEngine {
 
   #release(page: Page): void {
     if (this.#adapter.panesOf(page.path).length) return;
+    if (!page.closing.length) this.#clearDrafts(page);
     page.base = undefined;
     if (!page.users && !page.closing.length && !page.torn && this.#pages.get(page.path) === page) {
       this.#pages.delete(page.path);

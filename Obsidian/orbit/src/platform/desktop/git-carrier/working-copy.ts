@@ -1,152 +1,146 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, open, readdir, readFile, rename, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import type { GitRepository } from "../git/index.ts";
+import type { CommitInfo, GitRepository } from "../git/index.ts";
 import { Trouble } from "./trouble.ts";
+import { neverMoves } from "./left-out.ts";
 
-const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
-const unfinished = /^(?:index\.lock|HEAD\.lock|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|BISECT_START|rebase-(?:apply|merge)|sequencer)$/;
-type Stop = "no-branch" | "rewritten" | "moved";
-type Points = { shared: string; common: string; local: string };
-
-async function identity(path: string) {
-  const info = await lstat(path, { bigint: true });
-  if (info.isSymbolicLink()) throw new Trouble("moved");
-  return [path, info.dev, info.ino, info.birthtimeNs].join(":");
-}
+const key = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
+const operation = /^(?:MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|REBASE_HEAD|BISECT_START|rebase-(?:apply|merge)|sequencer)$/;
+type Points = { shared: string; common: string; track: string };
 
 export class WorkingCopy {
   readonly removed = new Map<string, string>();
   readonly #repo: GitRepository;
-  readonly #root: string;
   readonly #file: string;
   readonly #alone: () => Promise<void>;
-  #key = "";
-  #branch = "";
-  #mark = "";
-  #stop?: Stop;
+  readonly #points: Partial<Points> = {};
   #refs = "";
-  #points: Partial<Points> = {};
-  head = "";
-  fresh = false;
+  #branch = "";
+  #head = "";
+  get head() { return this.#head; }
+  get apart() { return !!this.points.shared && this.#head !== this.points.shared; }
+  readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
+  #mark = "";
+  #policy = "";
+  pending: { from: string; to: string } | undefined;
 
   constructor(repo: GitRepository, root: string, device: string, alone: () => Promise<void>) {
     this.#repo = repo;
-    this.#root = root;
-    this.#file = join(device, "position-" + hash(root) + ".json");
+    this.#watch.add(join(root, ".git"));
+    this.#file = join(device, "position-" + key(root) + ".json");
     this.#alone = alone;
   }
 
   get points() { return this.#points as Points; }
 
-  async #signature() {
-    const { folder, common } = this.#repo;
-    const [entries, ...files] = await Promise.all([readdir(folder), ...[
-      join(this.#root, ".git"), join(folder, "HEAD"), join(folder, "index"), join(folder, "config.worktree"),
-      join(common, "config"), join(common, "packed-refs"), join(common, "refs/heads", this.#branch),
-    ].map(path => lstat(path, { bigint: true }).then(s => [s.dev, s.ino, s.isDirectory() ? 0 : s.ctimeNs].join(":"), error => {
+  async #signature(ownLock = false) {
+    const { folder, common } = this.#repo, entries = await readdir(folder);
+    if (entries.includes("HEAD.lock") || !ownLock && entries.includes("index.lock")) throw new Trouble("locked");
+    if (entries.some(name => operation.test(name))) throw new Trouble("unfinished");
+    const paths = [...this.#watch, join(folder, "HEAD"), join(folder, "config.worktree"),
+      join(common, "config"), join(common, "packed-refs"),
+      ...this.#repo.refFormat === "reftable" ? [join(common, "reftable/tables.list")] : [], join(folder, "index"), join(common, "refs/heads", this.#branch)];
+    return (await Promise.all(paths.map(path => lstat(path, { bigint: true }).then(s =>
+      path === join(folder, "index") ? s.ino + ":" + s.mtimeNs : s.isDirectory() && path.endsWith(".git") ? s.dev + ":" + s.ino : String(s.ctimeNs), error => {
       if (error.code !== "ENOENT") throw error;
       return "-";
-    }))]);
-    if (entries.some(name => unfinished.test(name))) throw new Trouble("unfinished");
-    return files.join("/");
+    })))).join("/");
   }
 
-  async verify(signal: AbortSignal) {
+  async verify(signal: AbortSignal, starting = false) {
     signal.throwIfAborted();
-    if (this.#stop) throw new Trouble(this.#stop);
-    if (this.#mark !== await this.#signature()) await this.check(signal);
+    if (this.#mark !== await this.#signature()) await this.check(signal, starting);
     else await this.#alone();
   }
 
-  async check(signal: AbortSignal) {
-    if (this.#stop) throw new Trouble(this.#stop);
-    const repo = this.#repo, dot = join(this.#root, ".git");
-    const [settings, head, unresolved, ...locations] = await Promise.all([
-      repo.settings(signal), repo.head(signal), repo.unresolved(signal),
-      identity(this.#root), identity(dot), identity(repo.folder), identity(repo.common), this.#alone(),
+  async check(signal: AbortSignal, starting = false) {
+    const repo = this.#repo;
+    const [{ branch, remote, author, signs, hooks, crlf, excludes, ignoreCase }, head, unresolved] = await Promise.all([
+      repo.settings(signal, this.#watch), repo.head(signal), repo.unresolved(signal), this.#alone(),
     ]);
     if (unresolved) throw new Trouble("unfinished");
-    const { branch, remote, author, signs, hooks, crlf } = settings;
-    if (this.#key && (this.#branch !== branch || this.head !== head || !remote)) return this.stop("moved");
     if (!branch) throw new Trouble("detached");
     if (!remote) throw new Trouble("no-remote");
+    if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head)) throw new Trouble("moved");
     if (!head) throw new Trouble("no-branch");
     if (remote.fetch !== remote.push) throw new Trouble("addresses");
     if (!author) throw new Trouble("no-author");
     if (signs) throw new Trouble("signs");
     if (hooks.length) throw new Trouble("hooks");
     if (crlf) throw new Trouble("conversion");
-    const key = hash([locations, branch, remote, head, settings.excludes, settings.ignoreCase, (await lstat(dot)).isFile() && await readFile(dot, "utf8")]);
+    const policy = key(excludes, ignoreCase, author);
+    if (this.#policy && policy !== this.#policy) throw new Trouble("policy");
+    this.#policy = policy;
+    const refs = "refs/orbit/" + key(repo.folder, repo.common, branch, remote) + "/";
+    if (this.#refs && this.#refs !== refs) throw new Trouble("moved");
+    this.#refs = refs;
     this.#branch = branch;
+    this.#head = head;
     this.#mark = await this.#signature();
-    if (this.#key && this.#key !== key) return this.stop("moved");
-    this.#key = key;
-    this.head = head;
-    return { remote, author, excludes: settings.excludes, ignoreCase: settings.ignoreCase };
+    return { remote, author, excludes, ignoreCase };
   }
 
   async bind(follow: boolean, signal: AbortSignal) {
+    await this.#repo.clearIndexLock();
     const settings = await this.check(signal);
-    const read = (path: string) => readFile(path, "utf8").catch(error => { if (error.code !== "ENOENT") throw error; return null; });
-    const part = this.#file + ".part", staged = await read(part);
-    let stored = await read(this.#file);
-    if (staged !== null) {
-      if (!stored && !staged.endsWith("}") && !follow) throw new Trouble("binding");
-      if (!stored && staged.endsWith("}")) {
-        await rename(part, this.#file);
-        stored = staged;
-      } else await rm(part);
+    const id = await readFile(this.#file, "utf8").then(JSON.parse, error => { if (error.code !== "ENOENT") throw error; return null; });
+    if (id && id.refs !== this.#refs && !follow) throw new Trouble("moved");
+    if (id?.refs === this.#refs) this.pending = id.pending;
+    if (id?.refs === this.#refs) for (const [path, version] of id.removed) this.removed.set(path, version);
+    for await (const { name, oid } of this.#repo.refs(signal)) if (name.startsWith(this.#refs)) {
+      const field = name.slice(this.#refs.length);
+      if (field === "shared" || field === "common" || field === "track") this.#points[field] = oid;
     }
-    const prior = stored ? JSON.parse(stored) : null;
-    const binding = follow && (prior?.of !== this.#key || prior?.stop) ? null : prior;
-    const prefix = "refs/orbit/" + this.#key + "/";
-    if (binding && (binding.of !== this.#key || !binding.id?.startsWith(prefix))) throw new Trouble("moved");
-    if (binding?.stop) throw new Trouble(binding.stop);
-    if (binding) for (const [path, version] of binding.removed) this.removed.set(path, version);
-    this.#refs = binding?.id ?? prefix + randomUUID() + "/";
-    const points = new Map<string, string>();
-    for await (const { name, oid } of this.#repo.refs(signal)) {
-      if (name.startsWith(this.#refs)) points.set(name.slice(this.#refs.length), oid);
-      if (!binding && !follow && name.startsWith(prefix)) throw new Trouble("moved");
-    }
-    if (binding && (points.size || staged === null)) {
-      for (const name of ["shared", "common", "local"] as const) {
-        const oid = points.get(name);
-        if (!oid) throw new Trouble("moved");
-        this.#points[name] = oid;
-      }
-    } else {
-      this.fresh = true;
-      await this.save(signal);
-    }
+    const count = Object.keys(this.#points).length;
+    if (count !== 3 && (count || id?.refs === this.#refs)) throw new Trouble("moved");
+    if (count && id?.refs !== this.#refs) await this.save();
     return settings;
   }
 
+  async begin(tip: string, files: ReadonlyMap<string, unknown>, author: CommitInfo["author"], signal: AbortSignal) {
+    const base = await this.#repo.mergeBase(this.#head, tip, signal);
+    if (!base) throw new Trouble("separate-history");
+    const absent = new Map<string, null>();
+    if (base === this.#head) for await (const { path, mode } of this.#repo.tree(base, signal))
+      if (mode.startsWith("100") && !files.has(path) && !neverMoves(path)) absent.set(path, null);
+    const common = await this.#repo.project(base, absent, { author, message: "Leave missing checkout files unconfirmed" }, signal);
+    await this.advance({ shared: base, common, track: base }, signal);
+    await this.save();
+  }
+
   async advance(next: Partial<Points>, signal: AbortSignal) {
-    const changes = (Object.keys(next) as (keyof Points)[]).filter(key => next[key] !== this.#points[key]);
-    await this.#repo.checkpoint(changes.map(key => ({
-      ref: this.#refs + key, value: next[key]!, expected: this.#points[key] ?? null,
+    const changes = (Object.keys(next) as (keyof Points)[]).filter(k => next[k] !== this.#points[k]);
+    await this.#repo.checkpoint(changes.map(k => ({
+      ref: this.#refs + k, value: next[k]!, expected: this.#points[k] ?? null,
     })), signal);
     Object.assign(this.#points, next);
   }
 
-  async stop(why: Stop): Promise<never> {
-    this.#stop = why;
-    await this.save();
-    throw new Trouble(why);
+  async follow(signal: AbortSignal) {
+    const { shared, track } = this.points;
+    if (shared === track) return;
+    await this.verify(signal);
+    if (this.#head !== track && await this.#repo.mergeBase(track, this.#head, signal) !== track) return;
+    if (this.#head === shared) return this.advance({ track: shared }, signal);
+    while (this.#head !== shared) {
+      const moved = await this.#repo.follow(this.#branch, this.#head, shared, async () => {
+        await this.#alone();
+        if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
+      }, signal);
+      if (!moved) return;
+      this.#head = moved;
+      const mark = await this.#signature();
+      if (mark.split("/").slice(0, -2).join("/") === this.#mark.split("/").slice(0, -2).join("/")) this.#mark = mark;
+      await this.advance({ track: moved }, signal);
+      if (moved !== shared) await this.verify(signal);
+    }
   }
 
-  async save(initial?: AbortSignal) {
+  async save() {
     const part = this.#file + ".part";
-    try {
-      const handle = await open(part, "wx", 0o600);
-      try {
-        await handle.writeFile(JSON.stringify({ of: this.#key, id: this.#refs, stop: this.#stop, removed: [...this.removed] }));
-        await handle.sync();
-      } finally { await handle.close(); }
-      if (initial) await this.advance({ shared: this.head, common: this.head, local: this.head }, initial);
-      await rename(part, this.#file);
-    } finally { await rm(part, { force: true }); }
+    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending }), { mode: 0o600 });
+    await rename(part, this.#file);
   }
 }

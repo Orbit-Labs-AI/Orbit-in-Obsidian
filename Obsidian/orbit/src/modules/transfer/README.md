@@ -2,14 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
-If the old plugins are enabled, Orbit stays asleep. Use the status line to see what will change. This build offers a preview only: it cannot yet verify the record importer and sync carrier. Keep using the old plugins. The old switches are in **Settings → Community plugins**. If you turned Orbit off, turn it on there and choose **Switch back to legacy plugins**. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
+If the old plugins are enabled, Orbit stays asleep. Use the status line to see what will change. This build offers a preview only: it cannot yet verify the record importer and sync carrier. Keep using the old plugins. The old switches are in “Settings → Community plugins”. If you turned Orbit off, turn it on there and choose “Switch back to legacy plugins”. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
 
 ## On this device
 
 - At startup, `src/main.ts` checks the vault’s `community-plugins.json` and the live plugins before it starts a kernel, a view, a command or a writer. A returning old plugin or incoming legacy list stops the running package. Reload to apply the list. Orbit never enables or disables another plugin in a running window.
 - Once the checks in [the switch](engine.ts) pass, one press saves the current selection in this profile’s local database, replaces the whole list and reloads Obsidian. Desktop only. The first awake start reads old settings and drafts, without claiming modules use them. It adds translated shortcuts without changing old entries. An unconfirmed sync service leaves a warning and a way back.
-- **Switch back** restores the old selection, preserving changes to unrelated plugins. Without a saved selection it uses installed legacy plugins in Obsidian’s order. It removes only unchanged shortcut additions and reloads. No old plugin settings or Git timers are changed. Keep the old plugins installed.
-- Keep active plugin lists local. Check both active and installed community plugins in Obsidian Sync, team settings and Git. If a dev.23 list arrives without Orbit, only the old plugins will start next time. New records stay on disk but older builds cannot show them.
+- “Switch back” restores the old selection, preserving changes to unrelated plugins. Without a saved selection it uses installed legacy plugins in Obsidian’s order. It removes only unchanged shortcut additions and reloads. No old plugin settings or Git timers are changed. Keep the old plugins installed.
+- Keep active plugin lists local. Check both active and installed community plugins in Obsidian Sync, team settings and Git.
+
+## Older builds
+
+If a dev.23 list arrives without Orbit, only the old plugins will start next time. New records stay on disk but older builds cannot show them.
 
 ## Operations and tests
 

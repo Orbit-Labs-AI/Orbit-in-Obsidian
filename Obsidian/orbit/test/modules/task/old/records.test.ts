@@ -8,7 +8,7 @@ import { heldOf } from "../../../../src/shared/held.ts";
 import { open, type Device } from "../../../kernel/store/adapter.ts";
 import type { Remark } from "../../../../src/shared/old.ts";
 import { seeded } from "../../../kit/world/world.ts";
-import { anyPage, old, pageOf, path, uuid } from "./old-build.ts";
+import { anyPage, assertOldValues, old, pageOf, path, uuid } from "./old-build.ts";
 
 const known: Known = { person: login => login === "stranger" ? null : `gh-${login}`, file: where => where.startsWith("Lost/") ? null : `file:${where}`, project: text => `project:${text.trim().toLowerCase()}` };
 const page = (tasks: readonly Record<string, unknown>[], where = path, edition: "team" | "personal" = "team") => readNote(where, pageOf(tasks.map(data => ({ data }))), edition, one => one === path);
@@ -31,10 +31,7 @@ test("every field of an old task has its place in the new one", () => {
 });
 
 test("every record that comes out is one that the collection takes", () => {
-  for (let seed = 1; seed <= 200; seed++) for (const { record } of taken(readNote(path, anyPage(seed).raw, "team")).tasks) for (const [field, type] of Object.entries(collection.fields)) {
-    const value = (record.values as Record<string, unknown>)[field];
-    if (value !== null || !type.maybe) type.check(value, field);
-  }
+  for (let seed = 1; seed <= 200; seed++) for (const { record } of taken(readNote(path, anyPage(seed).raw, "team")).tasks) assertOldValues(collection.fields, record.values);
 });
 
 test("a cycle that is no rule becomes a tag, whatever it says", () => {

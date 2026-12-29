@@ -30,7 +30,7 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
   return pairs;
 }
 
-export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal): Promise<Settings> {
+export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal, watch?: Set<string>): Promise<Settings> {
   const keys = /^(user\.(name|email)|core\.(hookspath|autocrlf|excludesfile|ignorecase)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([
     config(git, keys, signal), config(git, keys, signal, gitDir),
@@ -40,6 +40,7 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
   for (const key of values.keys()) if (/^hook\..+\.command$/.test(key)) hooks.push({ name: key.slice(5, -8), file: null });
   const path = values.get("core.hookspath");
   const folder = !path ? join(commonDir, "hooks") : isAbsolute(path) ? path : path.startsWith("~/") ? join(process.env.HOME ?? "", path.slice(2)) : join(git.root, path);
+  watch?.add(folder);
   const present = await readdir(folder).catch(error => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return [] as string[];
     throw new GitError("failed");
@@ -82,11 +83,15 @@ export async function transport(git: GitProcess, url: string, signal?: AbortSign
   return env;
 }
 
-export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal, source?: string): Promise<Set<string>> {
+export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>): Promise<Set<string>> {
   if (!paths.length) return new Set();
   const input = paths.map(path => pathOf(path, true) + "\0").join("");
   const fields = (await git.read(["check-attr", ...source ? ["--source=" + source] : [], "--stdin", "-z", "filter", "working-tree-encoding", "ident", "text", "eol"], { signal, input })).toString().split("\0");
   const found = new Set<string>();
-  for (let i = 0; i + 2 < fields.length; i += 3) if (!["unspecified", "unset"].includes(fields[i + 2]!)) found.add(fields[i]!);
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (["unspecified", "unset"].includes(fields[i + 2]!)) continue;
+    const name = fields[i + 1]!;
+    (endings && (name === "text" || name === "eol") ? endings : found).add(fields[i]!);
+  }
   return found;
 }

@@ -1,12 +1,18 @@
 import { commentRefusals, comments, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import { Refusal, type Act, type Eye, type Key, type Tx } from "../../kernel/index.ts";
+import type { TaskKey } from "../../contracts/task.ts";
+import { Refusal, type Act, type Eye, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
+import type { DeleteRefusal } from "./rules.ts";
 
-export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
+export type DiscussionChange = "content" | "visibility";
+export type CurrentPrivacy = (target: Key, change?: DiscussionChange, eye?: Look) => TargetPrivacy;
+export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
+export type TaskCheck = (key: TaskKey, look: Pick<Look, "get">) => void;
 export type Destination = { readonly on: Key; readonly private: boolean };
 
-export function matchesScope(scope: TargetPrivacy, row: Thread): boolean {
-  return scope === (row.$.private ? "private" : "shared");
+export function matchesScope(scope: TargetPrivacy, row: Thread, change: DiscussionChange = "content"): boolean {
+  if (scope === (row.$.private ? "private" : "shared")) return true;
+  return change === "visibility" && scope === "private" && !row.$.private && row.on.startsWith("file:");
 }
 
 function refused(): never {
@@ -18,28 +24,41 @@ function destinationOf(row: Thread): Key {
   return row.on;
 }
 
-export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => TargetPrivacy) {
+export function allowDelete(problem: DeleteRefusal | null) {
+  if (problem) throw new Refusal(problem, commentRefusals[problem]);
+}
+
+export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content", checkTask?: TaskCheck) {
+  const checkedTask = (on: Key, look: Pick<Look, "get">) => {
+    if (checkTask && on.startsWith("task:")) checkTask(on as TaskKey, look);
+  };
+
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
-    const scope = await privacy?.(on, eye);
-    if (!scope || scope === "unknown" || row && !matchesScope(scope, row)) refused();
+    checkedTask(on, eye);
+    const scope = await privacy?.(on, eye, change);
+    if (!scope || scope === "unknown" || row && !matchesScope(scope, row, change)) refused();
     return { on, private: scope === "private" };
   };
 
-  const verify = (plan: Destination | null, on: Key, row?: Thread): Destination => {
-    if (!plan || plan.on !== on || row && plan.private !== row.$.private) refused();
-    if (current && current(on) !== (plan.private ? "private" : "shared")) refused();
+  const verify = (plan: Destination | null, on: Key, eye: Look, row?: Thread): Destination => {
+    if (!plan || plan.on !== on) refused();
+    checkedTask(on, eye);
+    const scope = plan.private ? "private" : "shared";
+    if (row && !matchesScope(scope, row, change)) refused();
+    if (current && current(on, change, eye) !== scope) refused();
     return plan;
   };
 
   const checkUndo = async (act: Act, eye: Eye) => {
-    const target = act.do.find(c => c.in === threads.id)?.id as ThreadKey | undefined;
+    const change = act.do.find(c => c.in === threads.id);
     const id = act.do.find(c => c.in === comments.id)?.id as CommentKey | undefined;
-    const comment = id && (eye.get(comments, id) ?? eye.deleted(comments, id));
-    const thread = target ?? comment?.thread;
+    const live = id && eye.get(comments, id);
+    const comment = live ?? (id && eye.deleted(comments, id));
+    const thread = (change?.id as ThreadKey | undefined) ?? comment?.thread;
     const row = thread && (eye.get(threads, thread) ?? eye.deleted(threads, thread));
     if (!row || id && (!comment || comment.thread !== row.thread || comment.$.private !== row.$.private)) refused();
     const on = destinationOf(row);
-    verify(await check(on, eye, row), on, row);
+    verify(await check(on, eye, row), on, eye, row);
   };
 
   const onThread = <I extends { readonly thread: ThreadKey }, O = void>(
@@ -58,7 +77,7 @@ export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => Targ
         onMissing?.(tx, input);
         throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
       }
-      verify(plan, destinationOf(live), live);
+      verify(plan, destinationOf(live), tx.visible, live);
       return work(tx, input, live);
     },
   });

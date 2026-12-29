@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -95,9 +95,41 @@ test("an open page waits and says so, and comes in when it is closed", { tags: [
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "one\n");
   assert.deepEqual(ben.carrier.place("Plan.md"), { at: "held-back", why: "open" });
+  assert.equal(await ben.git("show", "HEAD:Plan.md"), "one");
+  assert.equal(await ben.git("show", ":Plan.md"), "one");
   open = false;
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "two\n");
+  assert.equal(await ben.git("show", "HEAD:Plan.md"), "two");
+});
+
+test("the host moves an incoming note before the other texts and installs through the staged writer", async t => {
+  const { add } = await shared(t), order: string[] = [];
+  const ann = await add("Ann"), ben: Side = await add("Ben", {
+    async carriedMoves(pairs, verify) {
+      await verify();
+      const moved = new Map<string, null>();
+      for (const { from, to } of pairs) {
+        order.push(from + ":" + to);
+        await rename(join(ben.root, from), join(ben.root, to));
+        moved.set(from, null);
+      }
+      return moved;
+    },
+    async note(path, _seen, _bytes, install) {
+      order.push(path);
+      await install();
+      return true;
+    },
+  });
+  await Promise.all([ann.now(), ben.now()]);
+  await ann.write("Next.md", "one\n");
+  await ann.remove("Plan.md");
+  await ann.write("New.canvas", "{}");
+  await ann.now();
+  await ben.now();
+  assert.deepEqual(order, ["Plan.md:Next.md", "New.canvas"]);
+  assert.deepEqual([await ben.read("Plan.md"), await ben.read("Next.md"), await ben.read("New.canvas")], [null, "one\n", "{}"]);
 });
 
 test("a note goes only through the door of the host, and waits when the door says no", async t => {
@@ -133,7 +165,7 @@ test("private folders, hidden and ignored files and the old records never go out
   const names = (await ann.git("-c", "core.quotePath=false", "--git-dir", server, "ls-tree", "-r", "--name-only", "main")).split("\n");
   assert.deepEqual(names, [".gitignore", "Collaboration/a.json", "Fine.md", "Plan.md"]);
   assert.equal(await ann.git("--git-dir", server, "show", "main:Collaboration/a.json"), "{}");
-  assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "old"]);
+  assert.deepEqual(["Orbit/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "excluded"]);
 });
 
 test("nothing starts beside the old Orbit Sync, without somebody who says what may leave, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {
@@ -152,4 +184,41 @@ test("nothing starts beside the old Orbit Sync, without somebody who says what m
   await hooked.stop();
   await writeFile(join(hooked.root, ".git/hooks/pre-push"), "#!/bin/sh\nexit 1\n");
   assert.match((await (await open("Hooked")).now()).says!.en, /own checks/);
+});
+
+test("Git carries unchanged bytes under text=auto eol=lf, but not a real conversion", { tags: ["sync.skipped-files"] }, async t => {
+  const { add, there } = await shared(t, { ".gitattributes": "* text=auto eol=lf\n*.filter filter=driver\n*.raw -text\n" });
+  const ann = await add("Ann"), ben = await add("Ben");
+  await Promise.all([ann.now(), ben.now()]);
+  for (const [path, data] of [["Plan.md", "page\n"], [line(1), "record\n"], ["a.bin", "\0\r\n"], ["a.raw", "as-is\r\n"], ["other.md", "CRLF\r\n"], ["a.filter", "filtered\n"]])
+    await ann.write(path!, data!);
+  await ann.now();
+  await ben.now();
+  assert.deepEqual([...ann.carrier.held()].sort(), [["a.filter", "type-off"], ["other.md", "type-off"]]);
+  assert.equal(await there("other.md"), null);
+  assert.equal(await there("a.filter"), null);
+  await ann.write(".gitattributes", "* -text\n");
+  await ann.now();
+  assert.equal(await there("other.md"), null, "the fetched attributes alone would normalize these bytes");
+  for (const path of ["Plan.md", line(1), "a.bin", "a.raw"]) assert.equal(await ben.read(path), await ann.read(path), path);
+});
+
+test("after takeover changes to the old Collaboration folder stay untouched on each device", { tags: ["sync.skipped-files"] }, async t => {
+  const original = "Collaboration/first.json", extra = "Collaboration/late.json";
+  const s = await shared(t, { [original]: "original", "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  await writeFile(join(s.seed, original), "late edit");
+  await writeFile(join(s.seed, extra), "late file");
+  await writeFile(join(s.seed, "Plan.md"), "new plan");
+  await s.at(s.seed, "add", "-A");
+  await s.at(s.seed, "commit", "-qm", "late peer");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  await a.now();
+  assert.deepEqual(await Promise.all([original, extra, "Plan.md"].map(a.read)), ["original", null, "new plan"]);
+  assert.equal(await a.git("rev-parse", "HEAD"), await s.at(s.seed, "rev-parse", "HEAD"));
+  assert.deepEqual([...a.carrier.held()], []);
+  await a.write(original, "local");
+  await a.write("New.md", "new file");
+  await a.now();
+  assert.deepEqual(await Promise.all([original, "New.md"].map(s.there)), ["late edit", "new file"]);
 });

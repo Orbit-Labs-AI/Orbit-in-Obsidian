@@ -66,6 +66,7 @@ export class Tx {
     this.#read = read;
   }
 
+  readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();
     if (!this.#visible) throw new Refusal("failed", "a caller is required");
@@ -181,7 +182,7 @@ export class Tx {
       } else {
         if (given === null && !type.maybe && !type.apart) throw new Refusal("invalid", "this field cannot be empty", { path: name });
         if (input !== undefined) put(name, given === null ? null : type.check(given, name));
-        after[name] = type.apart ? { long: true, length: String(given ?? "").length } : given;
+        after[name] = type.apart ? { long: true, length: String(given ?? "").length, digest: digest(String(given ?? "")) } : given;
       }
     }
     edit.shown = freeze(after) as Rec<any>;

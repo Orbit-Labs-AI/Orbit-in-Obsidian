@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assignTask, createTask, deleteTask, finishTask, getTask, listTasks, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { accessModule } from "../../../src/contracts/access.ts";
-import { implement } from "../../../src/kernel/index.ts";
-import { guard } from "../../../src/modules/access/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Team, helper, only, people, taskModules, two } from "./fixture.ts";
@@ -118,11 +115,7 @@ test("the submitting agent follows the writer identity of me, never a matching r
     const world = new World(), hub = new Hub(world);
     const Local = team ? Team : Device;
     const mac = new Local(world, [...taskModules], "me");
-    const mine = new Set(["me", "local:phone"]);
-    const paired = taskModules.map(m => m.of === accessModule ? {
-      of: accessModule, load: async () => ({ default: implement(accessModule, context => ({ guard: guard(context, mine) })) }),
-    } : m);
-    const phone = new Local(world, team ? taskModules : paired, team ? "me" : "local:phone");
+    const phone = new Local(world, [...taskModules], team ? "me" : "local:phone");
     const a = await mac.open(), b = await phone.open();
     await world.finish(b.part("task").start());
     const key = (await world.finish(a.me.call(createTask, { title: "Print" }))).out.tasks[0]!;

@@ -167,6 +167,24 @@ test("a private checkpoint keeps one held blob without changing the real index o
   assert.deepEqual(await repo.ignored(paths, { noIndex: true }, new Map([["Sub/.gitignore", rule]])), paths.slice(0, 2));
 });
 
+test("a checked branch follows only its clean index, and never checks out files", async t => {
+  const { root, git, write, commit } = await lab(t);
+  await write("a", "base");
+  const base = await commit(), repo = await openGit(root), signal = t.signal;
+  t.after(() => repo.dispose());
+  const next = (await repo.build(base, [page("a", "shared")], meta))!;
+  await write("a", "staged");
+  await git("add", "a");
+  await repo.follow("main", base, next, async () => {}, signal);
+  assert.equal(await git("show", ":a"), "staged");
+  assert.equal(await repo.head(), base);
+  await git("restore", "--staged", "a");
+  await repo.follow("main", base, next, async () => {}, signal);
+  assert.equal(await repo.head(), next);
+  assert.equal(await git("show", ":a"), "shared");
+  assert.equal(await readFile(join(root, "a"), "utf8"), "staged");
+});
+
 test("ref updates compare the expected tip, wait for Git locks and never unlink somebody else's lock", async t => {
   const { root, write, commit } = await lab(t);
   await write("a", "a");

@@ -361,6 +361,18 @@ export async function runCommentDeleteAppCheck() {
     assert.equal(withAgent.text.includes(SECRET_AGENT_ID), false, "raw agent.id must never appear in UI: " + withAgent.text);
     assert.ok(/\bAgent\b|智能体/.test(withAgent.text), "agent fallback display name must appear");
 
+    const changeElsewhere = (operation: string) => session.host.eval(async (op: string, thread: string) => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const rows = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.threads");
+      await orbit.me.call(orbit.named(op), { thread }, { expect: orbit.me.get(rows, thread).$.revision });
+    }, operation, ids.threadId);
+    await changeElsewhere("comment.delete-thread");
+    await waitUi(session, "a deletion outside the window removes the open thread's words", snap =>
+      snap.entries === 0 && snap.text.includes("这段讨论已删除") && !snap.text.includes("anchor") && !snap.text.includes("clearance"));
+    await changeElsewhere("comment.restore-thread");
+    await waitUi(session, "restoring elsewhere returns all entries without reopening", snap =>
+      snap.entries === 3 && snap.text.includes("anchor") && snap.text.includes("clearance"));
+
     const visualMatrix: Array<{
       readonly state: string;
       readonly size: string;
@@ -546,31 +558,9 @@ export async function runCommentDeleteAppCheck() {
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread ... menu opens with Delete thread", snap => snap.menuText.includes("删除整段讨论"));
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
-    const confirmZh = await waitUi(
-      session,
-      "Delete thread confirm dialog opens in zh 360px with single log sentence",
-      snap => snap.confirmText.includes("4 条评论") && snap.confirmText.includes(DELETE_SAYS_ZH),
-    );
-    assert.equal(FORBIDDEN_SOLO.test(confirmZh.confirmText), false);
-    assert.equal(FORBIDDEN_GIT.test(confirmZh.confirmText), false, "no Git in confirm dialog: " + confirmZh.confirmText);
-    const confirmDangerCount = await session.host.eval(() => document.querySelectorAll('[role="alertdialog"] [data-tone="danger"]').length);
-    assert.equal(confirmDangerCount, 1, "red danger button appears only inside Confirm dialog");
-    await captureShot(session, shotsDir, "confirm-360-light-zh");
-
-    await setViewportAndTheme(session, 1100, 800, false, "en");
-    const confirmEn = await waitUi(
-      session,
-      "Delete thread confirm dialog in English 1100px",
-      snap => snap.confirmText.includes("4 comments") && snap.confirmText.includes(DELETE_SAYS_EN),
-    );
-    assert.equal(FORBIDDEN_GIT.test(confirmEn.confirmText), false);
-    await captureShot(session, shotsDir, "confirm-1100-light-en");
-
-    await setViewportAndTheme(session, 360, 740, false, "zh");
-    await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
     await waitUi(
       session,
-      "thread deleted, confirm closed, navigated back, Undo toast visible",
+      "thread deleted immediately without confirm, navigated back, Undo toast visible",
       snap => snap.confirmText === "" && snap.text.includes("已删除") && snap.toastText.includes(DELETE_SAYS_ZH) && snap.toastText.includes("撤销"),
     );
     await sleep(180);
@@ -583,9 +573,7 @@ export async function runCommentDeleteAppCheck() {
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread ... menu opens second time", snap => snap.menuText.includes("删除整段讨论"));
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
-    await waitUi(session, "confirm opens second time", snap => snap.confirmText.includes("4 条评论"));
-    await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
-    await waitUi(session, "thread deleted before restart", snap => snap.text.includes("已删除"));
+    await waitUi(session, "thread deleted before restart without confirm", snap => snap.confirmText === "" && snap.text.includes("已删除"));
 
     const relaunch = await session.relaunch({ enableOrbit: false });
     assert.notEqual(relaunch.launch.pid, zhBoot.launch.pid);
@@ -607,23 +595,25 @@ export async function runCommentDeleteAppCheck() {
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread menu", snap => snap.menuText.includes("删除整段讨论"));
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
-    await waitUi(session, "confirm before offline answer", snap => snap.confirmText.includes("4 条评论"));
-    await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
     await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
-    await dismissToasts(session);
     await arrive("comment:laterreply02");
     await waitUi(session, "new comment brings the thread back", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
+    const beforeExpired = (await readLogActs(session.vault)).length;
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    await waitUi(session, "Undo explains that the thread is already back", snap => snap.toastText.includes("无需撤销"));
+    assert.equal((await readLogActs(session.vault)).length, beforeExpired);
+    await dismissToasts(session);
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
-    const shown = await waitUi(session, "exactly one explanation above the whole thread", snap =>
-      snap.entries === 5 && snap.text.includes("anchor") && snap.text.includes("你曾删除这个讨论。之后有新评论，所以重新显示。"));
-    assert.equal(shown.text.split("曾删除这个讨论").length, 2);
+    const shown = await waitUi(session, "exactly one KeptAfterDelete line above the whole thread", snap =>
+      snap.entries === 5 && snap.text.includes("anchor") && snap.text.includes("因之后的修改而保留"));
+    assert.equal(shown.text.split("因之后的修改而保留").length, 2);
     assert.equal(FORBIDDEN_CONFLICT_BTNS.test(shown.text), false);
     assert.equal(shown.sideways, 0, shown.overflowDetail.join(", "));
     await captureShot(session, shotsDir, "reopened-360-light-zh");
     await setViewportAndTheme(session, 360, 740, true, "zh");
     await captureShot(session, shotsDir, "reopened-360-dark-zh");
     await setViewportAndTheme(session, 1100, 800, false, "en");
-    await waitUi(session, "explanation in English", snap => snap.text.includes("You deleted this thread. A comment has come since, so it is shown again."));
+    await waitUi(session, "explanation in English", snap => snap.text.includes("kept because of a later change"));
     await captureShot(session, shotsDir, "reopened-1100-light-en");
 
     const noteFinal = await session.readVaultFile(MOVED_NOTE_PATH);

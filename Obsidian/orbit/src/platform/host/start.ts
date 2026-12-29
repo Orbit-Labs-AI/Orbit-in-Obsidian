@@ -1,13 +1,17 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
+import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { transport } from "../../contracts/sync.ts";
-import { offer as provide, Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import type { PagesRuntime } from "../pages/obsidian.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
-import { kernel, localDisk, type Host } from "./kernel.ts";
+import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
+import { beforeFirstStore, forRecords } from "./records.ts";
+import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean) => void) {
@@ -39,8 +43,31 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
+  readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
-  restart(): void;
+  restart(newAuthor?: boolean): void;
+}
+
+async function askSync(app: App, { language }: Options, signal: AbortSignal) {
+  const { Modal, ButtonComponent } = await import("obsidian");
+  signal.throwIfAborted();
+  const zh = language === "zh";
+  const modal = new Modal(app);
+  modal.setTitle("Obsidian Sync");
+  modal.contentEl.createEl("p", { text: zh
+    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
+    : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
+  const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
+  const close = () => modal.close();
+  let choice: "start" | "wait" = "wait";
+  new ButtonComponent(actions).setButtonText(zh ? "继续等待" : "Wait").onClick(close);
+  new ButtonComponent(actions).setButtonText(zh ? "现在启动" : "Start now").setCta().onClick(() => { choice = "start"; close(); });
+  return new Promise<"start" | "wait">(resolve => {
+    modal.onClose = () => resolve(choice);
+    signal.addEventListener("abort", close, { once: true });
+    modal.open();
+  }).finally(() => signal.removeEventListener("abort", close));
 }
 
 async function location(app: App, tell: Tell, desktop?: boolean) {
@@ -58,6 +85,30 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   const { computer } = await import("../desktop/disk.ts");
   const folder = (adapter as FileSystemAdapter).getBasePath();
   return { folder, files: computer(folder, skip), mobile: false };
+}
+
+async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
+  const { Notice, ButtonComponent } = await import("obsidian");
+  if (signal.aborted) return;
+  const zh = language === "zh", fragment = document.createDocumentFragment();
+  fragment.createDiv({ text: zh
+    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
+  const actions = fragment.createDiv({ cls: "modal-button-container" });
+  const notice = new Notice(fragment, 0);
+  const hide = () => notice.hide();
+  signal.addEventListener("abort", hide, { once: true });
+  let answering = false;
+  const button = (label: string, answer: "solo" | "team") => new ButtonComponent(actions).setButtonText(label).onClick(async event => {
+    if (!event.isTrusted || signal.aborted || answering) return;
+    answering = true;
+    signal.removeEventListener("abort", hide);
+    hide();
+    try { await choose(answer); }
+    catch { if (!signal.aborted) tell(failed); }
+  });
+  button(zh ? "只有我使用" : "Only I use it", "solo");
+  button(zh ? "还有其他人使用" : "Others use it too", "team");
 }
 
 async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
@@ -99,7 +150,7 @@ export interface Running {
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
   const place = await location(app, tell, options.desktop);
-  const memory = await owner(place, signal, tell);
+  const memory = await owner(place, signal, tell, (app as App & { appId?: string }).appId);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
   async function close() {
@@ -108,6 +159,19 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   }
   try {
     signal.throwIfAborted();
+    const { sync } = options;
+    const pending = "sync/first-download";
+    const saved = await memory.local.read(["device", pending]);
+    const answer = saved.get(pending);
+    const answered = answer === "solo" || answer === "team";
+    let provisional = false;
+    if (!saved.has("device") || saved.has(pending)) {
+      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      if (answered && sync.inspect().phase === "not-set-up") provisional = true;
+      if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
+      if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
+    }
+    signal.throwIfAborted();
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
@@ -115,10 +179,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
-    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, { folder }));
-    const space = await status.open();
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
-    const git = desktop?.gitCarrier({ app, clock: time, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
+    const git = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
+    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder) => git?.touched(path, { folder }));
+    const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const vault = app.vault as { getConfig?(key: string): unknown };
@@ -127,17 +191,25 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
-    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
+    if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const identity = await device(local, async (id, why) => {
-      await memory.registration?.remember(id);
-      if (why === "copied" && !signal.aborted) {
-        tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
-        options.restart();
+      try { await memory.registration?.remember(id); }
+      finally {
+        if (why !== "team" && !signal.aborted) {
+          options.restart(why === "person");
+          tell(why === "copied"
+            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+            : why === "person"
+              ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
+              : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+        }
       }
-    });
+    }, { root: memory.local, account });
+    if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
@@ -158,23 +230,52 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         return files.list(folder, before, also);
       },
     };
+    const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
     const host: Running["host"] = {
       person: { ...who, id }, profile: account,
-      ...offline(disk, () => options.carrier ?? setup.environment?.carrier ?? "folder"),
-      ...(git && { carrier: desktop!.forRecords(git) }),
+      disk, carrier: forRecords(git ?? carrier, sync),
       local, device: identity, clock: time,
       privacy: { tell },
+      ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, ...(git && { services: [...setup.services ?? [], provide(transport, git)] }), workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    const form = place.mobile && Platform.isTablet ? "tablet" : host.form;
+    const name = place.mobile
+      ? Platform.isIosApp ? (form === "tablet" ? "iPad" : "iPhone") : "Android"
+      : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
+    const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
+    const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    orbit = await Orbit.open(kernel(host), modules, {
+      ...setup, workspace: space, person: host.person.id, language: options.language,
+      environment: { ...setup.environment, device: host.form },
+      services: [...setup.services ?? [], ...services, ...git ? [provide(transport, git)] : []],
+    });
     await orbit.settled;
-    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); }, clashed() {}, proven() {}, state() {} }, lifetime.signal);
+    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {
       if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;
       await askMove(offer, options, signal, tell);
       break;
+    }
+    if (provisional && !signal.aborted) {
+      const checking = new AbortController(), until = AbortSignal.any([signal, lifetime.signal, checking.signal]);
+      const resume = ({ phase }: ReturnType<typeof sync.inspect>) => {
+        if (until.aborted || phase !== "settled") return;
+        checking.abort();
+        options.restart();
+      };
+      const stop = sync.watch(resume);
+      until.addEventListener("abort", stop, { once: true });
+      resume(sync.inspect());
+      if (!answered) await askSharing(options.language, until, tell, async choice => {
+        await memory.local.write(new Map([[pending, choice]]));
+        if (choice === "solo" && !until.aborted) {
+          checking.abort();
+          options.restart();
+        }
+      });
     }
     return { host, orbit, close };
   } catch (error) {

@@ -37,7 +37,7 @@ try {
 
 Use `checkpoint` to move private `refs/orbit/` together with expected old values. `project` records existing blobs by ID for a private tree; never publish that tree. `unresolved` checks for unmerged index entries.
 
-Before sharing, call `ignored` with the fetched ignore blobs and check `converted` in both trees for attributes that change content. A warning is not permission to share. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. Checkout leaves LFS pointers intact. Recording expanded bytes would store the whole file.
+Before sharing, call `ignored` with the fetched ignore blobs and check `converted` in both trees for attributes that change content. Collect line-ending rules separately. For bytes with CRLF, `normalizes` compares Git’s filtered object ID with the raw ID without writing an object. A warning is not permission to share. Callers must cap snapshot size, skip links, submodules and LFS paths, and report unreadable files. Checkout leaves LFS pointers intact. Recording expanded bytes would store the whole file.
 
 A handle allows four commands at once. A read finishes Git before yielding its first result, so nested reads can run and a slow consumer spends none of Git’s time limit. Each history page (up to 20,480 commits) or object page (up to 1,024 requests) starts a new process. Pages shrink on output overflow. Single commands, including each tree, diff, ref list or worktree list, allow 256 MiB and 60 seconds. Transfers allow 15 minutes, at most two without progress. `GitError.kind` distinguishes offline, authentication, forbidden push, locks and damage. Diagnostics omit Git output and arguments.
 
@@ -47,7 +47,7 @@ Network transfers take one extra Git call to read personal and system SSH, crede
 
 ## Offline comparison
 
-Mac mini, one run per task, dev.23 / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
+Mac mini, one run per task, the previous Team edition / this library. The [fixture](../../../../test/platform/desktop/git/scale.ts) has 20,000 commits and 1,501 two-line notes. CPU includes Node and children. Launches count direct Git commands; pipe bytes count all three streams. Both counts include opening only for cold history and restart. [Budget tests](../../../../test/platform/desktop/git/budgets.test.ts) also require zero launches in a simulated quiet hour.
 
 | Task | Launches | CPU seconds | Pipe bytes |
 | --- | ---: | ---: | ---: |
