@@ -175,7 +175,7 @@ export const connectProject = operation({
     "no-repository": { zh: "先把仓库加到项目里", en: "Add the repository to the project first" }, "too-many": { zh: "一个项目最多 50 个文件夹", en: "A project has 50 folders at most" },
   },
   says({ project, folders, branches, targets }, language, nameOf) {
-    const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? `“${path || "整个仓库"}”` : `"${path || "the whole vault"}"`).join(isZh ? "、" : ", ");
+    const isZh = language === "zh", all = (paths: readonly string[]) => paths.map(path => isZh ? path ? `“${path}”` : "整个仓库" : path ? `"${path}"` : "the whole vault").join(isZh ? "、" : ", ");
     const { add = [], remove = [] } = folders ?? {}, name = nameOf(project);
     return [
       ...add.length ? [isZh ? `把文件夹${all(add)}归入项目“${name}”` : `Add ${all(add)} to the project "${name}"`] : [],
