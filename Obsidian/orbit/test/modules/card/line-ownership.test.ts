@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { fetchCard, getCard, loadCard, namedLinks, updateCard } from "../../../src/contracts/card.ts";
+import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { web } from "../../../src/contracts/services.ts";
 import { offer, updateSettings, type Of } from "../../../src/kernel/index.ts";
 import { createWeb } from "../../../src/platform/net/channel.ts";
@@ -94,7 +95,11 @@ test("A width-only grant permits exactly that change and cannot be reused to swi
   const { one, host, bounded } = await reading(t, line);
   const width = { path, line: 1, url, width: 415 };
   const toggle = { path, line: 1, url, as: "link" as const };
-  const { speaker } = bounded("size", asked => asked.operation === updateCard && (asked.input as Input | undefined)?.width === 415);
+  const { speaker } = bounded("size", ({ operation, input }) => {
+    if (operation === getBlocks || operation === patchNote) return (input as { file?: string } | undefined)?.file === path;
+    const edit = input as Input | undefined;
+    return operation === updateCard && edit?.path === path && edit.line === 1 && edit.url === url && edit.width === 415 && !edit.as;
+  });
   assert.ok(speaker.may(updateCard, width).yes);
   assert.ok(!speaker.may(updateCard, toggle).yes);
   await assert.rejects(one.world.finish(speaker.call(updateCard, toggle)), { code: "not-allowed" });
