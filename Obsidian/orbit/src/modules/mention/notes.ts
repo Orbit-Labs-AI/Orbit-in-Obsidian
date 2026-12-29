@@ -1,9 +1,12 @@
 import type { FileChange, FileInfo, Files } from "../../kernel/index.ts";
+import type { Heading, MarkdownTree } from "../../shared/markdown/tree.ts";
+import { paragraph, type Passage } from "./places/sentences.ts";
+import type { FileKey } from "../../contracts/document.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
 
 export interface NoteRow { readonly is: "note"; readonly path: string; readonly name: string; readonly folder: string }
-export interface HeadingRow { readonly is: "heading"; readonly note: NoteRow; readonly title: string; readonly level: number; readonly way: readonly string[] }
+export interface HeadingRow { readonly is: "heading"; readonly block: Heading; readonly note: NoteRow; readonly title: string; readonly level: number; readonly way: readonly string[] }
 
 const SHOWN = 8, RECENT = 5, SLICE = 200;
 const isNote = (path: string): boolean => path.endsWith(".md");
@@ -23,7 +26,7 @@ export class Notes {
   readonly #names = new Map<string, number>();
   readonly #changed = new Map<string, number>();
   #recent: readonly string[] = [];
-  #read: { readonly path: string; readonly changed: number; readonly rows: readonly HeadingRow[] } | null = null;
+  #read: { readonly path: string; readonly changed: number; readonly rows: readonly HeadingRow[]; readonly tree: MarkdownTree } | null = null;
   constructor(files: Files) { this.#files = files; }
 
   async fill(breathe: () => Promise<void>): Promise<void> {
@@ -36,6 +39,8 @@ export class Notes {
     this.#order();
   }
   change({ files, moved }: FileChange): void {
+    const last = this.#read?.path;
+    if (last && (files.some(one => one.path === last) || moved.some(one => last === one.from || last.startsWith(one.from + "/")))) this.#read = null;
     const folders = moved.filter(({ folder }) => folder);
     if (folders.length) for (const path of [...this.#changed.keys()]) if (folders.some(({ from }) => path.startsWith(from + "/"))) this.#drop(path);
     for (const { from } of moved) this.#drop(from);
@@ -60,20 +65,37 @@ export class Notes {
     if (had && had.path === note.path && had.changed === file?.changed) return this.#within(had.rows, query);
     return this.#files.read(note.path).then(text => {
       const rows: HeadingRow[] = [], above: HeadingRow[] = [];
-      for (const block of parse(text).blocks()) {
+      const tree = parse(text);
+      for (const block of tree.blocks()) {
         if (block.kind !== "heading" || !linkPart(block.title)) continue;
         while (above.length && above.at(-1)!.level >= block.level) above.pop();
-        const row = { is: "heading", note, title: block.title, level: block.level, way: [...above.map(({ title }) => title), block.title] } as const;
+        const row = { is: "heading", block, note, title: block.title, level: block.level, way: [...above.map(({ title }) => title), block.title] } as const;
         above.push(row);
         rows.push(row);
       }
       const times = new Map<string, number>();
       for (const { title } of rows) times.set(title, (times.get(title) ?? 0) + 1);
       const shown = rows.map(row => times.get(row.title) === 1 ? { ...row, way: [row.title] } : row);
-      if (file) this.#read = { path: note.path, changed: file.changed, rows: shown };
+      if (file && this.#files.get(note.path)?.changed === file.changed) this.#read = { path: note.path, changed: file.changed, rows: shown, tree };
       return this.#within(shown, query);
     });
   }
+  paragraphs(note: NoteRow, heading: HeadingRow | undefined, file: FileKey, query: string, language: string): Passage[] {
+    const page = this.#read;
+    if (!page || page.path !== note.path || page.changed !== this.#files.get(note.path)?.changed) return [];
+    const { tree } = page;
+    if (heading && !page.rows.includes(heading)) return [];
+    const where = heading ? tree.section(heading.block) : { from: 0, to: tree.text.length };
+    const rows: Passage[] = [];
+    for (const block of tree.blocks(where.from, where.to)) {
+      if (block.kind !== "paragraph" && block.kind !== "cell") continue;
+      const plainText = tree.plainText(block);
+      if (plainText.trim() && plain(plainText).includes(plain(query))) rows.push(paragraph(tree, file, block, language));
+      if (rows.length === 30) break;
+    }
+    return rows;
+  }
+
   #within(rows: readonly HeadingRow[], query: string): readonly HeadingRow[] {
     if (!query) return rows;
     const hits = new Set(createMatchIndex(rows.map((row, at) => ({ id: String(at), name: row.title }))).search(query).map(({ id }) => id));
