@@ -74,9 +74,18 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
   }
 
   export function profileProcesses(userdata: string): Promise<ProcessRow[]>;
+  export function ownsProcess(command: string, userdata: string, platform?: NodeJS.Platform): boolean;
+  export function ownsProfile(command: string, profile: string, platform?: NodeJS.Platform): boolean;
   export function onInterrupt(handler: (signal: string) => void): () => void;
-  export function stopProcessSync(pid: number, options?: { force?: boolean; tree?: boolean }): void;
-  export function stopProcess(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform }): Promise<void>;
+  export function stopProcessSync(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform; timeoutMs?: number }): void;
+  export function stopProcess(pid: number, options?: {
+    force?: boolean;
+    tree?: boolean;
+    platform?: NodeJS.Platform;
+    timeoutMs?: number;
+    exec?: (command: string, args: readonly string[], options?: { windowsHide?: boolean; timeout?: number }) => Promise<unknown>;
+    kill?: (pid: number, signal?: NodeJS.Signals | number) => void;
+  }): Promise<void>;
 }
 
 declare module "*orbit-collab-core/plugins.mjs" {
