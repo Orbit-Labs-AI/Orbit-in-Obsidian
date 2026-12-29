@@ -40,7 +40,7 @@ function follow(stay: Stay, tell: () => void) {
   const defer = () => {
     if (queued || ended || stay.signal.aborted) return;
     queued = true;
-    queueMicrotask(() => { queued = false; if (!ended && !stay.signal.aborted) tell(); });
+    void Promise.resolve().then(() => { queued = false; if (!ended && !stay.signal.aborted) tell(); });
   };
   const stop = [stay.live(reviews, {}, defer), stay.live(registeredFiles, {}, defer), stay.rights(defer)];
   stay.on(filesChanged, defer);

@@ -33,7 +33,7 @@ export function attachReviewLine(ui: Screens, stay: Stay): () => void {
     const defer = () => {
       if (queued || life.ended || stay.signal.aborted) return;
       queued = true;
-      queueMicrotask(() => { queued = false; if (!life.ended && !stay.signal.aborted) refresh(); });
+      void Promise.resolve().then(() => { queued = false; if (!life.ended && !stay.signal.aborted) refresh(); });
     };
     life.effect(() => { notePath.value; defer(); });
     const stopReviews = stay.live(reviews, {}, defer);
