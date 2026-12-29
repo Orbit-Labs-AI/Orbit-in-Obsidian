@@ -1,6 +1,6 @@
 import { rankers, type Answer, type FindInput, type Found, type Ranker } from "../../contracts/search.ts";
 import { digest, type Context, type Eye } from "../../kernel/index.ts";
-import { readQuestion } from "../../shared/search/words.ts";
+import { freeWords } from "../../shared/search/conditions.ts";
 import { Chosen, Remembered } from "./chosen.ts";
 
 type Pages = AsyncGenerator<Answer, Answer>;
@@ -24,7 +24,7 @@ export class Ranking {
   async *find(input: FindInput, eye: Eye, pages: Pages, isCurrent: (answer: Answer) => boolean): Pages {
     let step = await pages.next();
     for (; !step.done; step = await pages.next()) yield step.value;
-    const answer = step.value, words = readQuestion(input.words, input.matchCase ?? false).free;
+    const answer = step.value, words = freeWords(input.words, input.matchCase ?? false);
     if (this.#isMobile || !words || answer.found.length < 2 || input.after || input.private || input.reverse || (input.order ?? "fit") !== "fit") return answer;
     this.#chosen.begin();
     await this.#chosen.settled;

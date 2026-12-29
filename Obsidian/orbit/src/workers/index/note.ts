@@ -1,6 +1,6 @@
 import { parse } from "../../shared/markdown/parser.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
+import { readYamlValues } from "../../shared/markdown/yaml-core.ts";
 import type { YamlValue } from "../../shared/markdown/yaml-errors.ts";
 import { blockKinds, type Sheet, type SheetOf } from "../../shared/search/types.ts";
 
@@ -80,9 +80,9 @@ export const sheetOf: SheetOf = (path, text, pathOf) => {
 
   if (tree.properties) {
     const rawYaml = text.slice(tree.properties.body.from, tree.properties.body.to);
-    const parsed = readYaml(rawYaml);
-    if (parsed.ok && !parsed.empty) {
-      for (const [key, value] of Object.entries(parsed.values)) {
+    const values = readYamlValues(rawYaml);
+    if (values) {
+      for (const [key, value] of Object.entries(values)) {
         const list = toStrings(value);
         properties[key] = list;
         if (!list) continue;

@@ -62,6 +62,15 @@ test("packaged unified releases require all three plugin files, exact assets, SH
     return dir;
   };
 
+  const differentZip = copy("other-archive");
+  const descriptor = JSON.parse(readFileSync(join(differentZip, "release.json"), "utf8"));
+  const replacement = readFileSync(join(differentZip, "install.sh"));
+  write(differentZip, descriptor.archive, replacement);
+  descriptor.assets[descriptor.archive] = { size: replacement.length, sha256: sha256(replacement) };
+  write(differentZip, "release.json", JSON.stringify(descriptor));
+  writeChecksums(differentZip);
+  assert.throws(() => verifyFiles(tag, differentZip), /archive.*built files/);
+
   const badSum = copy("bad-sum");
   write(badSum, "main.js", "// tampered\n");
   assert.throws(() => verifyFiles(tag, badSum), /SHA256SUMS mismatch/);

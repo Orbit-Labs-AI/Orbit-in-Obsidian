@@ -2,8 +2,9 @@ import { changed, type Item } from "../../../contracts/forge.ts";
 import { mergePull, methods, refusals, type Account } from "../../../contracts/forge-act.ts";
 import { Refusal, type Context, type Stay } from "../../../kernel/index.ts";
 import {
-  AlertBar, Button, Segmented, asWritten, fill, h, openDialog, screens, sentence, state, toast, type From, type Words,
+  AlertBar, Button, Segmented, SettingSheet, asWritten, fill, pair, h, openDialog, screens, sentence, state, toast, type From, type Words,
 } from "../../../ui/index.ts";
+import { destination } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
 
@@ -81,13 +82,7 @@ export function openMergeDialog(
         });
       }
       const blocked = drifted.value;
-      const mergeWarning = pull.merges === "conflicts"
-        ? words.conflicts
-        : pull.merges === "blocked"
-          ? words.blocked
-          : pull.merges === "behind"
-            ? words.behind
-            : null;
+      const warning = blocked ?? error.value ?? (pull.merges === "conflicts" || pull.merges === "blocked" || pull.merges === "behind" ? words[pull.merges] : null);
       const runMerge = async ({ event }: From) => {
         if (checkDrift()) return;
         error.value = null;
@@ -118,34 +113,18 @@ export function openMergeDialog(
         }
       };
 
-      return [
-        sentence(words.summary, {
-          repo: asWritten(repo),
-          n: asWritten(String(item.number)),
-          head: asWritten(pinnedHead.slice(0, 7)),
-          base: asWritten(pinnedBase),
-          login: asWritten(account.login),
-        }, "side"),
-        mergeWarning && h(AlertBar, { text: mergeWarning, tone: "warn" }),
-        blocked && h(AlertBar, { text: blocked, tone: "warn" }),
-        error.value && h(AlertBar, { text: error.value, tone: "warn" }),
-        h(Segmented, {
-          label: words.method,
-          value: method,
-          options: [
-            { id: "squash", label: [methods.squash.zh, methods.squash.en] },
-            { id: "merge", label: [methods.merge.zh, methods.merge.en] },
-            { id: "rebase", label: [methods.rebase.zh, methods.rebase.en] },
-          ],
-        }),
-        h(Button, {
-          label: fill(words.confirm, { repo, n: item.number }),
-          tone: "main",
-          icon: "git-merge",
-          ...(blocked ? { blocked } : {}),
-          onPress: runMerge,
-        }),
-      ];
+      const target = { repo: destination(account.host, repo), n: item.number };
+      return h(SettingSheet, {
+        act: h(Button, { label: fill(words.confirm, target), tone: "main", icon: "git-merge", ...(blocked && { blocked }), onPress: runMerge }),
+      },
+      sentence(words.summary, {
+        repo: asWritten(target.repo), n: asWritten(String(item.number)), head: asWritten(pinnedHead.slice(0, 7)),
+        base: asWritten(pinnedBase), login: asWritten(account.login),
+      }, "side"),
+      warning && h(AlertBar, { text: warning, tone: "warn" }),
+      h(Segmented, { label: words.method, value: method,
+        options: (["squash", "merge", "rebase"] as const).map(id => ({ id, label: pair(methods[id]) })),
+      }));
     },
   });
   return true;

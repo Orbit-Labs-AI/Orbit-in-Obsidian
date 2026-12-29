@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "preact";
+import { Diff, mount } from "../../src/ui/index.ts";
 import { World } from "../kit/world/world.ts";
-import { applyDecisions, computeDiff, rowsOf, tokenizeWords, wordRanges, type Decision } from "../../src/ui/parts/diff/engine.ts";
+import { domHost } from "./dom-host.ts";
+import { applyDecisions, computeDiff, lineView, rowsOf, tokenizeWords, wordRanges, type Decision } from "../../src/ui/parts/diff/engine.ts";
 
 test("tokenizes Chinese text without spaces, mixed Latin words, and emoji cleanly", () => {
   const toks = tokenizeWords("崇明东滩2026年观测🌊记录");
@@ -43,6 +46,32 @@ test("a line ending, a nested property, a table cell and an unclosed header are 
     assert.equal(diff.afterLines.join(""), b);
     assert.ok(computeDiff(b, b).identical);
   }
+});
+
+test("lineView keeps an added empty line empty and names endings only where the text is the same", () => {
+  assert.deepEqual(lineView("\n", undefined), { text: "", ending: null });
+  assert.deepEqual(lineView("same\r\n", "same\n"), { text: "same", ending: "windows" });
+  assert.deepEqual(lineView("same\n", "same\r\n"), { text: "same", ending: "unix" });
+  assert.deepEqual(lineView("a\r\n", "b\n"), { text: "a", ending: null });
+  assert.deepEqual(lineView("a  b", "a b"), { text: "a··b", ending: null });
+});
+
+test("clicking an unfolded gap keeps keyboard focus on its summary", async t => {
+  const env = domHost();
+  t.after(env.dispose);
+  const doc = env.win.document, root = doc.createElement("div");
+  doc.body.append(root);
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`);
+  const mounted = mount(env.host, root, () => createElement(Diff, { before: lines.join("\n"), after: lines.with(0, "changed").join("\n") }));
+  env.flushFrames();
+  const summary = root.querySelector<HTMLElement>(".orbit-diff summary");
+  assert.ok(summary, "the folded gap is drawn");
+  summary.click();
+  await Promise.resolve();
+  env.flushFrames();
+  assert.equal(root.querySelector<HTMLDetailsElement>(".orbit-diff details")?.open, true);
+  assert.equal(doc.activeElement, summary);
+  mounted.end();
 });
 
 test("the same words at another place, or new words at the same place, cannot inherit a decision", () => {

@@ -10,13 +10,13 @@ type Question = Of<typeof listFitting.input>;
 const address = (at: string) => at.startsWith("file:") ? fileOfPlace(at) : at;
 const latest = (a: Memory, b: Memory) => (b.$.made.at ?? "").localeCompare(a.$.made.at ?? "") || a.key.localeCompare(b.key);
 
-export function ranking() {
+export function ranking(visible: (eye: Look, row: Memory) => Memory) {
   const known = new WeakMap<Memory, Set<string>>();
   return (eye: Look, { words, near, chosen, most = memoryLimits.along }: Question, day: Day) => {
     const current = (row: Memory) => !row.$.open.length && holdsOn(row, day);
     if (chosen) return fit([...new Set(chosen)].flatMap(key => {
       const row = eye.get(entries, key);
-      return row && current(row) ? [row] : [];
+      return row && current(row) ? [visible(eye, row)] : [];
     }), most);
     const search = fold(words), terms = termsIn(words), around = new Set(near.map(address));
     const hits = new Map<string, boolean>();
@@ -38,10 +38,11 @@ export function ranking() {
       return false;
     }
     const always: Memory[] = [], subject: Memory[] = [], source: Memory[] = [], similar: Memory[] = [];
-    for (const row of eye.all(entries)) {
-      if (!current(row)) continue;
+    for (const item of eye.all(entries)) {
+      if (!current(item)) continue;
+      const row = visible(eye, item);
       const named = row.about.some(mentioned), close = row.sources.some(one => around.has(address(one.at)));
-      if (row.always && (!row.about.length || named || close)) always.push(row);
+      if (row.always && (!item.about.length || named || close)) always.push(row);
       else if (named) subject.push(row);
       else if (close) source.push(row);
       else if (overlap(row)) similar.push(row);
@@ -74,7 +75,7 @@ export function besideQuestion(context: Context): Beside {
       });
       return {
         sources: out.entries.map(one => ({
-          kind: "memory", why: "beside", address: one.entry, title: one.text, text: one.text, private: !one.shared,
+          kind: "memory", why: "beside", address: one.entry, title: one.text, text: one.text, private: !one.shared && !one.lent,
           seen: null, changed: one.look, revision: one.revision.length <= contextLimits.maxRevision ? one.revision : digest(one.revision),
         })),
         left: out.left,

@@ -53,6 +53,35 @@ export const words: readonly Proof[] = [
     await screen.rest(300);
     assert.deepEqual([await says(), await slip(screen), (await heard(screen)).name], ["Marta Okafor负责，进行中，1月9日截止。", null, "负责人：Marta Okafor"]);
   } },
+  { name: "unlocking a word returns the keyboard to the selected option unless focus left the slip", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("a"), locked = orbit.state(false);
+      const options = [{ id: "a", label: ["甲", "A"] as const }, { id: "b", label: ["乙", "B"] as const }];
+      Object.assign(window, { lockWord: (next: boolean) => { locked.value = next; } });
+      orbit.stand("word", () => orbit.createElement(orbit.EditableWord, { name: ["状态", "Status"], change: { options, value }, locked: locked.value ? ["只读", "Locked"] : undefined }), "padding:20px");
+    });
+    const lock = async (next: boolean) => {
+      await screen.run((next: boolean) => (window as unknown as { lockWord(next: boolean): void }).lockWord(next), next);
+      await screen.rest();
+    };
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest();
+    await lock(true);
+    assert.ok(await screen.run(() => document.activeElement?.matches("[role=alert]")));
+    await lock(false);
+    assert.ok(await screen.run(() => document.activeElement?.matches('[role=radio][aria-checked=true]')));
+    await screen.key("ArrowDown");
+    await screen.key("Enter");
+    await screen.rest();
+    assert.match(await screen.run(() => document.querySelector("#word")!.textContent!), /乙/);
+    await screen.key("Enter");
+    await screen.rest();
+    await lock(true);
+    await screen.run(() => document.querySelector<HTMLElement>("#word [role=button]")!.focus());
+    await lock(false);
+    assert.ok(await screen.run(() => document.activeElement?.matches("#word [role=button]")));
+  } },
   { name: "an open list follows what may be chosen: what was locked, removed or blocked meanwhile is not written, and the list says so", async run({ screen }) {
     const seen: unknown[] = [];
     for (const change of ["locked", "removed", "blocked"] as const) for (const by of ["keys", "pointer"] as const) {

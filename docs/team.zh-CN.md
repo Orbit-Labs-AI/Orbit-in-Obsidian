@@ -13,12 +13,14 @@
 | --- | --- |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
+| [和其他人讨论](guide/talk.zh-CN.md) | 怎样找到某个人，在哪里看到回答？ |
 
 ## 在团队空间里
 
 | 页面 | 回答的问题 |
 | --- | --- |
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
+| [和其他人讨论](guide/talk.zh-CN.md) | 怎样找到某个人，在哪里看到回答？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
 | [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
@@ -66,8 +68,10 @@
 | [在笔记里叫 Agent](guide/ask-agent.zh-CN.md) | 怎样在写作的地方让 Agent 做事？ |
 | [和 AlphainO 对话](guide/chat.zh-CN.md) | 怎样带着自己的笔记，和 Agent 把一件事谈清楚？ |
 | [审阅 Agent 写的笔记](guide/agent-notes.zh-CN.md) | Agent 写完了一篇笔记，怎样通过或退回？ |
+| [和你的 Agent 互通消息](guide/messages.zh-CN.md) | 怎样给 Agent 留消息，在哪里看它们的报告？ |
 | [选择模型，控制费用](guide/models.zh-CN.md) | 用哪个模型，要花多少钱，会把什么发给它？ |
 | [决定 Agent 能做什么](guide/agents.zh-CN.md) | 这里有哪些 Agent，能用什么工具，哪些事不用问我就能做？ |
+| [查看 Agent 记住了什么](guide/memory.zh-CN.md) | 关于我和我的项目，Orbit 记住了什么，怎样更正？ |
 
 ### 查找和回顾
 

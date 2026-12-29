@@ -132,11 +132,11 @@ shellInstaller(() => {
     }
   });
 
-  it("works on macOS without Python, through osascript", { skip: process.platform !== "darwin" && "macOS only" }, async t => {
+  it("works offline on macOS without Python or curl, through osascript", { skip: process.platform !== "darwin" && "macOS only" }, async t => {
     const { install, release, root, vault } = teamInstaller(t);
     const bin = path.join(root, "bin-without-python");
     mkdirSync(bin, { recursive: true });
-    for (const tool of ["curl", "unzip", "awk", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat", "wc", "tr", "uname", "pgrep", "osascript", "shasum", "rmdir", "perl"]) {
+    for (const tool of ["unzip", "awk", "mktemp", "rm", "mkdir", "cp", "mv", "chmod", "cat", "wc", "tr", "uname", "pgrep", "osascript", "shasum", "rmdir", "perl"]) {
       const found = await run("bash", ["-c", `command -v ${tool}`]).then(result => result.stdout.trim(), () => "");
       if (found && !existsSync(path.join(bin, tool))) symlinkSync(found, path.join(bin, tool));
     }
