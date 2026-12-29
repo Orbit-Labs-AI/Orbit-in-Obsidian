@@ -21,7 +21,7 @@ const hook = registerHooks({
       .replace(/const (\{ (?:mergeFile|rejoinMovedTasks) \}) = require\("\.\.\/src\/.+?"\);/g, 'import $1 from "' + bridge + '";')
       .replace(/test\("(A binary file|A side that deleted the file|the name of a conflict copy|leaving a quoted fence)/g, 'test.skip("$1')
       .split('describe("devices that change one task note')[0]!
-    return { format: "module", shortCircuit: true, source: source + '\nimport { available } from "' + bridge + '";' }
+    return { format: "module", shortCircuit: true, source: source + '\nimport { available, lists } from "' + bridge + '";' }
   }
 })
 try {

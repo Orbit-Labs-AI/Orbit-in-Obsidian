@@ -1,5 +1,5 @@
-// M1 audit: restored original assertions that pass: text-kept.test.mjs:122 (back.text/back.conflicts deepEqual) and text-numbers.test.mjs:101 (lists() guard removed).
-// Red restorations are filed as core-170..core-175; comments below cite the exact legacy file:line, finding and failure output.
+// M1 audit: restored original assertion that passes: text-kept.test.mjs:122 (back.text/back.conflicts deepEqual). text-numbers.test.mjs:101 is only a return; lists() stays as the added conservation check (review #22100).
+// Red restorations are filed as core-170..core-175; #22035 triage: core-170 and core-172..175 are by-design per library/core/design/merge.md, core-171 stays open S3 for dev.25. Comments below cite legacy file:line and failure.
 type Revision = [line: number, before: string | RegExp, after: string]
 
 const revisions: Record<string, Revision[]> = {
@@ -81,6 +81,8 @@ const revisions: Record<string, Revision[]> = {
     [18, "[theirs, ours, swapped]", "[theirs, ours, expected]"],
     // Restored text-numbers.test.mjs:104-106 fail (core-172): numbers and bullets diverge under conflicts; draft numbers become 1,2,2,4 (trial 1 seed 1034165446: duplicate 6, missing 7).
     [94, /a numbered list.*?one"/, 'a clean list counts from one; choices retain the numbers their authors wrote"'],
+    // Added conservation check (not a legacy line): kept per review #22100; conflicting trials still verify every new 3-letter item ID in once/again via available() while 104/106 stay conditional.
+    [101, "return [once, merge(base, once.rows, theirs)];", "return lists(base, ours, theirs, once, merge(base, once.rows, theirs));"],
     [104, "assert.deepEqual", "if (!conflicts.length && !byBullet[n].conflicts.length) assert.deepEqual"],
     [105, "assert.equal(conflicts.length, byBullet[n].conflicts.length);", "for (const c of conflicts) assert.equal(text(rows).slice(c.from, c.to), c.ours);"],
     [106, "assert.ok(countsFromOne", "if (!conflicts.length) assert.ok(countsFromOne"],
