@@ -1,4 +1,4 @@
-import { BUILT_IN, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { BUILT_IN, canDeliver, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
 import { limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
@@ -18,7 +18,7 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
-  if (permit ? ask.to.agent !== BUILT_IN : !knownAgent(ask.to.agent)) throw cannot("no-home");
+  if (!knownAgent(ask.to.agent) || permit && !canDeliver(ask.to.agent, permit.from.person === me && ask.to.person === me)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
   let active = 0;

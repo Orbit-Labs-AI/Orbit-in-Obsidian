@@ -4,7 +4,7 @@ import {
 } from "../kernel/index.ts";
 import { atOnce, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, scanPrograms, type CostRecord } from "./crew.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
@@ -12,6 +12,7 @@ import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
+export const canDeliver = (agent: string, mine: boolean): boolean => agent === BUILT_IN || mine && Object.hasOwn(programKinds, agent);
 
 const item = text<Key>(400);
 const replies = whole(0, 1_000_000);
