@@ -39,7 +39,16 @@ export function said(now: Status): Said {
         ? { mark: "waiting", short: waits(now.waiting), long: stillHere(now.waiting) }
         : { mark: "waiting", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };
       case "offline": return { mark: "waiting", short: ["离线", "Offline"], long: ["现在离线。", "You are offline."] };
-      case "paused": return { mark: "waiting", short: ["同步暂停", "Sync waits"], long: ["同步暂时停下，稍后自动继续。", "Sync waits for a moment and goes on by itself."] };
+      case "paused": {
+        if (now.holds) return { mark: "waiting", short: ["暂缓同步", "Sync on hold"], long: ["本批操作结束后再同步。", "Sync will resume after this batch."] };
+        if (now.paused) {
+          const label: Words = now.paused.until
+            ? fill(["暂停至 {at}", "Paused until {at}"], { at: clock(now.paused.until) })
+            : ["同步已暂停", "Sync paused"];
+          return { mark: "waiting", short: label, long: label };
+        }
+        return { mark: "waiting", short: ["同步暂停", "Sync waits"], long: ["同步暂时停下，稍后自动继续。", "Sync waits for a moment and goes on by itself."] };
+      }
       case "not-set-up": return { mark: "canceled", short: ["同步未就绪", "Sync isn't ready"], long: ["同步还不能开始。", "Sync can't begin yet."] };
       case "stopped": return { mark: "failed", short: ["同步已停止", "Sync has stopped"], long: ["同步已停止，修改都保留在这台设备上。", "Sync has stopped. Your changes are safe on this device."] };
       case "failed": return { mark: "failed", short: ["同步没有完成", "Sync didn't finish"], long: ["同步没有完成，修改都保留在这台设备上。", "Sync didn't finish. Your changes are safe on this device."] };
@@ -55,7 +64,8 @@ export function said(now: Status): Said {
 export const troubled = ({ by, phase, cause }: Status) => by.includes("git") && phase !== "settled" && cause && cause !== "off" ? waysOut[cause] : null;
 /** What the status bar says; nothing where Git doesn't carry this vault, because Obsidian Sync has a sign of its own. */
 export function item(now: Status): { readonly words: Words | null; readonly tone: "quiet" | "attention" } {
+  if (now.damaged) return { words: ["检查同步设置", "Check sync settings"], tone: "attention" };
   if (!now.by.includes("git")) return { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
-  return { words: short, tone: !!now.held || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
+  return { words: short, tone: now.paused?.long || !!now.held || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };
 }

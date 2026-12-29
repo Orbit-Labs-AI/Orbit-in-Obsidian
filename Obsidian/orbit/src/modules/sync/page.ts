@@ -1,6 +1,6 @@
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { gitCarries, heldActions, heldPage, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, gitCarries, heldActions, heldPage, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, sentence, state, StateMark, type From, type Words,
@@ -44,6 +44,7 @@ export const page: Draw = (screen, stay) => {
       again: () => stay.call(syncNow, {}), on: () => git(true), off: () => git(false),
       follow: async () => { await git(false); await git(true); },
     };
+    const recover = (enabled: boolean) => attempt(() => stay.call(chooseDevice, { enabled }));
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
@@ -118,10 +119,24 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       return h(Page, {
         title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        tools: [
+          through && !status.holds && !status.paused && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }),
+          through && !status.paused && !status.holds && h(Button, { key: "hour", label: ["暂停一小时", "Pause for an hour"], onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) }),
+          through && !status.paused && !status.holds && h(Button, { key: "pause", label: ["暂停", "Pause"], onPress: attempt(() => stay.call(syncPause, {})) }),
+          status.paused && h(Button, { key: "resume", label: ["继续同步", "Resume sync"], onPress: attempt(() => stay.call(syncResume, {})) }),
+          status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting }),
+        ],
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
-      !status.by.length && none(computer),
+      status.damaged && h(AlertBar, { tone: "warn", text: ["无法读取本机同步设置，Git 同步已关闭。原文件不会被替换。", "Git sync is off because this device’s settings could not be read. The original file will not be replaced."] }),
+      status.damaged && h(ActionRow, { label: ["本机同步方式", "Sync on this device"] },
+        h(Button, { label: ["保持关闭", "Keep sync off"], onPress: recover(false) }),
+        h(Button, { label: ["用 Git 同步此仓库", "Sync this vault with Git"], onPress: recover(true) })),
+      status.paused?.long && h(AlertBar, { tone: "warn", text: ["同步已暂停超过一天。继续同步后，其他设备才能收到这里的修改。", "Sync has been paused for more than a day. Resume to share your changes with other devices."] }),
+      status.holds?.map(row => h(ActionRow, { key: row.operation, label: pair(row.for) },
+        h(StateMark, { state: "waiting", label: fill(row.interrupted ? ["{name}未完成", "{name} was interrupted"] : ["正在{name}", "{name} in progress"], { name: pair(row.for) }) }),
+        row.interrupted && h(Button, { label: ["继续同步现有修改", "Resume with the changes so far"], onPress: attempt(() => stay.call(syncRelease, { token: row.token })) }))),
+      !status.by.length && !status.damaged && none(computer),
       through && stands(status),
       through && waiting.value.map(one => [deletions(one), answers(one)]),
       through && held.value && held.value.total > 0 && files(held.value));

@@ -3,7 +3,8 @@ import type { HostDevice } from "../../contracts/platform.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
-import { transport } from "../../contracts/sync.ts";
+import { syncDevice, transport } from "../../contracts/sync.ts";
+import { deviceSync } from "./sync-device.ts";
 import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
@@ -53,27 +54,6 @@ interface Options {
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(newAuthor?: boolean): void;
-}
-
-async function askSync(app: App, { language }: Options, signal: AbortSignal) {
-  const { Modal, ButtonComponent } = await import("obsidian");
-  signal.throwIfAborted();
-  const zh = language === "zh";
-  const modal = new Modal(app);
-  modal.setTitle("Obsidian Sync");
-  modal.contentEl.createEl("p", { text: zh
-    ? "首次下载已有一分钟没有进展，Orbit 尚未启动。现在启动后，稍后下载的任务和评论会自动加入。"
-    : "The first download has made no progress for a minute. Orbit has not started yet. If you start now, tasks and comments that arrive later will be added automatically." });
-  const actions = modal.contentEl.createDiv({ cls: "modal-button-container" });
-  const close = () => modal.close();
-  let choice: "start" | "wait" = "wait";
-  new ButtonComponent(actions).setButtonText(zh ? "继续等待" : "Wait").onClick(close);
-  new ButtonComponent(actions).setButtonText(zh ? "现在启动" : "Start now").setCta().onClick(() => { choice = "start"; close(); });
-  return new Promise<"start" | "wait">(resolve => {
-    modal.onClose = () => resolve(choice);
-    signal.addEventListener("abort", close, { once: true });
-    modal.open();
-  }).finally(() => signal.removeEventListener("abort", close));
 }
 
 async function location(app: App, tell: Tell, desktop: boolean) {
@@ -165,7 +145,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const answered = answer === "solo" || answer === "team";
     let provisional = false;
     if (!saved.has("device") || saved.has(pending)) {
-      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      provisional = !await beforeFirstStore(sync, signal, async () => {
+        tell({ zh: "首次下载暂时停滞。Orbit 已启动，稍后下载的记录会自动加入。", en: "The first download stalled. Orbit is starting; later records will join automatically." });
+        return "start";
+      });
       if (answered && sync.inspect().phase === "not-set-up") provisional = true;
       if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
       if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
@@ -245,7 +228,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
     const proof = backupProof(() => syncVault(app), identity);
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
-    if (git) configured.push(offerService(transport, git));
+    if (git) configured.push(offerService(transport, git), offerService(syncDevice, deviceSync(app.vault, local, time.now)));
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured

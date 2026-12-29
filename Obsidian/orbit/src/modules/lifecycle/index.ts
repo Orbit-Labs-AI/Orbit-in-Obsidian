@@ -2,6 +2,9 @@ import { digest, files, implement, Refusal, type Eye, type Files, type Item, typ
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, listFinds, moves, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
+import { syncBoundary, syncModule } from "../../contracts/sync.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { withSyncHold } from "../../shared/sync-hold.ts";
 import { historyPage, report, type Check } from "./finds.ts";
 import { retry, settleItems } from "./settle.ts";
 import { waitingForItems, wakeInbox } from "./waiting.ts";
@@ -68,8 +71,18 @@ export default implement(lifecycleModule, async context => {
     return { entries, evidence, answer: { roots: [{ path, destination, folder: false, files: 1 }], unknown, records, expect, stamp } };
   }
 
+  const boundary = watchPoint(context, syncBoundary);
   const confirm = (action: Away) => ({
-    look: (input: Confirmation, eye: Eye) => preview(single(input), action, eye),
+    async look(input: Confirmation, eye: Eye) {
+      const path = single(input);
+      if (context.isOn(syncModule)) {
+        await boundary.ready;
+        if (!boundary.now) throw new Refusal("off", syncBoundary.name!);
+        const result = await boundary.now.settle(eye.signal);
+        if (!result.settled) throw new Refusal("busy", result.says ?? syncBoundary.name!);
+      }
+      return preview(path, action, eye);
+    },
     do(tx: Tx, input: Confirmation, { entries, evidence, answer }: Awaited<ReturnType<typeof preview>>) {
       const { stamp } = input, keep = input.keep ?? [], [{ path, destination }] = answer.roots as [typeof answer.roots[0]];
       const left = new Set(keep);
@@ -80,6 +93,7 @@ export default implement(lifecycleModule, async context => {
       const ticket = tx.create(moves, {
         file, path, folder: false, action, destination, evidence, along: [], taken: chosen.map(entry => entry.id),
       });
+      tx.onSaved(() => boundary.now?.pending(ticket));
       return { tickets: [ticket] };
     },
   });
@@ -87,7 +101,9 @@ export default implement(lifecycleModule, async context => {
   const results = new Map<string, { state: MoveState; destination: string }>();
   let ready = false;
   const check: Check = { context, register, sources: () => sources, ready: () => ready };
-  async function perform(row: Rec<typeof moves>, caller: Speaker) {
+  const perform = (row: Rec<typeof moves>, caller: Speaker) =>
+    withSyncHold(context, caller, row.ticket, row.action === "delete" ? deleteNote.name : archiveNote.name, () => applyMove(row, caller));
+  async function applyMove(row: Rec<typeof moves>, caller: Speaker) {
     if (row.$.made.device !== context.device || row.$.made.by?.person !== context.me || row.$.open.length) throw changed();
     const before = context.get(outcomes, row.ticket), state = before?.state ?? "pending", planned = before?.destination ?? row.destination;
     if (state !== "pending" && state !== "retrying") return;

@@ -90,6 +90,7 @@ export class GitCarrier implements Carrier, Transport {
   #failures = 0;
   #busy = 0;
   #holds = 0;
+  #suspended = false;
   #round: Promise<void> = Promise.resolve();
   #decision: Decision | undefined;
   #backup: BackupLoop | undefined;
@@ -178,6 +179,16 @@ export class GitCarrier implements Carrier, Transport {
 
   get onHold() { return this.#holds > 0; }
 
+  suspend(on: boolean): void {
+    if (this.#suspended === on) return;
+    this.#suspended = on;
+    this.#holds += on ? 1 : -1;
+    if (on) for (const finish of this.#waiters.splice(0)) finish();
+    this.#arm(0, { all: true });
+  }
+
+  async drained(): Promise<void> { await this.#round; }
+
   async recordNow(signal: AbortSignal): Promise<void> {
     if (!this.#backup || this.#holds) return;
     if (this.#recording) await this.#round;
@@ -186,7 +197,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async now(signal: AbortSignal): Promise<void> {
-    if (this.#run) await this.#request(signal);
+    if (this.#run && !this.#holds) await this.#request(signal);
   }
 
   async #request(signal: AbortSignal) {
