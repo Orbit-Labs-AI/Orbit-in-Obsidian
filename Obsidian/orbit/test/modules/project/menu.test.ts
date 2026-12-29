@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createProject, fitsProject, listSuggestions, makeProject, openProject, projects } from "../../../src/contracts/project.ts";
+import { connectProject, createProject, fitsProject, listSuggestions, makeProject, openProject, projects } from "../../../src/contracts/project.ts";
 import { repositoryName } from "../../../src/modules/project/repositories.ts";
 import { open, says } from "./fixture.ts";
 
@@ -49,5 +49,12 @@ test("names keep Chinese letters; aliases match an available workspace repositor
   const all = (await at.call(listSuggestions, {})).out.suggestions;
   assert.deepEqual(all.map(one => [one.folder, one.project, one.repository]).sort(), [["Alias", null, "Lab/Docs"], ["开发册", project, null]]);
   assert.deepEqual((await at.call(listSuggestions, { project })).out.suggestions.map(s => s.folder), ["开发册"]);
-  assert.deepEqual(at.me.get(projects, project)!.folders, {});
+  const page = await at.show(project);
+  assert.equal(says(page, "project.suggestions"), "1 suggested folder");
+  const row = at.me.get(projects, project)!;
+  assert.deepEqual(row.folders, {});
+  await at.call(connectProject, { project, folders: { add: ["开发册"] } }, { expect: row.$.revision });
+  await at.world.run();
+  assert.equal(says(page, "project.suggestions"), undefined);
+  assert.deepEqual(Object.values(at.me.get(projects, project)!.folders), ["开发册"]);
 });
