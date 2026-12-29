@@ -54,7 +54,7 @@ const findCard = () => {
     stands: layer.dataset.stands ?? "",
     ariaModal: layer.getAttribute("aria-modal"),
     hasIconInPress: Boolean(layer.querySelector(".orbit-sentence-pattern-place > .orbit-icon")),
-    modalDialogs: document.querySelectorAll(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])").length,
+    modalDialogs: [...document.querySelectorAll<HTMLElement>(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])")].filter(one => !one.parentElement?.closest(".orbit-layer[data-kind='dialog'], .orbit-dialog")).length,
     toastOverlaps,
     target: at ? {
       where,
