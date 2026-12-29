@@ -10,6 +10,7 @@ import { net, secrets, type Net } from "../../../src/contracts/services.ts";
 import { collection, contract, implement, key, offer, one, operation, shape, text, updateSettings, writes, type Module, type Operation, type Tx } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import type { Device } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -43,7 +44,7 @@ type Moment = (typeof moments)[keyof typeof moments];
  * The real door with the real accounts, worker and packer; only the provider and the key ring are played. From the moment the key is asked for
  * a frame takes so long that nobody can learn in time from a notification what has changed.
  */
-async function wired() {
+async function wired(form: "computer" | "phone" = "computer") {
   const notes = new MemoryPages(), lab = new Lab({ notes, more: [...parts, access] }), { device, world } = lab, end = new AbortController(), providers = new StandInProviders(), ring = new Map<string, string>(), free = Promise.withResolvers<void>();
   notes.files.set(NOTE, NOW);
   (device as { modules: Device["modules"] }).modules = [...device.modules.filter(({ of }) => of.id !== "standindoor"), ...modules.filter(({ of }) => of === authModule || of === modelModule)];
@@ -78,7 +79,7 @@ async function wired() {
     async set(name: string, value: string | null) { if (value === null) ring.delete(name); else ring.set(name, value); },
   };
   const setup = device.setup.bind(device), host = device.host.bind(device), turn = notes.turn.bind(notes);
-  device.setup = () => { const base = setup(); return { ...base, environment: { device: "computer" }, services: [...base.services!.filter(([one]) => one !== net), offer(net, service), offer(secrets, keys as never)] }; };
+  device.setup = () => { const base = setup(); return { ...base, environment: { device: form }, services: [...base.services!.filter(([one]) => one !== net), offer(net, service), offer(secrets, keys as never), modelHost(end.signal, form)] }; };
   device.host = () => { const it = host(); return { ...it, clock: { ...it.clock, frame: () => isLast ? world.pause(FRAME) : it.clock.frame() } }; };
   notes.turn = async (...args) => { await happen("read"); return turn(...args); };
   await lab.open();
@@ -136,8 +137,8 @@ const withdrawals: Record<string, readonly [is: readonly [string, string | null]
   "the longest answer gets shorter": [["failed", "changed"], at => at.act(updateSettings, { for: "person", set: { "model.longest-answer": 2_000 } })],
 };
 for (const [when, moment] of Object.entries(moments)) for (const [what, [is, happens]] of Object.entries(withdrawals)) {
-  test(`when ${what} ${when}, nothing reaches the provider and nothing is paid`, { tags: ["agent.once", "agent.offer", "model.cost-limit", "model.disclosure"] }, async () => {
-    const at = await wired();
+  for (const form of ["computer", "phone"] as const) test(`on a ${form}, when ${what} ${when}, nothing reaches the provider and nothing is paid`, { tags: ["agent.once", "agent.offer", "model.cost-limit", "model.disclosure"] }, async () => {
+    const at = await wired(form);
     deepStrictEqual(await at.ask(moment, () => happens(at)), nothing(...is));
   });
 }

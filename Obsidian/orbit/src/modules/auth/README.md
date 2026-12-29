@@ -7,7 +7,7 @@ Keeps the model accounts of this device. The [contract](../../contracts/auth.ts)
 ## What it does
 
 - An account is a record on this device: provider, name, state, the number of its present key, and when the provider last answered. It never holds the key, a part of it or anything worked out from it.
-- The key lies in the keychain, through the service `secrets`. Other plugins of the same vault can read Obsidian's keychain, so don't promise that only Orbit can. Without a keychain nothing is connected.
+- The key lies in the keychain, through the service `secrets`. Other plugins of the same vault can read Obsidian's keychain, so don't promise that only Orbit can. On a phone or tablet enter a separate key on the device itself. Keys do not sync. For Anthropic the key guard adds the required direct-browser header on phones and tablets, for both the key check and messages, never at the worker’s request. Without secure storage even a previously connected account cannot send requests.
 - An account is `ready` only after its provider has said so. The check asks for the list of models, which costs nothing, and waits at most 20 seconds. Without a clear answer a new key stays `unchecked` with the reason, and a key that worked keeps its last answer.
 - Another key raises `revision` before it is stored, so every yes for the old one ends even if storing fails. The new number is at least the time in milliseconds, so an account and its `revision` never stand for a second key, even where an old plan or an older store brings the account back.
 - A key that was exchanged in the keychain itself, or belongs to an earlier time or another account, is not used. The account then asks for its key again.
