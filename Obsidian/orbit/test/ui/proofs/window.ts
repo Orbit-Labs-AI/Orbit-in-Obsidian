@@ -451,9 +451,8 @@ export const windows: readonly Proof[] = [
       return seen;
     };
     assert.deepEqual([await open(610), await open(390)], [{ dialogs: 2, back: 0, whole: true }, { dialogs: 1, back: 1, whole: true }]);
-    await screen.run(() => document.body.classList.add("is-phone"));
-    try { assert.deepEqual(await open(860), { dialogs: 1, back: 1, whole: true }); }
-    finally { await screen.run(() => document.body.classList.remove("is-phone")); }
+    await screen.run(() => { Object.assign(orbit.host, { hands: orbit.state({ form: "phone", keyboard: "screen" }) }); });
+    assert.deepEqual(await open(860), { dialogs: 1, back: 1, whole: true });
   } },
   { name: "a dialog stays when the button or the menu line that opened it is drawn no longer, and ends with its view", async run({ screen }) {
     await screen.run(() => {
