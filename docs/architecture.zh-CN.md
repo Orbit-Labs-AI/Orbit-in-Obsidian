@@ -78,9 +78,9 @@ flowchart TB
 
 要确认哪些模块在启动时运行，请查阅 `src/modules/index.ts`；仅在 `features.ts` 中声明功能不会注册模块。在 `src/modules/` 下的全部 63 个目录中：
 
-- **57 个已注册运行时模块**通过 `src/modules/index.ts` 加载，包含 11 个始终启用的固定模块（`access`、`component`、`config`、`docmodel`、`document`、`editor`、`export`、`guard`、`identity`、`transfer`、`ui`）以及 46 个可按工作空间或个人设置启用或停用的可选模块。
-- **5 个内核与宿主子系统目录**（`runtime`、`ops`、`events`、`jobs`、`host`）定义内核与宿主的基础契约及功能清单，不由可选模块加载器动态启停。
-- **1 个按需启用的遥测契约**（`telemetry`）在发布配置明确启用前保持未注册于 `src/modules/index.ts`。
+- 57 个已注册运行时模块通过 `src/modules/index.ts` 加载，包含 11 个始终启用的固定模块（`access`、`component`、`config`、`docmodel`、`document`、`editor`、`export`、`guard`、`identity`、`transfer`、`ui`）以及 46 个可按工作空间或个人设置启用或停用的可选模块。
+- 5 个内核与宿主子系统目录（`runtime`、`ops`、`events`、`jobs`、`host`）定义内核与宿主的基础契约及功能清单，不由可选模块加载器动态启停。
+- 1 个按需启用的遥测契约（`telemetry`）在发布配置明确启用前保持未注册于 `src/modules/index.ts`。
 
 模块之间禁止轮询：宿主仅响应启动、唤醒与仓库文件事件，经由单一事件溯源存储提交写入，并严格通过内核事件流唤醒订阅方。
 
