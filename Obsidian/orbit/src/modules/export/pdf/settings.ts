@@ -27,7 +27,6 @@ export const MARGINS: Readonly<Record<Exclude<PdfMarginPreset, "custom">, readon
 });
 
 export const MAX_PAGE_MM = 5000;
-export const PLUGIN_KEYS: readonly (keyof PdfSettings)[] = Object.freeze(["replaceBuiltin", "customCss", "lastDir"]);
 
 export const DEFAULT_SETTINGS: Readonly<PdfSettings> = Object.freeze({
   replaceBuiltin: true,
