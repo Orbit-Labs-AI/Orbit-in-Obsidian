@@ -12,9 +12,9 @@ You can search by name in English or Chinese, by pinyin, by a former name or a t
 
 ## Change a setting
 
-Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once.
+Settings are grouped by topic so you only look at the area you want to change. Press the underlined word in a sentence to pick a new value; Orbit saves it at once. On a phone, press **More** beside an account to check it, replace its key, rename it or remove it.
 
-Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Options that few people need sit folded under **Advanced** on the same page. To go back to Orbit's normal value, press **Remove my choice**.
+Some settings apply **On this device only**, while others apply **On all your devices** when your vault is synced. Look under **Advanced** on the same page for less common settings. A single setting appears there directly. To go back to Orbit's normal value, press **Remove my choice**.
 
 ## Switch a feature off
 

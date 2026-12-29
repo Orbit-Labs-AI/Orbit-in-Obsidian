@@ -32,12 +32,12 @@ import {
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
-import { pathPrivacy, type Guard } from "./guard.ts";
+import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
 export function canRegisterPath(path: string): boolean {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
 }
 
@@ -271,7 +271,7 @@ export const excludedFolders = setting({
 });
 
 export const watchedFolders = setting({
-  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 10,
+  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
   what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
