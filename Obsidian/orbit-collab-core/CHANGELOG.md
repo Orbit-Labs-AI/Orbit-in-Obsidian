@@ -55,7 +55,6 @@ Version 0.1.0 is in development: these are the changes since 0.0.9 (2026-10-29),
 #### For developers and agents
 
 - **Suite**: The unified plugin can be built from a verified tag and attested before a maintainer reviews a release draft; publication remains manual.
-- **Suite**: A build now rejects the wrong plugin ID, name or version format. Before packaging a draft, the release check compares the tag with earlier versions and the manifest, checks both changelogs and rejects changes to legacy suite manifests.
 
 ### Development build 0.1.0-dev.23 (2026-12-23)
 

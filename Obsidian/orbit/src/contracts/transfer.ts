@@ -198,6 +198,7 @@ export const start = operation({
   output: shape({ run: orNull(run), whole: flag({ zh: "全部读完，没有中断", en: "Everything was read, without a break" }), counts: list(counted, 100), looks: whole(0, 5_000, { zh: "有几条需要查看", en: "How many need a look" }) }),
   refuses: transferRefusals,
   says: ({ trial }, language) => language === "zh" ? trial ? "数一数旧版里有什么" : "从旧版接管全部内容" : trial ? "Count what the old version has" : "Bring everything over from the old version",
+  replaces: ["personal/orbit-personal/operation/workspace.migrate"],
 });
 
 export const stop = operation({

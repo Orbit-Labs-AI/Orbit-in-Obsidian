@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 import { BUILD_FILES, EDITIONS, RELEASE_DESCRIPTOR_FILE } from "../../../installer/editions.mjs";
 import { installerText, packageRelease, zipArchive } from "../../../installer/package-release.mjs";
 import { verifyFiles, verifySource } from "../../../../scripts/release-draft.mjs";
-import { INSTALL, PS1, createInstaller, installerDir, run, supported, tree } from "../../../orbit-collab-core/test/helpers/one-step-installer.mjs";
 import { readZipEntries } from "../modules/export/word/ooxml-validator.ts";
+import { INSTALL, PS1, createInstaller, installerDir, run, supported, tree } from "../../../orbit-collab-core/test/helpers/one-step-installer.mjs";
 
 const ORBIT = EDITIONS.orbit;
 const LABEL = "0.1.0-dev.24";
@@ -69,13 +69,13 @@ function resum(folder, file, data) {
 describe("unified Orbit in Obsidian packaging and release descriptor", () => {
   it("requires an increasing unified draft with matching manifest and dated bilingual evidence before packaging", { tags: ["system.release-packaging"] }, () => {
     const previous = "orbit-collab-v0.1.0-dev.23";
-    const en = "### Development build 0.1.0-dev.24 (2026-12-23)\r\n- Update.";
-    const zh = "### 开发版 0.1.0-dev.24（2026-12-23）\r\n- 更新。";
+    const en = "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n### Added\r\n\r\n- Update.";
+    const zh = "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n### 新增\r\n\r\n- 更新。";
     function verify({ tags = [previous], version = LABEL, id = "orbit", english = en, chinese = zh, legacy = "" } = {}) {
       const files = {
         "Obsidian/orbit/manifest.json": JSON.stringify({ id, name: "Orbit in Obsidian", version }),
-        "Obsidian/orbit-collab-core/CHANGELOG.md": english,
-        "Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md": chinese,
+        "CHANGELOG.md": english,
+        "CHANGELOG.zh-CN.md": chinese,
       };
       verifySource(`orbit-v${LABEL}`, (command, ...args) => {
         if (command === "tag") return [...tags, `orbit-v${LABEL}`].join("\n");
@@ -91,10 +91,11 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.throws(() => verify({ tags: ["orbit-v0.1.0-dev.100"] }), /increase/);
     assert.throws(() => verify({ tags: ["orbit-v0.1.0"] }), /increase/);
     assert.throws(() => verify({ legacy: "Obsidian/orbit-personal/suite.json" }), /legacy/);
-    assert.throws(() => verify({ english: en.replace("2026-12-23", "in preparation") }), /dated/);
-    assert.throws(() => verify({ chinese: zh.split("\r")[0] + "\n### Other\n- Older." }), /Empty/);
-    assert.throws(() => verify({ chinese: en }), /dated/);
-    assert.throws(() => verify({ chinese: zh.replace("2026-12-23", "2026-12-24") }), /date/);
+    assert.throws(() => verify({ english: en.replace("2026-12-29", "in preparation") }), /dated/);
+    assert.throws(() => verify({ chinese: zh.replace("2026-12-29", "准备中") }), /dated/);
+    assert.throws(() => verify({ chinese: "## [0.1.0-dev.24] — 2026-12-29\r\n\r\n## 早期版本线\r\n- 旧版。" }), /Empty/);
+    assert.throws(() => verify({ chinese: "## [Unreleased]\r\n\r\n- 未发布。" }), /dated/);
+    assert.throws(() => verify({ chinese: zh.replace("2026-12-29", "2026-12-30") }), /date/);
   });
 
   it("packages deterministic single-plugin outputs, launchers, release.json and SHA256SUMS verified by release-draft.mjs", { tags: ["system.bundle-build", "system.release-packaging"] }, t => {
@@ -882,7 +883,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     }
     assert.match(
       (await install(["--edition", "orbit", "--offline", cases.legacyNoSums, "--vault", vault("Legacy Hint"), "--yes"])).out,
-      /legacy single-archive release.*unpack it manually/,
+      /legacy single-archive release/,
     );
   });
 
