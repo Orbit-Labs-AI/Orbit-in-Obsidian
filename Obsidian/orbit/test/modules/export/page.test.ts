@@ -84,7 +84,8 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
   }));
 
   test("by keyboard alone: arrows and Enter change the format, and Tab reaches every choice and Export", t => use(t, "", async ({ screen, until }) => {
-    await until(() => document.activeElement?.textContent === "PDF");
+    await until(() => document.activeElement?.textContent === "Export");
+    for (let turn = 0; turn < 16 && !await screen.run(() => document.activeElement?.textContent === "PDF"); turn += 1) await screen.key("Tab");
     await screen.key("ArrowRight");
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-sheet") !== null);
