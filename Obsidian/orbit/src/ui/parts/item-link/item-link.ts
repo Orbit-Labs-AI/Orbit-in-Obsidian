@@ -4,7 +4,7 @@ import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 
-const SIGNS = { note: "file-text", task: "circle", decision: "check-check", message: "message-square", web: "globe", canvas: "workflow" } as const;
+const SIGNS = { note: "file-text", task: "circle", project: "folder", decision: "check-check", message: "message-square", web: "globe", canvas: "workflow" } as const;
 
 export const ItemLink = component({
   id: "item-link",
@@ -12,7 +12,7 @@ export const ItemLink = component({
   purpose: ["通向一篇笔记、一项任务、一项决策或一个网页；前面的小图说明通向什么，名字从不截断。", "Leads to a note, a task, a decision or a page on the web. The sign before it says to what, and its name is never cut off."],
   props: {
     title: s.text(),
-    to: s.choice("note", "task", "decision", "message", "web", "canvas"),
+    to: s.choice("note", "task", "project", "decision", "message", "web", "canvas"),
     /** The number that tells two alike names apart, such as T-102. */
     number: s.optional(s.text()),
     /** A status in place of the sign. */
@@ -26,7 +26,7 @@ export const ItemLink = component({
     /** Why it leads nowhere any more. */
     missing: s.optional(s.words()),
   },
-  words: { note: ["笔记", "Note"], task: ["任务", "Task"], decision: ["决策", "Decision"], message: ["消息", "Message"], web: ["网页", "Web page"], canvas: ["白板", "Canvas"] },
+  words: { note: ["笔记", "Note"], task: ["任务", "Task"], project: ["项目", "Project"], decision: ["决策", "Decision"], message: ["消息", "Message"], web: ["网页", "Web page"], canvas: ["白板", "Canvas"] },
   role: "link",
   keys: [{ press: "Enter", does: ["打开", "Opens it"] }],
   states: {

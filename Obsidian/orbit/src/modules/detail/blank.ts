@@ -1,5 +1,5 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
-import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
+import { Refusal, type ActId, type Key, type Name, type Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
 import { reasonOf, type Ports } from "./page.ts";
@@ -22,6 +22,8 @@ export class Blank {
   readonly stay: Stay;
   readonly values = state<Values>({});
   readonly trouble = state<Name | null>(null);
+  /** The words with which this person creates it all the same, after a refusal that he may overrule. */
+  readonly overrules = state<Name | null>(null);
   readonly busy = state(false);
   readonly #ports: Ports;
   readonly #send: Send;
@@ -67,6 +69,7 @@ export class Blank {
     const list = this.data.fields[name]?.type.merges === "each";
     this.values.value = { ...this.values.peek(), [name]: list ? changed((this.values.peek()[name] as readonly unknown[] | undefined) ?? [], value as object) : value };
     this.trouble.value = null;
+    this.overrules.value = null;
     this.#dirty = true;
     this.#pending += 1;
     this.#pump();
@@ -104,27 +107,29 @@ export class Blank {
     return making.then(failed => failed === null);
   }
 
-  create(event: unknown): Promise<Key | null> {
+  create(event: unknown, anyway = false): Promise<Key | null> {
     if (this.busy.peek()) return Promise.resolve(null);
     const { missing } = this.data.creates!;
     if (this.missing) { this.trouble.value = missing; return Promise.resolve(null); }
     this.busy.value = true;
     this.trouble.value = null;
-    return this.#creating = this.#create(event);
+    this.overrules.value = null;
+    return this.#creating = this.#create(event, anyway);
   }
-  async #create(event: unknown): Promise<Key | null> {
-    const { by, act, made } = this.data.creates!;
+  async #create(event: unknown, all: boolean): Promise<Key | null> {
+    const { by, act, made, anyway } = this.data.creates!;
     try {
       const failed = await this.#making;
       if (failed) { this.trouble.value = failed; return null; }
       await this.#keep(true);
-      const values = given(this.data, this.values.peek());
+      const values = { ...given(this.data, this.values.peek()), ...all && anyway?.with };
       const { out, act: id } = await this.#send({ by, input: (act as unknown as (values: Values) => Act)(values).input }, event, { key: this.key });
       await this.drop();
       this.madeBy = id;
       return (made as (out: unknown) => Key)(out);
     } catch (error) {
       this.trouble.value = reasonOf(error);
+      if (error instanceof Refusal && error.code === anyway?.code) this.overrules.value = anyway.name;
       await this.#keep(false);
       return null;
     } finally { this.busy.value = false; this.#creating = null; }

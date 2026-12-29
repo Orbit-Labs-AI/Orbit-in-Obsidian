@@ -1,6 +1,7 @@
 import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
 import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { ensureFile } from "./document.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 
 export type ProjectKey = Key<"project">;
@@ -64,7 +65,7 @@ const taken: Name = { zh: "已有这个名称的项目", en: "A project has this
 
 export const createProject = operation({
   ...authority("create"), feature: "project.record", does: "write",
-  name: { zh: "新建项目", en: "New project" },
+  name: { zh: "创建项目", en: "Create a project" },
   what: { zh: "重名时请先确认，不自动合并。个人空间中 Agent 可直接创建项目；团队空间中会将使用者设为项目负责人，需本人确认一次。", en: "Ask before reusing a name. An agent creates a project directly in a personal workspace; in a team, naming its owner as project lead requires one confirmation." },
   input: shape({
     name: projects.fields.name, about: maybe(text(projectLimits.about, projects.fields.about.says)), note: projects.fields.note, files: maybe(projects.fields.files),
@@ -233,14 +234,17 @@ export const getDestination = operation({
 });
 
 const on = itemKind("project"), f = projects.fields;
+const keyed = <T>(made: (file: Key<"file">) => T) => ({ act: (path: string) => act(ensureFile, { path }, []), made: ({ file }: Of<typeof ensureFile.output>) => made(file) });
 export const projectItem = on.item({
   name: { zh: "项目", en: "Project" }, icon: "folder", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     name: on.field(f.name, { name: projectFields.name, in: "title", write: ({ key, revision }, name) => act(updateProject, { project: key, set: { name: name ?? "" } }, [revision]) }),
-    lead: on.field(f.lead, { name: projectFields.lead, in: "sentence", for: "team", empty: { zh: "负责人未知", en: "lead unknown" }, write: ({ key, revision }, lead) => act(setPeople, { project: key, set: { lead: lead ?? null } }, [revision]) }),
-    members: on.field(f.members, { name: projectFields.members, in: "facts", for: "team", write: ({ key }, members) => act(setPeople, { project: key, set: { members } }, []) }),
-    folders: on.field(each(folder, projectLimits.folders, f.folders.says), { name: projectFields.folders, in: "facts", write: ({ key, revision }, { add, remove }) => act(connectProject, { project: key, folders: { ...add && { add }, ...remove && { remove } } }, [revision]) }),
-    note: on.field(f.note, { name: projectFields.note, in: "facts", write: ({ key, revision }, note) => act(updateProject, { project: key, set: { note: note ?? null } }, [revision]) }),
+    lead: on.field(f.lead, { name: projectFields.lead, in: "sentence", for: "team", chosen: true, empty: { zh: "负责人未知", en: "lead unknown" }, write: ({ key, revision }, lead) => act(setPeople, { project: key, set: { lead: lead ?? null } }, [revision]) }),
+    members: on.field(f.members, { name: projectFields.members, in: "facts", for: "team", chosen: true, write: ({ key }, members) => act(setPeople, { project: key, set: { members } }, []) }),
+    folders: on.field(each(folder, projectLimits.folders, f.folders.says), { name: projectFields.folders, in: "facts", chosen: true, write: ({ key, revision }, { add, remove }) => act(connectProject, { project: key, folders: { ...add && { add }, ...remove && { remove } } }, [revision]) }),
+    note: on.field(f.note, { name: projectFields.note, in: "facts", chosen: true, make: keyed(file => file), write: ({ key, revision }, note) => act(updateProject, { project: key, set: { note: note ?? null } }, [revision]) }),
+    files: on.field(f.files, { name: projectFields.files, in: "facts", chosen: true, make: keyed(file => ({ add: [file] })), write: ({ key }, files) => act(updateProject, { project: key, set: { files } }, []) }),
+    formerNames: on.field(f.formerNames, { name: projectFields.formerNames, in: "advanced", shown: "set" }),
     about: on.field(f.about, { name: projectFields.about, in: "text", write: ({ key, revision }, about) => act(updateProject, { project: key, set: { about: String(about ?? "") } }, [revision]) }),
   },
   sentences: [
@@ -252,13 +256,13 @@ export const projectItem = on.item({
     notes: on.part({ name: { zh: "笔记", en: "Notes" }, place: "folded", order: 300, as: "own" }),
   },
   creates: {
-    by: createProject, name: { zh: "新项目", en: "New project" }, needs: ["name"], missing: { zh: "写好名称就能新建。", en: "It can be created once it has a name." },
+    by: createProject, stays: true, name: { zh: "新项目", en: "New project" }, needs: ["name"], missing: { zh: "写好名称就能新建。", en: "It can be created once it has a name." },
+    anyway: { code: "former-name", name: { zh: "仍要新建", en: "Create it all the same" }, with: { again: true } },
     act: (values: Of<typeof createProject.input>) => act(createProject, values, []), made: ({ project }: Of<typeof written>) => project,
   },
 });
 export const toBuild = {
   folders: { operations: { connectProject, getHome, moveFolder } },
-  page: { needs: [detailModule], gives: [give(items, { id: "project.item", feature: "project.page", data: projectItem }), command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" })] },
   menu: {
     operations: { listSuggestions, makeProject, openProject },
     gives: [way("menu", openProject, { id: "project.open-here", at: "file", group: "open", icon: "folder" }), way("menu", makeProject, { id: "project.make-here", at: "file", group: "change", icon: "folder-plus" })],
@@ -268,14 +272,15 @@ export const toBuild = {
 
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
-  collections: [projects],
+  needs: [detailModule], collections: [projects],
   operations: {
     archiveProject, createProject, deleteProject, getProject, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
     listProjects, restoreProject, setPeople, updateProject,
   },
   events: [created, deleted, restored, updated],
   gives: [
-    command(createProject, { icon: "folder-plus" }),
+    command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" }),
+    give(items, { id: "project.item", feature: "project.page", data: projectItem }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
   ],
   labels: {

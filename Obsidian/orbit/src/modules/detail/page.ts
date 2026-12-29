@@ -1,4 +1,4 @@
-import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -98,7 +98,9 @@ export class Page {
   readonly stay: Stay;
   readonly now = state<ItemNow | null>(null);
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
-  /** What parts that draw themselves say about themselves; null while they have nothing to say. */
+  /** From those rows to all of them, elsewhere. */
+  readonly wholes: Readonly<Record<string, State<Whole | null>>>;
+  /** What parts say about themselves; null while they have nothing to say. */
   readonly says: Readonly<Record<string, State<Name | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
@@ -131,10 +133,11 @@ export class Page {
     this.parts = [...Object.entries(data.parts).map(([name, part]) => ({ name, data: part, code: code.parts[name] })), ...others];
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows" || part.code?.rows).map(part => [part.name, state<readonly Row[] | null>(null)]));
+    this.wholes = Object.fromEntries(Object.keys(this.rows).map(name => [name, state<Whole | null>(null)]));
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     for (const { name, code } of this.parts) code?.says?.(key, this.stay, words => { this.says[name]!.value = words; });
     code.watch(key, this.stay, now => { this.#show(now); });
-    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#follow(); this.#wake(); });
+    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
   }
 
   async ready(): Promise<void> {
@@ -155,7 +158,7 @@ export class Page {
 
   may(name: string): boolean {
     const now = this.now.peek(), item = this.item;
-    if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
+    if (now?.fate !== "here" || !item || now.mayNot === "every" || now.mayNot.includes(name)) return false;
     const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
     const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, all: readonly Seen[], rank: string): Act } | undefined;
     const asked = write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, [item], "a");
@@ -302,10 +305,11 @@ export class Page {
     if (this.#doing.has(doing)) return false;
     this.#doing.add(doing);
     this.#clear(step.id);
+    const own = step.item.key === this.key, left = step.destroys && own ? this.parts.flatMap(({ code }) => code?.stays?.(this.key, this.stay) ?? []) : [];
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
-      const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, { actKey });
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
+      const undoing = await this.#do(act, own ? ["state"] : [], event, { actKey });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf({ ...step, says: [...step.says ?? [], ...left] }), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }

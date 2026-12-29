@@ -4,6 +4,7 @@ import { screens, toast } from "../../ui/index.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
 import { listView } from "./list.ts";
+import { ofProject } from "./of-project.ts";
 import { page } from "./page.ts";
 import { reads, source } from "./read.ts";
 import { alarms } from "./poll.ts";
@@ -22,7 +23,7 @@ export default implement(decisionModule, context => ({
     },
   },
   gives: {
-    "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView,
+    "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.of-project": ofProject(context),
     "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
   },
 }));
