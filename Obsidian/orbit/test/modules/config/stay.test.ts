@@ -288,13 +288,13 @@ test("settingsStay forwards lock and unlock for maintainers and enforces Setting
   assert.equal(maintainer.stay.workspace.kind, "team");
   assert.equal(maintainer.stay.workspace.role, "maintainer");
   await world.finish(maintainer.stay.update("probe.any", false, "team", true));
-  assert.equal(maintainer.stay.explain(anyFlag).locked, true);
-  assert.equal(maintainer.stay.explain(anyFlag).value, false);
+  assert.equal(maintainer.stay.explain(anyFlag as never).locked, true);
+  assert.equal(maintainer.stay.explain(anyFlag as never).value, false);
   await world.finish(maintainer.stay.update("probe.any", false, "team", false));
-  assert.equal(maintainer.stay.explain(anyFlag).locked, false);
+  assert.equal(maintainer.stay.explain(anyFlag as never).locked, false);
 
   await world.finish(maintainer.stay.update("probe.off-only", false, "team", true));
-  assert.equal(maintainer.stay.explain(offOnly).locked, true);
+  assert.equal(maintainer.stay.explain(offOnly as never).locked, true);
   await assert.rejects(() => world.finish(maintainer.stay.update("probe.off-only", true, "team", true)));
   await assert.rejects(() => world.finish(maintainer.stay.update("probe.none", false, "team", true)));
   await assert.rejects(() => world.finish(maintainer.stay.update("probe.device", false, "team", true)));
