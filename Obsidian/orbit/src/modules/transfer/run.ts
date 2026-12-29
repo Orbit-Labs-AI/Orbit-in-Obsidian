@@ -13,6 +13,7 @@ import { trackMoves } from "./records/moves.ts";
 import { watchItems, watchPoint } from "../../shared/points.ts";
 import { recordMigrator } from "./records/index.ts";
 import { parseAttachmentListReport, REGISTRIES_FILE } from "./legacy-settings.ts";
+import { readSharedFile } from "../../shared/privacy.ts";
 import { oldPlaces } from "./places.ts";
 
 type Issue = Omit<Remark, "$" | "remark" | "at" | "settled">;
@@ -61,10 +62,10 @@ export function migration(context: Context) {
 
   async function attachmentListRemarks(): Promise<OldRemark[]> {
     if (context.workspace.kind !== "team" || !context.has(files)) return [];
-    const vault = context.use(files), info = vault.get(REGISTRIES_FILE);
+    const sourceFiles = context.use(files), info = sourceFiles.get(REGISTRIES_FILE);
     if (!info || info.folder) return [];
     let raw: string | null = null;
-    try { raw = await vault.read(info.path); } catch { raw = null; }
+    try { raw = await readSharedFile(sourceFiles, REGISTRIES_FILE, () => false); } catch { raw = null; }
     return parseAttachmentListReport(raw).problems.map(problem => ({
       is: problem.id === "unreadable" || problem.id === "version" || problem.id === "registries" ? "unreadable" : "invalid-entry",
       field: "attachment-lists", id: problem.id.slice(0, 120), path: REGISTRIES_FILE, says: problem.why, words: problem.why.en.slice(0, 500),
