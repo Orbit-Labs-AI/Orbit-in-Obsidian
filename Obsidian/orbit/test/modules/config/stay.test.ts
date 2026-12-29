@@ -6,6 +6,8 @@ import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type Sett
 import { approvals, createApproval, deleteApproval } from "../../../src/contracts/tool.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
+import { instructions } from "../../../src/contracts/alphaino.ts";
+import { scopeWords } from "../../../src/modules/config/sentence.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -16,7 +18,7 @@ const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access")
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
-  const world = new World(5), mac = new Device(world, all, person), opened: unknown[] = [];
+  const world = new World(5), mac = new Device(world, all, person, { privacy: { tell() {} } }), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
@@ -24,9 +26,24 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
   orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
-  return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
+  return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
+
+test("AlphainO instructions in a team stay with their owner, including a reset", { tags: ["alphaino.instructions"] }, async () => {
+  const { world, orbit, disk } = await open("lin", "team");
+  const words = "Keep my private wording intact.";
+  const set = (value: string | null) => world.finish(orbit.me.call(updateSettings, { for: "person", set: { [instructions.id]: value } }));
+  const result = await set(words);
+  assert.equal(disk.names().some(path => disk.peek(path)?.includes(words)), false);
+  assert.equal(JSON.stringify(result.out ?? null).includes(words), false);
+  assert.equal(orbit.me.setting(instructions), words);
+  assert.equal(explained(orbit.me, instructions as never, true).from, "person");
+  assert.deepEqual(scopeWords(instructions as never, { kind: "team", name: "Harbour", role: "member" }), ["仅自己可见", "Only you"]);
+  await set(null);
+  assert.equal(orbit.me.setting(instructions), "");
+  assert.equal(explained(orbit.me, instructions as never, true).from, "normal");
+});
 
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {

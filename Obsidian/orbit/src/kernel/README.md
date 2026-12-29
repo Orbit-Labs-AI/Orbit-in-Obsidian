@@ -51,6 +51,8 @@ Choosing a version or undoing a choice starts the affected record owners first. 
 
 Undo restores a previous value only where the change still stands alone. If a split cannot restore the original step, undo keeps the new subtask. In general, undo removes newly created records only if it can reverse every other change in their collection. Records created through `with` in another module’s collection stay if no operation can delete them. Read `kept` for paths left untouched. A missing predecessor is not an empty value. After a choice between rivals, review the earlier values and use `resolveConflict` again with the current revision. See the [store format](store/README.md) for replay and incomplete records.
 
+For an owner-only setting declare `for: "person", private: true`. Save it separately from shared changes. Only the private record `module@<person>/private` (`module@me/private` when alone) supplies its value. Shared and device-wide settings never supply a default.
+
 The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
 
 ## What happens later

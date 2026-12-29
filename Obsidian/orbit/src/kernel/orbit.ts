@@ -168,6 +168,7 @@ export class Orbit {
   readonly problems: { where: string; error: unknown }[] = [];
   readonly #gate: Gate;
   readonly #stop = new AbortController();
+  readonly #privateSettings = new Set<string>();
   readonly #parts = new Map<string, Part>();
   readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
@@ -225,7 +226,7 @@ export class Orbit {
       return value === null ? null : setting.type.check(value, name);
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", this.#privateSettings);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -244,6 +245,10 @@ export class Orbit {
       for (const of of module.of.collections ?? []) {
         if (collections.has(of.id)) throw new Error(`two collections are called ${of.id}`);
         collections.set(of.id, of);
+      }
+      for (const [id, option] of options(module.of)) if ("private" in option && option.private) {
+        if (option.for !== "person") throw new Error(`private setting ${id} must be personal`);
+        this.#privateSettings.add(id);
       }
       freeze(module.of);
       const part = new Part(around, module);
@@ -504,9 +509,14 @@ export class Orbit {
     return { along: along.map(p => p.id), says };
   }
 
-  #value(module: string, name: string): unknown {
+  #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
-    const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
+    const solo = this.#workspace.kind === "solo", hidden = this.#privateSettings.has(name), id = personSettings(module, solo, this.person, hidden);
+    if (hidden) {
+      if (!id || person !== this.person || observe?.(settings.id, id) === false) return undefined;
+      const row = this.store.lookUp.get(settings, id);
+      return row?.$.private ? row.values[name] : undefined;
+    }
     return read(deviceSettings, module) ?? (id && read(settings, id))
       ?? (!solo && this.#soloPerson === this.person ? read(settings, `${module}@me`) : undefined) ?? read(settings, module);
   }
@@ -701,7 +711,7 @@ export class Orbit {
         tell();
       }),
       setting: of => {
-        const value = this.#value(of.id.split(".")[0]!, of.id);
+        const value = this.#value(of.id.split(".")[0]!, of.id, by.person, observe);
         return value === undefined ? of.normal : of.type.check(value, of.id);
       },
       isOn: of => this.#parts.get(of.id)?.on ?? false,
@@ -733,7 +743,7 @@ export class Orbit {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
-          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id) ?? one.normal);
+          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id, by.person, observe) ?? one.normal);
           if (previous && next.every((value, index) => value === previous![index])) return;
           previous = next;
           draw(scope, "settings", show, act, act?.do.every(c => c.in === deviceSettings.id));

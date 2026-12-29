@@ -82,18 +82,21 @@ export async function previous(store: Store, change: Change, path: string): Prom
   return heads[0]?.value ?? null;
 }
 
-export function personSettings(module: string, solo: boolean, person: string): string | undefined {
-  return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
+export function personSettings(module: string, solo: boolean, person: string, hidden = false): string | undefined {
+  return !solo && person === "me" ? undefined : `${module}@${solo ? "me" : person}${hidden ? "/private" : ""}`;
 }
 
 export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
-export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
+export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean, privateSettings: ReadonlySet<string>): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
-    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
+    const hidden = privateSettings.has(name);
+    if (hidden && (layer !== "person" || tx.by.person !== store.person)) throw new Refusal("not-allowed", { en: "Only you can change this private setting for yourself.", zh: "只有本人可以修改自己的私密设置。" });
+    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person, hidden) : module;
     if (!id) throw new Refusal("not-allowed", "a team setting needs a named person");
-    const values = { [name]: value };
-    if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
+    const values = { [name]: value }, row = tx.get(table, id);
+    if (row && (row.$ ? row.$.private : tx.private) !== hidden) throw privateRead();
+    if (row) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id, private: hidden });
   };
   type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
   return new Map<string, Doing>([

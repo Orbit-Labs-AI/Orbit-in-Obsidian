@@ -205,6 +205,7 @@ export interface Setting<T = any> {
   readonly type: SettingType<T> | Type<T>;
   readonly normal: T;
   readonly for: "team" | "person" | "device";
+  readonly private?: true;
   readonly level: "main" | "advanced";
   readonly at?: Place;
   readonly order?: number;

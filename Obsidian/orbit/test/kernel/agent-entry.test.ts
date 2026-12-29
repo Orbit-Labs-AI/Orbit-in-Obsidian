@@ -93,6 +93,19 @@ test("every run consults the collection's own guard; before start and after swit
   assert.throws(() => [...orbit.stay(run, run.signal).all(rows)], unavailable);
 });
 
+test("a private setting is hidden from shared runs and counts as a private read in an owner's chat", { tags: ["ops.check-access"] }, async () => {
+  const note = kernel.setting({ id: "personal.note", feature: "personal.note", name: words("Note"), what: words("Note"), for: "person", private: true, level: "main", type: kernel.text(100), normal: "" });
+  const part = contract({ id: "personal", settings: [note] });
+  const { run, entry, orbit, me, world } = await setup([drive(part, () => ({}))], allow, ownChat);
+  await world.finish(me.call(kernel.updateSettings, { for: "person", set: { [note.id]: "My note" } }));
+  const shared = entry.open({ from: me, agent, bounds: allow, signal: me.signal });
+  assert.equal(orbit.stay(shared, me.signal).setting(note), "");
+  assert.equal(entry.drew(shared), false);
+  assert.equal(orbit.stay(run, me.signal).setting(note), "My note");
+  assert.equal(entry.drew(run), true);
+  await assert.rejects(world.finish(run.call(add, { title: "copy" })), { code: "private" });
+});
+
 test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {
   const { make, run, entry, orbit, me, world } = await setup([], allow, ownChat);
   const shared = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });
