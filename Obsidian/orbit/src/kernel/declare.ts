@@ -312,11 +312,12 @@ export type Says<T> =
 export interface Setting<T = any> extends Meta {
   readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
+  readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device"; readonly private?: true; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
   readonly agent?: "may" | "asks";
 }
-export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
+export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
   const values = of.settings ?? {};
   return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);

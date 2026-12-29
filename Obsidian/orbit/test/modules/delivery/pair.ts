@@ -66,7 +66,7 @@ export class Mac {
       again: () => { throw new Error("unexpected redraw request"); },
     };
     this.orbit = await Orbit.open({
-      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
+      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id }, privacy: { tell() {} },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),

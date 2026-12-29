@@ -47,6 +47,7 @@ const desktopCommand = {
 } as const;
 
 export const platformSupport = {
+  privateFiles: { feature: "store.atomic-staging", name: { en: "Private attachments", zh: "私密附件" }, platforms: "all" },
   files: { feature: "host.safe-path", name: { en: "Vault files", zh: "仓库文件" }, platforms: "all" },
   noteLinks: { feature: "lint.links", name: { en: "Links between notes", zh: "笔记之间的链接" }, platforms: "all" },
   pages: { feature: "docmodel.patch", name: { en: "Edit a note", zh: "编辑笔记" }, platforms: "all" },
@@ -54,7 +55,6 @@ export const platformSupport = {
     feature: "host.atomic-write", name: { en: "Save records", zh: "保存记录" },
     platforms: { windows: appSave, mobile: appSave },
   },
-  privateFiles: { feature: "guard.private-folder", name: { en: "Private files", zh: "私密文件" }, platforms: "all" },
   local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "这台设备的草稿" }, platforms: "all" },
   wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查修改" }, platforms: "all" },
   surroundings: { feature: "ui.language", name: { en: "Window settings", zh: "窗口设置" }, platforms: "all" },

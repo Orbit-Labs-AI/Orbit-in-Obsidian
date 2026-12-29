@@ -159,7 +159,7 @@ export function selection(facts: Facts) {
       const thinks = least > route.least(model, null);
       return longest < least
         ? blockedBy("hard-output-limit-unsupported",
-          `${thinks ? "启用思考模式时，" : ""}请将该模型的单次回答上限设为 0（由模型决定）或至少 ${least} 个 Token。`,
+          `${thinks ? "启用思考模式时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
           `${thinks ? "With thinking enabled, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
         : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }

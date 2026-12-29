@@ -70,7 +70,7 @@ test("what the disk answers after a switch is nobody's any more, and vectors of 
   slow.resolve();
   await it.settle();
   deepStrictEqual([it.meaning.ready, it.disk.size("notes"), it.disk.homes.get("home")!.fingerprint], [0, 0, "two"]);
-  deepStrictEqual((await it.lacking()).map(({ of }) => of), [{ path: "A" }, { path: "B" }]);
+  deepStrictEqual((await it.lacking()).map(({ of }) => of), [{ path: "A", revision: 1 }, { path: "B", revision: 1 }]);
   it.meaning.switch({ do: "meaning", home: "home", by: null, forget: true }, []);
   await it.settle();
   deepStrictEqual([it.disk.homes.size, it.meaning.isOn, it.near("whales").size], [0, false, 0]);

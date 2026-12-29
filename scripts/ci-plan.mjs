@@ -137,7 +137,7 @@ function createImportFinder(files, changed, tests, reads) {
   };
 }
 
-export function plan(files, changed, reads = () => "", { baseline = false } = {}) {
+export function plan(files, changed, reads = () => "", { baseline = false, hostedRound = false } = {}) {
   const fileSet = new Set(files);
   const root = fileSet.has("package.json");
   const runner = files.find(file => legacySuite.test(file));
@@ -230,9 +230,9 @@ export function plan(files, changed, reads = () => "", { baseline = false } = {}
       file.startsWith(dir + "test/platform/")
     )
   );
-  const scripts = root && (self || fullTests || product.length > 0);
-  const docsEnabled = root && checkDocs;
-  const registry = root && (scripts || checkDocs);
+  const scripts = root && (hostedRound || self || fullTests || product.length > 0);
+  const docsEnabled = root && (hostedRound || checkDocs);
+  const registry = scripts || docsEnabled;
   const registryTests = root && !fullTests && changed.some(isRegistryFile);
   const windowsChecks = root && changed.some(isWindowsFile);
   return {
