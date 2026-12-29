@@ -8,7 +8,7 @@ export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
   return {
-    gives: { "agent.here": { session: runs.session, hold: (request: NewRequest) => runs.hold(request) } },
+    gives: { "agent.here": { session: runs.session } },
     operations: {
       createRequest: {
         async look(input, eye) {
@@ -20,7 +20,7 @@ export default implement(agentModule, async context => {
           const request = input as NewRequest, { ask, until } = request;
           admit(request, context.me, runs.session, now, tx);
           tx.create(requests, {
-            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.runOf(request),
+            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(request, terms, Date.parse(tx.now), now),
           }, { key: ask.request });
           return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
         },

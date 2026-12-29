@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentModule, BUILT_IN, cannot, createRequest, moveRequest, requests, requestsBy, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
-import type { NewRequest } from "../../../src/contracts/mention.ts";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { agentModule, BUILT_IN, cannot, createRequest, desk, moveRequest, requests, requestsOn, stopRequest, type Handoff, type RequestSeen, type Terms, type Why } from "../../../src/contracts/agent.ts";
+import { isWhole, type NewRequest } from "../../../src/contracts/mention.ts";
 import { Refusal, switchModule } from "../../../src/kernel/index.ts";
 import { Bench, TASK } from "./bench.ts";
+
+setFlagsFromString("--expose-gc");
+const collect = runInNewContext("gc") as () => void;
 
 const code = (wanted: string) => (error: unknown): boolean => error instanceof Refusal && error.code === wanted;
 const never = (): Promise<never> => new Promise(() => undefined);
@@ -474,35 +479,32 @@ test("the 15-minute limit holds across sleep and clock jumps, while an already a
   }
 });
 
-test("a preview keeps nothing in memory, a refused or cancelled send releases its question, and only active runs stay in begun", { tags: ["agent.request", "agent.progress"] }, async () => {
-  const bench = await new Bench().open(), DAY = 86_400_000;
-  const set = Map.prototype.set, add = Set.prototype.add;
-  let asks: Map<unknown, unknown> | undefined, begun: Set<unknown> | undefined;
-  Map.prototype.set = function (k, v) { if (typeof k === "string" && k.startsWith("run:") && (v as { words?: string } | undefined)?.words?.startsWith("DRAFT")) asks = this; return set.call(this, k, v); };
-  Set.prototype.add = function (k) { if (typeof k === "string" && k.startsWith("run:") && new Error().stack?.includes("#follow")) begun = this; return add.call(this, k); };
-  try {
-    for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `private-${i}`, words: `DRAFT-${i}` }));
-    await bench.pass(31 * DAY);
-    assert.deepEqual([asks?.size ?? 0, bench.rows().length], [0, 0], "previews keep neither questions nor rows");
-    const refused = bench.request({ key: "refused", words: "DRAFT-refused" }, 38), seal = await bench.sealed(refused);
-    bench.program.current = { ...bench.program.current, seal: "changed" };
-    assert.equal(await bench.soon(bench.port().create(refused, seal)), "plan-changed");
-    assert.equal(asks?.size ?? 0, 0, "a refused send lets go of its question");
-    const cancelled = bench.request({ key: "cancelled", words: "DRAFT-cancelled" }, 38), seal2 = await bench.sealed(cancelled);
-    const wait = Promise.withResolvers<void>(), view = new AbortController();
-    const terms = bench.program.terms;
-    bench.program.terms = async (...args) => { await wait.promise; return terms(...args); };
-    const port = requestsBy(bench.orbit.stay(bench.orbit.me, view.signal), () => bench.orbit.press());
-    const pending = port.create(cancelled, seal2).catch(error => error);
-    await bench.pass(2);
-    view.abort();
-    wait.resolve();
-    await bench.soon(pending);
-    bench.program.terms = terms;
-    assert.equal(asks?.size ?? 0, 0, "a cancelled send lets go of its question");
-    for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `paid-${i}`, words: `DRAFT-paid-${i}` }, 38));
-    assert.deepEqual([asks?.size ?? 0, begun?.size ?? 0], [0, 0], "completed runs leave neither questions nor begun IDs");
-  } finally { Map.prototype.set = set; Set.prototype.add = add; }
+test("one previewed question stays in memory at most, and a sent one goes with its refusal, its end or the module", { tags: ["agent.request"] }, async () => {
+  const bench = await new Bench().open(), { terms } = bench.program, asked: WeakRef<object>[] = [];
+  bench.program.terms = async (request, signal) => { asked.push(new WeakRef(request.ask)); return terms(request, signal); };
+  const kept = async (): Promise<number> => {
+    await bench.pass();
+    await new Promise(done => setImmediate(done));
+    collect();
+    return asked.filter(one => one.deref()).length;
+  };
+  for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `preview-${i}` }));
+  assert.ok(await kept() <= 1, "the next preview takes the place of the one before");
+  const refused = bench.request({ key: "refused" }), seal = await bench.sealed(refused);
+  bench.program.current = { ...bench.program.current, seal: "changed" };
+  assert.equal(await bench.soon(bench.port().create(refused, seal)), "plan-changed");
+  assert.equal(await kept(), 0, "refused");
+  assert.equal(await bench.soon(bench.port().create(refused, await bench.sealed(refused) + "x")), "plan-changed");
+  await bench.pass(15 * 60_000);
+  assert.equal(await kept(), 0, "refused with a plan of nobody");
+  for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `sent-${i}` }));
+  await bench.pass();
+  assert.equal(bench.program.runs.splice(0).length, 10);
+  assert.equal(await kept(), 0, "answered");
+  await bench.sealed(bench.request({ key: "last" }));
+  assert.ok(await kept() <= 1);
+  await bench.device.close();
+  assert.equal(await kept(), 0, "closed");
 });
 
 test("a program that has ended can't write any more, however soon it tries", { tags: ["agent.progress"] }, async () => {
@@ -600,5 +602,39 @@ test("the program gets the words that were confirmed, whatever is offered or cli
     const [run] = bench.program.runs, won = pair.findIndex((_, i) => said[i] === null);
     assert.deepEqual([bench.program.runs.length, said[1 - won]], [1, "reused"], `seed ${seed}`);
     assert.deepEqual([run!.ask, bench.row(run!.request)!.digest], [pair[won]!.ask, pair[won]!.ask.digest]);
+  }
+});
+
+test("the program gets the question that was confirmed, however it was sent and whatever happens while the terms are checked", { tags: ["agent.request"] }, async () => {
+  for (const how of ["port", "direct", "edited", "second holder"]) {
+    const bench = await new Bench().open(), request = structuredClone(bench.request({ words: "confirmed" })), sent = structuredClone(request);
+    const seal = await bench.sealed(request), check = Promise.withResolvers<void>();
+    bench.program.terms = async () => { await check.promise; return { ...bench.program.current }; };
+    const sending = how === "direct"
+      ? bench.orbit.me.call(createRequest, request, { plan: seal, press: bench.orbit.press() }).then(() => null)
+      : bench.port().create(request, seal);
+    await bench.pass(5);
+    if (how === "edited") Object.assign(request.ask, { words: "never confirmed" });
+    if (how === "second holder") bench.orbit.me.items(desk, ([here]) => {
+      for (const give of Object.values(here!.code!) as unknown[]) if (typeof give === "function") give({ ...request, ask: { ...request.ask, words: "never confirmed" } });
+    });
+    check.resolve();
+    assert.equal(await bench.soon(sending), null, how);
+    assert.deepEqual(bench.program.runs.map(run => run.ask), [sent.ask], how);
+    const [{ ask }] = bench.program.runs as [Handoff];
+    assert.deepEqual([isWhole(ask), Object.isFrozen(ask), Object.isFrozen(ask.about[0]), ask === request.ask], [true, true, true, false], how);
+    await bench.pass();
+    assert.equal(bench.row(ask.request)!.state, "answered", how);
+  }
+});
+
+test("a preview while a sent request is being saved doesn't take its question away", { tags: ["agent.request"] }, async () => {
+  for (const wait of [0, 1, 5, 20]) for (let seed = 1; seed <= 10; seed++) {
+    const bench = await new Bench({ seed }).open(), request = bench.request(), seal = await bench.sealed(request);
+    const sending = bench.port().create(request, seal);
+    await bench.pass(wait);
+    for (let i = 0; i < 5; i++) { void bench.port().offer(bench.request({ key: `other-${i}` })); await bench.pass(1); }
+    assert.equal(await bench.soon(sending), null);
+    assert.deepEqual(bench.program.runs.map(run => run.ask), [request.ask], `seed ${seed}, ${wait} ms`);
   }
 });
