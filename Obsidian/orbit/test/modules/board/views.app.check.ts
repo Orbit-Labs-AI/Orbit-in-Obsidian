@@ -62,7 +62,7 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
   await hand.clickOn(".orbit-dialog input")
   await hand.type("Print pass")
   await hand.key(...ENTER)
-  await hand.until("heading updated", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Print pass")
+  await hand.until("heading updated", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print pass" && /^(Saved view|已保存的视图)$/.test(document.querySelector(".orbit-page-title .orbit-page-beside")?.textContent?.trim() ?? ""))
 
   const listed = await call("board.list-views", {}) as { views: readonly { start: string; name: string }[] }
   const saved = listed.views.find(v => v.name === "Print pass")
@@ -85,7 +85,7 @@ step("edit layout, keep changes, Undo back, and rename", async () => {
   await hand.run(() => { document.querySelector<HTMLInputElement>(".orbit-dialog input")!.select() })
   await hand.type("Print final")
   await hand.key(...ENTER)
-  await hand.until("renamed", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Print final")
+  await hand.until("renamed", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print final" && /^(Saved view|已保存的视图)$/.test(document.querySelector(".orbit-page-title .orbit-page-beside")?.textContent?.trim() ?? ""))
 
   const listed = await call("board.list-views", {}) as { views: readonly { name: string }[] }
   assert.ok(listed.views.some(one => one.name === "Print final"))
@@ -127,11 +127,11 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
   await session.relaunch()
   await ready()
   await open()
-  await hand.until("saved view survives relaunch", () => document.querySelector(".orbit-page-title")?.textContent?.trim() === "Print final")
+  await hand.until("saved view survives relaunch", () => document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() === "Print final")
 
   await openMenu()
   await pressAny("delete view", "删除视图", "Delete view")
-  await hand.until("deleted back to all without confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() !== "Print final")
+  await hand.until("deleted back to all without confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title .orbit-button-words")?.textContent?.trim() !== "Print final")
 
   const tasksAfter = await call("task.list", { in: "all" }) as { tasks: readonly unknown[] }
   assert.equal(tasksAfter.tasks.length, 3)
