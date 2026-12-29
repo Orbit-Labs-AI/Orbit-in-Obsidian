@@ -1,5 +1,5 @@
 import type * as DocxModule from "docx";
-import type { Still, StillCalloutKind } from "../../../shared/still.ts";
+import type { Still, StillCalloutKind } from "../../shared/still.ts";
 import type { BuildContext } from "./context.ts";
 import { clampPictureSize } from "./images.ts";
 import { buildDisplayMath } from "./math.ts";
