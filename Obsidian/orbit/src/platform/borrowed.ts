@@ -13,6 +13,7 @@ export interface VaultConfigApi {
 
 export interface SyncPluginApi {
   readonly enabled: boolean;
+  readonly instance?: { readonly dataLoaded?: boolean; readonly vaultId?: string | null };
 }
 
 export interface SecretDeleteApi {

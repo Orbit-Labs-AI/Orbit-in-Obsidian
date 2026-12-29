@@ -181,6 +181,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Name | undefined>>
   : [T] extends [boolean] ? { readonly on: Name; readonly off: Name }
   : [T] extends [string] ? (string extends T ? { readonly some: Name; readonly none?: Name } : { readonly [Option in T]: Name })
+  : [T] extends [string | null] ? { readonly some: Name; readonly none: Name; readonly undecided: Name }
   : [T] extends [number] ? { readonly some: Name; readonly none?: Name }
   : { readonly none: Name; readonly one: Name; readonly some: Name };
 

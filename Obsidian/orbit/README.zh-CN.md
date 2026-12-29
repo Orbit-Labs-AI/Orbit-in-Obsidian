@@ -72,6 +72,10 @@ npm run test:apps
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
+## 同步与备份
+
+[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
+
 ## 代码放在哪里
 
 `src/main.ts` 负责组装插件。各目录可以导入自身文件。[导入规则](scripts/policy.ts)列出了 Obsidian 提供的 CodeMirror 和 Lezer 包。这些包的导入规则与 `obsidian` 相同，构建时不打入插件。禁止重新导出外部包。各目录还可导入以下依赖：

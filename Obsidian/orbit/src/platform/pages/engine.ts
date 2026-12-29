@@ -1,3 +1,5 @@
+import type { Guard } from "../../contracts/guard.ts";
+import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
@@ -25,10 +27,17 @@ export interface LooseWords {
   saved?(whole: string): void;
 }
 
+export interface NoteLanding {
+  readonly guard: Pick<Guard, "beforeWrite">;
+  install(ready: () => boolean): Promise<void>;
+}
+
 export interface PagesHostAdapter {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
+  readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly requiresLanding?: boolean;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -36,8 +45,8 @@ export interface PagesHostAdapter {
   exists(path: string): Promise<boolean>;
   read(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array | null>;
-  writeBytes(path: string, bytes: Uint8Array | null): Promise<void>;
-  process(path: string, origin: Origin, work: (found: string) => string | null): Promise<void>;
+  writeBytes(path: string, bytes: Uint8Array | null, install?: () => Promise<void>): Promise<void>;
+  process(path: string, origin: Origin, work: (found: string) => string | null, ownBase?: string): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
   looseOf(path: string): readonly LooseWords[];
   departing(path: string): readonly LooseWords[];
@@ -65,6 +74,7 @@ interface Page {
   readonly leaving: Set<Leaving>;
   composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
   base: string | undefined;
+  joined?: boolean;
   closing: LooseWords[];
   torn: TornWrite | undefined;
   waiting: Origin | undefined;
@@ -330,6 +340,12 @@ export class PagesEngine {
         const disk = recover(page, found);
         const panes = this.#adapter.panesOf(page.path);
         if (panes.some(item => item.isComposing())) continue;
+        if (this.#adapter.protection?.excluded(page.path)) {
+          const raw = panes.length ? patchRaw(disk, panes[0]!.text()) : disk;
+          const step = work({ raw, panes: [] });
+          if (step.write !== null) this.#adapter.protection.check(page.path);
+          return step.then(false);
+        }
         const done = panes.length
           ? await this.#turnOpen(page, disk, panes, origin, work, ended)
           : this.#wordsOf(page).length ? undefined : await this.#turnClosed(page, disk, origin, work, ended);
@@ -407,6 +423,7 @@ export class PagesEngine {
       });
       if (outcome.is === "written") {
         page.base = this.#adapter.panesOf(page.path).length ? write : undefined;
+        page.joined = false;
         for (const item of panes) item.markSaved?.(write, target);
         this.#rest.markSaved(page.path, target);
       }
@@ -465,23 +482,40 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
-  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null): Promise<boolean> {
+  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
-    const { signal } = this.#adapter;
-    if (!clean || signal.aborted) return false;
+    const { signal, protection } = this.#adapter;
+    if (!clean || signal.aborted || this.#adapter.requiresLanding && !landing) return false;
     return await this.#on(clean, async page => {
-      if (!await this.#waitNotComposing(page, signal)) return false;
-      if (!this.#adapter.panesOf(page.path).length && this.#wordsOf(page).length && !await this.#save(page)) return false;
-      const found = await this.#adapter.readBytes(page.path);
-      const panes = this.#adapter.panesOf(page.path);
-      if (page.gone || signal.aborted || !isSeen(found) || panes.some(item => item.isComposing())) return false;
+      const panes = this.#adapter.panesOf(clean);
+      if (panes.some(item => item.isComposing())) return false;
+      if (!panes.length && this.#wordsOf(page).length && !await this.#save(page)) return false;
+      const found = await this.#adapter.readBytes(clean);
+      if (!isSeen(found)) return false;
       const now = found && new TextDecoder().decode(found);
       const next = bytes && new TextDecoder().decode(bytes);
-      const plan = this.#plan(page, next ?? now ?? "", panes);
-      if (plan.clashes.length || (next === null && (page.leaving.size || plan.text !== plain(now ?? "")))) return false;
-      if (now !== null) this.#rest.seedKnown(page.path, plain(now));
-      await this.#adapter.writeBytes(page.path, bytes);
-      if (next !== null && !page.gone) this.#take(page, next, CARRIER);
+      const current = this.#adapter.panesOf(clean);
+      if (page.gone || page.path !== clean || signal.aborted || current.some(item => item.isComposing())) return false;
+      const plan = this.#plan(page, next ?? now ?? "", current);
+      const drafts = this.#unsaved(page);
+      if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
+      const ready = () => {
+        if (page.gone || page.path !== clean || signal.aborted || this.#adapter.panesOf(clean).some(item => item.isComposing())) return false;
+        const latest = this.#unsaved(page);
+        return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+      };
+      if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
+      else if (found && protection) await protection.keep(clean, found, "carrier");
+      if (landing && drafts.length) {
+        if (!ready()) return false;
+        for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+      }
+      if (found && (landing || protection) || landing && drafts.length) {
+        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+      }
+      if (now !== null) this.#rest.seedKnown(clean, plain(now));
+      await this.#adapter.writeBytes(clean, bytes, landing && (() => landing.install(ready)));
+      if (next !== null && !page.gone && page.path === clean) this.#take(page, next, CARRIER);
       return true;
     });
   }
@@ -517,6 +551,7 @@ export class PagesEngine {
 
   async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
     for (const [key, clash] of open) {
+      if (whole === undefined) await this.#adapter.protection?.keep(page.path, new TextEncoder().encode(clash.ours), "merge");
       const id = page.kept.get(key)?.id ?? crypto.randomUUID();
       await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
       page.kept.set(key, { id, other: clash.theirs });
@@ -548,6 +583,7 @@ export class PagesEngine {
   async #saved(page: Page, plan: Plan, raw: string): Promise<void> {
     const panes = this.#adapter.panesOf(page.path);
     page.base = panes.length ? raw : undefined;
+    page.joined = false;
     page.closing = [];
     for (const words of plan.loose) words.saved?.(plan.text);
     for (const item of panes) item.markSaved?.(raw, plan.text);
@@ -598,6 +634,7 @@ export class PagesEngine {
     const told = this.#rest.latest(page.path) ?? panes[0]?.text() ?? plan.loose[0]?.base ?? null;
     if (panes.length) {
       if (!this.#show(page, panes, plan.text, "orbit.sync")) return false;
+      if (page.base !== disk && plan.text !== plain(disk)) page.joined = true;
       page.base = disk;
       page.closing = [];
       for (const key of clashKeys(plan.clashes).keys()) page.settled.add(key);
@@ -687,7 +724,7 @@ export class PagesEngine {
         if (wanted === null || wanted === found) return null;
         page.torn = { bom, was: recover(page, found), wanted };
         return inMark(wanted, bom);
-      });
+      }, origin === OTHER && !page.joined ? page.base ?? this.#wordsOf(page)[0]?.base : undefined);
       page.torn = undefined;
       return true;
     } catch (error) {

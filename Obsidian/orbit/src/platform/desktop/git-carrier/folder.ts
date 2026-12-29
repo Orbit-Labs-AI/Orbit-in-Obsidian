@@ -1,0 +1,326 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat as targetStat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import { blobId } from "../git/index.ts";
+import { most, neverMoves } from "./left-out.ts";
+import type { HeldWhy } from "../../../contracts/sync.ts";
+
+interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
+interface Read { readonly seen: Seen; readonly bytes?: Buffer }
+const absent = (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; };
+const stat = (file: string) => lstat(file, { bigint: true }).catch(absent);
+const stamp = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
+const inode = (s: BigIntStats) => s.dev + ":" + s.ino;
+const clone = (from: string, to: string) => copyFile(from, to, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+export function fileIssue(error: unknown): HeldWhy {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (["EBUSY", "EPERM", "EACCES", "ENOENT", "EMFILE", "ENFILE", "EAGAIN"].includes(code ?? "")) return "busy";
+  if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
+  if (code === "EEXIST") return "uncertain";
+  if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP"].includes(code ?? "")) return "name";
+  throw error;
+}
+const busy = () => Object.assign(new Error("File changed"), { code: "EBUSY" });
+
+async function flush(path: string) {
+  if (process.platform === "win32") return;
+  const handle = await open(path, "r");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
+export class Folder {
+  readonly files = new Map<string, Seen>();
+  readonly blocked = new Map<string, HeldWhy>();
+  readonly #clean = new Map<string, { path: string; stamp: string } | null>();
+  readonly #questions = new Map<string, string>();
+  readonly #root: string;
+  readonly #format: string;
+  readonly #landing: string;
+  readonly #rules: string[];
+  readonly #marks = new Map<string, string>();
+  readonly #blobs = new Map<string, string>();
+  policy = "";
+  readonly #frozen = new Map<string, Buffer>();
+  #staged = false;
+
+  constructor(root: string, format: string, gitDir: string, common: string, excludes?: string) {
+    this.#root = root;
+    this.#format = format;
+    this.#landing = join(gitDir, ".orbit-landing");
+    const git = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git");
+    this.#rules = [join(common, "info/exclude"), join(common, "info/attributes"), join(git, "attributes"),
+      excludes ? resolve(root, excludes.replace(/^~(?=[/\\])/, homedir())) : join(git, "ignore")];
+  }
+
+  get pending() { return this.#staged; }
+
+  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>): Promise<string[]> {
+    const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
+    const pending = new Map<string, Seen | null>(), queue = found.values();
+    this.#frozen.clear();
+    let room = 64 * 1024 * 1024;
+    const workers = await Promise.allSettled(Array.from({ length: 16 }, async () => {
+      for (const path of queue) {
+        signal.throwIfAborted();
+        const old = this.files.get(path);
+        if (neverMoves(path)) continue;
+        if (!all) this.blocked.delete(path);
+        let read;
+        try { read = all || await this.eligible(path) ? await this.#read(join(this.#root, path), path, old) : null; }
+        catch (error) { this.blocked.set(path, fileIssue(error)); failed?.(path); continue; }
+        if (read?.bytes && read.seen.oid !== shared?.get(path) && read.bytes.length <= room) {
+          room -= read.bytes.length;
+          this.#frozen.set(path, read.bytes);
+        }
+        if (old !== read?.seen) pending.set(path, read?.seen ?? null);
+      }
+    }));
+    for (const worker of workers) if (worker.status === "rejected") throw worker.reason;
+    if (all) for (const path of this.files.keys()) if (!found.has(path)) pending.set(path, null);
+    const changed: string[] = [];
+    for (const [path, now] of pending) {
+      if (now?.oid !== this.files.get(path)?.oid) changed.push(path);
+      if (now) this.files.set(path, now); else this.files.delete(path);
+    }
+    return changed;
+  }
+
+  async eligible(path: string, create = false) {
+    if (neverMoves(path)) return false;
+    let dir = this.#root;
+    for (const name of path.split("/").slice(0, -1)) {
+      const parent = dir;
+      dir = join(dir, name);
+      let entry = await stat(dir);
+      if (!entry && create) {
+        await mkdir(dir).catch(error => { if (error.code !== "EEXIST") throw error; });
+        await flush(parent);
+        entry = await stat(dir);
+      }
+      if (!entry) return !create;
+      if (!entry.isDirectory() || await stat(join(dir, ".git"))) return false;
+    }
+    const file = await stat(join(this.#root, path));
+    return !file || file.isFile();
+  }
+
+  async unchanged(path: string) {
+    if (!await this.eligible(path)) return false;
+    const now = await stat(join(this.#root, path)), seen = this.files.get(path);
+    return now ? seen?.stamp === stamp(now) : !seen;
+  }
+
+  async frozen(path: string) {
+    const bytes = this.#frozen.get(path);
+    if (bytes) return bytes;
+    if (!this.files.has(path)) return null;
+    if (!await this.eligible(path)) throw busy();
+    const read = await this.#read(join(this.#root, path), path);
+    if (!read?.bytes || read.seen.oid !== this.files.get(path)?.oid) throw busy();
+    return read.bytes;
+  }
+
+  release() { this.#frozen.clear(); }
+
+  async #read(file: string, path: string, old?: Seen): Promise<Read | null> {
+    const before = await stat(file);
+    if (!before) return null;
+    if (!before.isFile()) throw busy();
+    const id = stamp(before);
+    if (old?.stamp === id) return { seen: old };
+    if (before.size > most) return { seen: { oid: "too-large", bytes: Number(before.size), sum: "", stamp: id } };
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let bytes;
+    try {
+      if (stamp(await handle.stat({ bigint: true })) !== id) throw busy();
+      bytes = await handle.readFile();
+    } finally { await handle.close(); }
+    const after = await stat(file);
+    if (!after || stamp(after) !== id || BigInt(bytes.length) !== after.size) throw busy();
+    const sum = path.startsWith("Orbit/") ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
+    return { bytes, seen: { oid: blobId(this.#format, bytes), bytes: bytes.length, sum, stamp: id } };
+  }
+
+  async #walk(signal: AbortSignal) {
+    const found = new Set<string>(), folders = [""], rules = [...this.#rules];
+    this.blocked.clear();
+    for (let folder; (folder = folders.pop()) !== undefined;) {
+      signal.throwIfAborted();
+      const entries = await readdir(join(this.#root, folder), { withFileTypes: true });
+      if (folder && entries.some(entry => entry.name === ".git")) { this.blocked.set(folder, "name"); continue; }
+      for (const entry of entries) {
+        const name = process.platform === "darwin" ? entry.name.normalize("NFC") : entry.name;
+        const path = (folder && folder + "/") + name;
+        if (name === ".gitignore" || name === ".gitattributes") rules.push(join(this.#root, path));
+        const why = neverMoves(path);
+        if (why === "hidden" || why === "excluded") continue;
+        if (why || !entry.isFile() && !entry.isDirectory()) this.blocked.set(path, "name");
+        else if (entry.isDirectory()) folders.push(path);
+        else found.add(path);
+      }
+    }
+    const marks: string[] = [];
+    this.#marks.clear();
+    this.#blobs.clear();
+    for (const file of rules) {
+      const status = await stat(file);
+      if (!status) continue;
+      this.#marks.set(file, stamp(status));
+      marks.push(file, stamp(status));
+      if (file.endsWith(".gitignore") && status.isFile() && status.size < 1_048_576) {
+        const bytes = await readFile(file).catch(error => { fileIssue(error); return null; });
+        if (bytes) this.#blobs.set(file, blobId(this.#format, bytes));
+      }
+    }
+    this.policy = JSON.stringify(marks);
+    return found;
+  }
+
+  matches(rules: ReadonlyMap<string, string>) {
+    for (const [path, oid] of rules) if (this.#blobs.get(join(this.#root, path)) !== oid) return false;
+    return true;
+  }
+
+  async unchangedRules(paths: string[]) {
+    const files = new Set(this.#rules);
+    for (const path of paths) for (let dir = dirname(join(this.#root, path)); ; dir = dirname(dir)) {
+      files.add(join(dir, ".gitignore")).add(join(dir, ".gitattributes"));
+      if (dir === this.#root || dir === dirname(dir)) break;
+    }
+    for (const path of files) {
+      const now = await stat(path);
+      if ((now && stamp(now)) !== (this.#marks.get(path) ?? null)) return false;
+    }
+    return true;
+  }
+
+  async inUse(paths: string[], displaced = false) {
+    const held = new Set<string>();
+    for (let i = 0; i < paths.length; i += 96) {
+      const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
+      const windows = process.platform === "win32";
+      const program = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
+        : process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
+      const args = windows ? ["-NoProfile", "-NonInteractive", "-Command",
+        "$i=0; foreach ($f in (ConvertFrom-Json $env:ORBIT_PATHS)) { try { [IO.File]::Open($f,'Open','Read','None').Dispose() } catch { $i }; $i++ }"]
+        : ["-nP", "-Fi", "--", ...files];
+      const result = await promisify(execFile)(program, args, { windowsHide: true, timeout: 5000,
+        env: windows ? { ...process.env, ORBIT_PATHS: JSON.stringify(files) } : process.env,
+      }).catch(error => {
+        if (!windows && error.code === 1 && (!error.stderr || /WARNING:|No such file or directory/.test(error.stderr))) return { stdout: String(error.stdout) };
+        if (process.platform === "linux" && error.code === "ENOENT") return null;
+        return { stdout: "*" };
+      });
+      const ids = new Set(result?.stdout.split(/\s+/));
+      if (!result) for (const fd of await readdir("/proc/self/fd")) {
+        const info = await targetStat("/proc/self/fd/" + fd).catch(absent);
+        if (info) ids.add("i" + info.ino);
+      }
+      batch.forEach((path, n) => {
+        const key = displaced ? this.#clean.get(path) : this.files.get(path);
+        if (ids.has("*") || ids.has(windows ? String(n) : "i" + key?.stamp.split(":")[1])) held.add(path);
+      });
+    }
+    return held;
+  }
+
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean) {
+    if (!await this.eligible(path, !!bytes)) throw busy();
+    const file = join(this.#root, path), dir = join(this.#landing, randomUUID());
+    await mkdir(dir, { recursive: true });
+    this.#staged = true;
+    const part = join(dir, ".orbit-git-next.part"), prior = join(dir, "prior"), intent = join(dir, "intent");
+    const ready = join(dir, "ready"), install = join(ready, ".orbit-git-next.part");
+    if (bytes) {
+      const handle = await open(part, "wx");
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+      await mkdir(ready);
+      await clone(part, install);
+    }
+    const plan = await open(intent, "wx");
+    try { await plan.writeFile(JSON.stringify({ path, seen, next: bytes && inode((await stat(install))!) })); await plan.sync(); }
+    finally { await plan.close(); }
+    await flush(dir);
+    await written();
+    if (seen && (await this.inUse([path])).size) throw busy();
+    if (!await this.unchanged(path) || readyNow && !readyNow()) throw busy();
+    if (seen) {
+      await rename(file, prior);
+      if ((await this.#read(prior, path))?.seen.oid !== seen) throw busy();
+    }
+    if (bytes) await link(install, file);
+    await rename(intent, join(dir, "done"));
+    if (bytes) await rm(install);
+    await flush(dirname(file));
+    return true;
+  }
+
+  async recover() {
+    const landed: string[] = [], doubtful = new Set<string>();
+    const stage = await stat(this.#landing);
+    if (!stage?.isDirectory()) return { landed, doubtful };
+    this.#staged = true;
+    for (const id of await readdir(this.#landing)) {
+      const dir = join(this.#landing, id), prior = join(dir, "prior");
+      if (!/^[a-f0-9-]{36}$/.test(id) || !(await stat(dir))?.isDirectory()) continue;
+      const done = await readFile(join(dir, "done"), "utf8").catch(absent);
+      const plan = done ?? await readFile(join(dir, "intent"), "utf8").catch(absent);
+      const moved = await stat(prior);
+      if (!plan?.endsWith("}")) { if (!moved) this.#clean.set(dir, null); continue; }
+      const { path, seen, next } = JSON.parse(plan);
+      if (this.#clean.has(dir)) continue;
+      if (!await this.eligible(path)) { doubtful.add(path); continue; }
+      const file = join(this.#root, path), current = await stat(file);
+      const installed = !!done || !!(next && current && inode(current) === next);
+      try {
+        if (!installed && moved && !current) await link(prior, file);
+        const changed = moved && (await this.#read(prior, path))?.seen.oid !== seen;
+        const third = !installed && current && (moved || !seen) && (await this.#read(file, path))?.seen.oid !== seen;
+        if (changed || third || await stat(join(dir, "question"))) {
+          await this.#keep(path, dir);
+          doubtful.add(path);
+          continue;
+        }
+        if (installed) landed.push(path);
+        this.#clean.set(dir, installed && moved ? { path, stamp: stamp(moved) } : null);
+      } catch (error) { this.blocked.set(path, fileIssue(error)); doubtful.add(path); }
+    }
+    return { landed, doubtful };
+  }
+
+  async #keep(path: string, dir: string) {
+    this.#questions.set(path, dir);
+    const marker = join(dir, "question"), prior = join(dir, "prior");
+    if (!await stat(marker)) await writeFile(marker, "", { flag: "wx" });
+    if (!await stat(prior)) return;
+    const file = join(this.#root, path), ext = extname(file);
+    const copy = file.slice(0, file.length - ext.length) + " (Orbit kept " + basename(dir) + ")" + ext;
+    if (!await stat(copy) && await this.eligible(path)) await link(prior, copy);
+  }
+
+  doubtful(path: string) { return this.#questions.has(path); }
+
+  resolved(path: string) {
+    const dir = this.#questions.get(path);
+    if (dir) { this.#clean.set(dir, null); this.#questions.delete(path); }
+  }
+
+  async finish() {
+    const doubtful = new Set<string>();
+    const open = await this.inUse([...this.#clean].flatMap(([dir, prior]) => prior ? [dir] : []), true);
+    for (const [dir, prior] of this.#clean) {
+      const now = prior && await stat(join(dir, "prior"));
+      if (prior && now && (open.has(dir) || stamp(now) !== prior.stamp)) {
+        await this.#keep(prior.path, dir);
+        doubtful.add(prior.path);
+      } else await rm(dir, { recursive: true, force: true });
+      this.#clean.delete(dir);
+    }
+    this.#staged = false;
+    return doubtful;
+  }
+}
