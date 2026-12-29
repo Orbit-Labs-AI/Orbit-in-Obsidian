@@ -1,7 +1,7 @@
 import { policyChanged } from "../../contracts/guard.ts";
 import {
   handOverDialog, handOverMaintainers, heldConfigChanged, pinSignersOp, protectedPathsDialog, protectionLimits,
-  signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths,
+  signersChanged, signersDialog, signerStates, signerStatusOp, teamGuardStatus, updateProtectedPaths, validProtectionEntry,
 } from "../../contracts/guard-team.ts";
 import { listDevices } from "../../contracts/identity.ts";
 import { Refusal, undo, type Draw, type Line, type Lines, type Of, type Stay } from "../../kernel/index.ts";
@@ -9,7 +9,6 @@ import {
   ActionRow, AlertBar, asWritten, Button, confirm, h, lastPress, list, LoadingState, mount, Page, pair, Picker,
   SettingIntro, SettingListEditor, state, Switch, toast, type From, type Words,
 } from "../../ui/index.ts";
-import { validProtectionEntry } from "./protected.ts";
 
 type Status = Of<typeof teamGuardStatus.output>;
 const failure = (error: unknown) => error instanceof Refusal ? error.says : { zh: "操作未完成，请重试。", en: "Could not complete the action. Try again." };
