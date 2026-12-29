@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type State } from "../../component.ts";
 import { entryAction, entryGrid, entryName, entryWords, factCell, groupCount, moreActions, type EntryCells, type EntryLayout } from "../../entry-grid.ts";
-import { drawCell, entryProps, isNothing, type Entries, type Fact, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Cell, type Entries, type Fact, type Row } from "../../entries.ts";
 import { hint, isCut } from "../../hint.ts";
 import { needing, TEXT_PX, type CheckedFacts } from "../../needs.ts";
 import { standing } from "../../outline.ts";
@@ -38,18 +38,22 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
   const name = createElement("div", { ...at("name"), role: "gridcell" }, begin,
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
-  if (!slim) return [
-    name,
-    facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
-    acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
-  ];
+  const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
+  if (!slim) {
+    const lost = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [shown({ fact, words: drawn[place] })]);
+    return [
+      name,
+      facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
+      acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
+      lost.length > 0 && cell("under", lost),
+    ];
+  }
   /** Two at most stand below the name: quiet words at the left and what ends the line, such as a day, at the right. */
   const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
-  const fact = ({ fact, words }: typeof told[number], last: boolean) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
-  const second = [...quiet, ...first.map(one => fact(one, false)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
   /** A day alone needs no line of its own: it ends the first one. */
-  const under = second.length && end ? [...second, fact(end, true)] : second;
-  return [name, !second.length && end && cell("end", fact(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
+  const under = second.length && end ? [...second, shown(end, true)] : second;
+  return [name, !second.length && end && cell("end", shown(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 export const List = component({
