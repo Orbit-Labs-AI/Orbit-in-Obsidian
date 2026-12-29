@@ -90,6 +90,7 @@ test("one capable device per person suffices for decisions, but a second active 
   const answer = await call(listDevices, {});
   equal(answer.team?.tieBreaker, "bea");
   equal(answer.team?.changedAt, at(1));
+  equal(answer.team?.decisionFormat, 1);
   deepStrictEqual(answer.team?.maintainers, ["bea"]);
   deepStrictEqual(answer.team?.decisionWaiting, []);
   deepStrictEqual(answer.storeWaiting, ["bea"]);
@@ -100,6 +101,8 @@ test("one capable device per person suffices for decisions, but a second active 
   await call(checkFormat, { format: "store" });
   files.set(`Collaboration/state/accounts/bea/view--${id}.json`, { schema: 1, namespace: "view", login: "bea", device: id, entries: { view: ["x", Date.parse(at(1))] } });
   await rejects(call(checkFormat, { format: "store" }), { reason: "not-ready" });
+  files.set("Collaboration/team/team.json", { schema: 1, decisionFormat: 2, decisionFormatBy: "bea", decisionFormatAt: at(2), tieBreaker: "bea", changedBy: "bea", changedAt: at(1) });
+  equal((await call(listDevices, {})).team?.decisionFormat, 2);
 });
 
 test("uncertain activity blocks old builds and an unreadable device or settings file cannot approve a change", { tags: ["transfer.device-readiness", "transfer.decision-format-readiness"] }, async t => {

@@ -6,7 +6,7 @@ import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { createComment, createIssue, reviewPull, settleAttempt, type Account } from "../../../src/contracts/forge-act.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
+import { checkNote, listPublished, publications, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
 import { files, offer, Orbit, updateSettings, type FileInfo, type Files } from "../../../src/kernel/index.ts";
@@ -451,6 +451,45 @@ test("publish as PR creates one commit, resumes cleanly across a dropped PR repl
     account: account(), file, path: "notes/guide.md", as: "pull", repository: repo,
     into: first.out.number, to: plan2.files[0]!.to, title: plan2.title, sum: plan2.sum,
   }, { key: "pr-bob-conflict", press: press() })), { code: "changed" });
+});
+
+test("publish as a pull request updates the same open pull request with one branch PATCH and an updated record", { tags: ["forge.publish-guard", "forge.publish-pr", "forge.publish-record"] }, async t => {
+  const { fake, world, vault, me, press, account } = await desk(t, "solo");
+  vault.put("guide.md", "# Guide\nFirst version.");
+  const { out: { file } } = await world.finish(me().call(ensureFile, { path: "guide.md" }));
+  const p1 = (await world.finish(me().call(checkNote, { path: "guide.md", as: "pull" }))).out;
+  assert.deepEqual(p1.stops, []);
+  const first = await world.finish(me().call(publishNote, {
+    account: account(), file, path: "guide.md", as: "pull", repository: repo, to: p1.files[0]!.to, title: p1.title, sum: p1.sum,
+  }, { key: "pr-first", press: press() }));
+  assert.equal(first.out.as, "pull");
+  const pubBefore = [...me().all(publications)].filter(row => row.number === first.out.number);
+  assert.equal(pubBefore.length, 1);
+
+  vault.put("guide.md", "# Guide\nSecond version with more words.");
+  const p2 = (await world.finish(me().call(checkNote, { path: "guide.md", as: "pull", into: first.out.number }))).out;
+  assert.equal(p2.into?.number, first.out.number);
+  assert.equal(p2.into?.state, "open");
+  assert.deepEqual(p2.stops, []);
+
+  const reqBefore = fake.requests.length;
+  const second = await world.finish(me().call(publishNote, {
+    account: account(), file, path: "guide.md", as: "pull", repository: repo, into: first.out.number,
+    to: p2.files[0]!.to, title: p2.title, sum: p2.sum,
+  }, { key: "pr-second", press: press() }));
+  const sent = fake.requests.slice(reqBefore);
+  assert.equal(second.out.number, first.out.number);
+  assert.equal(second.out.as, "pull");
+  assert.equal(second.out.publication, first.out.publication);
+  assert.equal(sent.filter(r => r.method === "PATCH" && r.path.includes("/git/refs/heads/")).length, 1, "one PATCH of the branch");
+  assert.equal(sent.filter(r => r.method === "POST" && r.path.endsWith("/pulls")).length, 0, "no second pull request");
+  assert.equal(fake.items.filter(i => i.pull_request).length, 1);
+
+  const pubsAfter = [...me().all(publications)].filter(row => row.number === first.out.number);
+  assert.equal(pubsAfter.length, 1);
+  assert.notEqual(pubsAfter[0]!.sum, pubBefore[0]!.sum, "publication record updated");
+  const after = (await world.finish(me().call(checkNote, { path: "guide.md", as: "pull" }))).out;
+  assert.equal(after.files[0]?.there, "the same", "fake serves the new blob at the updated branch head");
 });
 
 test("publish as issue creates and updates the same issue, flags changedThere, and keeps both concurrent records", { tags: ["forge.publish-issue", "forge.publish-record"] }, async t => {

@@ -11,6 +11,7 @@
 {"old":"kernel/guard.install-team","to":"guard.install-team-vault"}
 {"old":"kernel/guard.personal-preflight","to":"guard.install-personal-preflight"}
 {"old":"kernel/sync.bridge-holds","to":"guard.mass-deletion"}
+{"old":"personal/orbit-personal/record/Orbit/data/scope.json","reader":"Obsidian/orbit/src/shared/install-preflight.ts#evaluateInstallPreflight","test":"Obsidian/orbit/test/modules/guard/install-check.test.ts#personal vault preflight validates store markers, folder identity, settings, scan scope, symlinks and build files"}
 {"old":"split/guard.split-top-folders","to":"guard.top-level-folders"}
 {"old":"sync/guard.excluded-folders","to":"guard.excluded-folders"}
 {"old":"sync/guard.git-attributes","to":"guard.git-attributes"}
@@ -28,3 +29,11 @@
 {"old":"sync/guard.unapproved-plugins","to":"guard.unapproved-plugins"}
 {"old":"sync/guard.unverified-device","to":"guard.unverified-device"}
 {"old":"sync/sync.mass-deletion","to":"guard.mass-deletion"}
+{"old":"team/orbit-sync/record/.git/hooks/pre-commit","reader":"Obsidian/orbit/src/platform/desktop/git/hooks.ts#syncHook","test":"Obsidian/orbit/test/modules/guard/git-guards.test.ts#only an intact managed hook is compatible with the carrier; an edited hook belongs to the user"}
+{"old":"team/orbit-sync/record/.gitattributes","reader":"Obsidian/orbit/src/modules/guard/place-rule.ts#evaluatePlaceRule","test":"Obsidian/orbit/test/modules/guard/protected.test.ts#protected paths enforce static and per-login/person exceptions, solo agent .obsidian guard, loop hold and beforeWrite preservation"}
+{"old":"team/orbit-sync/setting/protection.allow","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldProtectedKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#imports all 7 team core/old-stores fixtures once and is idempotent on second run","successor":"record:guard.protected"}
+{"old":"team/orbit-sync/setting/protection.gitHook","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldProtectedKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#imports all 7 team core/old-stores fixtures once and is idempotent on second run","successor":"record:guard.protected"}
+{"old":"team/orbit-sync/setting/protection.paths","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldProtectedKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#imports all 7 team core/old-stores fixtures once and is idempotent on second run","successor":"record:guard.protected"}
+{"old":"team/orbit-sync/setting/protection.topLevel","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldProtectedKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#imports all 7 team core/old-stores fixtures once and is idempotent on second run","successor":"record:guard.protected"}
+{"old":"team/orbit-sync/setting/signersPin","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldSignerPinKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#ui-19: takeover preserves the device trust root, commit and all three maintainer fingerprints","successor":["record:guard.signer-pin","operation:guard.pin-signers"]}
+{"old":"team/orbit-sync/setting/sync.maintainers","reader":"Obsidian/orbit/src/modules/guard/old.ts#oldMaintainersKind","test":"Obsidian/orbit/test/modules/guard/old.test.ts#imports all 7 team core/old-stores fixtures once and is idempotent on second run","successor":"record:guard.maintainers"}
