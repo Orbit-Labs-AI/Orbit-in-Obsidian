@@ -87,7 +87,7 @@ export class Exchange {
     const why = neverMoves(path);
     if (why && why !== "name") return;
     this.#open.add(path);
-    if (why) { this.held.set(path, why); return; }
+    if (why) { this.held.set(path, why); this.#refresh = true; return; }
     this.#touched.add(path);
     const was = this.#is.folder.files.get(path)?.oid ?? this.#there.get(path);
     if (byOrbit && was) this.#is.copy.removed.set(path, was);
@@ -363,7 +363,10 @@ export class Exchange {
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open;
-    const paths = [...candidates].filter(path => !neverMoves(path));
+    const paths = [...candidates].filter(path => {
+      const why = neverMoves(path);
+      return !why || why === "name" && folder.blocked.has(path) && Buffer.from(path).toString() === path;
+    });
     if (!paths.length) return;
     const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, folder.matches(this.#rules) ? undefined : this.#rules).catch(error => {
       if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;

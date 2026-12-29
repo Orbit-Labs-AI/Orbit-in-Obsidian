@@ -238,3 +238,15 @@ test("a fetched log must land and be read before anything leaves on older rules"
   assert.equal(await s.there(secret), null);
   assert.equal(await s.there("public.txt"), "public");
 });
+
+test("nonportable names get live Git ignore answers without being sent", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.write("Why?.md", "local");
+  await a.write("Why?.secret", "private");
+  await a.now();
+  assert.deepEqual([lookup?.("Why?.md"), lookup?.("Why?.secret")], [false, true]);
+  assert.equal(await s.at(s.server, "ls-tree", "-r", "--name-only", "main"), ".gitignore");
+  assert.equal(a.carrier.place("Why?.md")?.why, "name");
+});
