@@ -135,8 +135,8 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     requireBuild(/^[^/\\:\0]+$/.test(configDir) && configDir !== ".." && configDir !== ".");
     const file = configDir + "/plugins/orbit/" + name;
     if (desktop) {
-      const { ordinary } = await import("../desktop/system-build.ts");
-      await ordinary((adapter as FileSystemAdapter).getBasePath(), file);
+      const { requirePlainFile } = await import("../desktop/paths.ts");
+      await requirePlainFile((adapter as FileSystemAdapter).getBasePath(), file);
     }
     const stat = await adapter.stat(file);
     requireBuild(stat?.type === "file" && stat.size > 0 && stat.size <= 8_000_000);
