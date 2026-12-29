@@ -16,7 +16,7 @@ import { sanitizeFileName } from "./read.ts";
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
 const NEED_TITLE = { zh: "请给新笔记写标题。", en: "The new note needs a title." };
 const MISSING_BLANKS = { zh: "还有必须填写的空。", en: "A blank that has to be filled in is empty." };
-const CHANGED = { zh: "笔记在读取之后有修改，什么也没有写。", en: "The note has changed since it was read. Nothing was written." };
+const CHANGED = { zh: "笔记在读取后已有修改，未写入任何内容。", en: "The note has changed since it was read. Nothing was written." };
 const TASKS_FAILED = { zh: "笔记已写好，任务没有创建。再试一次只补上任务。", en: "The note is there, but its tasks weren't made. Trying again only adds the tasks." };
 const BUSY = { zh: "暂时无法写入这篇笔记。", en: "The note can't be written at this moment." };
 
