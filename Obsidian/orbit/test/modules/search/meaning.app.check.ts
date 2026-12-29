@@ -75,7 +75,7 @@ try {
       await hand.until("no matches before choosing model", () => /No matches|没有找到匹配/.test(document.querySelector(".orbit-search")?.textContent ?? ""));
       assert.equal(server.asked.length, 0);
       await searchFor("whales");
-      await hand.until("keyword hit Whale", () => /Whales/i.test(document.querySelector(".orbit-search mark")?.textContent ?? ""));
+      await hand.until("keyword hit Whale", () => [...document.querySelectorAll(".orbit-search mark")].some(el => /Whales/i.test(el.textContent ?? "")));
       assert.equal(server.asked.length, 0);
     }],
     ["own server, consent, and finding by meaning in both languages", async () => {
@@ -101,10 +101,11 @@ try {
       await hand.picture("meaning-finds");
     }],
     ["ranking model reorders finds after they are shown without adding or hiding any", async () => {
+      await call("model.choose", { work: "vectors", model: null }, true);
       await searchFor("harbour weather");
       await hand.until("all 8 Day notes shown", () => {
-        const lines = [...document.querySelectorAll(".orbit-search .orbit-list-line")];
-        return lines.length === 8;
+        const lines = [...document.querySelectorAll<HTMLElement>(".orbit-search .orbit-list-line")];
+        return lines.length === 8 && lines.every(el => (el.innerText ?? "").includes("Day "));
       });
       usualDays = await listTitles();
       assert.equal(usualDays.length, 8);
@@ -112,11 +113,13 @@ try {
       await call("model.choose", { work: "ranking", model: `${serverId}/bge-reranker-v2-m3` }, true);
       await agree("ranking");
       await searchFor("harbour weather");
+      for (const end = Date.now() + 10_000; Date.now() < end && server.asks("/rerank").length === 0;) await new Promise(done => setTimeout(done, 50));
+      assert.ok(server.asks("/rerank").length >= 1, "rerank request reached the stand-in server");
       await hand.until("reranked order visible", async (before: string[]) => {
         const lines = [...document.querySelectorAll<HTMLElement>(".orbit-search .orbit-list-line")]
           .map(el => el.dataset.id ?? el.innerText.split("\n")[0]?.trim() ?? "")
           .filter(Boolean);
-        return lines.length === before.length && JSON.stringify(lines) !== JSON.stringify(before);
+        return lines.length === before.length && lines.every(id => id.includes("Day ")) && JSON.stringify(lines) !== JSON.stringify(before);
       }, usualDays);
       const ranked = await listTitles();
       assert.ok(server.asks("/rerank").length >= 1);
