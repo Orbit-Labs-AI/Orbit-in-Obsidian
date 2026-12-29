@@ -35,3 +35,5 @@ If Orbit cannot tell whether an answer finished writing after an interruption, p
 Find chats by title, ordered by the latest exchange. A team chat shows the member who started it. Only that member can ask follow-up questions. Renaming, deleting and restoring apply to private chats. Stop active work before deleting one.
 
 Only the text in a team chat is shared. Source records, unfinished replies, drafts, model choices and attachments stay out of the shared conversation.
+
+Anyone who can read the vault or its history can read copies of private files. Before sharing either, check that both `Orbit-Ob/private/` and the older `Orbit/private/` are excluded and that no copies remain in the history.

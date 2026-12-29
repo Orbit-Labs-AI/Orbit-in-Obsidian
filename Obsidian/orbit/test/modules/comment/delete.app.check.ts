@@ -42,7 +42,7 @@ interface UiSnapshot {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function readLogActs(vaultDir: string): Promise<PersistedAct[]> {
-  const root = join(vaultDir, "Orbit", "log");
+  const root = join(vaultDir, "Orbit-Ob", "log");
   if (!existsSync(root)) return [];
   const acts: PersistedAct[] = [];
   for (const device of (await readdir(root)).sort()) {
@@ -552,7 +552,7 @@ export async function runCommentDeleteAppCheck() {
     );
     assert.equal(refusedUndo.text.includes("anchor"), false, "comment must remain deleted when toast undo is refused");
     const actsAfterMovedUndo = await readLogActs(session.vault);
-    assert.equal(actsAfterMovedUndo.length, actsBeforeMovedUndo.length, "refused toast undo must write nothing to Orbit/log");
+    assert.equal(actsAfterMovedUndo.length, actsBeforeMovedUndo.length, "refused toast undo must write nothing to Orbit-Ob/log");
     await captureShot(session, shotsDir, "undo-moved-360-light-zh");
 
     await dismissToasts(session);
