@@ -5,11 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 
-import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXECUTABLE_FILES, INSTALLER_BUNDLES, INSTALLER_FILES } from "./editions.mjs";
+import { BUILD_FILES, CHECKSUMS_FILE, CRLF_FILES, DEFAULT_EDITION, EDITIONS, EXECUTABLE_FILES, INSTALLER_BUNDLES, INSTALLER_FILES, RELEASE_DESCRIPTOR_FILE } from "./editions.mjs";
 
 const installerDir = path.dirname(fileURLToPath(import.meta.url));
 const obsidianRoot = path.resolve(installerDir, "..");
-const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal]";
+const USAGE = "Usage: node package-release.mjs --out <folder> [--label <version>] [--from <folder of built plugins>] [--edition team|personal|orbit]";
 const LABEL = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1;
 const DEFAULT_LINES = Object.freeze({
@@ -60,6 +60,7 @@ const isRegular = f => {
   const s = existsSync(f) ? lstatSync(f) : null;
   return Boolean(s?.isFile()) && !s.isSymbolicLink();
 };
+const sha256Hex = data => createHash("sha256").update(data).digest("hex");
 
 function insideWorkTree(folder) {
   for (let at = path.resolve(folder); ; at = path.dirname(at)) {
@@ -86,26 +87,61 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
   if (workTree) throw new Error(`${target} is inside the Git work tree ${workTree}; write release files outside any repository`);
   if (existsSync(target) && readdirSync(target).length) throw new Error(`${target} is not empty`);
   const assets = new Map();
+  let unified = null;
   for (const id of edition.plugins) {
-    const candidates = from ? [id, edition.folders[id]] : [edition.folders[id]];
+    const candidates = from ? (edition.plugins.length === 1 ? [id, edition.folders[id], ""] : [id, edition.folders[id]]) : [edition.folders[id]];
     const folder = candidates.map(n => path.join(from || obsidianRoot, n)).find(f => isRegular(path.join(f, "manifest.json")));
     if (!folder) throw new Error(`no build of ${id} in ${from || obsidianRoot}`);
     for (const name of BUILD_FILES) if (!isRegular(path.join(folder, name))) throw new Error(`${folder} lacks ${name}`);
-    const manifest = JSON.parse(readFileSync(path.join(folder, "manifest.json"), "utf8"));
+    const built = Object.fromEntries(BUILD_FILES.map(n => [n, readFileSync(path.join(folder, n))]));
+    const manifest = JSON.parse(built["manifest.json"].toString("utf8"));
     if (manifest.id !== id) throw new Error(`${folder} holds the manifest of ${manifest.id}, not ${id}`);
+    if (editionName === "orbit") {
+      if (manifest.version !== label) throw new Error(`${folder} carries version ${manifest.version}, expected ${label}`);
+      if (typeof manifest.name !== "string" || !manifest.name) throw new Error(`${folder} lacks a valid manifest name`);
+      if (typeof manifest.minAppVersion !== "string" || !manifest.minAppVersion) throw new Error(`${folder} lacks a valid manifest minAppVersion`);
+      for (const n of BUILD_FILES) if (!built[n].length) throw new Error(`${folder} has an empty ${n}`);
+    }
     const name = id === "orbit-personal" ? `${id}-${label}-plugin.zip` : `${id}-${label}.zip`;
-    assets.set(name, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: readFileSync(path.join(folder, n)) }))]));
+    assets.set(name, zipArchive([{ name: `${id}/` }, ...BUILD_FILES.map(n => ({ name: `${id}/${n}`, data: built[n] }))]));
+    if (editionName === "orbit") {
+      for (const n of BUILD_FILES) assets.set(n, built[n]);
+      unified = {
+        manifest,
+        archive: name,
+        pluginFiles: Object.fromEntries(BUILD_FILES.map(n => [n, { size: built[n].length, sha256: sha256Hex(built[n]) }])),
+      };
+    }
   }
   const tag = `${edition.tagPrefix}${label}`, pinned = label.includes("-") ? tag : "";
   for (const name of INSTALLER_FILES) assets.set(name, Buffer.from(installerText(name, editionName, pinned), "utf8"));
   for (const [bundle, names] of Object.entries(INSTALLER_BUNDLES)) {
     assets.set(bundle, zipArchive(names.map(n => ({ name: n, data: assets.get(n), mode: EXECUTABLE_FILES.includes(n) ? 0o100755 : 0o100644 }))));
   }
+  if (unified) {
+    const assetEntries = Object.fromEntries(
+      [...assets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([name, data]) => [name, { size: data.length, sha256: sha256Hex(data) }]),
+    );
+    const descriptor = {
+      schema: 1,
+      id: unified.manifest.id,
+      name: unified.manifest.name,
+      version: label,
+      tag,
+      minAppVersion: unified.manifest.minAppVersion,
+      prerelease: label.includes("-"),
+      archive: unified.archive,
+      pluginFiles: unified.pluginFiles,
+      assets: assetEntries,
+    };
+    assets.set(RELEASE_DESCRIPTOR_FILE, Buffer.from(`${JSON.stringify(descriptor, null, 2)}\n`, "utf8"));
+  }
   mkdirSync(target, { recursive: true });
   const sums = [];
   for (const [name, data] of [...assets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     writeFileSync(path.join(target, name), data, { mode: EXECUTABLE_FILES.includes(name) ? 0o755 : 0o644 });
-    sums.push(`${createHash("sha256").update(data).digest("hex")}  ${name}`);
+    sums.push(`${sha256Hex(data)}  ${name}`);
     log(`${name}  ${data.length} bytes`);
   }
   writeFileSync(path.join(target, CHECKSUMS_FILE), `${sums.join("\n")}\n`);

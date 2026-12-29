@@ -13,10 +13,12 @@ import {
   service,
   setting as declareSetting,
   shape,
+  way,
   text as line,
   whole as count,
   writes,
   give,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -180,6 +182,7 @@ export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Name | undefined>>
   : [T] extends [boolean] ? { readonly on: Name; readonly off: Name }
   : [T] extends [string] ? (string extends T ? { readonly some: Name; readonly none?: Name } : { readonly [Option in T]: Name })
+  : [T] extends [string | null] ? { readonly some: Name; readonly none: Name; readonly undecided: Name }
   : [T] extends [number] ? { readonly some: Name; readonly none?: Name }
   : { readonly none: Name; readonly one: Name; readonly some: Name };
 
@@ -250,11 +253,13 @@ export type LineWord =
   | {
       readonly now: string;
       readonly name: Name;
+      readonly offer?: string;
       readonly choose: readonly {
         readonly id: string;
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
+        readonly sample?: Sample;
       }[];
     };
 
@@ -272,7 +277,7 @@ export type Line =
       readonly opens?: Press;
       readonly acts?: readonly Press[];
     }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
@@ -540,6 +545,7 @@ export const config = declare({
   gives: [
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
+    way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     switchOff,
   ],
   skill: {

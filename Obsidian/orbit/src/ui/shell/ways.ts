@@ -1,8 +1,8 @@
 import type { Menu, Plugin } from "obsidian";
-import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type Way } from "../../kernel/index.ts";
+import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
-import { inLanguage, type Language, type Words } from "../words.ts";
-import { absence, gone, pair } from "./absence.ts";
+import { inLanguage, pair, type Language, type Words } from "../words.ts";
+import { absence, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -38,7 +38,7 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
 export const goes = (offers: Offers, way: AnyWay, about?: Json) => absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way, about);
 const offered = (offers: Offers, way: AnyWay, about?: Json) => !(goes(offers, way, about) instanceof Refusal);
 /** Obsidian keeps a command that only lacks what is open now, so that its hotkey can be set and pressed at any time. */
-const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs
+const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs && !offers.note
   ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
@@ -58,6 +58,11 @@ export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, abo
   });
 }
 
+const rankOf = ({ what }: Declared) => (what.data as ViewData).rank;
+export const isSide = ({ what }: Declared) => (what.data as ViewData).place === "side";
+/** The views that are places, in their order, those beside the notes last; with `orbit` only those that are there now for this person, by the question that every way is asked. */
+export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
+
 /** A menu of Obsidian gets the same lines, in one group of its own. */
 export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Language, press: (line: Line, event: Event) => void) {
   for (const line of lines.flat()) menu.addItem(item => {
@@ -70,7 +75,7 @@ export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], langua
 type Known = { readonly item: AnyWay; end(): void };
 type Inside = {
   readonly commands: { readonly commands: Readonly<Record<string, unknown>> };
-  readonly hotkeyManager: { readonly customKeys?: Readonly<Record<string, Hotkey[] | undefined>> };
+  readonly hotkeyManager: { readonly customKeys?: Hotkeys; readonly defaultKeys?: Hotkeys };
   readonly workspace: { readonly leftRibbon: { removeRibbonAction(id: string): void } };
 };
 
@@ -78,14 +83,15 @@ type Inside = {
 export const oldCommand = (key: string) => /^[^/]+\/([^/]+)\/command\/(.+)$/.exec(key)?.slice(1).join(":");
 
 type Hotkey = { modifiers: import("obsidian").Modifier[]; key: string };
+type Hotkeys = Readonly<Record<string, Hotkey[] | undefined>>;
 const pressedAs = ({ modifiers, key }: Hotkey) => [...[...modifiers].sort(), key.toLowerCase()].join("+");
 /** What the person has set for the old commands, even if that is none; else the one it is declared with, unless he has given those keys to something. Nothing while an old command still stands there. */
-export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Readonly<Record<string, Hotkey[] | undefined>> = {}): Hotkey[] {
+export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Hotkeys = {}, defaults: Hotkeys = {}): Hotkey[] {
   const old = [...new Set([...data.replaces ?? [], ...data.invokes.replaces ?? []].flatMap(key => oldCommand(key) ?? []))], mine = old.flatMap(id => custom[id] ? [id] : []);
   if (mine.length) return mine.filter(id => !Object.hasOwn(known, id)).flatMap(id => custom[id]!);
   if (!data.hotkey || old.some(id => Object.hasOwn(known, id))) return [];
   const parts = data.hotkey.split("+"), own: Hotkey = { modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! };
-  return Object.values(custom).some(keys => keys?.some(one => pressedAs(one) === pressedAs(own))) ? [] : [own];
+  return Object.values({ ...defaults, ...custom }).some(keys => keys?.some(one => pressedAs(one) === pressedAs(own))) ? [] : [own];
 }
 
 /** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered, and commands that wait for an open note. */
@@ -115,7 +121,7 @@ export class Ways {
 
   #command(way: AnyWay) {
     const { app } = this.#plugin, { commands, hotkeyManager } = app as unknown as Inside;
-    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys);
+    const hotkeys = hotkeysOf(way, commands.commands, hotkeyManager.customKeys, hotkeyManager.defaultKeys);
     this.#plugin.addCommand({
       id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
       checkCallback: asks => {

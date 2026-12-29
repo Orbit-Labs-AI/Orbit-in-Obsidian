@@ -1,4 +1,4 @@
-import type { App } from "obsidian";
+import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Component, htmlToMarkdown, MarkdownRenderer } from "./internals.ts";
 import { fieldLife } from "./ports.ts";
 import {
@@ -24,7 +24,7 @@ import {
   type CoreOptions,
 } from "./core.ts";
 import { picked, picksOf, repicked } from "./picks.ts";
-import { choose, openedAll } from "./triggers.ts";
+import { choose, collectTriggerFound, openedAll, readTriggerPrefix } from "./triggers.ts";
 import type { Asking, Trigger } from "./types.ts";
 
 const INLINE: readonly [RegExp, string][] = [
@@ -150,6 +150,27 @@ const inList =
   };
 
 const NEEDS_DRAWING = /!\[|\$|^\s*\||^> ?\[!|^\s*```/m;
+const MAX_LINK_CANDIDATES = 50;
+
+interface IndexedNote {
+  readonly file: TFile;
+  readonly label: string;
+  readonly detail: string;
+  lower?: string;
+  lowerPath?: string;
+}
+
+function isMarkdownFile(file: TAbstractFile): file is TFile {
+  return "extension" in file && (file as TFile).extension === "md";
+}
+
+function toIndexedNote(file: TFile): IndexedNote {
+  return {
+    file,
+    label: file.basename,
+    detail: file.parent?.path ?? "",
+  };
+}
 
 export function plainCore(
   app: App,
@@ -164,23 +185,99 @@ export function plainCore(
   const stop = new AbortController();
   const { signal } = stop;
 
+  let noteIndex: IndexedNote[] | null = null;
+  let noteSource: readonly TFile[] | null = null;
+  let watchingVault = false;
+
+  const ensureNoteIndex = (): readonly IndexedNote[] => {
+    if (watchingVault && noteIndex) return noteIndex;
+    const files = app.vault.getMarkdownFiles();
+    if (noteIndex && noteSource === files) return noteIndex;
+    noteSource = files;
+    noteIndex = new Array<IndexedNote>(files.length);
+    for (let i = 0; i < files.length; i++) noteIndex[i] = toIndexedNote(files[i]!);
+    if (!watchingVault && typeof app.vault.on === "function" && typeof app.vault.offref === "function") {
+      watchingVault = true;
+      const refs: EventRef[] = [
+        app.vault.on("create", file => {
+          if (noteIndex && isMarkdownFile(file)) noteIndex.push(toIndexedNote(file));
+        }),
+        app.vault.on("delete", file => {
+          if (!noteIndex) return;
+          const idx = noteIndex.findIndex(entry => entry.file === file || entry.file.path === file.path);
+          if (idx >= 0) noteIndex.splice(idx, 1);
+        }),
+        app.vault.on("rename", (file, oldPath) => {
+          if (!noteIndex) return;
+          const idx = noteIndex.findIndex(entry => entry.file === file || entry.file.path === oldPath);
+          if (idx >= 0) {
+            if (isMarkdownFile(file)) noteIndex[idx] = toIndexedNote(file);
+            else noteIndex.splice(idx, 1);
+          } else if (isMarkdownFile(file)) {
+            noteIndex.push(toIndexedNote(file));
+          }
+        }),
+      ];
+      life.own(() => {
+        for (const ref of refs) app.vault.offref(ref);
+      });
+    }
+    return noteIndex;
+  };
+
   const links = (context: CompletionContext): CompletionResult | null => {
     const link = context.matchBefore(/\[\[[^\]#|]*$/);
     if (!link) return null;
+    const list = ensureNoteIndex();
+    const query = link.text.slice(2).toLowerCase();
+    const picked: IndexedNote[] = [];
+    if (!query) {
+      const limit = Math.min(list.length, MAX_LINK_CANDIDATES);
+      for (let i = 0; i < limit; i++) picked.push(list[i]!);
+    } else {
+      const contains: IndexedNote[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i]!;
+        const lower = (entry.lower ??= entry.label.toLowerCase());
+        if (lower.startsWith(query)) {
+          picked.push(entry);
+          if (picked.length >= MAX_LINK_CANDIDATES) break;
+        } else if (picked.length + contains.length < MAX_LINK_CANDIDATES) {
+          if (lower.includes(query)) {
+            contains.push(entry);
+          } else {
+            const lowerPath = (entry.lowerPath ??= entry.file.path.toLowerCase());
+            if (lowerPath.includes(query)) contains.push(entry);
+          }
+        }
+      }
+      for (let i = 0; i < contains.length && picked.length < MAX_LINK_CANDIDATES; i++) {
+        picked.push(contains[i]!);
+      }
+    }
     return {
       from: link.from + 2,
-      options: app.vault.getMarkdownFiles().map(file => ({
-        label: file.basename,
-        detail: file.parent?.path ?? "",
-        apply: `${app.metadataCache.fileToLinktext(file, options.note())}] ]`.replace("] ]", "]]"),
+      filter: false,
+      options: picked.map(entry => ({
+        label: entry.label,
+        detail: entry.detail,
+        apply(targetView, _completion, from, to) {
+          const linkText = app.metadataCache.fileToLinktext(entry.file, options.note());
+          const after = targetView.state.doc.sliceString(to, to + 2);
+          const insert = after === "]]" ? linkText : `${linkText}]]`;
+          targetView.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: from + linkText.length + 2 },
+            userEvent: "input.complete",
+          });
+        },
       })),
     };
   };
 
   const contributed = async (context: CompletionContext): Promise<CompletionResult | null> => {
     if (signal.aborted) return null;
-    const at = context.state.doc.lineAt(context.pos);
-    const before = at.text.slice(0, context.pos - at.from);
+    const before = readTriggerPrefix(context.state.doc, context.pos);
     const candidates = openedAll(
       [...triggers].filter(({ id }) => id !== "editor.text"),
       before,
@@ -189,7 +286,7 @@ export function plainCore(
     const activePicks = picksOf(context.state);
     for (const found of candidates) {
       if (signal.aborted) return null;
-      const start = at.from + found.from;
+      const start = context.pos - (found.query.length + found.trigger.opens.length);
       if (activePicks.some(pick => pick.from === start)) continue;
       const abort = new AbortController();
       const cancel = (): void => abort.abort();
@@ -205,7 +302,7 @@ export function plainCore(
       };
       let items: readonly unknown[];
       try {
-        items = await found.trigger.find(asking);
+        items = await collectTriggerFound(found.trigger.find(asking), abort.signal);
       } finally {
         stopAbort();
       }
