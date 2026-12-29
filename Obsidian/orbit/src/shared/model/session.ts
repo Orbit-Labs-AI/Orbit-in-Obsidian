@@ -2,7 +2,8 @@ import type { Listing } from "../../contracts/door.ts";
 import type { ModelRoute, RouteFailureReason, WorkerModelSend, WorkerModelUsed, WorkerRefusalReason, WorkerStreamRead, WorkerStreamReply } from "./exchange.ts";
 
 export type Picture = { name: string; mimeType: string };
-export type Call = { pictures?: readonly Picture[]; callId: string; revision: string; model: string; text: string; route: ModelRoute; answerOnly?: true };
+export type ToolSpec = { readonly name: string; readonly description: string; readonly parameters: Readonly<Record<string, unknown>> };
+export type Call = { pictures?: readonly Picture[]; tools?: readonly ToolSpec[]; callId: string; revision: string; model: string; text: string; route: ModelRoute; answerOnly?: true };
 export type Operation<Input = object> = { operation: string; input: Input };
 export type Receipt = { callId: string; submissionId: number };
 export type Decision = { callId: string; taskId: number; ticket: string };

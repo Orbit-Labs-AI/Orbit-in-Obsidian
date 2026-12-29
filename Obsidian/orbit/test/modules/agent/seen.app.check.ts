@@ -202,8 +202,8 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await looks("6-stop-replace", { en: ["Replace the passage with partial answer"], zh: ["用未完成的回答替换原文"] });
     await edit("nine of them pay", "ten of them pay");
     await requestButton("Replace the passage with partial answer");
-    await said("Review partial replacement");
-    await requestButton("Review partial replacement");
+    await said("Compare and replace with partial answer");
+    await requestButton("Compare and replace with partial answer");
     await said("Replace what stands there with partial answer");
     await looks("6-stop-replace-reviewed", { en: ["Replace what stands there with partial answer"], zh: ["用未完成的回答替换现在的文字"] });
   }],
