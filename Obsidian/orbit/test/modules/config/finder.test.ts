@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { Json, ModuleState, Setting } from "../../../src/contracts/config.ts";
 import { entriesOf, finder, judge, type Scope } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
+import { aliasesOf } from "../../../src/modules/config/sentence.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { loadRegisterSettings } from "./standin.ts";
 
@@ -42,8 +43,42 @@ test("somebody alone finds nothing of a team, and a phone still finds what only 
   const ids = (more: Partial<Scope["env"]>) => entriesOf(scope(more)).map(({ id }) => id);
   assert.ok(!ids({}).some(id => id === "complaint:access.cannot-edit" || id === "complaint:ui.look-changed" || id === "page:team"), "team");
   assert.ok(ids({ workspace: { kind: "team", name: "T", role: "member" } }).includes("complaint:access.cannot-edit"));
+  const activity: ModuleState = { id: "activity", name: { zh: "动态", en: "Activity" }, what: word("Activity"), state: "running", takes: [] };
+  const alone = finder({ ...scope(), modules: [...modules, activity] });
+  for (const query of ["团队动态", "team"]) {
+    const found = alone(query).hits.map(idOf);
+    assert.ok(!found.includes("moved:activity-start") && !found.includes("setting:split.default-move-scope"), query);
+  }
   const only = all.find(({ when }) => when?.device === "computer" && !when.workspace)!;
   assert.ok(ids({ form: "phone" }).includes("setting:" + only.id));
+});
+
+test("the topic keeps its settings, even where the complaint is a better prefix match", () => {
+  const ask = finder(scope());
+  for (const query of ["link cards", "lianjie kapian", "链接 卡片", "导出", "pdf export"]) {
+    const { hits, trouble } = ask(query);
+    assert.notEqual(trouble?.leads, true, query);
+    for (const id of query.includes("导出") || query.includes("pdf") ? ["export.replace-builtin-pdf"] : ["card.show-in", "card.fetch-online"]) {
+      assert.ok(hits.map(idOf).includes("setting:" + id), query + " " + id);
+    }
+  }
+});
+
+test("known phrases still work inside a longer question", () => {
+  const ask = finder(scope());
+  for (const query of ["为什么我的网页卡片不出来", "why are my link cards not showing up", "my link cards don't appear today"]) {
+    assert.equal(ask(query).trouble?.of.id, "card.not-shown", query);
+  }
+  for (const query of ["不想发使用数据", "stop sending telemetry", "where do I change the synced git branch?"]) {
+    assert.equal(ask(query).hits[0]?.of.id, query.includes("branch") ? "git.branch" : "telemetry.send", query);
+  }
+});
+
+test("Obsidian can look up an alias by full pinyin or initials", () => {
+  const aliases = (id: string) => aliasesOf(all.find(one => one.id === id)!);
+  assert.ok(aliases("git.branch").includes("fenzhi"));
+  assert.ok(aliases("card.show-in").includes("lianjiekapian"));
+  assert.ok(aliases("card.show-in").includes("ljkp"));
 });
 
 test("the first cause that holds is the answer; what was looked at before it is fine", async () => {
@@ -53,6 +88,14 @@ test("the first cause that holds is the answer; what was looked at before it is 
   assert.deepEqual([both.cause?.fix.en, both.fine.map(({ en }) => en)], ["Show them as cards", ["The feature is on."]]);
   const second = await judge(cards, modules, values({ "card.fetch-online": false }));
   assert.deepEqual([second.cause?.fix.zh, second.fine.length], ["允许联网", 2]);
+});
+
+test("a repair starts the first missing prerequisite, not a feature which cannot start yet", async () => {
+  const off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const, needs: ["network"] } : one);
+  const network: ModuleState = { id: "network", name: word("Network"), what: word("Network access"), state: "off", takes: ["card"] };
+  const { cause } = await judge(trouble("card.not-shown"), [...off, network], values({}));
+  assert.deepEqual(cause?.by, { off: "network" });
+  assert.match(cause!.fix.en, /Network/);
 });
 
 test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", async () => {

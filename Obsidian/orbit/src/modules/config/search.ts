@@ -3,8 +3,8 @@ import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "..
 import { asWritten, Button, component, derived, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
 import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
-import { SettingRowView } from "./rows.ts";
-import { matchesWhen, targetScopeOf, toWords, writeSentence, type SettingEnv } from "./sentence.ts";
+import { readExplain, SettingRowView } from "./rows.ts";
+import { lockWords, matchesWhen, targetScopeOf, toWords, writeSentence, type SettingEnv } from "./sentence.ts";
 
 const words = {
   find: ["查找", "Find"],
@@ -15,6 +15,8 @@ const words = {
   feature: ["功能", "Feature"],
   off: ["功能，已停用", "Feature, off"],
   why: ["{name}？找出原因", "{name}? Find the cause"],
+  unchecked: ["没有找到原因。", "No cause was found."],
+  done: ["改好了。", "Done."],
   unknown: ["没有找到原因。这些都看过：", "No cause was found. This was looked at:"],
   mended: ["改好了。如果问题还在，这些也看过：", "Done. If it still happens, this was looked at too:"],
   looking: ["正在查找原因…", "Looking for the cause…"],
@@ -61,7 +63,9 @@ const Cause = component({
         const { page, advanced } = levelOf(setting);
         return tab.open(advanced ? [page.id, `${page.id}.advanced`] : [page.id], setting.id);
       }
-      await stay.update(setting.id, by.to, targetScopeOf(setting, stay.workspace).scope);
+      const target = targetScopeOf(setting, stay.workspace);
+      if (!target.writable || readExplain(stay, setting).locked) return look();
+      await stay.update(setting.id, by.to, target.scope);
     } else if ("fix" in by && by.fix) await stay.invoke?.({ by: { id: by.fix.operation }, input: by.fix.input }, from);
     mended.value = true;
     look();
@@ -70,10 +74,12 @@ const Cause = component({
     const now = verdict.value, title = toWords(of.says);
     if (now === null || now === "failed") return h(SettingCause, { title, says: now ? words.failed : words.looking, fine: [] });
     const { cause, fine } = now, setting = cause && "setting" in cause.by ? settings.find(({ id }) => id === (cause.by as { setting: string }).setting) : undefined;
-    const target = setting && targetScopeOf(setting, stay.workspace);
+    const blocked = setting && (lockWords(readExplain(stay, setting)) ?? targetScopeOf(setting, stay.workspace).readOnlyReason);
+    const result = mended.value ? (fine.length ? words.mended : words.done) : (fine.length ? words.unknown : words.unchecked);
+    const says: Words = !cause ? result : blocked ? [`${cause.says.zh}${blocked[0]}。`, `${cause.says.en} ${blocked[1]}.`] : toWords(cause.says);
     return h(SettingCause, {
-      title, says: cause ? toWords(cause.says) : mended.value ? words.mended : words.unknown, fine: fine.map(toWords),
-      act: cause && cause.fix.en ? h(Button, { label: toWords(cause.fix), tone: "main", blocked: target && !target.writable ? target.readOnlyReason : undefined, onPress: from => mend(cause.by, from) }) : undefined,
+      title, says, fine: fine.map(toWords),
+      act: cause && cause.fix.en ? h(Button, { label: toWords(cause.fix), tone: "main", blocked, onPress: from => mend(cause.by, from) }) : undefined,
     });
   };
 });
@@ -94,10 +100,10 @@ const Results = component({
   }));
   let shown = Boolean(now.query.peek().trim());
   ui.life.effect(() => {
-    const typed = Boolean(now.query.value.trim());
+    const query = now.query.value.trim(), typed = Boolean(query);
+    if (now.asked !== null && now.asked !== query) asked.value = now.asked = null;
     if (typed === shown) return;
     shown = typed;
-    if (!typed) asked.value = now.asked = null;
     ui.life.after(0, () => tab.settle());
   });
   const go = (page: PageId, advanced = false, row?: string) => () => tab.open(advanced ? [page, `${page}.advanced`] : [page], row);
@@ -124,14 +130,14 @@ const Results = component({
   };
   const found = (typed: string): Child => {
     const { trouble, hits } = ask.value(typed);
-    const leads = trouble && (trouble.leads || asked.value === trouble.of.id), causes = leads ? trouble.of.causes.flatMap(cause => "setting" in cause ? [cause.setting] : []) : [];
-    const near = hits.filter(hit => hit.kind !== "setting" || !causes.includes(hit.of.id)), others = near.filter(hit => hit.kind !== "setting");
+    const leads = trouble && (trouble.leads || asked.value === typed);
+    const others = hits.filter(hit => hit.kind !== "setting");
     return [
       leads && h(Cause, { key: "cause:" + trouble.of.id, of: trouble.of, around }),
-      leads && near.length > 0 && h(SettingIntro, { key: "perhaps", text: words.perhaps }),
-      near[0]?.kind === "setting" ? [settingsOf(near), others.map(one)] : [others.map(one), settingsOf(near)],
-      trouble && !leads && h(UnfoldingAction, { key: "why", icon: "stethoscope", label: filled(words.why, toWords(trouble.of.says)), words: "shown", onPress: () => { asked.value = now.asked = trouble.of.id; } }),
-      !trouble && !near.length && h(SettingIntro, { key: "none", text: words.none }),
+      leads && hits.length > 0 && h(SettingIntro, { key: "perhaps", text: words.perhaps }),
+      hits[0]?.kind === "setting" ? [settingsOf(hits), others.map(one)] : [others.map(one), settingsOf(hits)],
+      trouble && !leads && h(UnfoldingAction, { key: "why", icon: "stethoscope", label: filled(words.why, toWords(trouble.of.says)), words: "shown", onPress: () => { asked.value = now.asked = typed; } }),
+      !trouble && !hits.length && h(SettingIntro, { key: "none", text: words.none }),
     ];
   };
   return () => {
