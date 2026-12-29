@@ -476,6 +476,14 @@ export const groups = collection({
   fields: { name: personName, members: each(text<PersonId>(80), teamLimits.inGroup) },
 });
 
+export const memberFolders = collection({
+  id: "identity.folders",
+  feature: "identity.member-folders",
+  name: { zh: "成员文件夹", en: "Member folders" },
+  key: { person: who },
+  fields: { own: maybe(text(1_000)), weekly: maybe(text(1_000)) },
+});
+
 /** The ID of somebody who hasn't joined carries his name, so every device makes the same one, and it can be read when his entry is gone. */
 export const idOfUsername = (username: string): PersonId => `gh-${username.trim().replace(/^@/, "").toLowerCase()}`;
 export const idOfName = (name: string): PersonId => `name:${name.trim().normalize("NFKC").toLowerCase()}`;
@@ -525,6 +533,10 @@ export const memberRefusals = {
   "his-own": { zh: "他已经自己加入，名字由他自己修改。", en: "He has joined himself, so only he changes his name." },
   maintainer: { zh: "只有本人或维护者可以这样做。", en: "Only he himself or a maintainer can do this." },
   joined: { zh: "已经有人以这个名字加入，不能从名单中删除。", en: "Somebody has joined under this name, so it can’t be deleted from the list." },
+  "joined-elsewhere": {
+    zh: "已经有人在另一台设备上以这个名字加入。如果那也是你，请先说明那台设备是你的。",
+    en: "Somebody has joined under this name on another device. If that is you too, say first that the device is yours.",
+  },
   "not-there": { zh: "名单里没有这个人，或者记录还没有到。", en: "Nobody of that ID is in the list, or the record hasn’t arrived." },
   "no-group": { zh: "没有这个小组，或者记录还没有到。", en: "There is no such group, or its record hasn’t arrived." },
 } as const;
@@ -546,7 +558,10 @@ export const join = operation({
   }),
   output: shape({ person: who }),
   writes: [writes(people, { create: true, fields: ["name", "was", "ids", "hue", "left"] })],
-  refuses: { shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken, "not-there": memberRefusals["not-there"] },
+  refuses: {
+    shape: memberRefusals.shape, everyone: memberRefusals.everyone, taken: memberRefusals.taken,
+    "joined-elsewhere": memberRefusals["joined-elsewhere"], "not-there": memberRefusals["not-there"],
+  },
   says: ({ name }, language) => language === "zh" ? `以“${name}”加入` : `Join as "${name}"`,
   example: { input: { name: "Mei" } },
 });
