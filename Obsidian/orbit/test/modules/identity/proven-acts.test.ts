@@ -282,7 +282,10 @@ test("a vote written by a confirmed device that a later removal did not see leav
   assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.ballots?.bob?.[0]?.options, ["o1"], "counts while the device counts");
   await bob.inst.me.call(orbit.identity.removeDevice, { key: bob2.key() }, { press: bob.inst.press() });
   await net.syncAll(admin, bob, carol);
-  await carol.rest(); await carol.rest();
+  for (let turn = 0; turn < 40; turn += 1) {
+    if ((carol.inst.me.get(orbit.decision.decisions, "d:late-removed") as any)?.ballots?.bob == null) break;
+    await carol.rest();
+  }
   assert.equal((carol.inst.me.get(orbit.decision.decisions, "d:late-removed") as any)?.ballots?.bob ?? null, null, "the vote leaves the table when a removal that did not see it arrives");
   assert.equal(carol.inst.me.get(orbit.decision.decisions, "d:late-removed")?.question, "Which?", "the rest of the decision stays");
   const held = (carol.inst as any).store.unconfirmed().filter((one: any) => one.act.act === vote.act);

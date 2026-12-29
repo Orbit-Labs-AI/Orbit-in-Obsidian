@@ -124,7 +124,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
           id: of.id, name: of.name ?? { zh: of.id, en: of.id }, ...of.what && { what: of.what }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
           ...of.fixed || !of.name ? { fixed: true as const } : {}, ...isReachable(of, env) ? {} : { reachable: false }, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
         }));
-        const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false]));
+        const now = JSON.stringify([own.workspace.kind === "team" ? own.workspace.role : null, ...next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false])]);
         if (now === before) return;
         before = now;
         operations = new Map(here.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));

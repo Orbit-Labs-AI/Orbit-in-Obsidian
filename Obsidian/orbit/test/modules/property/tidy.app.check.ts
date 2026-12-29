@@ -38,7 +38,6 @@ step("a note that can't be tidied says what is in the way, and one press opens i
   await hand.picture("line");
 });
 step("Obsidian is killed in the middle of 300 notes: each is on one of its two sides, and the next start finishes the run", async () => {
-  await hand.run(() => (window as any).app.vault.setConfig("settingsPopoutWindow", false));
   await call("config.open", { page: "maintenance" });
   await hand.pressRow("Tidy the properties of notes");
   await hand.until("the preview", () => document.body.innerText.includes("Tidy 300 notes"));

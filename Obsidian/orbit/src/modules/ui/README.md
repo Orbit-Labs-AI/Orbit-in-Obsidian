@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 Owns the look of the window. The components that all modules draw with are in [`src/ui`](../../ui/index.ts). The contract is [ui.ts](../../contracts/ui.ts).
 
 ## Orbit's look or one's own theme

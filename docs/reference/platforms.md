@@ -64,14 +64,14 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.md) | 30 | 11 | 19 | 0 |
+| [`system`](system.md) | 31 | 12 | 19 | 0 |
 | [`task`](task.md) | 52 | 51 | 1 | 0 |
 | [`telemetry`](telemetry.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
-| [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1063 | 878 | 185 | 0 |
+| [`ui`](ui.md) | 18 | 17 | 1 | 0 |
+| Total | 1065 | 880 | 185 | 0 |
 
 ## Differences by module
 
@@ -97,7 +97,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `agent.programs` | Let other agent programs work in Orbit | Tablet, Phone | Another way | shows programs on your computer and asks them through delivery; no external program runs on a phone or tablet |
-| `agent.swarm` | Split a request among several agents | Tablet, Phone | Another way | runs AlphainO parts here or asks your computer through delivery; external-program parts run on a computer |
+| `agent.swarm` | Split a request among several agents with Swarm | Tablet, Phone | Another way | runs AlphainO subtasks here or asks your computer through delivery; external-program subtasks run on a computer |
 
 ### AlphainO (`alphaino`)
 

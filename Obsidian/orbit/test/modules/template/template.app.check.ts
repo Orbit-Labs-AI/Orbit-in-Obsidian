@@ -26,7 +26,10 @@ const choose = async (name: string) => {
   await hand.reach(name, name => document.querySelector(`.orbit-dialog [role=row][data-id="Templates/${name}.md"]`), name);
 };
 const fill = async (name: string, value: string) => {
-  await hand.reach(name, name => [...document.querySelectorAll<HTMLLabelElement>(".orbit-dialog label")].find(label => label.textContent === name)?.control, name);
+  await hand.reach(name, name => {
+    const label = [...document.querySelectorAll<HTMLLabelElement>(".orbit-dialog label")].find(label => label.textContent === name);
+    return label ? label.control ?? document.getElementById(label.htmlFor) : null;
+  }, name);
   await hand.type(value);
 };
 const missing = async (path: string) => {
@@ -40,6 +43,7 @@ await walk(session, hand, "template", ready, [
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "template.folder": "Templates" } });
+      await orbit.me.call(orbit.named("config.update"), { for: "device", set: { "system.module-guides": false } });
     });
     await choose("Field log");
     await fill("Title of new note", title);

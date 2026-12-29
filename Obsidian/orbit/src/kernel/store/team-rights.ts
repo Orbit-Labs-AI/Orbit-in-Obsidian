@@ -164,8 +164,10 @@ export class TeamRights {
 
   waiting(name: string, id: string): readonly Act[] { return this.#shelves.get(name)?.waiting.get(id) ?? []; }
 
+  /** What counts comes first, the roster before all else: where a list has a bound, no flood of other acts pushes out what the team rests on. */
   acts(): TeamAct[] {
-    return [...this.#nodes()].flatMap(({ known, accepted, write }) => write.wrote.device && write.wrote.by
+    const weight = { roster: 0, maintainer: 1, setting: 1, member: 2 }, rank = ({ accepted, write }: Node) => (accepted ? 0 : 4) + (personalRow(write) ? 3 : weight[write.role]);
+    return [...this.#nodes()].sort((a, b) => rank(a) - rank(b) || byAge(a, b)).flatMap(({ known, accepted, write }) => write.wrote.device && write.wrote.by
       ? [{ key: write.signedBy, device: write.wrote.device, person: write.wrote.by.person, sum: write.sum, personal: personalRow(write), known, counts: accepted }] : []);
   }
 

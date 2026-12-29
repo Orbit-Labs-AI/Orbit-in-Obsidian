@@ -16,11 +16,38 @@ import {
 
 export { guardReasons, type GuardReason };
 
+export interface IncomingProof {
+  readonly commit: string;
+  readonly parent: string | null;
+  readonly at: number;
+  readonly logTree: string | null;
+  readonly commitBefore: string | null;
+  readonly commitAfter: string | null;
+  readonly sshAuthor: string | null;
+  readonly readLogs: () => Promise<ReadonlyMap<string, string>>;
+}
+export interface IncomingHoldInfo {
+  readonly path: string;
+  readonly because: string | null;
+  readonly author: string | null;
+  readonly commit: string;
+  readonly at: string;
+  readonly rule: string | null;
+  readonly from: string | null;
+  readonly kind: "edit" | "create" | "delete" | "move";
+  readonly after: string | null;
+  readonly group: readonly string[];
+}
+export interface OutgoingBatch {
+  readonly base: string;
+  readonly files: readonly { readonly path: string; readonly before: string | null; readonly after: string | null }[];
+}
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
   previous?: string; from?: string;
   before?: () => Promise<string | null>; after?: () => Promise<string | null>;
+  incoming?: IncomingProof; takingBack?: true; revertsToBase?: true;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -113,6 +140,8 @@ export interface Guard {
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
+  attestOutgoing?(batch: OutgoingBatch, signal: AbortSignal): Promise<{ readonly device: string } | null>;
+  incomingInfo?(path: string): IncomingHoldInfo | null;
   going: Inspect;
   coming: Inspect;
 }

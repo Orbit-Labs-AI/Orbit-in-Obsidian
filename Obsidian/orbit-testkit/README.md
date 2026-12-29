@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 English | [简体中文](README.zh-CN.md)
 
+> Archived — Superseded by [`Obsidian/orbit/`](../orbit/README.md) (0.1.0-dev.24).
+> This retired multi-plugin package is kept for historical reference only. Active documentation: [Obsidian/orbit/README.md](../orbit/README.md), the documentation wiki `docs/wiki/`, and the [documentation index](../../docs/README.md).
+
 Test parts for Orbit in Obsidian Team. Each part works alone; together they build a program, a computer or a whole team of devices. The package is private, is never bundled, has no dependencies and needs Node 22.19 or newer.
 
 ```sh

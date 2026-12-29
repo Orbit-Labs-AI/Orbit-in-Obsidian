@@ -144,6 +144,7 @@ export const Disclosure = component({
       wired = true;
       ui.life.own(() => { stopWatch?.(); pending?.(); });
     }
+    measure();
     schedule();
   });
 

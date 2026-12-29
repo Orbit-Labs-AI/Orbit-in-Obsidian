@@ -2,7 +2,7 @@ import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, known, personOfLogin } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, known, personOfLogin, type IdentityReads } from "../../contracts/identity.ts";
 import { changed as propertiesChanged, propertyReads } from "../../contracts/property.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import { tasks, type Home, type TaskKey } from "../../contracts/task.ts";
@@ -18,6 +18,9 @@ export interface Places {
   readonly reads: AccessReads;
   before(touch: Touch, by: By, prior: People): PlaceMay;
   maintains(person: string): boolean;
+  maintained(stamp: Stamp): boolean;
+  maintainersList(): readonly string[];
+  identity(): IdentityReads | null | undefined;
   readonly nameOf: Facts["nameOf"];
   contacts(): ReadonlyMap<string, string>;
   /** Where something is that is named by its path or by its lasting key. */
@@ -181,8 +184,17 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
   }
 
   now();
+  const setsPlace: Places["sets"] = (path, isFolder, by) => {
+    const answer = now()?.sets(path, isFolder, { ...by, ...localRights(context, by) }) ?? no("not-ready");
+    if (answer.yes || by.person !== context.me) return answer;
+    return register() === null ? no("not-ready") : scope(path, isFolder) === "private" ? yes : answer;
+  };
   return {
-    before: may, maintains: person => keepers()?.maintains(person) === true,
+    before: may,
+    maintains: person => keepers()?.maintains(person) === true,
+    maintained: stamp => isTeam && keepers()?.maintained(stamp) === true,
+    maintainersList: facts.maintainers,
+    identity,
     nameOf: facts.nameOf,
     contacts() {
       const found = new Map<string, string>();
@@ -200,11 +212,7 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     },
     all, placed, scope, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
     at: (path, isFolder) => { const key = folderKey(path); return all()?.filter(one => !one.row.note === isFolder && folderKey(one.path) === key) ?? null; },
-    sets(path, isFolder, by) {
-      const may = now()?.sets(path, isFolder, { ...by, ...localRights(context, by) }) ?? no("not-ready");
-      if (may.yes || by.person !== context.me) return may;
-      return register() === null ? no("not-ready") : scope(path, isFolder) === "private" ? yes : may;
-    },
+    sets: setsPlace,
     asked({ operation, input, by, changes }) {
       now();
       const homes = new Set<string>();
@@ -242,6 +250,8 @@ export function placesOf(context: Context, vault: Files | undefined): Places {
     },
     reads: {
       may,
+      sets: setsPlace,
+      nameOf: facts.nameOf,
       about(path): About | null {
         const rules = now(), real = rules && placed(path);
         return !real || real === "not-ready" || real === "outside" ? null : rules.about(real);

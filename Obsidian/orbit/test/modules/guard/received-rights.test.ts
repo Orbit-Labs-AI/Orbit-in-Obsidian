@@ -12,7 +12,7 @@ import { settings, updateSettings, type Module, type Setup } from "../../../src/
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { Hub } from "../../kit/world/carriers.ts";
-import { SigningWorld } from "../../kit/world/platform/keys.ts";
+import { SigningWorld } from "../../kit/world/signing-world.ts";
 import { Device } from "../../kit/world/world.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 

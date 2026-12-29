@@ -2,9 +2,6 @@
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本指南由 Agent 撰写，尚待人工审核。
-
 请导入[内核接口](index.ts)，不要导入其他模块的实现。[阅读列表和评审示例](../../test/kernel/declarations.test.ts)无需 Obsidian 即可运行。先声明记录、操作、设置、事件和扩展项，再加载实现。用 `needs` 指明依赖，用 `context.defer` 登记清理工作。依赖其他模块的一方先停止。 请在操作的 `uses` 中声明宿主服务；闹钟等工作所需的服务可在模块契约的 `uses` 中声明。只有使用数据模块可以在操作之外声明 `net`。
 
 ## 可以改什么

@@ -32,7 +32,7 @@
 
 ### 旧版本
 
-多个下载包都标有 `0.1.0-dev.24`。请对照发布页的 `SHA256SUMS` 核对所下载的压缩包，再查看[测试构建](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)，确认实际测试了哪些内容。
+旧的团队插件组合发布过 `0.1.0-dev.20` 至 `0.1.0-dev.23`（十个插件），旧的个人插件组合发布到 `0.0.12`（八个插件）；两者都由统一插件取代。多个下载包都标有 `0.1.0-dev.24`。请对照发布页的 `SHA256SUMS` 核对所下载的压缩包，再查看[测试构建](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)，确认实际测试了哪些内容。
 
 ### Orbit 识别的旧版插件
 
@@ -68,4 +68,4 @@ bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
 
 - [安装 Orbit in Obsidian](install.zh-CN.md) — 新建测试仓库安装步骤与校验值。
 - [故障排查](troubleshooting.zh-CN.md) — Orbit 在旧插件旁保持休眠时的处理方法。
-- [旧版多插件指南（归档参考）](human/zh-CN/orbit-collab/index.md) — 旧插件代码仍在仓库期间保留的历史参考。
+- [旧版多插件指南（归档参考）](guide/earlier.zh-CN.md) — 旧插件代码仍在仓库期间保留的历史参考。

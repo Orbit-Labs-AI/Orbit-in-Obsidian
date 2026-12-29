@@ -176,6 +176,11 @@
     margin-block-start: 2px;
   }
 
+  .orbit-list:not([data-slim]) .orbit-list-under {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
   /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
   .orbit-list-under > .orbit-list-fact {
     flex: 0 99999 auto;
@@ -262,7 +267,8 @@
     }
 
     @container orbit (inline-size >= 860px) {
-      .orbit-page-body .orbit-list[data-picks] {
+      .orbit-page-body .orbit-list[data-picks],
+      .orbit-page-body .orbit-list.orbit-stems:has(.orbit-checkbox) {
         --orbit-pick: 0px;
       }
 

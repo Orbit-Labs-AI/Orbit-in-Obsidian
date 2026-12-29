@@ -97,6 +97,33 @@
 | `invalid-digest` | 构建校验值必须是 64 位小写十六进制摘要。 |
 | `unverified` | 这台设备尚未验证维护者身份，无法批准插件构建。 |
 
+### 开始团队设置 (`guard.begin-team`)
+
+我将成为这支团队的首位超级管理员，可以任命多位维护者，并确认下面的额外私有文件夹。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；依赖服务 `host.team-origin` |
+| 所属功能 | `guard.hand-over-maintainers` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `folder` | `string (<= 201)` | 是 | 额外的私有文件夹，留空表示没有 |
+| `yieldTo` | `string (<= 120)` | 否 | 成员编号或已确认的 GitHub 登录名 |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `existing` | 已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。 |
+
 ### 确认删除或恢复文件 (`guard.deletions`)
 
 只对刚核对过的文件版本生效。文件变化后要重新确认。
@@ -725,7 +752,7 @@
 | `obsidianSync` | `object` | 是 | — |
 | `none` | `object` | 是 | — |
 | `held` | `array<object> (<= 200)` | 是 | — |
-| `counts` | `array<object> (<= 14)` | 是 | — |
+| `counts` | `array<object> (<= 15)` | 是 | — |
 | `setup` | `object \| null` | 是 | — |
 | `waiting` | `array<object> (<= 2)` | 是 | — |
 
@@ -757,6 +784,8 @@
 | --- | --- | --- | --- |
 | `verified` | `boolean \| null` | 是 | — |
 | `administrator` | `string (<= 120) \| null` | 是 | 成员编号或已确认的 GitHub 登录名 |
+| `canBegin` | `boolean` | 否 | — |
+| `founders` | `array<string (<= 120)> (<= 100)` | 否 | — |
 | `maintains` | `boolean \| null` | 是 | — |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | 是 | — |
 | `diverged` | `boolean` | 是 | — |
@@ -764,6 +793,7 @@
 | `protection` | `object` | 是 | — |
 | `signerState` | `enum: off \| pinned \| ambiguous \| unmatched \| missing \| untrusted` | 是 | — |
 | `signingUnavailable` | `boolean` | 是 | — |
+| `refusedWrites` | `array<object> (<= 20)` | 否 | — |
 | `heldConfigCount` | `integer (>= 0)` | 是 | — |
 | `heldConfig` | `array<object> (<= 100)` | 是 | — |
 | `hookStatus` | `enum: installed \| removed \| skipped \| off \| unavailable` | 是 | — |
