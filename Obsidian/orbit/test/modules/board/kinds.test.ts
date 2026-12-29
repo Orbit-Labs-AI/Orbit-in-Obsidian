@@ -139,11 +139,10 @@ test("board.kinds in solo mode lists choices without voter fields and lists revi
   strictEqual(kindCount, 2)
 
   const switched: string[] = []
-  const lines = kindSwitchLines("task", [{ data: { of: "decision", name: { zh: "决策", en: "Decisions" }, icon: "scale", fields: {}, chips: {}, views: {} }, openCount: 2 }], 3, of => switched.push(of), () => switched.push("inbox"))
-  deepStrictEqual(lines.map(l => l.id), ["board.kind.decision", "board.kind.inbox"])
+  const lines = kindSwitchLines("task", [{ data: { of: "decision", name: { zh: "决策", en: "Decisions" }, icon: "scale", page: true, fields: {}, chips: {}, views: {} } }, { data: { of: "review", name: { zh: "审阅", en: "Reviews" }, icon: "file-check", fields: {}, chips: {}, views: {} }, openCount: 2 }], of => switched.push(of))
+  deepStrictEqual(lines.map(({ id, label }) => [id, ...label]), [["board.kind.review", "审阅", "Reviews"]])
   lines[0]!.onPress({} as never)
-  lines[1]!.onPress({} as never)
-  deepStrictEqual(switched, ["decision", "inbox"])
+  deepStrictEqual(switched, ["review"])
 })
 
 test("saved decision and review views can be renamed, updated, and deleted by their owner while blocking non-owners", { tags: ["board.kinds"] }, async () => {
@@ -428,22 +427,15 @@ test("switching off Tasks clears screen search fallback, tears down task/project
   ok((h.el.textContent ?? "").includes("OnlyTasks work"))
 
   for (let cycle = 0; cycle < 2; cycle += 1) {
-    await h.switchTo("Decisions")
-    strictEqual(activeTaskWatches, 0, "tasks watch must tear down on Decisions (cycle " + cycle + ")")
-    strictEqual(activeProjectWatches, 0, "projects watch must tear down on Decisions (cycle " + cycle + ")")
-    strictEqual(h.titles.at(-1), "Decisions", "tab title must update to Decisions (cycle " + cycle + ")")
-    ok((h.el.textContent ?? "").includes("Visible decision?"), "Decisions must show its row without leaked task search")
-    strictEqual((h.el.textContent ?? "").includes("OnlyTasks"), false, "Decisions must not inherit OnlyTasks search")
-    await world.finish(me.call(createTask, { title: "Background task " + cycle }))
-    await h.flush()
-    strictEqual(h.titles.at(-1), "Decisions", "task update while on Decisions must not overwrite tab title")
-
     await h.switchTo("Reviews")
-    strictEqual(activeTaskWatches, 0, "tasks watch must stay down on Reviews (cycle " + cycle + ")")
-    strictEqual(activeProjectWatches, 0, "projects watch must stay down on Reviews (cycle " + cycle + ")")
+    strictEqual(activeTaskWatches, 0, "tasks watch must tear down on Reviews (cycle " + cycle + ")")
+    strictEqual(activeProjectWatches, 0, "projects watch must tear down on Reviews (cycle " + cycle + ")")
     strictEqual(h.titles.at(-1), "Reviews", "tab title must update to Reviews (cycle " + cycle + ")")
     ok((h.el.textContent ?? "").includes("Plan"), "Reviews must show its row without leaked task search")
     strictEqual((h.el.textContent ?? "").includes("OnlyTasks"), false, "Reviews must not inherit OnlyTasks search")
+    await world.finish(me.call(createTask, { title: "Background task " + cycle }))
+    await h.flush()
+    strictEqual(h.titles.at(-1), "Reviews", "task update while on Reviews must not overwrite tab title")
 
     await h.switchTo("Tasks")
     strictEqual(activeTaskWatches, 1, "tasks watch restored on Tasks (cycle " + cycle + ")")

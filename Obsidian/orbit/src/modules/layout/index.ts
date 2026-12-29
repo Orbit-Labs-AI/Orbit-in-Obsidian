@@ -112,7 +112,7 @@ export default implement(layoutModule, (context, caller) => {
   const syncRibbon = () => { const dev = readDevice(); host?.applyRibbonPrefs?.(dev.ribbonOrder, dev.ribbonHidden); };
 
   const startupOf = (scope: "person" | "team"): readonly StartupEntry[] =>
-    (scope === "person" && inTeam ? context.get(deviceState, context.device)?.ownStartup : undefined)
+    (scope === "person" ? context.get(deviceState, context.device)?.ownStartup : undefined)
       ?? context.get(startupConfig, scope === "team" ? "team" : personStartupKey(context.me))?.entries ?? [];
 
   const runStartupList = async (entries: readonly StartupEntry[]): Promise<string[]> => {
@@ -384,7 +384,9 @@ export default implement(layoutModule, (context, caller) => {
           throw new Refusal("maintainer-only", setStartupViews.refuses!["maintainer-only"]!);
         }
         for (const entry of input.entries) if (!validStartupEntry(entry)) throw new Refusal("invalid-entry", setStartupViews.refuses!["invalid-entry"]!);
-        if (input.scope === "person" && inTeam) {
+        const owner = input.scope === "team" ? "team" : personStartupKey(context.me);
+        const existing = tx.get(startupConfig, owner);
+        if (input.scope === "person" && (inTeam || (existing && !existing.$.private))) {
           if (tx.get(deviceState, context.device)) tx.change(deviceState, context.device, { ownStartup: input.entries });
           else tx.create(deviceState, { ...EMPTY_DEVICE, ownStartup: input.entries }, { key: context.device });
           return { count: input.entries.length, leftOut: [] };
@@ -393,9 +395,8 @@ export default implement(layoutModule, (context, caller) => {
         if (leftOut.length && !entries.length) {
           throw new Refusal("not-shared", setStartupViews.refuses!["not-shared"]!);
         }
-        const owner = input.scope === "team" ? "team" : personStartupKey(context.me);
-        if (tx.get(startupConfig, owner)) tx.change(startupConfig, owner, { entries });
-        else tx.create(startupConfig, { entries }, { key: owner });
+        if (existing) tx.change(startupConfig, owner, { entries });
+        else tx.create(startupConfig, { entries }, { key: owner, ...(input.scope === "person" && { private: true }) });
         return { count: entries.length, leftOut };
       },
       setTextWidth: {

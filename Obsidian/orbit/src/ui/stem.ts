@@ -20,7 +20,7 @@ export function stem(line: Line<Row>, { fold, picks, chosen, sign }: { readonly 
 /** A part that also carries a style of the stem. */
 export const stemming = <A extends { readonly class: string }>(attributes: A, name: "orbit-stem" | "orbit-stems"): A => ({ ...attributes, class: `${attributes.class} ${name}` });
 /** Which of these have a place in this list. */
-export const stems = ({ folds, picks, signs, slim }: { readonly folds: boolean; readonly picks: boolean; readonly signs: boolean; readonly slim: boolean }, style: Record<string, string>) => ({
-  "data-folds": folds ? "" : undefined, "data-picks": picks ? "" : undefined, "data-signs": signs ? "" : undefined, "data-slim": slim ? "" : undefined,
+export const stems = ({ folds, picks, picked, signs, slim }: { readonly folds: boolean; readonly picks: boolean; readonly picked: boolean; readonly signs: boolean; readonly slim: boolean }, style: Record<string, string>) => ({
+  "data-folds": folds ? "" : undefined, "data-picks": picks ? "" : undefined, "data-picked": picked ? "" : undefined, "data-signs": signs ? "" : undefined, "data-slim": slim ? "" : undefined,
   style: { ...style, "--orbit-deepest": slim ? DEEPEST.slim : DEEPEST.wide },
 });
