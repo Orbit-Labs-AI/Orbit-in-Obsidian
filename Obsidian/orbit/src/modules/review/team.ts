@@ -15,7 +15,7 @@ export interface Member {
   readonly maintains?: boolean;
 }
 
-export type Roster = () => readonly Member[];
+export type Roster = () => readonly Member[] | undefined;
 
 export class Reviewers {
   readonly #context: Context;
@@ -40,7 +40,9 @@ export class Reviewers {
     return wanted === undefined ? previous : wanted;
   }
   people(ids: readonly string[]): string[] {
+    if (!ids.length) return [];
     const members = this.#members();
+    if (!members) refuse("members-unavailable");
     return [...new Set(ids.map(id => {
       const found = members.find(one => one.key === id || one.ids.includes(id));
       if (!found || found.left) refuse("unknown-person");
@@ -54,7 +56,9 @@ export class Reviewers {
     if (!result.ok) return [];
     const reviewer = result.values.Reviewer;
     const names = Array.isArray(reviewer) ? reviewer : [reviewer];
-    const members = this.#members(), found = new Set<string>();
+    const members = this.#members();
+    if (!members) return [];
+    const found = new Set<string>();
     const key = (name: string) => name.normalize("NFC").trim().replace(/^@/, "").toLowerCase();
     for (const name of names) {
       if (typeof name !== "string") continue;
@@ -68,7 +72,9 @@ export class Reviewers {
   }
 
   team(held: Held): ReviewTeam {
-    const members = this.#members(), map = new Map(members.flatMap(one => [one.key, ...one.ids].map(id => [id, one] as const)));
+    const members = this.#members();
+    if (!members) return { ...teamOf(held), enough: this.enough(undefined, held.enough) };
+    const map = new Map(members.flatMap(one => [one.key, ...one.ids].map(id => [id, one] as const)));
     const left = (id: string) => map.get(id)?.left ?? true;
     const team = teamOf(held, left);
     const asker = team.asker && left(team.asker) ? members.find(one => !one.left && one.maintains)?.key ?? null : team.asker;
