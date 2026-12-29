@@ -48,8 +48,10 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
       }
     },
     async remove(id) {
-      (known ?? await load()).delete(at(id));
+      const records = known ?? await load();
+      const previous = records.get(at(id));
       await local().write(new Map(), [at(id)]);
+      if (records.get(at(id)) === previous) records.delete(at(id));
     },
     async move(from, to) {
       const records = known ?? await load();

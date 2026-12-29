@@ -138,6 +138,8 @@ export class Work {
     return done;
   }
 
+  hasTimer(key: string): boolean { return this.#timers.has(key); }
+
   after(ms: number, key: string, run: () => void): void {
     this.forget(key);
     const stop = new AbortController();

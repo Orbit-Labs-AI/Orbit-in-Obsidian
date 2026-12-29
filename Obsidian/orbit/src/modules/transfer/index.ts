@@ -14,7 +14,6 @@ export default implement(transferModule, context => {
       ...deviceReports(context),
       inspect: () => host().inspect(),
       open() { host().open(); return { shown: true }; },
-      handback: { async run() { await host().handback(); return {}; } },
     },
   };
 });

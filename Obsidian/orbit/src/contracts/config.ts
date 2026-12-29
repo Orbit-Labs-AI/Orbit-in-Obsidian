@@ -3,8 +3,8 @@ import {
   collection,
   command,
   contract as declare,
-  dialog,
   flag as yesNo,
+  json as rawJson,
   list as many,
   maybe,
   moment,
@@ -13,7 +13,9 @@ import {
   point,
   service,
   setting as declareSetting,
+  settingsPart,
   shape,
+  updateSettings,
   way,
   text as line,
   whole as count,
@@ -203,6 +205,7 @@ export interface Setting<T = any> {
   readonly what: Name;
   readonly type: SettingType<T> | Type<T>;
   readonly normal: T;
+  readonly locks?: readonly T[];
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
   readonly at?: Place;
@@ -296,12 +299,21 @@ export interface PartData {
   readonly when?: When;
 }
 
+export interface SettingConflict<T = Json> {
+  readonly value: T;
+  readonly locked: boolean;
+  readonly wrote: Stamp;
+}
+
 export interface SettingExplain<T = Json> {
   readonly value: T;
   readonly from: "normal" | "team" | "person" | "device";
   readonly locked: boolean;
   readonly wrote: Stamp | null;
   readonly team?: T;
+  readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
+  readonly conflicts?: readonly SettingConflict<T>[];
+  readonly held?: true;
 }
 
 export interface ModuleState {
@@ -340,7 +352,7 @@ export interface SettingsWatch {
 
 export interface SettingsStay extends SettingsWatch {
   leaving(last: () => void | Promise<void>): void;
-  update(id: string, value: Json, scope: "team" | "person" | "device"): Promise<void>;
+  update(id: string, value: Json, scope: "team" | "person" | "device", lock?: boolean): Promise<void>;
   restart?(moduleId: string): Promise<void>;
   /** What the check of a module finds, or nothing where the package does not have it. */
   check?(id: string): Promise<readonly Finding[] | undefined>;
@@ -431,6 +443,17 @@ export interface TabGroup {
   readonly features?: readonly string[];
   readonly rows: readonly (TabRow | TabPage)[];
 }
+
+export interface ObsidianFilesPort {
+  readonly configDir: string;
+  read(path: string): Promise<string | undefined>;
+  write(path: string, content: string, expected: string | undefined): Promise<void>;
+  list(folder: string): Promise<readonly string[]>;
+}
+
+export const obsidianSettings = service<ObsidianFilesPort>("config.obsidian-files", {
+  zh: "无法访问此仓库的 Obsidian 设置文件。", en: "The Obsidian settings files of this vault are unavailable.",
+}, ["config"]);
 
 export interface SettingsTab {
   readonly device: { readonly form: "computer" | "phone"; readonly carrier: "git" | "obsidian-sync" | null };
@@ -529,13 +552,85 @@ export const finishStart = operation({
   what: { zh: "记下关闭首页时上面有哪些设置；说过使用数据之后才会发送。", en: "Notes which settings stood on the first page when it was closed; usage data is sent only after it was told of." },
 });
 
-export const switchOff = dialog({
-  id: "config.switch-off",
-  feature: "runtime.switch-modules",
-  name: { zh: "停用功能", en: "Switch off a feature" },
-  icon: "blocks",
-  size: "small",
-  input: shape({ module: line(80) }),
+export const sharedObsidian = collection({
+  id: "config.obsidian-shared",
+  feature: "config.obsidian-shared",
+  name: { zh: "团队共享的 Obsidian 设置", en: "Shared Obsidian settings" },
+  key: { path: line(240) },
+  fields: { kind: oneOf("config", "snippet", "theme"), content: maybe(line(500_000)) },
+});
+
+const appearanceFields = {
+  overrides: maybe(rawJson(100_000)), base: maybe(rawJson(100_000)),
+  saved: maybe(rawJson(100_000)), hotkeysBase: maybe(rawJson(200_000)),
+};
+
+export const appearanceState = collection({
+  id: "config.appearance-state",
+  feature: "config.own-appearance",
+  place: "device",
+  name: { zh: "本机外观差异", en: "Device appearance overrides" },
+  key: { key: oneOf("here") },
+  fields: appearanceFields,
+});
+
+export const shareObsidianFile = operation({
+  id: "config.share-obsidian",
+  feature: "config.obsidian-shared",
+  when: { workspace: "team", role: "maintainer" },
+  does: "write",
+  agent: "asks",
+  name: { zh: "共享 Obsidian 设置文件", en: "Share an Obsidian settings file" },
+  what: { zh: "由维护者把已清理敏感信息的 Obsidian 设置、主题或代码片段共享给团队。", en: "Shares a scrubbed Obsidian settings file, theme, or snippet with the team." },
+  input: shape({ path: line(240), content: maybe(line(500_000)) }),
+  output: shape({ path: line(240), removed: many(line(200), 1000) }),
+  writes: [writes(sharedObsidian, { create: true, fields: ["kind", "content"] })],
+  says: ({ path }, language) => language === "en" ? `Share Obsidian settings file ${path}.` : `共享 Obsidian 设置文件 ${path}。`,
+});
+
+export const saveAppearanceState = operation({
+  id: "config.save-appearance-state",
+  feature: "config.own-appearance",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "保存本机外观差异", en: "Save device appearance overrides" },
+  what: { zh: "记录这台设备相对团队外观保留的个人调整。", en: "Saves this device's personal appearance overrides on top of team appearance." },
+  input: shape(appearanceFields),
+  writes: [writes(appearanceState, { create: true, fields: ["overrides", "base", "hotkeysBase", "saved"] })],
+});
+
+export const revertAppearance = operation({
+  id: "config.revert-appearance",
+  feature: "config.own-appearance",
+  does: "write",
+  agent: "may",
+  name: { zh: "恢复为团队外观", en: "Revert to team appearance" },
+  what: { zh: "清除本机的个人外观覆盖，恢复跟随团队共享外观。", en: "Clears local appearance overrides and follows the team appearance again." },
+  input: shape({}),
+  writes: [],
+  with: [updateSettings],
+  says: (_, language) => language === "en" ? "Revert this device to the team's appearance." : "恢复这台设备为团队外观。",
+});
+
+export const sharedPart = settingsPart({
+  id: "config.shared",
+  feature: "config.obsidian-shared",
+  name: { zh: "团队共享的 Obsidian 设置", en: "Team Obsidian settings" },
+  icon: "sliders-horizontal",
+  at: "team",
+  order: 10,
+  when: { workspace: "team" },
+});
+
+export const revertAppearancePart = settingsPart({
+  id: "config.revert-appearance",
+  feature: "config.own-appearance",
+  name: { zh: "恢复团队外观", en: "Revert to team appearance" },
+  icon: "rotate-ccw",
+  at: "general/window",
+  order: 25,
+  when: { workspace: "team" },
 });
 
 export const config = declare({
@@ -544,13 +639,14 @@ export const config = declare({
   what: { zh: "一个入口，一页一类，用自己的话就能找到。", en: "One entry, one page for each kind, found in one's own words." },
   fixed: true,
   settings: [keepOwnAppearance],
-  collections: [start],
-  operations: { beginStart, finishStart, open: openSettings },
+  collections: [appearanceState, sharedObsidian, start],
+  operations: { beginStart, finishStart, open: openSettings, revertAppearance, saveAppearanceState, shareObsidian: shareObsidianFile },
   gives: [
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
-    switchOff,
+    revertAppearancePart,
+    sharedPart,
   ],
   skill: {
     zh: "用户说设置不对或某个功能不工作时，先用 config.open 查看设置，再用 config.update 修改。",

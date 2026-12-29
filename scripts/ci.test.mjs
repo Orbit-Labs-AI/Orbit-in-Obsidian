@@ -633,6 +633,11 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
   const roundOutputs = ['test_groups=["1","2","3","4"]', "test_mode=full", "windows_checks=false"];
   assert.deepEqual(bootstrap.outputs, roundOutputs);
+  const later = runRecorded([".gitignore"], { phase: "fast", env: { ...marker, PR_BASE: "before99" } });
+  assert.equal(later.steps[0], "checkRange:before99..HEAD");
+  assert.deepEqual(later.steps.filter(step => step.startsWith("npm:")), bootstrap.steps.filter(step => step.startsWith("npm:")),
+    "A policy-only marker must rerun the same product checks as the baseline");
+  assert.deepEqual(later.outputs, roundOutputs);
   assert.deepEqual(pushed.outputs, roundOutputs);
   assert.ok(!bootstrap.steps.some(step => step.startsWith("run:node --test") || step.startsWith("npm:test")));
   assert.ok(runRecorded(["README.md"], { phase: "group", group: "1", mode: "full",
@@ -1062,7 +1067,7 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
         log: () => {},
         run: () => {},
         npm: (...args) => calls.push(args.join(" ")),
-        reproduce: () => {},
+        reproduce: build => build("TMP"),
         writeOutput: (key, value) => calls.push(`output:${key}=${value}`)
       });
     } finally {
@@ -1082,8 +1087,10 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   assert.notEqual(forkBase, nextHead);
   const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
   assert.deepEqual(pushCalls, [
-    "run check:docs", "run check:registry", 'output:test_groups=["1","2","3","4"]', "output:test_mode=full", "output:windows_checks=false"
-  ], "a push checks the merged commits since the previous tip and schedules all four shares, without a PR title");
+    "run check:docs", "run check:registry", "run typecheck", "run check:boundaries", "run check:craft",
+    "run build -- --out TMP", "run check:budgets",
+    'output:test_groups=["1","2","3","4"]', "output:test_mode=full", "output:windows_checks=false"
+  ], "a docs-only push rechecks the merged product and schedules all four shares, without a PR title");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",

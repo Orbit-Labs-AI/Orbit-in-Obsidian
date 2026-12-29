@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  contract, files, filesChanged, flag, implement, leaving, operation, Orbit, Refusal, shape, text,
+  contract, files, filesChanged, flag, implement, leaving, offer, operation, Orbit, Refusal, shape, text,
   type Context, type FileChange, type Module, type Service,
 } from "../../../src/kernel/index.ts";
-import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type Surroundings } from "../../../src/contracts/services.ts";
+import { clipboard, net, printing, processes, saveAs, secrets, surroundings, surroundingsChanged, workers, type Leaving, type SaveAs, type Surroundings } from "../../../src/contracts/services.ts";
 import { createTestServices, type ServiceKey } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -65,7 +65,7 @@ function createProbeModule(recorded: {
                 const workerReply = (await ch.messages[Symbol.asyncIterator]().next()).value;
                 await clip.write({ text: readBack });
                 const pdf = await prn.pdf("<h1>Hi</h1>", {}, eye.signal);
-                const savedPath = await save.save("out.pdf", pdf, {} as never);
+                const savedPath = await save.save("out.pdf", pdf);
 
                 return {
                   summary: JSON.stringify({
@@ -222,4 +222,34 @@ test("a module gets the services that it names in uses and is refused every othe
   assert.ok(!JSON.stringify(refused).includes("SYNTHETIC-KEY"));
   await world.finish(orbit.close());
   await kit.dispose();
+});
+
+test("only the pressed operation can use one page or file, even across repeated service lookups", { tags: ["host.offline-default", "host.safe-fetch"] }, async () => {
+  const world = new World(24), mac = new Device(world, []);
+  const choose = operation({
+    id: "choose.one", does: "reach", feature: "host.safe-fetch", agent: "may", uses: [saveAs],
+    name: { en: "Choose a file", zh: "选择文件" }, what: { en: "Save once.", zh: "保存一次。" },
+    says: (_, language) => language === "zh" ? "保存文件" : "Save a file",
+    input: shape({}), output: shape({ first: flag(), again: flag(), ambient: flag() }),
+  });
+  const of = contract({ id: "choose", name: choose.name, operations: { choose } });
+  const part: Module = { of, load: async () => ({ default: implement(of, context => ({
+    operations: { choose: { async run(_, turn) {
+      const tryIt = async (from?: typeof turn) => !!await context.use(saveAs, from).save("one.md", new Uint8Array());
+      const ambient = await tryIt();
+      return { first: await tryIt(turn), again: await tryIt(turn), ambient };
+    } } },
+  })) }) };
+  const files = offer<SaveAs>(saveAs, { for: who => ({
+    async save(name) { return who.module === "choose" && who.pressed && who.takePress() ? name : null; },
+  }) });
+  const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" }, services: [files] }));
+  try {
+    assert.deepEqual((await world.finish(orbit.me.call(choose, {}))).out, { first: false, again: false, ambient: false });
+    const press = orbit.press();
+    assert.deepEqual((await world.finish(orbit.me.call(choose, {}, { press }))).out, { first: true, again: false, ambient: false });
+    await assert.rejects(world.finish(orbit.me.call(choose, {}, { press })), { code: "person-only" });
+  } finally {
+    await world.finish(orbit.close());
+  }
 });

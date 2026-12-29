@@ -471,6 +471,70 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
     assert.ok(extracted.some(l => l.en === "Save now" && l.zh === "立即保存"));
   });
 
+  it("attributes split sub-contract labels to their owning module without loosening shared contracts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orbit-docs-labels-"));
+    try {
+      mkdirSync(join(dir, "contracts"), { recursive: true });
+      writeFileSync(
+        join(dir, "contracts", "forge.ts"),
+        `import { publishAs } from "./forge-publish.ts";\nimport { netErr } from "./services.ts";\nexport const forgeModule = contract({ id: "forge", needs: [] });\nvoid publishAs; void netErr;\n`,
+      );
+      writeFileSync(
+        join(dir, "contracts", "forge-publish.ts"),
+        `export const publishAs = { pull: { zh: "拉取请求", en: "Pull request" }, issue: { zh: "议题", en: "Issue" } };\nexport const checkNote = operation({ id: "forge.check-note", feature: "forge.publish-pr" });\n`,
+      );
+      writeFileSync(
+        join(dir, "contracts", "task.ts"),
+        `import { repeat } from "./repeat.ts";\nimport { netErr } from "./services.ts";\nexport const taskModule = contract({ id: "task", needs: [] });\nvoid repeat; void netErr;\n`,
+      );
+      writeFileSync(
+        join(dir, "contracts", "repeat.ts"),
+        `export const repeat = { zh: "每周重复", en: "Repeat weekly" };\n`,
+      );
+      writeFileSync(
+        join(dir, "contracts", "services.ts"),
+        `export const netErr = { zh: "网络不可用", en: "Network unavailable" };\n`,
+      );
+      const { labels, needsByModule } = collectInterfaceLabels(dir);
+      assert.ok(labels.some(l => l.en === "Pull request" && l.zh === "拉取请求" && l.module === "forge"));
+      assert.ok(labels.some(l => l.en === "Issue" && l.zh === "议题" && l.module === "forge"));
+      assert.ok(labels.some(l => l.en === "Repeat weekly" && l.zh === "每周重复" && l.module === "task"));
+      assert.ok(labels.some(l => l.en === "Network unavailable" && l.zh === "网络不可用" && l.module === "services"));
+      assert.ok(!labels.some(l => l.module === "forge-publish"));
+      assert.ok(!labels.some(l => l.module === "repeat"));
+
+      const book: PagesBook = {
+        groups: [{ id: "work", for: "everybody", en: "Work", zh: "工作" }],
+        top: { everybody: ["publish", "tasks"], team: [], maintainer: [] },
+        pages: [
+          pg("publish", "work", [sec("a", ["forge.publish-pr"], { from: ["forge"] })]),
+          pg("tasks", "work", [sec("a", ["task.make"], { from: ["task"] })]),
+        ],
+        plain: [],
+      };
+      const files: Record<string, string> = {
+        "docs/guide/publish.md": "# Page publish\n\nEnglish | [简体中文](publish.zh-CN.md)\n\n## Section a\n\nChoose **Pull request** or **Issue**.\n",
+        "docs/guide/publish.zh-CN.md": "# 页面publish\n\n[English](publish.md) | 简体中文\n\n## 小节a\n\n选择**拉取请求**或**议题**。\n",
+        "docs/guide/tasks.md": "# Page tasks\n\nEnglish | [简体中文](tasks.zh-CN.md)\n\n## Section a\n\nChoose **Pull request**.\n",
+        "docs/guide/tasks.zh-CN.md": "# 页面tasks\n\n[English](tasks.md) | 简体中文\n\n## 小节a\n\n选择**拉取请求**。\n",
+      };
+      const res = checkGuide({
+        rootDir: repoRoot,
+        book,
+        guideFiles: Object.keys(files),
+        readFile: f => files[f]!,
+        exists: f => f in files,
+        words: [],
+        labels,
+        needsByModule,
+      });
+      assert.ok(!res.faults.some(f => f.file.startsWith("docs/guide/publish")), JSON.stringify(res.faults));
+      assert.ok(res.faults.some(f => f.file === "docs/guide/tasks.md" && /belongs to module forge/.test(f.message)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("prints Rule 5 notices for desktop-only gestures without a touch alternative and unwalked pages", () => {
     const fx = makeGuideFixture();
     fx.files["docs/guide/tasks.md"] = fx.files["docs/guide/tasks.md"]!

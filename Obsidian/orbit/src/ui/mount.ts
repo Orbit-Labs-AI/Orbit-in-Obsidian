@@ -81,6 +81,7 @@ export function mount(...args: unknown[]): Mounted {
   const around = { win, clock: host.clock, report: (error: unknown) => host.report(error) };
   const places = screen ? screen.places : args[3] as Ground["places"];
   const life = new Life(around), ground: Ground = { ...around, host, view: life, ...places && { places } };
+  life.own(host.life.own(() => life.end()));
   if (screen && stay && !bindSurface(screen, stay, life)) {
     return { element, life, end: () => life.end() };
   }

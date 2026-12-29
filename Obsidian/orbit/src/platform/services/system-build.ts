@@ -40,7 +40,12 @@ function storage(app: App, supports: BuildStorage["supports"], desktop: boolean,
     supports, read: readProgram,
     load: () => use(async area => (await area.read(["working"])).get("working") as Snapshot | undefined),
     save: value => use(area => area.write(new Map([["working", value]]))),
-    wait: ms => new Promise(done => setTimeout(done, ms)),
+    wait: ms => new Promise((done, fail) => {
+      if (signal.aborted) return fail(signal.reason);
+      const stop = () => { clearTimeout(id); fail(signal.reason); };
+      const id = setTimeout(() => { signal.removeEventListener("abort", stop); done(); }, ms);
+      signal.addEventListener("abort", stop, { once: true });
+    }),
     async change(name, before, after) {
       const file = await path(name);
       const confirm = async () => {
