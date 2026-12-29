@@ -25,6 +25,7 @@ export const freeze = <T>(value: T): T => {
   return value;
 };
 const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
+interface Standing { readonly paths: readonly (readonly [path: string, acts: readonly string[]])[]; readonly devices: readonly string[]; readonly holes: readonly string[]; readonly last: readonly string[] }
 const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
 const EMPTY_DIGEST = digest("");
 const long = (head?: Head, device = false) => ({ long: true, length: head?.length ?? 0, digest: typeof head?.value === "string" ? (device ? digest(head.value) : head.value) : EMPTY_DIGEST });
@@ -37,6 +38,7 @@ export class Table {
   readonly dirty = new Set<string>();
   readonly #order: Order;
   readonly #fields: Map<string, Type<any>>;
+  readonly #key: string;
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
   #shared: Stamp | undefined | null;
@@ -46,13 +48,14 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
+    this.#key = Object.keys(of.key)[0]!;
     this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
   #later = (a: Stamp, b: Stamp) => this.#order.compare(a, b) > 0 ? a : b;
   name = (id: string) => this.#order.name(id);
-  key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
+  key(row: Rec<any>): string { return row[this.#key] as string; }
   history(id: string, from: string) {
     return this.rows.get(id)?.snapshots?.filter(s => s.origin.from === from)
       .sort((a, b) => this.#order.compare(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
@@ -199,9 +202,10 @@ export class Table {
     return { in: this.of.id, id, ...(made && { made }), seen, set: { ...set }, ...(Object.keys(over).length && { over: { ...over } }), ...(Object.keys(about).length && { for: { ...about } }) };
   }
 
-  #since(id: string, head: Head): string[] {
-    if (head.unverified) return Object.keys(head.about!);
-    return Object.entries(head.about ?? {}).filter(([key, then]) => !equal(new Set(this.#standing(id, key).map(this.name)),
+  #since(id: string, head: Head): readonly string[] {
+    if (!head.about) return NONE;
+    if (head.unverified) return Object.keys(head.about);
+    return Object.entries(head.about).filter(([key, then]) => !equal(new Set(this.#standing(id, key).map(this.name)),
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
   compare(path: string, a: Head, b: Head): number {
@@ -219,6 +223,7 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
+    if (list.length === 1 && !row!.snapshots && !this.#order.first.size && namedAuthor(list[0]!.stamp.by)) return list;
     let all = list.map(head => ({ ...head, stamp: this.#shown(row!, this.#order.stamp(head.stamp)) }));
     if (all.length > 1 && all.some(h => !h.stamp.old)) for (const snapshot of row!.snapshots ?? []) {
       const peers = snapshot.joined?.[path];
@@ -229,19 +234,26 @@ export class Table {
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
     return all;
   }
-  revision(id: string): Revision {
+  #stands(id: string, pending = this.missing(id)): Standing {
+    const row = this.rows.get(id);
+    return {
+      paths: row ? Array.from(row.heads, ([path, heads]) => [path, heads.map(h => this.#order.stamp(h.stamp).act)]) : [],
+      devices: pending.map(p => p.device), holes: [...row?.holes ?? []], last: this.lastChanges(id),
+    };
+  }
+  revision(id: string): Revision { return this.#seal(id, this.#stands(id)); }
+  #seal(id: string, { paths, devices, holes, last }: Standing): Revision {
     const fields = new Map<string, string[]>();
-    for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
+    for (const [path, acts] of paths) {
       const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
       if (!fields.has(key)) fields.set(key, []);
-      const mark = JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
+      const mark = JSON.stringify([path, ...acts.toSorted()]);
       fields.get(key)!.push(mark);
       if (path !== key && this.#fields.get(key)?.merges === "persons") fields.set(path, [mark]);
     }
     const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
-    const pending = this.missing(id), holes = this.rows.get(id)?.holes;
-    if (pending.length || holes?.size) marks.$incomplete = digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()]));
-    return JSON.stringify([this.of.id, id, marks, digest(this.lastChanges(id).sort().join())]) as Revision;
+    if (devices.length || holes.length) marks.$incomplete = digest(JSON.stringify([devices.toSorted(), holes.toSorted()]));
+    return JSON.stringify([this.of.id, id, marks, digest(last.toSorted().join())]) as Revision;
   }
   #hidden(row: Row): boolean {
     if (row.deleted !== undefined) return row.deleted;
@@ -272,10 +284,13 @@ export class Table {
     for (const path of [...row.heads.keys()].sort()) {
       if (path === GONE) continue;
       const field = first(path), type = this.#fields.get(field), all = this.heads(id, path);
-      if (all.some(h => h.unreadable)) open.push({ is: "unreadable", field: path });
-      const good = all.filter(h => !h.unreadable && !this.#since(id, h).length), top = good[0];
-      if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
-        open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
+      const settled = all.length === 1 && !all[0]!.about && !all[0]!.unreadable;
+      const good = settled ? all : all.filter(h => !h.unreadable && !this.#since(id, h).length), top = good[0];
+      if (!settled) {
+        if (all.some(h => h.unreadable)) open.push({ is: "unreadable", field: path });
+        if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
+          open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
+      }
       if (!type || !top) continue;
       if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
         if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h, this.of.place === "device") : h.value) as Json, wrote: h.stamp });
@@ -304,8 +319,13 @@ export class Table {
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: this.#order.privateIds.has(id), open };
-    return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
+    const stands = this.#stands(id, from), seal = () => this.#seal(id, stands);
+    let revision: Revision | undefined;
+    const about = Object.freeze({
+      of: this.of.id, get revision() { return revision ??= seal(); },
+      made: freeze(this.#shown(row, row.made ?? row.last, true)), last: freeze(this.#shown(row, row.last)), private: this.#order.privateIds.has(id), open: freeze(open),
+    });
+    return row.shown = freeze({ [this.#key]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {
     return this.#ordered ??= [...this.rows.values()].sort((a, b) => Number(this.#order.privateIds.has(a.id)) - Number(this.#order.privateIds.has(b.id)) || created(a.made ?? a.last, b.made ?? b.last) || (a.id < b.id ? -1 : 1)).map(row => row.id);
