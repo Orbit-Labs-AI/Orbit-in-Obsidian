@@ -731,7 +731,7 @@ export const runInstallPreflight = operation({
 export const teamProtectionPart = settingsPart({
   id: "guard.team-protection", feature: "guard.protected-paths", at: "team/team-ways",
   when: teamOnly,
-  name: { zh: "维护者与受保护路径", en: "Maintainers and protected paths" },
+  name: { zh: "保护规则与签名", en: "Protection rules and signing" },
   icon: "shield-check",
 });
 
