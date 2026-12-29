@@ -273,7 +273,7 @@ export const instructions = setting({
   id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "每次提问时发给所选模型。如果以前填过，请在这里重新输入。旧说明不会再使用，但可能仍在团队的共享历史中。", en: "Sent to the selected model with every question. If you entered instructions before, enter them here again. Old instructions are no longer used but may remain in shared team history." },
+  what: { zh: "每次提问都会把这里的说明发给所选模型；旧说明不再使用，但可能留在共享历史中，如需沿用请重新输入。", en: "Each question sends these instructions to the selected model; re-enter any earlier instructions, which are no longer used but may remain in shared history." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
@@ -285,10 +285,11 @@ export const instructions = setting({
 });
 
 export const enterSends = setting({
-  id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/answers", order: 40, type: flag(), normal: true,
+  id: "alphaino.enter-sends", feature: "alphaino.chat", for: "device", level: "advanced", agent: "may", at: "agents/chat", order: 10, type: flag(), normal: true,
   name: { zh: "按回车发送", en: "Enter sends" },
-  what: { zh: "在对话中按回车发送，Shift 加回车换行；关闭后用 Mod 加回车发送。触屏键盘的回车始终换行。", en: "In a chat Enter sends and Shift with Enter makes a line; switched off, Mod with Enter sends. On a touch keyboard Enter always makes a line." },
-  says: { on: { zh: "在对话中按回车{直接发送}。", en: "In a chat Enter {sends}." }, off: { zh: "在对话中按回车{换行}。", en: "In a chat Enter {makes a line}." } },
+  what: { zh: "开启后按回车发送、Shift 加回车换行，关闭后用 Mod 加回车发送；触屏键盘上的回车始终换行。", en: "When enabled, Enter sends and Shift with Enter starts a new line; otherwise use Mod with Enter to send, and on a touch keyboard Enter always starts a new line." },
+  words: [{ zh: "回车 发送 换行 对话 键盘", en: "enter send message line break chat keyboard" }],
+  says: { on: { zh: "在这台设备的对话中，按回车{发送消息}。", en: "On this device, Enter in a chat {sends the message}." }, off: { zh: "在这台设备的对话中，按回车{换行}。", en: "On this device, Enter in a chat {starts a new line}." } },
 });
 
 /** A passage that a question is about. `place` and `words` come from the handle of the question, so the mark is found again after an edit, a restart and in a pane that opens later. */

@@ -526,7 +526,8 @@ export const PAGES: readonly Page[] = [
       {
         "of": [
           "notify.",
-          "calendar."
+          "calendar.",
+          "forge.pull-news"
         ],
         "zh": "什么事情通知你，在这台设备上怎样通知",
         "en": "what you are told about, and how on this device"
@@ -598,6 +599,11 @@ export const PAGES: readonly Page[] = [
         "en": "how AlphainO answers"
       },
       {
+        "of": ["memory.along", "memory.by-itself"],
+        "zh": "Agent 会记住什么",
+        "en": "what agents remember"
+      },
+      {
         "of": [
           "model.month-limit"
         ],
@@ -646,6 +652,11 @@ export const PAGES: readonly Page[] = [
         ]
       },
       {
+        "id": "chat",
+        "level": "advanced",
+        "name": { "zh": "对话和记忆", "en": "Chat and memory" }
+      },
+      {
         "id": "runs",
         "level": "advanced",
         "as": "lines",
@@ -676,6 +687,11 @@ export const PAGES: readonly Page[] = [
         "en": "how a message is sent"
       },
       {
+        "of": ["memory.most-along"],
+        "zh": "一次提问带上几条记忆",
+        "en": "how many memories accompany a question"
+      },
+      {
         "of": [
           "model.longest-answer"
         ],
@@ -693,7 +709,7 @@ export const PAGES: readonly Page[] = [
         "of": [
           "agent.daily-remote"
         ],
-        "zh": "每天接收多少同事请求",
+        "zh": "每天接收多少成员请求",
         "en": "daily requests from teammates"
       },
       {
@@ -892,6 +908,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "Orbit 的版本、存储和修复",
         "en": "Orbit's version, store and repair"
+      },
+      {
+        "of": ["forge.maintenance"],
+        "zh": "这台设备上的 GitHub 副本",
+        "en": "GitHub copies on this device"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
