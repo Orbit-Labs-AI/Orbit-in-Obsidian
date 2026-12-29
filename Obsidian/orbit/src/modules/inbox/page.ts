@@ -6,14 +6,13 @@ import { limits, listWaiting, progress, settledReasons, waiting, type Kind, type
 import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
-  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
+  AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, sentence, state, Time,
   type Child, type Fact, type From, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { MentionProblems, mentionView, readOnOpen } from "./mentions.ts";
 import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type InboxTab, type MarkChange } from "./entries.ts";
 
 const HOUR = 3_600_000;
-const EXCERPT_FOLD = 90;
 const SCROLL_BANNER_PX = 24;
 
 const words = {
@@ -49,13 +48,6 @@ const asks: Record<Exclude<Kind, "due">, readonly [alone: Words, by: Words, at?:
 
 const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 const why = (error: unknown): Words => fill(words.failed, { why: error instanceof Refusal ? pair(error.says) : String(error) });
-const isLongExcerpt = (line: string | null): boolean => Boolean(line && (Array.from(line).length > EXCERPT_FOLD || line.includes("\n")));
-const foldedExcerpt = (line: string): string => {
-  const flat = line.replace(/\s+/gu, " ").trim();
-  const chars = Array.from(flat);
-  return chars.length > EXCERPT_FOLD ? chars.slice(0, EXCERPT_FOLD - 1).join("") + "…" : flat;
-};
-
 export const page = (context: Context, issues = new MentionProblems(context)): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen;
@@ -185,7 +177,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     const isProgress = () => of.peek() === "progress";
     const actions = (one: Listed): readonly ToolbarAction[] => {
       const source = sourceOf(one), read: ToolbarAction = { id: "read", icon: one.read ? "circle-dot" : "check", label: one.read ? words.unread : words.read, onPress: () => set([one], { read: !one.read }) };
-      const excerptAction: readonly ToolbarAction[] = isLongExcerpt(one.line)
+      const excerptAction: readonly ToolbarAction[] = one.line && !view.more(one)
         ? [{ id: "excerpt", icon: expanded.value.has(one.entry) ? "chevron-up" : "chevron-down", label: expanded.value.has(one.entry) ? words.collapse : words.expand, onPress: () => toggleExcerpt(one.entry) }]
         : [];
       if (one.hold) {
@@ -232,7 +224,6 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       const at = event.target as HTMLElement;
       if (event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || at.closest("input, textarea, [contenteditable='true']")) return;
       const take = () => { event.preventDefault(); event.stopPropagation(); };
-      if (event.key === "/") { take(); find(el); return; }
       const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], one = shownAnswer()?.entries.find(row => row.entry === id);
       if (!one) return;
       const from: From = { at, ground, life, event }, key = event.key.toLowerCase();
@@ -272,19 +263,13 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       return [
         { id: "waiting", label: words.waiting },
         ...(hasProgress ? [{ id: "progress", label: words.progress }] : []),
-        { id: "away", label: counts?.away ? [`${words.away[0]} ${counts.away}`, `${words.away[1]} ${counts.away}`] as Words : words.away },
+        { id: "away", label: words.away, count: counts?.away || undefined },
       ];
     });
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry;
     const belongs = (one: Listed) => one.kind === "due" && one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway();
-    const more = (one: Listed) => {
-      const issue = view.more(one);
-      if (issue) return issue;
-      if (!one.line) return null;
-      if (!isLongExcerpt(one.line) || expanded.value.has(one.entry)) return asWritten(one.line);
-      return asWritten(foldedExcerpt(one.line));
-    };
-    const again = { label: words.again, onPress: () => { problem.value = null; dismissedMissing.value = null; turn.value++; } };
+    const more = (one: Listed) => view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
+    const again = { label: words.again, onPress: () => { dismissedMissing.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
       ? h(EmptyState, { reason: words.noFit, kind: "filtered", primary: { label: words.clear, onPress: () => { search.value = ""; } } })
@@ -308,24 +293,25 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       const missingSig = answer?.missing.map(part => `${part.source}:${part.why}`).join("|") ?? "";
       const showMissing = Boolean(missingSig) && dismissedMissing.value !== missingSig;
       const settledList = !mentions.value && of.value === "away" ? answer?.settled ?? [] : [];
-      const settledSummary = settledList.slice(0, 3).map(s => {
-        const reasonText = language.value === "zh" ? settledReasons[s.reason].zh : settledReasons[s.reason].en;
-        return `${s.title} (${reasonText})`;
-      }).join(language.value === "zh" ? "、" : ", ");
+      const news = (): Child => {
+        if (failed) return h(AlertBar, { tone: "crit", text: why(failed), exits: [again] });
+        if (problem.value) return h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } });
+        if (showMissing && answer) return h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } });
+        if (newArrivals.value > 0) return h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } });
+        if (!settledList.length) return null;
+        const summary = settledList.slice(0, 3).map(s => {
+          const reason = settledReasons[s.reason][language.value];
+          return `${s.title} (${reason})`;
+        }).join(language.value === "zh" ? "、" : ", ");
+        return h(AlertBar, { brief: true, text: fill(words.settledNote, { n: settledList.length, summary }) });
+      };
       return h(Page, {
         title: words.title,
         ...some && { more: [...view.lines(), ...unreadCount > 0 ? [{ id: "inbox.read-all", label: words.all, note: fill(words.unreadCount, { n: unreadCount }), icon: "check-check", onPress: () => readAll() }] : []] },
         ...some && { find: { label: words.search, value: search } },
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
-        news: [
-          view.narrowed(),
-          renewing && sentence(words.renewing, {}),
-          problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
-          !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
-          showMissing && answer && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again], onDismiss: () => { dismissedMissing.value = missingSig; } }),
-          newArrivals.value > 0 && h(AlertBar, { tone: "ink", text: fill(words.newRows, { n: newArrivals.value }), exits: [{ label: words.jumpNew, onPress: scrollToTop }], onDismiss: () => { newArrivals.value = 0; } }),
-          settledList.length > 0 && h(AlertBar, { tone: "ink", text: fill(words.settledNote, { n: settledList.length, summary: settledSummary }) }),
-        ],
+        ...renewing && { beside: words.renewing },
+        news: [view.narrowed(), news()],
         foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()

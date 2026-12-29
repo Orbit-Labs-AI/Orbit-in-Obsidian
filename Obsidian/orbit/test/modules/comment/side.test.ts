@@ -34,6 +34,7 @@ test("a reply that is being written keeps its box and its place, whatever arrive
   const [box] = h.write.here;
   assert.ok(box);
   assert.equal(box.focused, 0, "reading a thread takes the keyboard nowhere");
+  assert.equal(box.options.sendTone, "main", "standalone sidebar replies keep the main action");
   box.area.focus();
   box.area.dispatchEvent(new h.dom.win.FocusEvent("focusin", { bubbles: true }));
   box.area.value = "Half a rep";
