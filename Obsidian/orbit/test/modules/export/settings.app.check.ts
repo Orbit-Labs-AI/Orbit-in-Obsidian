@@ -15,7 +15,7 @@ const ready = () => hand.until("the export runs", () => (window as any).app?.plu
 const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 const found = (name: string, what: string) => { const text = (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " "); return text.includes(name) && text.includes(what); };
 const switchOf = (name: string) => [...document.querySelectorAll<HTMLElement>("button[role=switch]")].find(one => { const id = one.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; }) ?? null;
-const switchIs = (name: string, on: boolean) => { const one = switchOf(name); return !!one && (one.getAttribute("aria-checked") === "true") === on; };
+const switchIs = (name: string, on: boolean) => { const one = [...document.querySelectorAll<HTMLElement>("button[role=switch]")].find(item => { const id = item.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; }); return !!one && (one.getAttribute("aria-checked") === "true") === on; };
 const intoField = (name: string) => {
   const field = [...document.querySelectorAll<HTMLTextAreaElement>("textarea")].find(one => { const id = one.getAttribute("aria-labelledby"); return !!id && document.getElementById(id)?.textContent?.trim() === name; });
   if (!field) return false;
@@ -63,7 +63,7 @@ const builtin = async (orbit: boolean) => {
 
 await walk(session, hand, "export-settings", ready, [
   ["uses the earlier PDF choices before any Orbit setting has been saved", async () => {
-    await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
+    await hand.run(async () => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "system.module-guides": false }, for: "device" }); });
     await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
     assert.deepEqual(await values(), [false, oldCss, "A5"]);
   }],
