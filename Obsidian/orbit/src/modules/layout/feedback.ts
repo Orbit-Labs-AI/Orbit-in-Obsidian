@@ -39,14 +39,14 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
         shared("layout.start:" + row.owner, startupChanged, row.$.last);
       }
     }));
+    let previous = device()?.ownStartup;
+    context.defer(context.live(deviceState, { where: row => row.device === context.device }, ([row], change) => {
+      const before = previous;
+      previous = row?.ownStartup;
+      if (!change.all && !same(before, previous)) say("layout.start:mine", startupChanged, () =>
+        mine().call(setStartupViews, { scope: "person", entries: before ?? [] }));
+    }));
     if (context.workspace.kind === "team") {
-      let previous = device()?.ownStartup;
-      context.defer(context.live(deviceState, { where: row => row.device === context.device }, ([row], change) => {
-        const before = previous;
-        previous = row?.ownStartup;
-        if (!change.all && !same(before, previous)) say("layout.start:mine", startupChanged, () =>
-          mine().call(setStartupViews, { scope: "person", entries: before ?? [] }));
-      }));
       context.defer(context.live(teamTemplate, {}, (rows, change) => {
         if (!change.all) {
           for (const id of [...change.came, ...change.changed, ...change.went]) {
