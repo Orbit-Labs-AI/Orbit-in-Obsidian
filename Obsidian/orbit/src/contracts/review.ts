@@ -237,6 +237,7 @@ const refuses = <const K extends keyof typeof reviewRefusals>(...codes: K[]) =>
 
 const targetFields = { review: maybe(review), file: maybe(fileKey), path: maybe(notePath) };
 const seenVersion = maybe(versionDigest, { zh: "看到的是哪一版，来自 review.check 或 review.list；不写就是这台设备上最后显示的那一版", en: "The version that was seen, from review.check or review.list; without it the one that stood on this screen last" });
+/** Whom, by when and how many: of `submit` and `reopen` too as soon as they do something with it (`review-ask`). */
 const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
@@ -315,8 +316,8 @@ export const reopenReview = operation({
   id: "review.reopen", feature: "review.reopen", does: "write", agent: "never", uses: [files],
   name: { zh: "重新打开审阅", en: "Reopen review" },
   what: { zh: "由本人将已通过的笔记重新放回待审阅，开启新一轮。", en: "Places an approved note back into review for a new round. Only a person can do this." },
-  input: shape({ ...targetFields, ...askFields }), output: writtenReview, writes: [writes(reviews, { fields: asks })],
-  refuses: refuses("no-target", "no-note", "no-review", "not-approved", "deleted", "on-its-way", "folder", ...askRefusals),
+  input: shape({ ...targetFields }), output: writtenReview, writes: [writes(reviews, { fields: ["requests"] })],
+  refuses: refuses("no-target", "no-note", "no-review", "not-approved", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "重新打开审阅", en: "Reopen review" }), example: { input: { path: "Notes/Plan.md" } },
 });
 
@@ -347,9 +348,9 @@ export const submitReview = operation({
   id: "review.submit", feature: "review.request", does: "write", agent: "may", uses: [files],
   name: { zh: "提交审阅", en: "Submit for review" },
   what: { zh: "将一篇笔记提交审阅；Agent 修改笔记后调用它，让你在页首和列表中看到待审阅状态。", en: "Submits a note for review so it waits for you at the top of the page and in review lists." },
-  input: shape({ ...targetFields, ...askFields, note: maybe(text(limits.note, { zh: "修改说明（可选）", en: "Optional note on what changed" })) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", ...asks] })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "already-approved", "already-asked", "deleted", "on-its-way", "folder", ...askRefusals),
+  input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "修改说明（可选）", en: "Optional note on what changed" })) }),
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "requests"] })], with: [ensureFile],
+  refuses: refuses("no-target", "no-note", "already-approved", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "提交审阅", en: "Submit for review" }),
   replaces: ["team/orbit-identity/operation/review.request", "personal/orbit-personal/operation/review.request"],
   example: { input: { path: "Notes/Plan.md", note: "Drafted the rollout section" } },
@@ -487,7 +488,7 @@ export const toBuild = {
   "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
   "review-timeline": { operations: { listSteps } },
   "review-shown": { settings: [freeProperties] },
-  "review-hand-in": { operations: { handIn } },
+  "review-waiting": { operations: { handIn } },
 } as const;
 
 export const reviewModule = contract({
