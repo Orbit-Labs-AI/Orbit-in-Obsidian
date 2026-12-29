@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
 import { changePerson, currentOf, loadRoster, profileFor } from "../../../src/platform/host/people.ts";
 import { register } from "../../../src/platform/host/location.ts";
+import { createSecrets } from "../../../src/platform/services/secrets.ts";
 import { memoryProfile } from "./profile.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
@@ -17,6 +18,42 @@ test("the vault's local author survives restarts and name changes, never coming 
   assert.equal(other.name, "Me");
   assert.notEqual(first.id, other.id);
   assert.equal((await person(projection(), undefined, "zh")).name, "我");
+});
+
+test("Windows, Mac, iPhone and iPad storage paths keep the author, key and secret across a restart; clearing secrets leaves the key intact", { tags: ["store.device-id", "identity.devices", "config.no-secrets"] }, async () => {
+  for (const place of [
+    { folder: "C:\\Users\\Me\\Notes", number: "1:2:3" },
+    { folder: "/Users/me/Notes", number: "4:5:6" },
+    { folder: "iphone-vault" },
+    { folder: "ipad-vault" },
+  ]) {
+    const profile = memoryProfile(), signal = new AbortController().signal;
+    const secure = new Map<string, string>();
+    const secrets = () => createSecrets({
+      getSecret: id => secure.get(id) ?? null,
+      setSecret: (id, value) => secure.set(id, value),
+    });
+    const open = async (devices: string[]) => register(profile("folders"), place, devices, signal, async () => "saved");
+    const start = await open([]);
+    const first = await changePerson(profile(start.image), { kind: "fresh" });
+    await start.remember(first.device.id);
+    await start.written("log/" + first.device.id + "/entry.jsonl", "saved");
+    const name = "account/" + first.device.id;
+    await secrets().set(name, "local test value");
+    const reopened = await open([first.device.id]);
+    const local = profile(reopened.image), me = await loadRoster(local);
+    assert.equal(me?.roster.present, first.roster.present);
+    assert.equal(me?.roster.list.length, 1);
+    const again = await device(local);
+    assert.equal(again.id, first.device.id);
+    assert.equal(again.key, first.device.key);
+    assert.ok(again.key);
+    assert.equal((await again.sign("identity", "restart")).key, first.device.key);
+    assert.equal(await secrets().get("account/" + again.id), "local test value");
+    secure.clear();
+    assert.equal(await secrets().get(name), undefined);
+    assert.equal((await device(local)).key, again.key);
+  }
 });
 
 test("desktop moves on one volume keep the image; a new path and inode require confirmation", { tags: ["store.device-id"] }, async () => {

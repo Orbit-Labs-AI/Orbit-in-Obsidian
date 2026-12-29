@@ -1,5 +1,5 @@
 import type { FormerDevice, KnownPerson } from "../../contracts/identity.ts";
-import { anonymous, profilePrefix, type Profile } from "../../kernel/index.ts";
+import { anonymous, profilePrefix, Refusal, type Profile } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import type { Storage } from "./disk.ts";
 import type { Local } from "./local.ts";
@@ -226,7 +226,13 @@ async function verifyCardSignature(key: string, line: string, signature: string)
 }
 
 export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">, includePrivate: boolean): Promise<VaultPerson[]> {
-  const entries = await files.list("log", undefined, includePrivate ? "private/log" : undefined).catch(() => []);
+  const incomplete = () => new Refusal("incomplete", {
+    en: "Orbit could not read the author history. Make the vault available on this device and reopen it.",
+    zh: "Orbit 无法读取作者记录。请确保仓库文件已下载到这台设备，然后重新打开仓库。",
+  });
+  let skipped = false;
+  const entries = await files.list("log", undefined, includePrivate ? "private/log" : undefined, { retry: () => { skipped = true; } });
+  if (skipped) throw incomplete();
   const logFiles = entries.map(e => e.path).filter(p => p.endsWith(".jsonl") && !p.includes("/."));
   if (!logFiles.length) return [];
 
@@ -251,9 +257,10 @@ export async function discoverVaultPersons(files: Pick<Storage, "list" | "read">
 
   for (let i = 0; i < logFiles.length; i += 16) {
     const batch = logFiles.slice(i, i + 16);
-    const texts = await Promise.all(batch.map(path => files.read(path).catch(() => undefined)));
+    const texts = await Promise.all(batch.map(path => files.read(path)));
     for (let k = 0; k < batch.length; k++) {
       const text = texts[k];
+      if (text === undefined) throw incomplete();
       if (!text) continue;
       const isPrivate = batch[k]!.startsWith("private/");
       const pending: { person: string; device: string }[] = [];
@@ -382,7 +389,7 @@ export async function changePerson(
   const loaded = await loadRoster(root, now);
   const put = new Map<string, unknown>();
 
-  if (target.kind === "fresh") {
+  if (!loaded && target.kind === "fresh") {
     const id = randomHex(32);
     const dev = await generateDevice({ allowUnsigned: true });
     const devRef = deviceRefOf(dev, id);
@@ -409,7 +416,7 @@ export async function changePerson(
     return { roster, device: dev };
   }
 
-  if (target.kind === "adopt") {
+  if (!loaded && target.kind === "adopt") {
     const chosen = target.person;
     if (target.mode === "solo") {
       const former = chosen.devices.map(d => ({ ...d, person: d.person ?? chosen.id }));
@@ -518,16 +525,17 @@ export async function changePerson(
     };
   };
 
-  if (target.kind === "new") {
+  if (target.kind === "new" || target.kind === "fresh" || (target.kind === "adopt" && target.mode === "team")) {
+    const words = target.kind === "adopt" ? target.person : undefined;
     const retired = retireCurrent();
     const existingIds = new Set(list.map(p => p.id));
     let id = randomHex(32);
     while (existingIds.has(id)) id = randomHex(32);
     const usedPrefixes = new Set(list.map(p => p.prefix));
     const prefix = uniquePrefix(id, usedPrefixes);
-    const dev = await generateDevice({ allowUnsigned: !oldRec?.key });
+    const dev = await generateDevice({ allowUnsigned: !oldRec?.key, former: words?.devices });
     const devRef = deviceRefOf(dev, id);
-    const added: StoredPerson = { id, prefix, lastDay: day, ...(devRef && { device: devRef }), groups: [] };
+    const added: StoredPerson = { id, prefix, lastDay: day, ...(words?.name && { name: words.name }), ...(devRef && { device: devRef }), groups: [] };
     const nextList = list.map((p, i) => (i === currentIdx ? retired : p));
     nextList.push(added);
     const nextRoster: Roster = { present: id, list: nextList };
@@ -584,8 +592,9 @@ export async function changePerson(
     return { roster: nextRoster, device: dev };
   };
 
-  if (target.kind === "existing") {
-    const destIdx = list.findIndex(p => p.id === target.id);
+  if (target.kind === "existing" || target.kind === "adopt") {
+    const id = target.kind === "existing" ? target.id : target.person.id;
+    const destIdx = list.findIndex(p => p.id === id);
     if (destIdx < 0) throw new Error("Unknown person on this device");
     return switchToExisting(destIdx);
   }

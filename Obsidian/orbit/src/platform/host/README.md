@@ -31,7 +31,7 @@ Team Git never carries the folder, including attachments. Before a private write
 
 A new location gets a separate image and key. When the log identifies one previous device here and no other live window holds its lock, Orbit continues automatically with that device and drafts and leaves a quiet notice without a filesystem path; if another window still holds the lock, Orbit asks without naming a path. Reopening the old folder creates a fresh device and tells you. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
 
-When this device’s local browser store has been cleared while the vault still holds history, Orbit reads the log before creating a new author. Alone with one known author, it continues as that author with a fresh device key. Alone with several authors, or in a team, Orbit opens read-only immediately and asks who is using this device; nothing is written under a new ID until answered, and in a team the answer links display names only and grants no rights.
+An ordinary restart keeps this device’s ID, signing key and author. If the local store is cleared or its signing key is lost, Orbit warns that local drafts may be missing. When it finds earlier authors, Orbit opens shared records read-only and leaves every choice unselected, even for a single author. After a choice, Orbit creates a new device ID and key. In a personal vault, choosing an earlier author recovers that author’s ID and private records. In a team, the choice links bylines only. Neither choice restores device trust.
 
 ## Starting this device anew
 

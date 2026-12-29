@@ -99,21 +99,21 @@ export default class OrbitPlugin extends Plugin {
       label: ["新使用者", "Somebody new"],
       note: ["以新身份开始，不接续之前的草稿", "Start fresh without earlier drafts"],
     });
-    const choice = state<string>(pending.candidates[0]?.id ?? "new");
     const busy = state(false);
     const failure = state<Words | null>(null);
     let settled = false;
     const promptText: Words = pending.kind === "solo"
       ? [
-          "这台设备上的本地记录已经清空，但仓库里有多位作者写过的内容。选择继续使用的作者；回答前可照常浏览，不会写入新内容。",
-          "This device’s local memory was cleared, and more than one author has written in this vault. Choose who you are; until you answer, you can read everything and nothing new is written.",
+          "本机草稿可能已丢失。请选择你之前使用的身份，或以新使用者开始。选择前只能浏览共享内容。",
+          "Local drafts may be missing. Choose your earlier identity or start as somebody new. Until then, you can only read shared records.",
         ]
       : [
-          "这台设备上的本地记录已经清空。选择你之前在这里写过内容的身份，或以新使用者开始；回答只用于关联显示名字，不授予任何权限。",
-          "This device’s local memory was cleared. Choose which earlier author is you, or start as somebody new; your answer links display names only and gives no rights.",
+          "本机草稿可能已丢失。选择之前的作者只会关联署名，不会恢复权限。授予权限前请重新核对设备码。",
+          "Local drafts may be missing. Choosing an earlier author links names only. Verify the new device code before granting access.",
         ];
     const openPrompt = () => {
       if (shell.host.life.ended || settled) return;
+      const choice = state<string>("");
       openDialog(shell.here, shell.host.life, {
         key: "orbit:identity-recovery",
         width: "small",
@@ -125,9 +125,9 @@ export default class OrbitPlugin extends Plugin {
             act: h(Button, {
               label: ["继续", "Continue"],
               tone: "main",
-              blocked: busy.value ? ["正在处理…", "Working…"] : undefined,
+              blocked: busy.value ? ["正在处理…", "Working…"] : !choice.value ? ["请先选择使用者", "Choose who you are first"] : undefined,
               onPress: async () => {
-                if (busy.peek() || settled) return;
+                if (!choice.peek() || busy.peek() || settled) return;
                 busy.value = true;
                 failure.value = null;
                 try {
