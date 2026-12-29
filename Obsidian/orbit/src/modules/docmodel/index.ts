@@ -80,7 +80,7 @@ export default implement(docmodelModule, context => {
       throw state?.is === "on-its-way" ? onItsWay() : noNote(asked, [])
     }
     const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replace(/^\.?\//, "").normalize("NFC"), isNote = /\.md$/i.test(path)
-    const visible = (name: string) => register ? register.privacy(name, eye) !== "unknown" : !eye.by.agent
+    const visible = (name: string) => !eye.by.agent && eye.by.person === context.me || !!register && register.privacy(name, eye) !== "unknown"
     if (isNote && visible(path) && vault?.get(path)) return path
     if (!isNote && visible(path + ".md") && vault?.get(path + ".md")) return path + ".md"
     const near: string[] = [], name = nameOf(path)
@@ -112,7 +112,7 @@ export default implement(docmodelModule, context => {
   }
   async function reading(asked: string, eye: Look) {
     const path = await noteAt(asked, eye), now = await notes!.now(path, eye.by)
-    if (register?.privacy(path, eye) === "unknown") throw noNote(asked, [])
+    if ((eye.by.agent || eye.by.person !== context.me) && register?.privacy(path, eye) === "unknown") throw noNote(asked, [])
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return { path, version: now.version, tree: now.tree }
   }
