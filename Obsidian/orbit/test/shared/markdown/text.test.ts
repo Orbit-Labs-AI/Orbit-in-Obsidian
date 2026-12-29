@@ -14,6 +14,8 @@ test("offsets of the text and of the file: byte order mark, CR LF, a lone CR, ch
   assert.throws(() => file.with([{ from: 0, to: 0, insert: "\ud83d" }]), /lone surrogate/)
   assert.equal(areSafeChanges(file.text, [{ from: 3, to: 4, insert: "" }]), false)
   assert.equal(areSafeChanges(file.text, [{ from: 0, to: 0, insert: "\ud83d" }]), false)
+  assert.equal(areSafeChanges(file.text, [{ from: 0, to: 0, insert: "\ude80\ude80" }]), false, "second halves of a sign alone")
+  assert.throws(() => file.with([{ from: 0, to: 0, insert: "\ude80\ude80" }]), /lone surrogate/)
   assert.equal(areSafeChanges(file.text, [{ from: 2, to: 4, insert: "OK" }]), true)
   assert.equal(file.toText(3 as never), 2, "between CR and LF the next line begins")
   /** The words that a comment of dev.23 names by offsets in this text are the same words in the file. */

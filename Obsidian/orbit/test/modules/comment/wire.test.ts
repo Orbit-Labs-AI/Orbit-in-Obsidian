@@ -200,7 +200,7 @@ async function createHarness(options: HarnessOptions = {}) {
     text: () => {
       throw new Error("text not expected in headless wire test");
     },
-    show: () => ({ unload() {} }),
+    show: () => ({ unload() {}, async update() {} }),
   });
 
   const makeScreens = (): Screens => ({

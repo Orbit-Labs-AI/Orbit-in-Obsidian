@@ -1,9 +1,5 @@
-import {
-  createSurroundingsController,
-  surroundingsChanged,
-  type Surroundings,
-  type SurroundingsController,
-} from "../../../src/platform/services/index.ts";
+import { createSurroundingsController, type SurroundingsController } from "../../../src/platform/services/index.ts";
+import { surroundingsChanged, type Surroundings } from "../../../src/contracts/services.ts";
 
 export interface FakeSurroundings extends SurroundingsController {
   update(patch: Partial<Surroundings>): boolean;

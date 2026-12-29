@@ -53,6 +53,27 @@ test("a broken reads declaration refuses writes and saved answers without exposi
   assert.equal([...me.all(notes)].length, 1);
 });
 
+test("a sight rule reading the same live and deleted record stops before the branches multiply", { tags: ["ops.check-access"] }, async () => {
+  const access = contract({ id: "access", name: words("access"), guards: true });
+  let calls = 0, recurse = false;
+  const { me, make } = await start([drive(access, context => ({
+    guard: {
+      may: () => ({ yes: true }),
+      sees: (_: unknown, of: Collection<any>, id: string) => {
+        if (of !== notes || !recurse) return true;
+        if (++calls > 32) return false;
+        return !!context.get(notes, id) || !!context.deleted(notes, id);
+      },
+    },
+  }))]);
+  const id = await make();
+  recurse = true;
+  assert.equal(me.get(notes, id), undefined);
+  assert.ok(calls < 32);
+  recurse = false;
+  assert.equal(me.get(notes, id)?.title, "first");
+});
+
 test("a saved answer is checked for visibility, not for permission to make the same change again", { tags: ["ops.check-access"] }, async () => {
   const access = contract({ id: "access", name: words("access"), guards: true });
   let changed = false, visible = true, past = 0;

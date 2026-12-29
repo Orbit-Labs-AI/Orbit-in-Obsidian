@@ -4,6 +4,7 @@ import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } fr
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
+import { freeze } from "./store/table.ts";
 
 export type Feature = `${string}.${string}`;
 export interface Stamp {
@@ -48,6 +49,7 @@ interface Base<I, O, P> {
   readonly with?: readonly Operation[];
   readonly feature: Feature;
   readonly agent: "may" | "asks" | "never";
+  readonly shown?: true;
   readonly refuses?: Readonly<Record<string, Words>>;
   readonly uses?: readonly Service[];
   readonly when?: When;
@@ -134,8 +136,9 @@ export function point<Data, Code = never, const K extends string = string>(spec:
 export function point(spec: string | (Meta & { readonly name?: Words; readonly eager?: true; readonly gives?: string })): Point {
   return { kind: "contribution", ...(typeof spec === "string" ? { id: spec, feature: spec as Feature, legacy: true } : spec) };
 }
-export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[]; readonly holds?: T }
-export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[]): Service<T> => ({ kind: "service", id, missing, ...(only && { only }) });
+export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[] | "named"; readonly now?: readonly string[]; readonly holds?: T }
+export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[] | "named", now?: readonly (keyof T & string)[]): Service<T> =>
+  freeze({ kind: "service", id, missing: { ...missing }, ...(only && { only: typeof only === "string" ? only : [...only] }), ...(now && { now: [...now] }) });
 export interface Gift<T = any> { readonly to: Point<T>; readonly id: string; readonly item: T; readonly feature?: Feature }
 export const gift = <T>(to: Point, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
 export interface Given<Code = any, K extends string = string> extends Meta {
@@ -300,6 +303,7 @@ export interface Contract {
   readonly guards?: true;
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
+  readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;

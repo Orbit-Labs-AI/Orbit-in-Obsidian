@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { encode, open } from "./adapter.ts";
 import { turn } from "./disk.ts";
 
-test("an unavailable disk ends the call without publishing an uncommitted result", async () => {
+test("an unavailable disk ends the call without publishing an uncommitted result", { tags: ["store.atomic-staging"] }, async () => {
   const a = await open(1), view = new AbortController(), seen: number[] = [];
   a.watch(() => true, rows => seen.push(rows.length), view.signal);
   await a.still();

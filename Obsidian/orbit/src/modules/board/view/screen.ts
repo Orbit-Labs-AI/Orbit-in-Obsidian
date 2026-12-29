@@ -8,6 +8,7 @@ import { Board, pair, type Row } from "./board.ts"
 import { due, finishing, project, steps, who } from "./change.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
+import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -25,10 +26,8 @@ const First = component({
   props: { board: s.own<Board>() }, words, role: "group", keys: [{ press: "Enter", does: ["新建", "Makes it"] }], states: { rest: ["空着", "Empty"] },
 }, ui => {
   const title = state("")
-  return ({ board }) => h(PlainField, { label: words.firstLabel, placeholder: words.first, value: title, kind: "words", onCommit: (typed: string) => {
-    if (!typed.trim()) return
-    title.value = ""
-    void board.stay.call(createTask, { title: typed.trim() })
+  return ({ board }) => h(PlainField, { label: words.firstLabel, placeholder: words.first, value: title, kind: "words", clears: true, onCommit: async (typed: string) => {
+    if (typed.trim()) await board.stay.call(createTask, { title: typed.trim() })
   } })
 })
 
@@ -59,8 +58,9 @@ const Foot = component({
 }, () => ({ board }) => {
   const shown = board.shown.value, today = board.layout.value === "today", { hidden } = shown ?? {}, view = board.view.value, later = board.tasks.value?.items.reduce((sum, item) => sum + Number(item.today === "later"), 0) ?? 0
   if (!shown || !hidden) return h(FootLine, {}, null)
-  if (!board.tasks.value!.items.length) return h(FootLine, {}, null)
-  if (today) return h(FootLine, {}, [sentence(fill(words.today, { n: shown.count }), {}), later > 0 && h(Button, { label: fill(words.backlog, { n: later }), onPress: () => board.all("later") })])
+  const { all } = board.deleted.value, trash = all > 0 && h(Button, { key: "trash", icon: "trash-2", label: fill(trashWords.deleted, { n: all }), onPress: () => { board.trash.value = TRASH_STEP } })
+  if (!board.tasks.value!.items.length) return h(FootLine, {}, trash)
+  if (today) return h(FootLine, {}, [sentence(fill(words.today, { n: shown.count }), {}), later > 0 && h(Button, { label: fill(words.backlog, { n: later }), onPress: () => board.all("later") }), trash])
   const left = Object.values(hidden.filters).reduce((sum, n) => sum + n, 0)
   const parts = [hidden.done && fill(words.done, { n: hidden.done }), hidden.canceled && fill(words.canceled, { n: hidden.canceled }), hidden.archived && fill(words.away, { n: hidden.archived }), left && fill(words.filtered, { n: left }), hidden.search && fill(words.searched, { n: hidden.search, words: view.search ?? "" })].filter(one => typeof one === "object")
   return h(FootLine, {}, [
@@ -68,6 +68,7 @@ const Foot = component({
     hidden.done > 0 ? h(Button, { label: words.showDone, onPress: () => board.set({ done: "all" }) }) : board.layout.value === "list" && view.done === "all" && h(Button, { label: words.hideDone, onPress: () => board.set({ done: undefined }) }),
     hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : board.layout.value === "list" && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) }),
     hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) }),
+    trash,
     (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
   ])
 })
@@ -85,7 +86,7 @@ const BoardPage = component({
   props: { board: s.own<Board>() }, words, role: "region",
   keys: [
     { press: "/", does: ["搜索", "Search"] }, { press: "f", does: ["筛选", "Filter"] }, { press: "n", does: ["新建任务", "New task"] }, { press: "s", does: ["改变这项任务的状态", "Changes the state of the task"] }, { press: "d", does: ["改变截止日期", "Changes the due date"] },
-    { press: "a", does: ["改变负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的改动", "Takes back the last change"] },
+    { press: "a", does: ["改变负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的改动", "Takes back the last change"] }, { press: "Escape", does: ["从回收站回到任务", "From the trash back to the tasks"] },
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
@@ -103,18 +104,20 @@ const BoardPage = component({
     const from: From = { at, ground, life, event }, take = () => { event.preventDefault(); event.stopPropagation() }
     if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z") { take(); void board.undo(null, event); return }
     if (mod || event.altKey) return
+    if (board.trash.peek()) { if (event.key === "Escape") { take(); board.trash.value = 0 } return }
     if (event.key === "/") { take(); el.querySelector("input")?.focus(); return }
     if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-tools") ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
     if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
     if (!item) return
-    const opens = event.key === "s" ? steps(board, item) : !board.mayEdit(item) ? undefined : event.key === "d" ? due(board, item) : event.key === "a" && board.people ? who(board, item) : event.key === "p" ? project(board, item) : undefined
+    const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : event.key === "d" ? (board.mayField(item, "due") ? due(board, item) : undefined) : event.key === "a" && board.people ? (board.mayField(item, "assignees") ? who(board, item) : undefined) : event.key === "p" ? (board.mayField(item, "project") ? project(board, item) : undefined) : undefined
     if (opens) { take(); opens(from) }
   })
 
   const options = Object.entries(layouts).map(([id, name]) => ({ id, label: pair(name) }))
   const date = derived((): Words => { const day = new Date(`${board.today.value}T12:00:00`), at = (locale: string) => new Intl.DateTimeFormat(locale, { month: "long", day: "numeric", weekday: "long" }).format(day); return [at("zh-CN"), at("en")] })
   return () => {
+    if (board.trash.value) return h(Page, { title: trashWords.title, tools: h(Button, { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }), foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0, found = some && !today ? [...chips(board), ...inEffect(board)] : [], who = some ? faces(board) : []
     return h(Page, {
       title: today ? pair(layouts.today) : words.all, ...today && { beside: date.value },

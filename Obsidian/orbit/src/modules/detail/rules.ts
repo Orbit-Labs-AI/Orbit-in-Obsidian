@@ -1,5 +1,6 @@
 import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Key, Name, Type } from "../../kernel/index.ts";
+import { samePerson, type Stamped } from "../../shared/author.ts";
 
 const holds = (one: { readonly for?: Workspace }, workspace: Workspace) => (one.for ?? workspace) === workspace;
 export const hasValue = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && value !== false && !(Array.isArray(value) && value.length === 0);
@@ -9,7 +10,7 @@ export function sentenceOf(data: ItemData, values: Values, workspace: Workspace)
 }
 export const nameOfField = (field: FieldData, workspace: Workspace): Name => workspace === "solo" && field.alone || field.name;
 
-export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: { readonly by: { readonly person: string } } } }, person: string, workspace: string): boolean => row.$.made.by.person === person && row.workspace === workspace;
+export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: Stamped } }, person: string, workspace: string): boolean => samePerson(row.$.made, person) && row.workspace === workspace;
 
 export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
   const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
@@ -22,7 +23,7 @@ export function fitting(data: ItemData, workspace: Workspace, values: Values, re
     if (!takes.has(name)) return false;
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
     const field = data.fields[name]!;
-    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok;
+    return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };
   const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
   return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
@@ -56,7 +57,7 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
   for (const [name, field] of Object.entries(data.fields)) {
     if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
     if (field.in === "advanced") advanced.push(name);
-    else if (hasValue(values[name]) || field.shown === "always") facts.push(name);
+    else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
     else if (field.write && may(name)) add.push(name);
   }
   const inOrder = Object.entries(parts).filter(([, part]) => holds(part, workspace)).sort(([a, x], [b, y]) => x.order - y.order || (a < b ? -1 : 1));
@@ -81,9 +82,10 @@ export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
 }
 
 export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
-export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean }
-export function commandOf({ key, alt, mod, shift, composing }: Press, inside: "page" | "row" | "text"): Command | null {
-  if (composing || shift || inside === "text") return null;
+export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean; readonly prevented?: boolean }
+export function commandOf({ key, alt, mod, shift, composing, prevented }: Press, inside: "page" | "row" | "text" | "blank"): Command | null {
+  if (prevented || composing || shift || inside === "text") return null;
+  if (inside === "blank") return mod && !alt && key === "Enter" ? "step" : null;
   if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
   if (key === "ArrowLeft") return "back";

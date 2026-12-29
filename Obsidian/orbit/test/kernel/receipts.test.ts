@@ -143,8 +143,38 @@ test("only a resumable reach sees the original key again after a crash, with the
   allowed = true;
   assert.deepEqual((await world.finish(writer.call(patch, input, options))).out, secret);
   assert.equal((await world.finish(writer.call(patch, input, options))).again, true);
-  assert.deepEqual(keys, [options.key, options.key]);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+  await world.finish(reopened.as({ person: "ada", agent: { id: "other" } }, "agent").call(patch, input, options));
+  await world.finish(reopened.as({ person: "ben", agent: by.agent }, "agent").call(patch, input, options));
+  assert.equal(new Set(keys).size, 3);
   assert.equal(writes, 1);
+});
+
+test("a call marked shown requires its sealed preview before loading, sending or replaying", { tags: ["ops.dispatch"] }, async () => {
+  let terms = "free", sent = 0;
+  const start = operation({ id: "paid.start", feature: "paid.start", name, what: name, agent: "may", does: "reach",
+    shown: true, input: send.input, output: send.output, says: () => terms });
+  const paid = contract({ id: "paid", name, operations: { start } }), world = new World();
+  const orbit = await new Device(world, [{ of: paid, load: async () => ({ default: implement(paid, () => ({
+    operations: { start: { run: async () => { sent++; return secret; } } },
+  })) }) }]).open();
+  const changed = { code: "plan-changed" };
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, press: orbit.press() })), changed);
+  assert.equal(orbit.part("paid").state, "idle");
+  const agent = orbit.as({ person: "me", agent: { id: "a" } }, "agent");
+  await assert.rejects(world.finish(agent.call(start, input)), changed);
+  const preview = async () => (await world.finish(orbit.me.call(start, input, { ...options, dry: true }))).plan!.seal;
+  const old = await preview();
+  terms = "paid";
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, plan: old })), changed);
+  assert.equal(sent, 0);
+  const plan = await preview();
+  await world.finish(orbit.me.call(start, input, { ...options, plan }));
+  await assert.rejects(world.finish(orbit.me.call(start, input, options)), changed);
+  await assert.rejects(world.finish(orbit.me.call(start, input, { ...options, plan: old })), { code: "reused" });
+  assert.equal((await world.finish(orbit.me.call(start, input, { ...options, plan }))).again, true);
+  assert.equal(sent, 1);
 });
 
 test("an agent's confirmation is for one exact plan, not another run", async () => {

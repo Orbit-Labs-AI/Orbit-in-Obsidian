@@ -12,9 +12,9 @@ const state = {
   todo: "open", backlog: "open", "in-progress": "running", "in-review": "running", done: "done", canceled: "dropped",
 } as const satisfies Record<Task["status"], GraphTask["state"]>;
 
-interface Options {
+interface Options<P extends Place = Place> {
   readonly today: string;
-  readonly deleted?: (key: Key) => Place | undefined;
+  readonly deleted?: (key: Key) => P | undefined;
   readonly other?: (key: string) => Other | undefined;
 }
 function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
@@ -25,7 +25,30 @@ function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
 
 export const closed = (row: Pick<Row, "status">) => row.status === "done" || row.status === "canceled";
 
-export class TaskIndex<T extends Row> {
+const SHOWN_LEFT = 5;
+
+export function stayedInTrash(rows: readonly { readonly title: string }[]) {
+  const shown = rows.slice(0, SHOWN_LEFT), rest = rows.length - shown.length;
+  const zhNames = shown.map(one => `“${one.title}”`).join("、"), enNames = shown.map(one => `“${one.title}”`).join(", ");
+  const names = {
+    zh: rest > 0 ? `${zhNames}和另外 ${rest} 项` : zhNames,
+    en: rest > 0 ? `${enNames} and ${rest} more` : enNames,
+  } as const;
+  const places = shown.map((_, at) => `“{t${at}}”`), values: Record<string, string | number> = Object.fromEntries(shown.map((one, at) => [`t${at}`, one.title]));
+  if (rest > 0) values["rest"] = rest;
+  const zh = rest > 0 ? `${places.join("、")}和另外 {rest} 项` : places.join("、");
+  const en = rest > 0 ? `${places.join(", ")} and {rest} more` : places.join(", ");
+  const ask = {
+    words: {
+      zh: `${zh}不能一起恢复，会留在回收站。`,
+      en: `${en} can’t come back with it and ${rows.length === 1 ? "stays" : "stay"} in the trash.`,
+    },
+    with: values,
+  } as const;
+  return { names, ask };
+}
+
+export class TaskIndex<T extends Row, P extends Place = Place> {
   readonly rows = new Map<Key, T>();
   readonly children = new Map<Key, Key[]>();
   readonly dependents = new Map<Tie, Key[]>();
@@ -34,15 +57,15 @@ export class TaskIndex<T extends Row> {
   readonly missing = new Map<Key, Key>();
   readonly #parent = new Map<Key, Key>();
   readonly #project = new Map<Key, Project>();
-  readonly #gone = new Map<Key, Place | undefined>();
-  readonly #options: Options;
+  readonly #gone = new Map<Key, P | undefined>();
+  readonly #options: Options<P>;
   readonly #openBelow = new Set<Key>();
   readonly #conflicts = new Set<Key>();
   #read?: GraphRead;
   #ready?: Set<string>;
   #next?: Set<string>;
 
-  constructor(rows: Iterable<T>, options: Options) {
+  constructor(rows: Iterable<T>, options: Options<P>) {
     this.#options = options;
     for (const row of rows) {
       const prior = this.rows.get(row.key);
@@ -111,6 +134,16 @@ export class TaskIndex<T extends Row> {
       const effective = project ?? (key === cut ? stood : up && this.#project.get(up));
       if (effective) this.#project.set(key, effective);
     }
+  }
+
+  gone(): P[] {
+    for (const key of this.dependents.keys()) if (key.startsWith("task:") && !this.rows.has(key as Key)) this.#deleted(key as Key);
+    return [...this.#gone.values()].filter(one => one !== undefined);
+  }
+
+  goneAbove(key: Key): P | undefined {
+    const parent = this.rows.get(key)?.parent;
+    return parent && !this.rows.has(parent) ? this.#deleted(parent) : undefined;
   }
 
   parents(key: Key): Key[] {

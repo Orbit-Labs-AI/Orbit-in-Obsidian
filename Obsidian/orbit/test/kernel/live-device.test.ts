@@ -1,8 +1,8 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, contract, deviceSettings, event, fact, give, implement, key, operation, Orbit, point, Refusal, setting,
-  shape, switchModule, text, updateSettings, whole, writes, type Contract, type Eye, type Module, type Tx,
+  collection, command, contract, deviceSettings, event, fact, give, implement, key, operation, Orbit, point, Refusal, setting,
+  shape, switchModule, text, updateSettings, way, ways, whole, writes, type Contract, type Eye, type Module, type Tx,
 } from "../../src/kernel/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -126,7 +126,7 @@ test("a watched answer that did not read a device collection or record is not re
 test("a watched answer follows device and person settings exactly once per act", async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
-    type: whole(0, 99), normal: 1, for: "device", level: "main",
+    type: whole(0, 99), normal: 1, for: "person", level: "main",
   });
   const readCtx = operation({ id: "pref.ctx", feature: "pref.f", does: "read", agent: "may", name: words("c"), what: words("c"), input: shape({}), output: whole(0, 99) });
   const readAsync = operation({ id: "pref.async", feature: "pref.f", does: "read", agent: "may", name: words("a"), what: words("a"), input: shape({}), output: whole(0, 99) });
@@ -162,6 +162,31 @@ test("a watched answer follows device and person settings exactly once per act",
   deepStrictEqual(viaAsync, [1, 5, 9, 1, 3]);
   deepStrictEqual(viaEye, [1, 5, 9, 1, 1]);
   await world.finish(orbit.close());
+});
+
+test("a shared act triggered by a device record never publishes its local cause", { tags: ["ops.operator-attribution"] }, async () => {
+  const draft = collection({ id: "post.draft", feature: "post.send", place: "device", key: { id: key("d") }, fields: { n: whole(0, 9) } });
+  const shared = collection({ id: "post.shared", feature: "post.send", key: { id: key("s") }, fields: { n: whole(0, 9) } });
+  const base = { feature: "post.send", does: "write", agent: "may", name: words("post"), what: words("post"), input: shape({}) } as const;
+  const save = operation({ ...base, id: "post.save", silent: true, writes: [writes(draft, { create: true })] });
+  const send = operation({ ...base, id: "post.send", says: () => "send", writes: [writes(shared, { create: true })] });
+  const of = contract({ id: "post", collections: [draft, shared], operations: { save, send } });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, context => {
+    context.live(draft, {}, rows => {
+      if (rows.length) context.work.once("send", "now", async caller => { await caller.call(send, {}); });
+    });
+    return { operations: {
+      save(tx) { tx.create(draft, { n: 1 }, { key: "d:1" }); },
+      send(tx) { tx.create(shared, { n: 1 }, { key: "s:1" }); },
+    } };
+  }) }) }]);
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(save, {}));
+  await world.run();
+  const id = orbit.me.get(shared, "s:1")!.$.made.act;
+  const act = await world.finish(orbit.store.log.find(id));
+  deepStrictEqual([act?.op, act?.cause], [send.id, undefined]);
+  await device.close();
 });
 
 test("nothing of a device record or device setting enters the common log, everywhere followers, or another device", async () => {
@@ -387,4 +412,57 @@ test("rings through when.module or needs are refused with the names in the ring 
   await world.finish(orbit.still());
   strictEqual(orbit.part("tip").on, false);
   await device.close();
+});
+
+test("a dependent module declared first loses and regains its ribbon sign and command when its prerequisite switches off and back on", async () => {
+  let attempts = 0;
+  const prerequisite = contract({ id: "notebook", when: { workspace: "solo", device: "computer" } });
+  const prerequisiteMod: Module = {
+    of: prerequisite,
+    load: async () => {
+      if (++attempts === 2) throw new Error("transitory start failure");
+      return { default: implement(prerequisite, () => ({})) };
+    },
+  };
+  const act = operation({
+    id: "linked.act", feature: "linked.f", does: "read", agent: "may",
+    name: words("Linked action"), what: words("Linked action"), input: shape({}),
+  });
+  const dependent = contract({
+    id: "linked", when: { module: prerequisite }, operations: { act },
+    gives: [command(act), way("ribbon", act)],
+  });
+  const dependentMod: Module = {
+    of: dependent,
+    load: async () => ({ default: implement(dependent, () => ({ operations: { act: () => undefined } })) }),
+  };
+  const list = [dependentMod, prerequisiteMod];
+  const world = new World(18), device = new Device(world, list);
+  const orbit = await world.finish(Orbit.open(device.host(), list, { ...device.setup(), environment: { device: "computer" } }));
+  let current: string[] = [];
+  orbit.me.items(ways, items => { current = items.map(item => `${item.data.kind}:${item.id}`).sort(); });
+  await world.run();
+  await world.finish(orbit.part("notebook").start());
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+
+  await world.finish(orbit.me.call(switchModule, { module: "notebook", on: false, for: "device" }, { press: orbit.press() }));
+  await world.finish(orbit.still());
+  deepStrictEqual(current, []);
+  strictEqual(orbit.me.may(act, {}).yes, false);
+
+  await world.finish(orbit.me.call(switchModule, { module: "notebook", on: true, for: "device" }, { press: orbit.press() }));
+  await world.finish(orbit.part("notebook").start().catch(() => undefined));
+  await world.finish(orbit.still());
+  strictEqual(orbit.part("notebook").state, "failed");
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+
+  orbit.retry("notebook");
+  await world.finish(orbit.part("notebook").start());
+  await world.finish(orbit.still());
+  strictEqual(orbit.part("notebook").state, "running");
+  deepStrictEqual(current, ["command:linked.act", "ribbon:linked.act"]);
+  strictEqual(orbit.me.may(act, {}).yes, true);
+  await world.finish(orbit.close());
 });

@@ -44,7 +44,7 @@ test("A8 amended #1949: acceptance covers exact values, even when the acceptor c
   await alice.me(updateTask, { tasks: [key], set: { title: "Print the book." } });
   assert.equal(judged(alice, key), "again");
 });
-test("A8: an agent's tag isn't refused because somebody else changed the priority", async () => {
+test("A8: an agent's tag isn't refused because somebody else changed the priority", { tags: ["task.safe-write"] }, async () => {
   const { alice, bob, key, meet } = await two();
   const saw = bob.get(key).$.revision;
   await alice.me(updateTask, { tasks: [key], set: { priority: "high" } });
@@ -165,7 +165,7 @@ test("A2: a named editor rests under only the asker and counts again with partic
   await assert.rejects(bob.me(updateTask, { tasks: [key], set: { priority: "low" } }), only("not-allowed"));
 });
 
-test("A3, N2: whoever may edit one end ties two tasks; it stands there, counts once and goes from either end that holds it", async () => {
+test("A3, N2: whoever may edit one end ties two tasks; it stands there, counts once and goes from either end that holds it", { tags: ["task.related"] }, async () => {
   for (const first of ["task:1111111111111111", "task:zzzzzzzzzzzzzzzz"]) {
     const { alice, bob, key: closed, meet } = await two({ editing: "asker" });
     const { out: { tasks: [mine] } } = await bob.me(createTask, { title: `Bob's ${first}` });
@@ -181,7 +181,7 @@ test("A3, N2: whoever may edit one end ties two tasks; it stands there, counts o
   }
 });
 
-test("N3: a new order here doesn't bring back what was removed there", async () => {
+test("N3: a new order here doesn't bring back what was removed there", { tags: ["task.list-merge"] }, async () => {
   const bobs = { to: "person", person: "gh-bob" } as never, chens = { to: "person", person: "gh-chen" } as never;
   const { alice, bob, key, meet } = await two({ assignees: [bobs, chens], prerequisites: ["decision:a", "decision:b", "decision:c"] });
   await alice.me(assignTask, { tasks: [key], remove: [bobs] });
@@ -191,7 +191,7 @@ test("N3: a new order here doesn't bring back what was removed there", async () 
   for (const one of [alice, bob]) assert.deepEqual([one.get(key).assignees, one.get(key).prerequisites, one.open(key)], [[chens], ["decision:c", "decision:a"], []]);
 });
 
-test("N3: both additions stay in tags and editors; a task has one note in which it lives", async () => {
+test("N3: both additions stay in tags and editors; a task has one note in which it lives", { tags: ["task.list-merge"] }, async () => {
   const { alice, bob, key, meet } = await two({ editing: "participants", editors: ["gh-bob"] });
   await alice.me(updateTask, { tasks: [key], set: { tags: { add: ["print"] }, home: { file: "file:one", as: "line", at: "file:one/12", words: "Print the book" } } });
   await alice.me(setPermission, { tasks: [key], add: ["gh-chen"] });
@@ -240,7 +240,7 @@ test("A11: one task is archived or its whole branch, whichever is named, and com
   assert.deepEqual([alice.get(key).archived, alice.get(part).archived], [false, false], "then out of the archive");
 });
 
-test("A8: an agent that read an older state is refused what changed since", async () => {
+test("A8: an agent that read an older state is refused what changed since", { tags: ["task.safe-write"] }, async () => {
   const { alice, bob, key, meet } = await two();
   const saw = bob.get(key).$.revision;
   await alice.me(updateTask, { tasks: [key], set: { title: "Print 200 copies" } });

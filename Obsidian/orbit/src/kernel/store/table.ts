@@ -183,7 +183,9 @@ export class Table {
     for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
       const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
       if (!fields.has(key)) fields.set(key, []);
-      fields.get(key)!.push(JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]));
+      const mark = JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
+      fields.get(key)!.push(mark);
+      if (path !== key && this.#fields.get(key)?.merges === "persons") fields.set(path, [mark]);
     }
     const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
     const pending = this.missing(id), holes = this.rows.get(id)?.holes;

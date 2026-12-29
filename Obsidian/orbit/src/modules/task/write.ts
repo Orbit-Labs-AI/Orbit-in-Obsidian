@@ -4,12 +4,12 @@ import {
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { knownRank, rankAfter } from "../../shared/rank.ts";
-import { closed, type TaskIndex } from "../../shared/tasks.ts";
+import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
 import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
-type Writes = Omit<Implementation<typeof taskModule>["operations"], "getTask" | "getDescription" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
+type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
@@ -50,13 +50,39 @@ export function writes(work: Work): Writes {
     if (!may(action)) throw refusal(action);
   }
 
-  function named(tx: Tx, keys: readonly string[] = [], project?: Task["project"]) {
-    const sees = (row: { readonly $?: unknown } | undefined, committed: () => unknown) => row && (!row.$ || committed());
-    for (const key of keys) if (key.startsWith("task:")) {
-      const task = key as TaskKey;
-      if (!sees(tx.get(tasks, task), () => context.get(tasks, task))) throw missing();
+  function visible(tx: Tx, key: TaskKey): Task | undefined {
+    const row = tx.get(tasks, key);
+    return row && (!row.$ || tx.visible.get(tasks, key)) ? row : undefined;
+  }
+
+  function needVisible(tx: Tx, key: TaskKey): Task {
+    const row = visible(tx, key);
+    if (!row) throw missing();
+    return row;
+  }
+
+  function visibleIndex(tx: Tx, extra: readonly Task[] = []) {
+    const rows = new Map<TaskKey, Task>();
+    for (const row of tx.visible.all(tasks)) {
+      const current = tx.get(tasks, row.key);
+      if (current) rows.set(row.key, current);
     }
-    if (project && !sees(tx.get(projects, project), () => context.get(projects, project))) throw new Refusal("missing", noProject);
+    for (const row of extra) rows.set(row.key, row);
+    return new TaskIndex<Task, Task>(rows.values(), {
+      today: work.today,
+      deleted: key => work.deleted(tx.visible, key),
+      other: key => work.other(key, tx.visible),
+    });
+  }
+
+  function named(tx: Tx, keys: readonly string[] = [], project?: Task["project"]) {
+    for (const key of keys) if (key.startsWith("task:")) {
+      if (!visible(tx, key as TaskKey)) throw missing();
+    }
+    if (project) {
+      const row = tx.get(projects, project);
+      if (!row || (row.$ && !tx.visible.get(projects, project))) throw new Refusal("missing", noProject);
+    }
   }
 
   function resolved(ids: readonly string[]) {
@@ -64,7 +90,7 @@ export function writes(work: Work): Writes {
   }
 
   function destination(tx: Tx, key: TaskKey) {
-    const row = need(tx, key);
+    const row = needVisible(tx, key);
     if (closed(row) || row.archived) refuse("closed");
     check(tx, row, "attach");
     return row;
@@ -72,15 +98,15 @@ export function writes(work: Work): Writes {
 
   function holding(tx: Tx, key: TaskKey, set: TaskPatch) {
     return (set.related?.remove ?? []).flatMap(other => {
-      const end = other.startsWith("task:") ? tx.get(tasks, other as TaskKey) : undefined;
-      return end?.related.includes(key) && context.get(tasks, end.key) ? [end] : [];
+      const end = other.startsWith("task:") ? visible(tx, other as TaskKey) : undefined;
+      return end?.related.includes(key) ? [end] : [];
     });
   }
 
   function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
     let tail: readonly Task[] | undefined;
     return (key: TaskKey) => {
-      tail ??= [...tx.all(tasks)].filter(row => row.key !== key &&
+      tail ??= [...tx.visible.all(tasks)].filter(row => row.key !== key &&
         (parent ? row.parent === parent.key : !row.parent && row.project === (project ?? null)));
       tx.change(tasks, key, { rank: rankAfter(tail, key) });
       tail = [need(tx, key)];
@@ -113,11 +139,14 @@ export function writes(work: Work): Writes {
     const running = tx.by.agent ? rows.filter(row => row.status === "in-progress") : [];
     if (!running.length && !rows.some(row => row.parent || row.prerequisites.length)) return;
     for (const { key } of running) tx.change(tasks, key, { status: "todo" });
-    const index = work.index(tx);
-    for (const { key } of running) {
-      if (index.waiting(key).length) refuse("waiting");
-      tx.change(tasks, key, { status: "in-progress" });
+    if (running.length) {
+      const seen = visibleIndex(tx, keys.map(key => need(tx, key)));
+      for (const { key } of running) {
+        if (seen.waiting(key).length) refuse("waiting");
+        tx.change(tasks, key, { status: "in-progress" });
+      }
     }
+    const index = work.index(tx);
     checkBranch(index, keys);
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
@@ -125,7 +154,7 @@ export function writes(work: Work): Writes {
   function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
     unique(keys);
     for (const key of keys) {
-      const row = need(tx, key);
+      const row = needVisible(tx, key);
       if ((action === "submit" || action === "cancel") && closed(row)) refuse("closed");
       check(tx, row, action);
       tx.change(tasks, key, typeof set === "function" ? set(row) : set);
@@ -148,7 +177,9 @@ export function writes(work: Work): Writes {
     },
     splitTask: {
       async look({ task, into }, eye) {
-        return into.some(part => part.step !== undefined) ? eye.text(tasks, task, "description") : null;
+        if (into.every(part => part.step === undefined)) return null;
+        need(eye, task);
+        return eye.text(tasks, task, "description");
       },
       do(tx, { task, into }, read: { text: string; revision: string } | null) {
         if (!into.length) throw invalid();
@@ -178,7 +209,7 @@ export function writes(work: Work): Writes {
       const added = new Map<TaskKey, readonly string[]>();
       const start = new Set<TaskKey>();
       for (const key of keys) {
-        const row = need(tx, key);
+        const row = needVisible(tx, key);
         const transition = status && status !== row.status;
         if (!transition || Object.keys(set).length) check(tx, row, "update");
         if (transition) {
@@ -199,9 +230,9 @@ export function writes(work: Work): Writes {
       const still = new Set(keys.flatMap(key => holding(tx, key, set).map(end => end.key)));
       if (added.size) checkEdges(work.index(tx), "blocks", added);
       if (start.size) {
-        const index = work.index(tx);
+        const seen = visibleIndex(tx);
         for (const key of start) {
-          if (index.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
+          if (seen.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
           tx.change(tasks, key, { status: "in-progress" });
         }
       }
@@ -212,13 +243,14 @@ export function writes(work: Work): Writes {
       unique(keys);
       checkRank(rank);
       if (parent) destination(tx, parent);
-      const before = parent === undefined ? undefined : work.index(tx);
+      const before = parent === undefined ? undefined : visibleIndex(tx);
       const moved = new Map<TaskKey, readonly string[]>();
       for (const key of keys) {
-        const row = need(tx, key);
+        const row = needVisible(tx, key);
         check(tx, row, "move");
         if (project !== row.project) named(tx, [], project);
-        const old = before?.project(key) ?? null;
+        const inheritedProject = before?.project(key) ?? null;
+        const old = inheritedProject && tx.visible.get(projects, inheritedProject) ? inheritedProject : null;
         if (parent && parent !== row.parent) moved.set(key, [parent]);
         tx.change(tasks, key, {
           ...(rank !== undefined && { rank }),
@@ -236,7 +268,7 @@ export function writes(work: Work): Writes {
     assignTask(tx, { tasks: keys, add, remove, reason }) {
       unique(keys);
       for (const key of keys) {
-        const { may, change, refusal } = rights(context, tx, tx.by, need(tx, key));
+        const { may, change, refusal } = rights(context, tx, tx.by, needVisible(tx, key));
         if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
         tx.change(tasks, key, { assignees: change(add, remove) });
       }
@@ -266,7 +298,7 @@ export function writes(work: Work): Writes {
           throw new Refusal("open-below", finishTask.refuses!["open-below"]!, detail);
         }
         for (const key of keys) {
-          const row = need(tx, key);
+          const row = needVisible(tx, key);
           if (row.status === "canceled") refuse("closed");
           check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
           tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
@@ -288,7 +320,7 @@ export function writes(work: Work): Writes {
     deleteTask(tx, { tasks: keys, reason }) {
       unique(keys);
       for (const key of keys) {
-        check(tx, need(tx, key), "delete");
+        check(tx, needVisible(tx, key), "delete");
         tx.delete(tasks, key);
       }
       if (reason) tx.say(reason);
@@ -296,12 +328,12 @@ export function writes(work: Work): Writes {
     },
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
-      const restoring = keys.flatMap(key => tx.deleted(tasks, key) ?? []);
+      const restoring = keys.flatMap(key => tx.visible.deleted(tasks, key) ? (tx.deleted(tasks, key) ?? []) : []);
       const placement = restoring.some(row => row.parent) ? work.index(tx, restoring) : null;
       for (const key of keys) {
-        const row = tx.get(tasks, key) ?? tx.deleted(tasks, key);
+        const row = visible(tx, key) ?? (tx.visible.deleted(tasks, key) ? tx.deleted(tasks, key) : undefined);
         if (!row) throw missing();
-        const deleted = tx.fate(tasks, key) === "deleted";
+        const deleted = tx.visible.fate(tasks, key) === "deleted";
         check(tx, row, deleted ? "restore" : "unarchive");
         if (!deleted) {
           tx.change(tasks, key, { archived: false });
@@ -310,11 +342,13 @@ export function writes(work: Work): Writes {
         const nearest = placement?.parents(key).at(-1);
         const parent = nearest && placement?.rows.get(nearest);
         if (!row.archived && !closed(row) && parent && !rights(context, tx, tx.by, parent).may("attach")) {
-          const words = solo ? soloWords["parent-closed"] : restoreTask.refuses!["parent-closed"]!;
-          const title = context.get(tasks, parent.key)?.title;
-          throw new Refusal("parent-closed", {
-            zh: words.zh.replace("{parent}", () => title ?? "上级任务"),
-            en: words.en.replace("{parent}", () => title ?? "Parent task"),
+          const seen = tx.visible.get(tasks, parent.key) ?? (keys.includes(parent.key) ? tx.visible.deleted(tasks, parent.key) : undefined);
+          if (!seen) throw missing();
+          if (!parent.archived && !closed(parent)) throw denied();
+          const code = parent.archived ? "parent-archived" : "parent-closed", words = solo ? soloWords[code] : restoreTask.refuses![code]!;
+          throw new Refusal(code, {
+            zh: words.zh.replace("{parent}", () => seen.title),
+            en: words.en.replace("{parent}", () => seen.title),
           });
         }
         tx.restore(tasks, key);

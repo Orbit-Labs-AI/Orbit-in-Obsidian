@@ -17,7 +17,7 @@ const {
 } = await import("../../../src/ui/rich-field/show.ts");
 import type { Tick } from "../../../src/ui/rich-field/types.ts";
 
-test("needsLineLeader and prepareLineSource keep inline math and tags working at position 0 while blocking Markdown block leaders (B3.2)", () => {
+test("needsLineLeader and prepareLineSource keep inline math and tags working at position 0 while blocking Markdown block leaders (B3.2)", { tags: ["editor.line-field"] }, () => {
   assert.equal(needsLineLeader("$e^x$ text"), false);
   assert.equal(needsLineLeader("#sample text"), false);
   assert.equal(needsLineLeader("#中文标签 text"), false);
