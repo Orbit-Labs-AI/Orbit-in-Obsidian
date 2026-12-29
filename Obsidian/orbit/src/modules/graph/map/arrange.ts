@@ -567,6 +567,11 @@ function segmentsCross(
   ax1: number, ay1: number, ax2: number, ay2: number,
   bx1: number, by1: number, bx2: number, by2: number,
 ): boolean {
+  const aMinY = ay1 < ay2 ? ay1 : ay2;
+  const aMaxY = ay1 > ay2 ? ay1 : ay2;
+  const bMinY = by1 < by2 ? by1 : by2;
+  const bMaxY = by1 > by2 ? by1 : by2;
+  if (aMaxY <= bMinY || bMaxY <= aMinY) return false;
   const left = ax1 > bx1 ? ax1 : bx1;
   const right = ax2 < bx2 ? ax2 : bx2;
   if (left >= right) return false;
@@ -588,6 +593,11 @@ function placeRows(
 
   const cols = Int32Array.from(nodes, n => n.column);
   const rows = new Int32Array(m).fill(-1);
+  const prevRows = new Int32Array(m).fill(-1);
+  for (let i = 0; i < m; i += 1) {
+    const pr = prevRow.get(nodes[i]!.key);
+    if (pr !== undefined) prevRows[i] = pr;
+  }
   const edgeCount = edges.length;
   const eA = new Int32Array(edgeCount);
   const eB = new Int32Array(edgeCount);
@@ -629,24 +639,43 @@ function placeRows(
   const byCol: number[][] = Array.from({ length: numCols }, () => []);
   for (let i = 0; i < m; i += 1) byCol[cols[i]!]!.push(i);
 
-  const placedColRow: Set<number>[] = Array.from({ length: numCols }, () => new Set<number>());
-  const freeAt = (i: number, r: number) => !placedColRow[cols[i]!]!.has(r);
-  const pinnedSpine = new Set<number>();
+  let rowCap = Math.max(8, Math.min(m + 2, 64));
+  let occ = new Uint8Array(numCols * rowCap);
+  const ensureRowCap = (r: number) => {
+    if (r < rowCap) return;
+    let nextCap = rowCap;
+    while (nextCap <= r) nextCap *= 2;
+    const next = new Uint8Array(numCols * nextCap);
+    for (let c = 0; c < numCols; c += 1) {
+      next.set(occ.subarray(c * rowCap, c * rowCap + rowCap), c * nextCap);
+    }
+    occ = next;
+    rowCap = nextCap;
+  };
+  const hasOcc = (c: number, r: number) => r < rowCap && occ[c * rowCap + r] !== 0;
+  const setOcc = (c: number, r: number, v: 0 | 1) => {
+    ensureRowCap(r);
+    occ[c * rowCap + r] = v;
+  };
+
+  const pinnedSpine = new Uint8Array(m);
   for (const i of spine) {
-    if (freeAt(i, 0)) {
+    const ci = cols[i]!;
+    if (!hasOcc(ci, 0)) {
       rows[i] = 0;
-      placedColRow[cols[i]!]!.add(0);
-      pinnedSpine.add(i);
+      setOcc(ci, 0, 1);
+      pinnedSpine[i] = 1;
     }
   }
 
-  const rest = Array.from({ length: m }, (_, i) => i).filter(i => !pinnedSpine.has(i));
+  const rest: number[] = [];
+  for (let i = 0; i < m; i += 1) if (!pinnedSpine[i]) rest.push(i);
   rest.sort((a, b) => {
-    const pa = prevRow.get(nodes[a]!.key), pb = prevRow.get(nodes[b]!.key);
+    const pa = prevRows[a]!, pb = prevRows[b]!;
     const sa = near[a]!.some(k => rows[eA[k] === a ? eB[k]! : eA[k]!]! >= 0) ? 0 : 1;
     const sb = near[b]!.some(k => rows[eA[k] === b ? eB[k]! : eA[k]!]! >= 0) ? 0 : 1;
     if (sa !== sb) return sa - sb;
-    if (pa !== undefined && pb !== undefined && pa !== pb) return pa - pb;
+    if (pa >= 0 && pb >= 0 && pa !== pb) return pa - pb;
     if (cols[a]! !== cols[b]!) return cols[a]! - cols[b]!;
     return compareStr(nodes[a]!.key, nodes[b]!.key);
   });
@@ -657,21 +686,22 @@ function placeRows(
   let maxRow = 0;
   for (const i of rest) {
     const ci = cols[i]!;
-    const oldR = prevRow.get(nodes[i]!.key);
+    const oldR = prevRows[i]!;
     const inc: number[] = [];
     for (const k of near[i]!) {
       const other = eA[k] === i ? eB[k]! : eA[k]!;
       if (rows[other]! >= 0) inc.push(k);
     }
     const passing = passingCol[ci]!;
+    ensureRowCap(maxRow + 1);
 
     let bestRow = maxRow + 1;
     let bestScore = Infinity;
 
     for (let r = 0; r <= maxRow + 1; r += 1) {
-      if (!freeAt(i, r)) continue;
+      if (occ[ci * rowCap + r]) continue;
       let score = r * 0.05;
-      if (oldR !== undefined) score += Math.abs(r - oldR) * 0.08;
+      if (oldR >= 0) score += Math.abs(r - oldR) * 0.08;
 
       for (let idx = 0; idx < inc.length; idx += 1) {
         const f = inc[idx]!;
@@ -683,9 +713,9 @@ function placeRows(
         if (fx2 - fx1 > 1) {
           let bSrc = false, bDst = false;
           for (let c = fx1 + 1; c < fx2; c += 1) {
-            const set = placedColRow[c]!;
-            if (set.has(r)) bSrc = true;
-            if (set.has(ro)) bDst = true;
+            const base = c * rowCap;
+            if (occ[base + r]) bSrc = true;
+            if (occ[base + ro]) bDst = true;
           }
           if (r === ro && bSrc) score += w * 2.5;
           else if (bSrc && bDst) score += w * 1.5;
@@ -714,12 +744,14 @@ function placeRows(
     }
 
     rows[i] = bestRow;
-    placedColRow[ci]!.add(bestRow);
+    setOcc(ci, bestRow, 1);
     if (bestRow > maxRow) maxRow = bestRow;
     for (const k of inc) edgeActive[k] = 1;
   }
 
-  const nodeDelta = (i: number, r: number) => {
+  let deltaCross = 0;
+  let deltaScore = 0;
+  const evalDelta = (i: number, r: number, maxCross: number): boolean => {
     const ci = cols[i]!;
     const inc = near[i]!;
     let cross = 0, dist = 0, blocked = 0;
@@ -734,9 +766,9 @@ function placeRows(
       if (bx2 - bx1 > 1) {
         let hitA = false, hitB = false;
         for (let c = bx1 + 1; c < bx2; c += 1) {
-          const set = placedColRow[c]!;
-          if (set.has(by1)) hitA = true;
-          if (set.has(by2)) hitB = true;
+          const base = c * rowCap;
+          if (occ[base + by1]) hitA = true;
+          if (occ[base + by2]) hitB = true;
         }
         if (by1 === by2 && hitA) blocked += 2;
         else if (hitA && hitB) blocked += 1;
@@ -744,7 +776,10 @@ function placeRows(
       const ov = overlapEdges[f]!;
       for (let j = 0; j < ov.length; j += 1) {
         const e = ov[j]!;
-        if (segmentsCross(eX1[e]!, rows[eA[e]!]!, eX2[e]!, rows[eB[e]!]!, bx1, by1, bx2, by2)) cross += 1;
+        if (segmentsCross(eX1[e]!, rows[eA[e]!]!, eX2[e]!, rows[eB[e]!]!, bx1, by1, bx2, by2)) {
+          cross += 1;
+          if (cross > maxCross) return false;
+        }
       }
     }
 
@@ -755,9 +790,11 @@ function placeRows(
       if (ay1 === rows[eB[e]!]! && r === ay1) blocked += 2;
     }
 
-    const oldR = prevRow.get(nodes[i]!.key);
-    const drift = oldR !== undefined ? Math.abs(r - oldR) : 0;
-    return { cross, score: cross * 100 + blocked * 2 + dist + drift * 0.08 + r * 0.05 };
+    const oldR = prevRows[i]!;
+    const drift = oldR >= 0 ? Math.abs(r - oldR) : 0;
+    deltaCross = cross;
+    deltaScore = cross * 100 + blocked * 2 + dist + drift * 0.08 + r * 0.05;
+    return true;
   };
 
   if (edgeCount <= 600 && m <= 200) {
@@ -768,19 +805,24 @@ function placeRows(
       for (const i of rest) {
         const ci = cols[i]!;
         const oldR = rows[i]!;
-        placedColRow[ci]!.delete(oldR);
+        occ[ci * rowCap + oldR] = 0;
+        ensureRowCap(maxRow + 1);
         let bestR = oldR;
-        let best = nodeDelta(i, oldR);
+        evalDelta(i, oldR, 0x7fffffff);
+        let bestCross = deltaCross;
+        let bestScore = deltaScore;
+        const colBase = ci * rowCap;
         for (let r = 0; r <= maxRow + 1; r += 1) {
-          if (r === oldR || placedColRow[ci]!.has(r)) continue;
-          const tried = nodeDelta(i, r);
-          if (tried.cross < best.cross || (tried.cross === best.cross && tried.score < best.score - 1e-6)) {
-            best = tried;
+          if (r === oldR || occ[colBase + r]) continue;
+          if (!evalDelta(i, r, bestCross)) continue;
+          if (deltaCross < bestCross || (deltaCross === bestCross && deltaScore < bestScore - 1e-6)) {
+            bestCross = deltaCross;
+            bestScore = deltaScore;
             bestR = r;
           }
         }
         rows[i] = bestR;
-        placedColRow[ci]!.add(bestR);
+        setOcc(ci, bestR, 1);
         if (bestR !== oldR) {
           improved = true;
           if (bestR > maxRow) maxRow = bestR;
@@ -791,19 +833,40 @@ function placeRows(
         if (group.length < 2) continue;
         for (let a = 0; a < group.length; a += 1) {
           const ia = group[a]!;
-          if (pinnedSpine.has(ia)) continue;
+          if (pinnedSpine[ia]) continue;
+          let ra = rows[ia]!;
+          evalDelta(ia, ra, 0x7fffffff);
+          let beforeACross = deltaCross;
+          let beforeAScore = deltaScore;
           for (let b = a + 1; b < group.length; b += 1) {
             const ib = group[b]!;
-            if (pinnedSpine.has(ib)) continue;
-            const ra = rows[ia]!, rb = rows[ib]!;
-            const beforeA = nodeDelta(ia, ra), beforeB = nodeDelta(ib, rb);
+            if (pinnedSpine[ib]) continue;
+            const rb = rows[ib]!;
+            evalDelta(ib, rb, 0x7fffffff);
+            const beforeBCross = deltaCross;
+            const beforeBScore = deltaScore;
+            const totalBeforeCross = beforeACross + beforeBCross;
             rows[ia] = rb;
             rows[ib] = ra;
-            const afterA = nodeDelta(ia, rb), afterB = nodeDelta(ib, ra);
-            const dc = (afterA.cross + afterB.cross) - (beforeA.cross + beforeB.cross);
-            const ds = (afterA.score + afterB.score) - (beforeA.score + beforeB.score);
+            if (!evalDelta(ia, rb, totalBeforeCross)) {
+              rows[ia] = ra;
+              rows[ib] = rb;
+              continue;
+            }
+            const afterACross = deltaCross;
+            const afterAScore = deltaScore;
+            if (!evalDelta(ib, ra, totalBeforeCross - afterACross)) {
+              rows[ia] = ra;
+              rows[ib] = rb;
+              continue;
+            }
+            const dc = (afterACross + deltaCross) - totalBeforeCross;
+            const ds = (afterAScore + deltaScore) - (beforeAScore + beforeBScore);
             if (dc < 0 || (dc === 0 && ds < -1e-6)) {
               improved = true;
+              ra = rb;
+              beforeACross = afterACross;
+              beforeAScore = afterAScore;
             } else {
               rows[ia] = ra;
               rows[ib] = rb;
@@ -831,17 +894,26 @@ function placeRows(
     }
 
     const touchFlag = new Uint8Array(edgeCount);
+    const touched = new Int32Array(edgeCount);
     const swapDelta = (r1: number, r2: number) => {
-      const touched: number[] = [];
-      for (const k of byRowEdges[r1]!) if (!touchFlag[k]) { touchFlag[k] = 1; touched.push(k); }
-      for (const k of byRowEdges[r2]!) if (!touchFlag[k]) { touchFlag[k] = 1; touched.push(k); }
+      let tLen = 0;
+      const list1 = byRowEdges[r1]!;
+      for (let i = 0; i < list1.length; i += 1) {
+        const k = list1[i]!;
+        if (!touchFlag[k]) { touchFlag[k] = 1; touched[tLen++] = k; }
+      }
+      const list2 = byRowEdges[r2]!;
+      for (let i = 0; i < list2.length; i += 1) {
+        const k = list2[i]!;
+        if (!touchFlag[k]) { touchFlag[k] = 1; touched[tLen++] = k; }
+      }
       let beforeCross = 0, afterCross = 0;
-      const mapRow = (r: number) => (r === r1 ? r2 : r === r2 ? r1 : r);
-      for (let ti = 0; ti < touched.length; ti += 1) {
+      for (let ti = 0; ti < tLen; ti += 1) {
         const f = touched[ti]!;
         const fa = eA[f]!, fb = eB[f]!, fx1 = eX1[f]!, fx2 = eX2[f]!;
         const fy1 = rows[fa]!, fy2 = rows[fb]!;
-        const nfy1 = mapRow(fy1), nfy2 = mapRow(fy2);
+        const nfy1 = fy1 === r1 ? r2 : fy1 === r2 ? r1 : fy1;
+        const nfy2 = fy2 === r1 ? r2 : fy2 === r2 ? r1 : fy2;
         const ov = overlapEdges[f]!;
         for (let j = 0; j < ov.length; j += 1) {
           const e = ov[j]!;
@@ -850,11 +922,12 @@ function placeRows(
           const ex1 = eX1[e]!, ex2 = eX2[e]!;
           const ey1 = rows[ea]!, ey2 = rows[eb]!;
           if (segmentsCross(ex1, ey1, ex2, ey2, fx1, fy1, fx2, fy2)) beforeCross += 1;
-          const ney1 = mapRow(ey1), ney2 = mapRow(ey2);
+          const ney1 = ey1 === r1 ? r2 : ey1 === r2 ? r1 : ey1;
+          const ney2 = ey2 === r1 ? r2 : ey2 === r2 ? r1 : ey2;
           if (segmentsCross(ex1, ney1, ex2, ney2, fx1, nfy1, fx2, nfy2)) afterCross += 1;
         }
       }
-      for (const k of touched) touchFlag[k] = 0;
+      for (let ti = 0; ti < tLen; ti += 1) touchFlag[touched[ti]!] = 0;
       return afterCross - beforeCross;
     };
 
