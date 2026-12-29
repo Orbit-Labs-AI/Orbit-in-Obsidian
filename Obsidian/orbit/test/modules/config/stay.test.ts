@@ -19,7 +19,7 @@ import { cards, holds, teamModules } from "./registered.ts";
 
 const register = allSettings();
 const extra = [...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
-const drop = new Set([...extra, ...teamModules].map(({ of }) => of.id));
+const drop = new Set(extra.map(({ of }) => of.id));
 const modules = [...own.filter(({ of }) => !drop.has(of.id)), ...extra];
 
 async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
@@ -119,7 +119,7 @@ test("the team has one member root for Identity and Split View and one template 
 test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /activity|flow/.test(id)), kind === "team" ? ["feature:activity", "feature:flow"] : []);
+    assert.deepEqual(rows("features").filter(id => /fixture-(access|roster)/.test(id)), kind === "team" ? ["feature:fixture-access", "feature:fixture-roster"] : []);
   }
 });
 

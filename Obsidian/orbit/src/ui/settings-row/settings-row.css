@@ -210,6 +210,14 @@
     font-size: var(--orbit-small);
   }
 
+  /* Obsidian cuts the value of a page row that does not fit; here it wraps, so that the whole name is read. */
+  .orbit-settings .setting-item.mod-navigable .setting-item-value {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .orbit-setting-row-name,
   .orbit-setting-state-name,
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name,

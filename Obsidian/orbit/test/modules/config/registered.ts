@@ -1,10 +1,10 @@
 import { command, contract, flag, implement, list, one, operation, setting, shape, text, view, way, whole, type Module, type Setting, type Type } from "../../../src/kernel/index.ts";
 import { screens } from "../../../src/ui/host.ts";
 
-const openTeamAccess = operation({ id: "activity.open", feature: "activity.open", name: { zh: "查看权限", en: "Open team access" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
-const openRoster = operation({ id: "flow.open", feature: "flow.open", name: { zh: "查看名单", en: "Open roster" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
-const teamAccess = contract({ id: "activity", name: { zh: "权限", en: "Access" }, when: { workspace: "team" }, operations: { openTeamAccess }, gives: [command(openTeamAccess)] });
-const roster = contract({ id: "flow", name: { zh: "名单", en: "Roster" }, needs: [teamAccess], operations: { openRoster }, gives: [command(openRoster)] });
+const openTeamAccess = operation({ id: "fixture-access.open", feature: "fixture-access.open", name: { zh: "查看权限", en: "Open team access" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+const openRoster = operation({ id: "fixture-roster.open", feature: "fixture-roster.open", name: { zh: "查看名单", en: "Open roster" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+const teamAccess = contract({ id: "fixture-access", name: { zh: "权限", en: "Access" }, when: { workspace: "team" }, operations: { openTeamAccess }, gives: [command(openTeamAccess)] });
+const roster = contract({ id: "fixture-roster", name: { zh: "名单", en: "Roster" }, needs: [teamAccess], operations: { openRoster }, gives: [command(openRoster)] });
 export const teamModules: readonly Module[] = [
   { of: teamAccess, load: async () => ({ default: implement(teamAccess, () => ({ operations: { openTeamAccess: () => {} } })) }) },
   { of: roster, load: async () => ({ default: implement(roster, () => ({ operations: { openRoster: () => {} } })) }) },
