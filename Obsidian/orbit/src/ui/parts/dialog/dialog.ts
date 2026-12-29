@@ -107,7 +107,7 @@ export const Dialog = component({
 }, ui => {
   const { layer, place, width } = ui.props.peek(), { life, host } = ui, { win } = ui.ground;
   const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
-  const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), controls = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
+  const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
   const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
   const middle = (at: Box) => at.left + at.width / 2;
@@ -146,13 +146,12 @@ export const Dialog = component({
     }
     remember();
   };
-  /** How high everything around the content is, and how wide the controls are. */
-  const around = state(0), aside = state(0);
+  /** How high everything around the content is. */
+  const around = state(0);
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
-    aside.value = controls.current!.offsetWidth;
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";
@@ -255,7 +254,7 @@ export const Dialog = component({
       short = scarce;
     }
     const first = news.find(({ answers }) => answers), leads = Boolean(back || path);
-    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden", "--orbit-dialog-aside": px(aside.value) };
+    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
@@ -264,7 +263,7 @@ export const Dialog = component({
             leads && createElement("div", ui.at("path"), back && h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress }), path),
             createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: heading, tabIndex: -1 }, drawn ?? createElement("span", ui.at("words"), ui.say(title))),
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
-            createElement("div", { ...ui.at("controls"), ref: controls },
+            createElement("div", ui.at("controls"),
               !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
               h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") }))),
           news.map(one => {
