@@ -567,11 +567,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const supplied = hasCustomPrivateFiles
       ? configured
       : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
-    let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
+    let aside = 0, update = false;
+    const asideWatchers = new Set<(count: number, newer: boolean) => void>();
+    lifetime.signal.addEventListener("abort", () => asideWatchers.clear(), { once: true });
     const health = offerService(recordHealth, { version: options.version, watch(show) {
-      changedAside = show;
+      if (!lifetime.signal.aborted) asideWatchers.add(show);
       show(aside, update);
-      return () => { changedAside = undefined; };
+      return () => { asideWatchers.delete(show); };
     } });
     const opened = orbit = await open(host, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
@@ -581,7 +583,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       onAside(count, newer) {
         aside = count;
         update = newer;
-        changedAside?.(count, newer);
+        for (const show of [...asideWatchers]) show(count, newer);
         setup.onAside?.(count, newer);
       },
     });
@@ -627,6 +629,7 @@ interface WindowRun {
   stop: AbortController;
   users: number;
   closing?: Promise<void>;
+  closed?: Promise<void>;
 }
 
 const windows = new WeakMap<App, WindowRun>();
@@ -635,7 +638,10 @@ export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "
   let home = windows.get(app);
   if (!home || home.closing) {
     const stop = new AbortController();
-    const ready = Promise.resolve(home?.closing).then(() => run(app, modules, setup, tell, options, stop.signal));
+    const ready = Promise.resolve(home?.closing).then(() => {
+      stop.signal.throwIfAborted();
+      return run(app, modules, setup, tell, options, stop.signal);
+    });
     ready.catch(() => {});
     home = { ready, stop, users: 0 };
     windows.set(app, home);
@@ -646,17 +652,19 @@ export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "
   return {
     ready: current.ready,
     async close() {
-      if (released) return current.closing;
+      if (released) return current.closed;
       released = true;
       if (--current.users) return;
       current.stop.abort();
-      const finish = current.ready.then(value => value.close(), () => {});
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); });
-      return current.closing = Promise.race([finish, limit]).finally(() => {
-        clearTimeout(timer);
-        if (windows.get(app) === current) windows.delete(app);
-      });
+      const finish = current.closing = current.ready
+        .then(value => value.close(), () => {})
+        .catch(() => {})
+        .finally(() => {
+          if (windows.get(app) === current) windows.delete(app);
+        });
+      const limitStop = new AbortController();
+      return current.closed = Promise.race([finish, options.clock.wait(5_000, limitStop.signal)])
+        .finally(() => { limitStop.abort(); });
     },
   };
 }

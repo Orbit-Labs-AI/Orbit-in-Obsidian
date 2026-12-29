@@ -27,7 +27,8 @@ const now = async () => {
     const buttons = [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line^="places."]')];
     const current = buttons.filter(one => one.getAttribute("aria-current") === "page").map(one => one.dataset.line!.slice(7));
     const content = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
-    return { line: buttons.map(one => one.dataset.line!.split(".")[1]!), here: current[0] ?? null, current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
+    const { view } = (window as any).app.workspace.activeLeaf, tools = [...content.querySelectorAll<HTMLElement>('.orbit-page-tool[data-tool^="places."]')];
+    return { line: [...buttons.map(one => one.dataset.line!), ...tools.map(one => one.dataset.tool!)].map(one => one.split(".")[1]!), here: current[0] ?? (buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
   });
   await hand.key("Escape", "Escape", 27);
   await hand.until("the menu closes", () => !document.querySelector(".orbit-menu"));
@@ -69,7 +70,7 @@ if (scenario === "real") {
     await hand.press("the place", "Board");
     await comes("board.main");
     const { line, here, stops } = await now();
-    assert.deepEqual([line.includes("board"), line.includes("decision"), line.includes("inbox"), here, stops], [true, true, true, "board.main", 1]);
+    assert.deepEqual([line.includes("board"), line.includes("decision"), line.filter(one => one === "inbox").length, here, stops], [false, true, 1, "board.main", 1], "the page that is open has no line, and the inbox stands once");
     await hand.picture("board");
   });
   step("Board and Decisions give way to each other in one tab, and Back brings each as it was", async () => {

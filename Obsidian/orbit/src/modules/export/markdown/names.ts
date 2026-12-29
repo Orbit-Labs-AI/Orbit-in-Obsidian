@@ -1,7 +1,7 @@
 import { cleanName } from "../../../shared/export-name.ts";
 import { folderKey } from "../../../shared/home.ts";
 
-function safe(raw: string): string {
+export function safeName(raw: string): string {
   const name = cleanName(raw.normalize("NFC").replace(/^[. ]+/, ""));
   let bytes = 0, end = 0;
   for (const letter of name) {
@@ -35,7 +35,7 @@ export function planNames(paths: readonly string[], title: string, separate: boo
     used.add(folderKey(candidate));
     return candidate;
   };
-  const name = safe(title.split(/[\\/]/).at(-1) || "export");
+  const name = safeName(title.split(/[\\/]/).at(-1) || "export");
   const many = separate && paths.length > 1;
   const directory = reserve("", many ? "assets" : name + ".assets");
   const split = paths.map(path => path.split("/"));
@@ -46,17 +46,17 @@ export function planNames(paths: readonly string[], title: string, separate: boo
     let prefix = "";
     if (many) for (let j = root; j < parts.length - 1; j++) {
       const key = parts.slice(root, j + 1).join("/");
-      if (!folders.has(key)) folders.set(key, reserve(prefix, safe(parts[j]!)) + "/");
+      if (!folders.has(key)) folders.set(key, reserve(prefix, safeName(parts[j]!)) + "/");
       prefix = folders.get(key)!;
     }
-    notes.set(path, many ? reserve(prefix, safe(parts.at(-1)!.replace(/\.md$/i, "")), ".md") : name + ".md");
+    notes.set(path, many ? reserve(prefix, safeName(parts.at(-1)!.replace(/\.md$/i, "")), ".md") : name + ".md");
   }
   const counts = new Map<string, number>();
   const attachment = (path: string, source: string) => {
     const known = assets.get(path);
     if (known) return known;
     const leaf = path.split("/").at(-1)!, ext = /\.[a-z0-9]{1,16}$/i.exec(leaf)?.[0] ?? "";
-    let base = safe(leaf.slice(0, leaf.length - ext.length));
+    let base = safeName(leaf.slice(0, leaf.length - ext.length));
     if (/^Pasted image[ _-]*\d/i.test(base)) {
       const title = notes.get(source)?.split("/").at(-1)?.slice(0, -3) ?? name;
       const n = (counts.get(title) ?? 0) + 1;

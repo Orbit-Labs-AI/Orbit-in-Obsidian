@@ -12,12 +12,12 @@ import { WORDS } from "./view-words.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
-  LoadingState, menu, mount, Page, PersonMark, state, Time, toast,
+  LoadingState, menu, mount, Page, PersonMark, state, Time, toast, UnfoldingAction,
   type Decision, type Line, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, restorePassage, type RestorePassage } from "./place.ts";
 import {
-  analyzeProperties, authorLabelOf, availablePeople, buildDayGroups, buildDisplayRows, copyNoteTitle,
+  analyzeProperties, authorLabelOf, availablePeople, buildDayGroups, buildDisplayRows, clockOf, copyNoteTitle,
   dayKeyOf, DEFAULT_FILTERS, filterVersions, findUndoKeptId, folderOf, previousVersionOf,
   type CompareMode, type DiffLayout, type DisplayRow, type HistoryFilters, type TimeRange,
 } from "./rows.ts";
@@ -470,6 +470,8 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
         const more = (): readonly Line[] => [
           ...!isNarrow ? [choice("layout", WORDS.layoutLabel, layoutOptions.map(({ id, label }) => [id, label]), () => layoutTab.value, id => { persistLayout(id as DiffLayout); })] : [],
           { id: "history.props", label: WORDS.hideProps, section: "change", checked: hideProperties.value, onPress: () => { persistHideProperties(!hideProperties.peek()); } },
+          ...isNarrow && mobileView.value === "detail" && activeText !== undefined ? [{ id: "history.open-as-new", icon: "file-plus-2", label: WORDS.openAsNew, section: "open" as const, onPress: () => void runOpenAsNew() }] : [],
+          { id: "history.refresh", icon: "refresh-cw", label: WORDS.refresh, section: "open", onPress: () => void loadList(false) },
           choice("range", WORDS.timeCol, (Object.keys(rangeWords) as TimeRange[]).map(id => [id, rangeWords[id]]), () => range.value, id => { range.value = id as TimeRange; }),
           ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key }) => [key, personOf(key)] as const)], () => person.value, id => { person.value = id; })] : [],
           ...visibleSources.value.length >= 2 ? [choice("source", WORDS.sourceCol, [[null, WORDS.allSources], ...visibleSources.value.map(({ source }) => [source, pair(sources[source])] as const)], () => sourceFilter.value, id => { sourceFilter.value = id as SourceId | null; })] : [],
@@ -482,6 +484,8 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           hideProperties.value && h(FilterChip, { key: "props", label: WORDS.hideProps, onRemove: () => { persistHideProperties(false); } }),
         ];
 
+        /** A side pane has room for the way back and the one act; the rest stands in the menu of the page. */
+        const asNew = { label: WORDS.openAsNew, icon: "file-plus-2", blocked: copying.value ? WORDS.openAsNew : undefined, onPress: () => void runOpenAsNew() };
         const primaryActions = (before: string, after: string) => h(ActionRow, {
           key: "acts",
           label: WORDS.title,
@@ -493,18 +497,13 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
             onPress: () => void runRestore(),
           }) : undefined,
         },
-          isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
+          isNarrow && h(UnfoldingAction, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
           !isNarrow && nowText !== null && mode !== "now" && h(Button, {
             label: WORDS.highlight,
             icon: "locate",
             onPress: () => void highlightFirstChange(before, after),
           }),
-          h(Button, {
-            label: WORDS.openAsNew,
-            icon: "file-plus-2",
-            blocked: copying.value ? WORDS.openAsNew : undefined,
-            onPress: () => void runOpenAsNew(),
-          }));
+          !isNarrow && h(Button, asNew));
 
         const renderDetail = () => {
           if (!active) return [h(EmptyState, { key: "empty", reason: WORDS.emptyList, density: "inline" })];
@@ -589,15 +588,13 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           group: row => dayKeyOf(row.primary.at),
           groups: dayGroups.value,
           id: row => row.id,
-          name: row => {
-            const parts: string[] = [];
-            const who = authorLabelOf(row.primary.by);
-            if (who) parts.push(who);
-            parts.push(say(pair(sources[row.primary.source])));
-            if (row.primary.message) parts.push(row.primary.message);
-            return parts.join(" · ");
+          name: row => row.primary.message || authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source])),
+          more: row => {
+            const { message, by, source } = row.primary, who = authorLabelOf(by);
+            const said = [message && who, (message || who) && say(pair(sources[source]))].filter(Boolean).join(" · ");
+            return said ? asWritten(said) : null;
           },
-          sign: row => row.primary.by ? h(PersonMark, { name: authorLabelOf(row.primary.by) || "?", seal: true }) : null,
+          sign: row => h(PersonMark, { name: authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source])), words: "none" }),
           unread: row => row.hasNew,
           onOpen: row => selectRow(row),
           after: row => {
@@ -607,7 +604,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
             if (row.marks.length) parts.push(String(row.marks.length));
             return parts.length ? parts.join(" · ") : null;
           },
-          facts: [{ id: "at", name: WORDS.timeCol, width: 84, end: true, draw: row => h(Time, { at: row.primary.at }) }],
+          facts: [{ id: "at", name: WORDS.timeCol, width: 48, end: true, draw: row => asWritten(clockOf(row.primary.at)) }],
           actions: row => row.folded.length
             ? [{
               id: "fold",
@@ -644,10 +641,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           }],
         });
 
-        const headTools = [
-          ...taskKey.value ? [{ id: "history.task", label: WORDS.taskHistory, icon: "list-checks", onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }) }] : [],
-          { id: "history.refresh", label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) },
-        ];
+        const headTools = taskKey.value ? [{ id: "history.task", label: WORDS.taskHistory, icon: "list-checks", onPress: () => void stay.call(openItem, { item: taskKey.value!, at: "history" }) }] : [];
 
         const showListOnly = isNarrow && mobileView.value === "list";
         const showDetailOnly = isNarrow && mobileView.value === "detail";
@@ -667,7 +661,6 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
             ? h(FailedState, { cause: error.value, retry: { label: WORDS.refresh, onPress: () => void loadList(false) } })
             : [
               notice.value && h(AlertBar, { key: "notice", tone: "warn", text: notice.value }),
-              sourceDisclosure,
               loading.value && !all.length
                 ? h(LoadingState, { key: "initial-loading", label: WORDS.title })
                 : showListOnly
@@ -675,6 +668,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
                   : showDetailOnly || !isNarrow
                     ? renderDetail()
                     : [versionList],
+              !showDetailOnly && (!loading.value || all.length > 0) && sourceDisclosure,
             ]);
       };
     });

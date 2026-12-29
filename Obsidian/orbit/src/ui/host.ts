@@ -1,4 +1,6 @@
+import type { FieldsService } from "../contracts/editor.ts";
 import type { NoteChoice } from "../contracts/ui.ts";
+import type { GuideSurface } from "../contracts/system-guide.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
@@ -61,9 +63,13 @@ export interface Host extends Pick<Frame, "hands" | "back"> {
   /** Ends when the program lets go of us: the owner of what outlives the view that began it. */
   readonly life: Life;
   readonly guide?: GuideHelp | undefined;
+  /** Tells when a dialog that names a surface opens or closes. */
+  dialogSurface?(change: { readonly id: string; readonly open: boolean }): void;
   readonly platform?: GuidePlatform | undefined;
   hotkeys?(): GuideDeviceHotkeys;
   renderMarkdown?(markdown: string, container: HTMLElement, life: Life): Promise<void>;
+  /** The field with all that a note can hold, while the editor runs. */
+  readonly writing?: State<FieldsService | null>;
 }
 
 /** What is open in the window of notes: a note, a canvas or a PDF. */
@@ -229,6 +235,10 @@ export interface Screens {
   visible?(view: Given<Draw, "view">): boolean;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
+  /** Tells when a view or dialog of the product comes into the window or leaves it. */
+  watchSurfaces?(hear: (change: GuideSurface) => void): End;
+  /** Tells when another surface of the product comes into the window or leaves it. */
+  noticeSurface?(kind: GuideSurface["kind"], id: string, open: boolean): void;
   /** Mounts a hairline strip at the top of every open note view. */
   dragSelection?(label: string, onPress: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End;
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;

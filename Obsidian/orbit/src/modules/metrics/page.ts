@@ -148,7 +148,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     const scopeChoices = (): readonly Line[] => {
       const people = allowed.value ? roster.value.value?.people ?? [] : [];
       const choices = new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)]);
-      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, icon: who.value === id ? "check" : undefined, onPress: () => { who.value = id; } }));
+      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, onPress: () => { who.value = id; } }));
     };
     const scopeTool: readonly Tool[] = together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(scopeChoices) }] : [];
     const more = (): readonly Line[] => {
@@ -178,11 +178,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     return () => {
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
       const problem = error ? error instanceof Refusal ? pair(error.says) : words.failed : coverage?.history === "failed" ? pair(histories.failed) : null;
+      const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];
       const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
       return h(Page, {
         title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
         news: problem && h(AlertBar, { tone: error ? "crit" : "warn", text: problem, exits: [{ label: words.again, onPress: retry }] }),
-        foot: !!coverage?.says.length && h(FootLine, {}, sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side")),
+        foot: says.length > 0 && h(FootLine, {}, sentence([says.map(one => one.zh).join(""), says.map(one => one.en).join(" ")], {}, "side")),
       },
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value

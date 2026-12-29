@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, Landing } from "../../../../src/contracts/conflict.ts";
+import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, JoinTurn, Landing } from "../../../../src/contracts/conflict.ts";
 import { ensureFile, fileRegister, registerChanged } from "../../../../src/contracts/document.ts";
 import { transferGuard } from "../../../../src/contracts/guard.ts";
 import { getVersion, listVersions } from "../../../../src/contracts/history.ts";
@@ -126,6 +126,7 @@ function bench(deviceTag = "") {
   } }, files);
   return { saves, switches, keys, disk, history, checked, writes, subscriptions, close: () => life.abort(),
     async merge(input: Divergence) { return (await run([input], signal))[0]!; },
+    async turn(input: Divergence, turn: JoinTurn) { return (await run([input], signal, turn))[0]!; },
     async move(from: string, to: string, key = keys.get(from)!) {
       keys.delete(from);
       keys.set(to, key);
@@ -139,6 +140,17 @@ function bench(deviceTag = "") {
       }, caller);
     },
   };
+}
+
+function wholeConflict(d: ReturnType<typeof bench>) {
+  assert.equal(d.saves.size, 1);
+  const saved = [...d.saves.values()][0];
+  assert.ok(saved && "issue" in saved);
+  const { issue } = saved;
+  assert.equal(issue.base, null);
+  assert.equal(issue.anchor, null);
+  assert.equal(issue.kind, "text");
+  return issue;
 }
 
 test("closing a join releases the guard and document subscriptions of that device only", { tags: ["sync.merge-text"] }, () => {
@@ -165,6 +177,52 @@ test("both devices see the same wording, authors, occurrence and ID; a failed sa
   assert.ok(a.switches.jobs);
   a.switches.fail = true;
   assert.deepEqual(await a.merge(entry), { path: "Trip.md", hold: "clash" });
+});
+
+test("a carrier clash lands the shared draft and keeps the other version one choice away", { tags: ["sync.merge-text", "sync.conflict-records"] }, async () => {
+  const d = bench(), decoder = new TextDecoder();
+  let at: string | null = "Ben’s version.\n";
+  const landed: (string | null)[] = [];
+  const result = await d.turn(row("Together.\n", "Ben’s version.\n", "Ann’s version.\n", "Both.md"), {
+    current: () => true,
+    copy: async () => true,
+    async land(path, bytes) {
+      assert.equal(path, "Both.md");
+      at = bytes && decoder.decode(bytes);
+      landed.push(at);
+      return true;
+    },
+  });
+  assert.equal(read(result), "Ann’s version.\n");
+  assert.deepEqual(landed, ["Ann’s version.\n"]);
+  assert.equal(d.saves.size, 1);
+  const saved = [...d.saves.values()][0]!;
+  assert.ok(saved && "issue" in saved);
+  assert.deepEqual([saved.issue.first.words, saved.issue.second.words], ["Ann’s version.\n", "Ben’s version.\n"]);
+  const review = await alternatives(saved.issue, side(at!, "a"), new Map());
+  assert.equal(decoder.decode(review.options.get("second")!.bytes!), "Ben’s version.\n");
+  assert.equal(decoder.decode(review.options.get("both")!.bytes!), "Ann’s version.\n\nBen’s version.\n");
+});
+
+test("a carrier join keeps the edit over deletion and records the deleted side", { tags: ["sync.merge-text", "sync.conflict-records"] }, async () => {
+  const d = bench(), decoder = new TextDecoder();
+  let at: string | null = "Ben kept writing.\n";
+  const input: Divergence = {
+    path: "Stay.md", generation: "initial", base: encode("Before deletion.\n"),
+    ours: side("Ben kept writing.\n", "a"), theirs: side(null, "b"),
+  };
+  const result = await d.turn(input, {
+    current: () => true,
+    copy: async () => true,
+    async land(path, bytes) { assert.equal(path, "Stay.md"); at = bytes && decoder.decode(bytes); return true; },
+  });
+  assert.equal(read(result), "Ben kept writing.\n");
+  assert.equal(at, "Ben kept writing.\n");
+  const saved = [...d.saves.values()][0]!;
+  assert.ok(saved && "issue" in saved);
+  assert.deepEqual([saved.issue.kind, saved.issue.first.words, saved.issue.second.words], ["deleted", "Ben kept writing.\n", null]);
+  const review = await alternatives(saved.issue, side(at!, "a"), new Map());
+  assert.deepEqual([decoder.decode(review.options.get("first")!.bytes!), review.options.get("second")!.bytes], ["Ben kept writing.\n", null]);
 });
 
 test("a quoted property, a new body and two numbered insertions survive the same merge", { tags: ["sync.merge-lists", "sync.merge-properties", "sync.merge-text"] }, async () => {
@@ -264,6 +322,170 @@ test("core-72: an offline edit at the old name follows the key into the moved no
   assert.equal(new TextDecoder().decode(d.disk.get(trip)!.bytes!), edit);
   await d.changed(trip);
   assert.equal(d.writes.length, 1);
+});
+
+test("core-168: a pure rename with one shared Sync base fast-forwards to the old name's edit", { tags: ["sync.merge-text"] }, async () => {
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(main, "a"));
+  d.disk.set(trip, side(edit, "b"));
+  d.history.set(moved, [{ path: trip, id: "obsidian-sync:487", text: main }]);
+  d.history.set(trip, [
+    { path: trip, id: "obsidian-sync:491", text: edit },
+    { path: trip, id: "obsidian-sync:487", text: main },
+  ]);
+  await d.changed(trip);
+  assert.deepEqual(d.writes, [moved]);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), edit);
+  assert.equal(d.saves.size, 0);
+});
+
+test("core-168: a pure fast-forward with older Sync uploads never merges on a guessed base", { tags: ["sync.merge-text"] }, async () => {
+  const ours = "Intro v2\n", theirs = "Intro v3\n", older = "Intro v1\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:3", text: theirs },
+    { path: trip, id: "obsidian-sync:2", text: ours },
+    { path: trip, id: "obsidian-sync:1", text: older },
+  ];
+  for (const path of [moved, trip]) d.history.set(path, shared);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: a Sync conflict copy with older history never merges on a guessed base", { tags: ["sync.merge-text"] }, async () => {
+  const ours = "Beta\n\nKeep\n", theirs = "Alpha\n\nUpdated\n", older = "Alpha\n\nKeep\n";
+  const d = bench();
+  d.switches.observed = true;
+  d.disk.set(trip, side(ours, "a"));
+  d.disk.set(copy, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:490", text: ours },
+    { path: trip, id: "obsidian-sync:487", text: older },
+  ];
+  d.history.set(trip, shared);
+  d.history.set(copy, [{ path: trip, id: "obsidian-sync:491", text: theirs }, ...shared]);
+  await d.changed(copy);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(trip)!.bytes!), ours);
+  assert.equal(new TextDecoder().decode(d.disk.get(copy)!.bytes!), theirs);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: a revert plus edit across a rename with older history keeps both versions as a conflict", { tags: ["sync.merge-text"] }, async () => {
+  const ours = "Beta\n\nKeep\n", theirs = "Alpha\n\nUpdated\n", older = "Alpha\n\nKeep\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:490", text: ours },
+    { path: trip, id: "obsidian-sync:487", text: older },
+  ];
+  d.history.set(moved, shared);
+  d.history.set(trip, [{ path: trip, id: "obsidian-sync:491", text: theirs }, ...shared]);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  assert.equal(new TextDecoder().decode(d.disk.get(trip)!.bytes!), theirs);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: a pure revert across a rename with older history records a conflict instead of keeping the stale target", { tags: ["sync.merge-text"] }, async () => {
+  const ours = "Beta\n", theirs = "Alpha\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:490", text: ours },
+    { path: trip, id: "obsidian-sync:487", text: theirs },
+  ];
+  d.history.set(moved, shared);
+  d.history.set(trip, [{ path: trip, id: "obsidian-sync:491", text: theirs }, ...shared]);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: two pre-rename uploads on the old path never become the merge base", { tags: ["sync.merge-text"] }, async () => {
+  const base = "P1 base.\n\nP2 base.\n\nP3 base.\n";
+  const first = "P1 A-edit.\n\nP2 base.\n\nP3 base.\n";
+  const ours = "P1 A-edit.\n\nP2 base.\n\nP3 A-edit2.\n";
+  const theirs = "P1 base.\n\nP2 B-edit.\n\nP3 base.\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:3", text: ours },
+    { path: trip, id: "obsidian-sync:2", text: first },
+    { path: trip, id: "obsidian-sync:1", text: base },
+  ];
+  d.history.set(moved, shared);
+  d.history.set(trip, [{ path: trip, id: "obsidian-sync:4", text: theirs }, ...shared]);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: two post-rename uploads on the old path cannot erase either side's edit", { tags: ["sync.merge-text"] }, async () => {
+  const base = "P1 base.\n\nP2 base.\n\nP3 base.\n";
+  const ours = "P1 A-edit.\n\nP2 base.\n\nP3 base.\n";
+  const bFirst = "P1 base.\n\nP2 B-edit1.\n\nP3 base.\n";
+  const theirs = "P1 base.\n\nP2 B-edit1.\n\nP3 B-edit2.\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  d.history.set(moved, [
+    { path: trip, id: "obsidian-sync:2", text: ours },
+    { path: trip, id: "obsidian-sync:1", text: base },
+  ]);
+  d.history.set(trip, [
+    { path: trip, id: "obsidian-sync:4", text: theirs },
+    { path: trip, id: "obsidian-sync:3", text: bFirst },
+    { path: trip, id: "obsidian-sync:2", text: ours },
+    { path: trip, id: "obsidian-sync:1", text: base },
+  ]);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
+});
+
+test("core-168: a concurrent edit remembered by the old path under a rename surfaces a conflict with both versions", { tags: ["sync.merge-text"] }, async () => {
+  const base = "P1 base.\n\nP2 base.\n";
+  const ours = "P1 A-edit.\n\nP2 base.\n";
+  const theirs = "P1 base.\n\nP2 B-edit.\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:505", text: ours },
+    { path: trip, id: "obsidian-sync:502", text: base },
+  ];
+  d.history.set(moved, shared);
+  d.history.set(trip, [{ path: trip, id: "obsidian-sync:506", text: theirs }, ...shared]);
+  await d.changed(trip);
+  assert.equal(d.writes.length, 0);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), ours);
+  const issue = wholeConflict(d);
+  assert.deepEqual([issue.first.words, issue.second.words].sort(), [ours, theirs].sort());
 });
 
 test("only a host-attested copy with a common history may join automatically; a name alone only offers comparison", { tags: ["sync.merge-text"] }, async () => {
