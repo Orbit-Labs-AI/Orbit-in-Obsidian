@@ -292,10 +292,11 @@ test("only access guards, and each shared collection is accounted for by its own
     "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
     "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
     "lint.aside", "logs.incidents", "logs.runs", "memory.forgotten", "memory.looks",
-    "mention.links", "mention.put-away", "mention.sendings",
+    "mention.links", "mention.put-away", "mention.sendings", "message.drafts",
     "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here", "notify.told",
     "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
-    "store.pending-erases", "sync.conflict-receipts", "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "ui.looks",
+    "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
+    "template.runs", "tool.approvals", "tool.plans",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
   ]);
 });

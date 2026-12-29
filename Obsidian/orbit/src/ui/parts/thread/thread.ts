@@ -265,6 +265,11 @@ export const Thread = component({
   const openSummaries = state<Readonly<Record<string, boolean>>>({});
   const openBodies = state<Readonly<Record<string, boolean>>>({});
   const openPassages = state<Readonly<Record<string, boolean>>>({});
+  const disclosure = (open: typeof openBodies, key: string, expanded: boolean) => ({
+    type: "button" as const,
+    "aria-expanded": expanded,
+    onClick: () => { open.value = { ...open.peek(), [key]: !expanded }; },
+  });
 
   const toggleStep = (id: string) => {
     const next = { ...openSteps.peek(), [id]: !openSteps.peek()[id] };
@@ -443,12 +448,7 @@ export const Thread = component({
     isUnreadStart && createElement("div", { ...ui.at("unread"), role: "separator" },
       createElement("span", ui.at("unread-label"), ui.say("unread"))),
     entry.summary && createElement("div", ui.at("divider"),
-      createElement("button", {
-        ...ui.at("divider-btn"),
-        type: "button",
-        "aria-expanded": summaryOpen,
-        onClick: () => { openSummaries.value = { ...openSummaries.peek(), [entry.id]: !summaryOpen }; },
-      },
+      createElement("button", { ...ui.at("divider-btn"), ...disclosure(openSummaries, entry.id, summaryOpen) },
       createElement(Icon, { name: summaryOpen ? "chevron-down" : "chevron-right" }),
       createElement("span", { class: "orbit" }, inLanguage(entry.summary.label, lang))),
       summaryOpen && createElement("p", ui.at("divider-body"), entry.summary.body)),
@@ -495,12 +495,8 @@ export const Thread = component({
       const activeBody = foldable && !expanded ? entry.fold! : entry.body;
       return createElement("div", ui.at("entry-body"),
         createElement(Native, { key: activeBody.key, mount: activeBody.draw }),
-        foldable && createElement("button", {
-          ...ui.at("fold-btn"),
-          type: "button",
-          "aria-expanded": expanded,
-          onClick: () => { openBodies.value = { ...openBodies.peek(), [entry.id]: !expanded }; },
-        }, ui.say(expanded ? "showLess" : "showMore")));
+        foldable && createElement("button", { ...ui.at("fold-btn"), ...disclosure(openBodies, entry.id, expanded) },
+          ui.say(expanded ? "showLess" : "showMore")));
     })(),
     plain ? drawEntryActions(entry.actions, entry.id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
@@ -527,12 +523,8 @@ export const Thread = component({
         !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
         onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
       (note || expandable) && createElement("div", ui.at("passage-note"),
-        expandable && createElement("button", {
-          ...ui.at("fold-btn"),
-          type: "button",
-          "aria-expanded": expanded,
-          onClick: () => { openPassages.value = { ...openPassages.peek(), [key]: !expanded }; },
-        }, ui.say(expanded ? "collapseQuote" : "expandQuote")),
+        expandable && createElement("button", { ...ui.at("fold-btn"), ...disclosure(openPassages, key, expanded) },
+          ui.say(expanded ? "collapseQuote" : "expandQuote")),
         note && (lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note))),
         note && lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
