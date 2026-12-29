@@ -6,9 +6,9 @@ import type { ContextPacket } from "./context.ts";
 import { noteEdit } from "./docmodel.ts";
 import type { RequestKey } from "./mention.ts";
 
-const LONGEST = 1_000_000;
+export const ANSWER_LIMIT = 1_000_000;
 const item = text<Key>(400);
-const passage = text(LONGEST);
+const passage = text(ANSWER_LIMIT);
 
 export const placement = either(
   shape({ how: one(["reply"]), thread: key("thread"), after: orNull(key("comment")) }),
@@ -18,6 +18,7 @@ export const placement = either(
     place: text(4_000),
     since: orNull(text(80)),
     was: orNull(passage),
+    closing: maybe(passage),
     version: orNull(text(80)),
     parts: list(shape({ at: text(2_000), text: passage }), 200),
   }),
@@ -26,6 +27,8 @@ export type Placement = Of<typeof placement>;
 export type NotePlacement = Extract<Placement, { how: "below" | "instead" }>;
 
 export const keptWhys = {
+  close: { zh: "末尾已补上结束行。请先核对将写入笔记的文字。", en: "Orbit added the closing line shown below. Review the text before inserting it." },
+  unsafe: { zh: "无法安全地补全这段文字。请复制回答后手动编辑。", en: "Orbit can’t safely complete this text. Copy the answer and edit it by hand." },
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
   unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
@@ -53,7 +56,7 @@ const says = shape({ zh: text(4_000), en: text(4_000) });
 const author = shape({ id: text(200), model: orNull(text(400)), session: orNull(text(200)) });
 const inverse = either(shape({ act: text(400), plan: text(400) }), shape({ file: text(1_100), since: text(80), edits: list(noteEdit, 200), original: maybe(list(passage, 200)) }));
 export type Inverse = Of<typeof inverse>;
-const content = { inverse: maybe(orNull(inverse)), text: text(LONGEST), whole: flag(), state: one(answerStates), agent: author, session: text(80), drew: flag() };
+const content = { inverse: maybe(orNull(inverse)), text: passage, whole: flag(), state: one(answerStates), agent: author, session: text(80), drew: flag() };
 
 export const answers = collection({
   id: "agent.answers",
@@ -95,7 +98,7 @@ export const viewAnswer = operation({
   what: { zh: "给出保留的回答、原因，以及原处现在的文字。", en: "Gives the kept answer, why it was kept, and what stands in its place now." },
   input: shape({ request }),
   output: shape({
-    text: text(LONGEST),
+    text: passage,
     whole: flag(),
     why: orNull(one(keptWhys)),
     says: orNull(says),

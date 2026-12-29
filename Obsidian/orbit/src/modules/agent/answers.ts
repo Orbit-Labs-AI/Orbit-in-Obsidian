@@ -8,7 +8,7 @@ import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
-import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, passageAt, wordsOf } from "./note.ts";
+import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
 import { wayTo, type Fate, type Undo, type Way } from "./ways.ts";
 
@@ -310,7 +310,7 @@ export class Answers implements Answering {
     return this.#context.get(answers, request);
   }
   #plain({ text, whole, state, why, to, says, press, answer, agent, session, drew, inverse }: KeptAnswer): Kept {
-    return { inverse: inverse ?? null, text, whole, state, why: why ?? null, to: to ?? null, says: says ?? null, press: press ?? null, answer: answer ?? null, agent, session, drew };
+    return { inverse: inverse ?? null, text, whole, state, why: why ?? null, to: isNote(to) ? noteTarget(to) : to ?? null, says: says ?? null, press: press ?? null, answer: answer ?? null, agent, session, drew };
   }
 
   #kept(request: RequestKey, row = this.#context.get(answers, request)): KeptAnswer {
@@ -322,10 +322,12 @@ export class Answers implements Answering {
   }
   async #seen(row: KeptAnswer): Promise<{ readonly seen: Seen; readonly to: Placement | null }> {
     const { text, whole, press = null, drew, to = null } = row, found = isNote(to) ? await this.#passage(to) : null, now = typeof found === "string" ? null : found;
-    const place = isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
-    const lost = !isNote(to) ? null : typeof found === "string" ? found : now && now.over !== null && isStill(to, now) ? "unsure" : null;
+    const target = isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
+    const place = isNote(target) ? await this.#context.work.run({ lane: "now" }, caller => previewNote(caller, target, text)) : target;
+    const suffix = isNote(place) ? place.closing ?? "" : "";
+    const lost = !isNote(to) ? null : typeof found === "string" ? found : !place ? "unsafe" : suffix ? "close" : now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
-      text, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: null, drew }) : row.says ?? null, how: to?.how ?? null,
+      text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: null, drew }) : row.says ?? null, how: to?.how ?? null,
       was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
       seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([row.$.revision, text, place, press])) : null,
     } };

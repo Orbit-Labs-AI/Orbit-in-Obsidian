@@ -169,7 +169,9 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
       inspection.value = null;
       return stay.call(confirmAnswer, { request, present, seen: note!.seen }, { press: by });
     });
-    const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = seen !== undefined && seen.now !== null && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
+    const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request));
+    const compared = seen?.why === "unsafe" ? undefined : seen?.compared, isOther = seen !== undefined && seen.now !== null && (seen.over !== null || seen.now !== seen.was);
+    const preview = seen?.text ?? text, suffix = preview.slice(text.length), body = markdown(`text ${revision} ${suffix}`, preview);
     return [
       compared && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
       !!seen?.over && sentence(words.over, { over: nameOf(seen.over) }, "side"),
@@ -178,7 +180,11 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         ...compared.goes ? [sentence(words.goes, {}), h(Native, { key: `goes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.goes, "del") })] : [],
         sentence(compared.goes ? words.comes : words.writes, {}), h(Native, { key: `comes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.comes, "ins") }),
       ] : seen?.now && isOther ? [sentence(words.beside, {}, "side"), markdown(`now ${seen.now}`, seen.now)] : [],
-      whole && !compared ? body : h(Disclosure, { key: `part ${request}`, title: compared ? words.looks : words.part, place: `agent.${request}` }, body),
+      ...suffix && !compared ? [
+        sentence(words.writes, {}),
+        h(Native, { key: `closed ${revision}`, mount: drawPieces([{ text, differs: false }, { text: suffix, differs: true }], "ins") }),
+      ] : [],
+      whole && !compared && !suffix ? body : h(Disclosure, { key: `part ${request}`, title: compared || suffix ? words.looks : words.part, place: `agent.${request}` }, body),
       ...note ? [
         sentence(words.checking, { path: [note.path, note.path] }),
         h(Native, { key: note.seen, mount: drawPieces([{ text: note.text, differs: false }], "ins") }),
@@ -205,7 +211,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
           } catch { throw new Refusal("no-clipboard", { zh: words.cannotCopy[0], en: words.cannotCopy[1] }); }
           toast(ground, { key: `copy ${request}`, text: words.copied });
         }) }),
-        settled && h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
+        settled && seen && seen.why !== "unsafe" && h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
     ];
   };
   const one = (row: RequestSeen): Child[] => {

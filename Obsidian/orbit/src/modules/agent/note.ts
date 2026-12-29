@@ -1,4 +1,5 @@
-import type { Inverse, KeptAnswer, NotePlacement, Placement } from "../../contracts/answer.ts";
+import { ANSWER_LIMIT, type Inverse, type KeptAnswer, type NotePlacement, type Placement } from "../../contracts/answer.ts";
+import { closing } from "../../shared/markdown/close.ts";
 import { getBlocks, keepIntent, patchNote, type NoteEdit, type NoteRefused, type NoteWritten } from "../../contracts/docmodel.ts";
 import { digest, Refusal, type Key, type Speaker, type Words } from "../../kernel/index.ts";
 import type { Fate, Undo, Way } from "./ways.ts";
@@ -119,6 +120,26 @@ function editsOf({ how, parts }: NotePlacement, text: string): NoteEdit[] {
   return [...parts.map(({ at, text }): NoteEdit => ({ do: "replace", at, text })), { do: "insert", ...(last && { at: last.at, where: "after" }), text }];
 }
 
+export function noteTarget({ how, place, since, was, version, parts, closing }: NotePlacement): NotePlacement {
+  return { how, place, since, was, version, parts, ...closing && { closing } };
+}
+
+const patch = (to: NotePlacement, text: string) => ({
+  file: fileOf(to.place), ...(to.parts.length && to.version !== null && { since: to.version }), edits: editsOf(to, text + (to.closing ?? "")),
+});
+
+export async function previewNote(caller: Speaker, target: NotePlacement, text: string): Promise<NotePlacement | null> {
+  const end = closing(text);
+  if (end === null || text.length + end.length > ANSWER_LIMIT) return null;
+  const to = noteTarget({ ...target, closing: end });
+  try { await caller.call(patchNote, { ...patch(to, text), dryRun: true }); }
+  catch (error) {
+    if (error instanceof Refusal && ["broken", "spills", "invalid"].includes(error.code)) return null;
+    throw error;
+  }
+  return to;
+}
+
 export async function checkNote(caller: Speaker, row: KeptAnswer) {
   const to = row.to;
   if (!isNote(to) || row.why !== "unclear") throw new Refusal("moved", stays);
@@ -136,7 +157,7 @@ export async function checkNote(caller: Speaker, row: KeptAnswer) {
 export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, text: string, key: string): Way | null {
   const undo = "edits" in to, file = undo ? to.file : fileOf(to.place);
   if (!undo && !to.parts.length && (to.how === "instead" || !isWhole(to))) return null;
-  const input = undo ? { file, since: to.since, edits: [...to.edits], key } : { file, ...(to.parts.length && to.version !== null && { since: to.version }), edits: editsOf(to, text), key };
+  const input = undo ? { file, since: to.since, edits: [...to.edits], key } : { ...patch(to, text), key };
   const answer = file.startsWith("file:") ? file as Key : null;
   const receipt = async (run: Speaker): Promise<Fate> => {
     try {
