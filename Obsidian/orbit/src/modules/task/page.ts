@@ -134,7 +134,7 @@ function deleting(row: Task, index: Index, may: (row: Task, action: TaskAction) 
 
 const states = (row: Task) => (Object.keys(steps) as Doing[]).filter(id => (steps[id].from as readonly string[]).includes(row.status));
 
-function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean, stay: Stay): Step[] {
+function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boolean, stay: Stay, waits: boolean): Step[] {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), current = held(row), { may } = current;
   const allowed = (step: Step) => {
     const call = step.act({ words: "", along: step.along?.whole ? step.along.items : [] });
@@ -147,7 +147,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   const last = may("delete") ? [deleting(row, index, (one, action) => held(one).may(action))] : [];
   if (row.archived) return [...may("unarchive") ? [{ id: "unarchive", name: says.unarchive, after: { zh: "已取消归档", en: "Out of the archive" }, icon: "archive-restore", item, act: () => act(restoreTask, only, [revision]) }] : [], ...giveBack, ...last].filter(allowed);
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
-  const found = states(row).filter(id => may(id) && !(id === "submit" && (solo || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
+  const found = states(row).filter(id => may(id) && !(id === "start" && waits && !!stay.by.agent) && !(id === "submit" && ((solo && !stay.by.agent) || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
   if (may("archive")) {
     const below = under(index, key, one => !one.archived).map(seen);
@@ -270,7 +270,7 @@ class Source {
       const names = unreadable.map(field => (taskFields as Record<string, Name>)[field] ?? { zh: field, en: field });
       return { ...shown, fate: "damaged", lines: [{ tone: "crit", words: says.broken, with: { fields: stay.say({ zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") }) } }] };
     }
-    const all = stepsOf(row, index, one => one === row ? held : this.held(one), solo, stay), next = nextOf(row, held, solo, stay.me, waits, again);
+    const all = stepsOf(row, index, one => one === row ? held : this.held(one), solo, stay, waits), next = nextOf(row, held, solo, stay.me, waits, again);
     return {
       ...shown, fate: "here", steps: all, lines: linesOf(row, index, work, held, stay.me, overdue, again), open: row.$.open,
       ...(next && all.some(step => step.id === next) && { next }), mayNot: Object.keys(actionOf).filter(name => !held.may(actionOf[name]!)),
