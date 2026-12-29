@@ -4,7 +4,7 @@ import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { screens } from "../../ui/host.ts";
 import { toast } from "../../ui/index.ts";
-import { followChoices, takeOverChoices } from "./choices.ts";
+import { followChoices } from "./choices.ts";
 import { ExportModule } from "./module.ts";
 
 const words = { offered: ["有笔记可以导出", "Something is ready to be exported"], show: ["打开", "Open"] } as const;
@@ -19,23 +19,29 @@ export default implement(exportModule, async context => {
     },
   });
   context.defer(() => { module.stop(); host.runs(undefined); });
-  await module.pdf.load();
+  let loaded = false, loading: Promise<void> | null = null;
+  const loadOptions = () => loaded ? Promise.resolve() : loading ??= module.pdf.load()
+    .then(() => { loaded = true; }, (error: unknown) => { ui.host.report(error); })
+    .finally(() => { loading = null; });
+  await loadOptions();
   if (module.canPrint) {
     context.defer(followChoices(me, choices => { module.pdf.choose(choices); }));
     context.defer(adapter.onCssChange(() => { module.pdf.restyled(); }));
     context.defer(adapter.patchBuiltinExport(({ path }) => {
       if (!module.settings.replaceBuiltin) return false;
-      module.open(module.notesIn([path]), "pdf");
+      if (loaded) module.open(module.notesIn([path]), "pdf");
+      else void loadOptions().then(() => { if (!module.pdf.unloaded) module.open(module.notesIn([path]), "pdf"); });
       return true;
     }));
-    void takeOverChoices(me, adapter).catch((error: unknown) => { ui.host.report(error); });
   }
   host.runs(module);
   return {
     operations: {
-      openExport({ path, paths, format, quick }, { by }) {
+      async openExport({ path, paths, format, quick }, { by }) {
         const chosen = paths ?? (path === undefined || path === null ? [] : [path]), files = module.notesIn(chosen);
         if (!files.length) throw new Refusal("no-notes", noNotes);
+        if (!loaded) await loadOptions();
+        if (module.pdf.unloaded) return { shown: "here" };
         const open = () => quick ? module.quick(files[0]!) : module.open(files, format ?? undefined, chosen.length === 1 ? chosen[0] : undefined);
         if (by.agent) { toast(ui.here, { key: "export.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true }); return { shown: "offered" }; }
         void open();

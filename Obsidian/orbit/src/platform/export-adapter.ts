@@ -195,8 +195,6 @@ const NO_WINDOW_REASON = Object.freeze({
   en: "A print window cannot be opened in this environment; PDF export is unavailable.",
 });
 
-const EXPORT_DATA_KEY = "exportPdf";
-
 interface VaultInternals {
   getConfig?(key: string): unknown;
 }
@@ -219,6 +217,43 @@ function toNoteRef(file: TFile): ExportNoteRef {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const PDF_ENUMS: Readonly<Partial<Record<keyof PdfSettings, ReadonlySet<string>>>> = {
+  pageSize: new Set<PdfPaperSize>(["A3", "A4", "A5", "B5", "Letter", "Legal", "Tabloid", "Custom", "Single"]),
+  margin: new Set<PdfMarginPreset>(["normal", "narrow", "wide", "none", "custom"]),
+  zoomMode: new Set<PdfZoomMode>(["manual", "match"]),
+  theme: new Set<PdfThemeMode>(["light", "dark", "app"]),
+  breakBefore: new Set<PdfBreakBefore>(["none", "h1", "h2", "hr"]),
+  internalLinks: new Set<PdfInternalLinksMode>(["obsidian", "plain"]),
+  multiMode: new Set<PdfMultiMode>(["merge", "separate"]),
+};
+
+const PDF_FIELD_TYPES: Readonly<Record<keyof PdfSettings, "boolean" | "number" | "string">> = {
+  replaceBuiltin: "boolean", pageSize: "string", customWidth: "number", customHeight: "number",
+  landscape: "boolean", margin: "string", marginTop: "number", marginRight: "number",
+  marginBottom: "number", marginLeft: "number", zoomMode: "string", scale: "number",
+  theme: "string", pageBackground: "boolean", includeTitle: "boolean", showProperties: "boolean",
+  outline: "boolean", expandCallouts: "boolean", wrapCode: "boolean", fitWide: "boolean",
+  avoidBreaks: "boolean", breakBefore: "string", headerLeft: "string", headerCenter: "string",
+  headerRight: "string", footerLeft: "string", footerCenter: "string", footerRight: "string",
+  hfFontSize: "number", fontFamily: "string", cjkFont: "string", fontSize: "number",
+  internalLinks: "string", usePrintStyles: "boolean", customCss: "string", openAfterExport: "boolean",
+  multiMode: "string", lastDir: "string",
+};
+
+function validPdfFields(source: unknown): Record<string, unknown> {
+  if (!isPlainObject(source)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, kind] of Object.entries(PDF_FIELD_TYPES) as [keyof PdfSettings, "boolean" | "number" | "string"][]) {
+    const value = source[key];
+    if (typeof value !== kind) continue;
+    if (kind === "number" && !Number.isFinite(value as number)) continue;
+    const allowed = PDF_ENUMS[key];
+    if (allowed && !allowed.has(value as string)) continue;
+    out[key] = value;
+  }
+  return out;
 }
 
 class LifetimeBridge implements ExportRenderLifetime {
@@ -257,8 +292,15 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
 
   const readData = async (path: string): Promise<Record<string, unknown>> => {
     if (!await app.vault.adapter.exists(path)) return {};
+    let raw: string;
     try {
-      const found: unknown = JSON.parse(await app.vault.adapter.read(path));
+      raw = await app.vault.adapter.read(path);
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === "ENOENT") return {};
+      throw error;
+    }
+    try {
+      const found: unknown = JSON.parse(raw);
       return isPlainObject(found) ? found : {};
     } catch (error) {
       console.error(error);
@@ -287,7 +329,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     async readOldChoices() {
       const { dir, id } = plugin.manifest, plugins = app.vault.configDir + "/plugins/";
       const [own, old] = await Promise.all([readData((dir ?? plugins + id) + "/data.json"), readData(plugins + "orbit-pdf/data.json")]);
-      return { ...old, ...isPlainObject(own.exportPdf) ? own.exportPdf : {} };
+      return { ...validPdfFields(old), ...validPdfFields(own.exportPdf) };
     },
 
     patchBuiltinExport(handler) {
