@@ -152,7 +152,8 @@ test("Confirm sends exactly the previewed dependent revisions and only after a p
   ok(layer);
   const buttons = layer.element.querySelectorAll("button");
   strictEqual(buttons.length, 2);
-  buttons[1]!.click();
+  strictEqual(buttons[0]!.dataset.tone, "danger");
+  buttons[0]!.click();
   await world.run();
   ui.flushFrames();
   strictEqual(ui.errors.length, 0, String(ui.errors[0]));

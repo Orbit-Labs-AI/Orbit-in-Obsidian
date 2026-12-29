@@ -42,6 +42,7 @@ const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
 export const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
 const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
+const DANGER = '[data-tone="danger"], .mod-warning, .mod-destructive';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
 const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";
 
@@ -389,6 +390,7 @@ function scrollElementIntoRoom(win: Win, layer: Layer, active: HTMLElement, room
 
 const visible = (element: Element) => element.isConnected && element.getClientRects().length > 0 && element.ownerDocument.defaultView?.getComputedStyle(element).visibility === "visible";
 const canFocus = (element: Element) => visible(element) && !element.closest("[inert]") && !(element as HTMLButtonElement).disabled;
+const safeFocus = (element: Element) => canFocus(element) && !element.matches(DANGER);
 export const tabbable = (within: Element) => [...within.querySelectorAll<HTMLElement>(TABBABLE)].filter(element =>
   (element.tabIndex >= 0 || !element.hasAttribute("tabindex") && element.isContentEditable && !element.parentElement?.isContentEditable) && canFocus(element));
 
@@ -800,7 +802,8 @@ export class Layer implements Steps {
     const { element } = this;
     if (element.contains(element.ownerDocument.activeElement)) return;
     const had = this.#had && element.contains(this.#had) && canFocus(this.#had) ? this.#had : null;
-    (had ?? element.querySelector<HTMLElement>("[data-first]") ?? tabbable(element)[0] ?? element).focus({ preventScroll: true });
+    const pick = this.kind === "dialog" ? safeFocus : canFocus;
+    (had ?? [...element.querySelectorAll<HTMLElement>("[data-first]")].find(pick) ?? tabbable(element).find(pick) ?? element).focus({ preventScroll: true });
   }
 
   /** Finds its place before the next picture. */
@@ -966,15 +969,15 @@ function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: 
   return null;
 }
 
-/** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first tabbable control. */
+/** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first non-destructive tabbable control; never a destructive act. */
 export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
   const win = layer.element.ownerDocument.defaultView as Win | null;
   const touch = layer.hands.peek().keyboard === "screen";
-  const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
-    ?? (options?.target && canFocus(options.target) ? options.target : null)
-    ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
-      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FILLED)].find(canFocus))
-      ?? firstIn(scopes, scope => tabbable(scope)[0]);
+  const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(safeFocus))
+    ?? (options?.target && safeFocus(options.target) ? options.target : null)
+    ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(safeFocus))
+      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FILLED)].find(safeFocus))
+      ?? firstIn(scopes, scope => tabbable(scope).find(safeFocus));
   const target = (touch && options?.skipOnTouch) || !chosen ? layer.element : chosen;
   if (target !== layer.element && !target.matches(FIELD)) {
     const filled = target.matches(FILLED);

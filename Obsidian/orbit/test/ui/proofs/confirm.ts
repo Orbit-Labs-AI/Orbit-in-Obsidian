@@ -179,4 +179,47 @@ export const confirms: readonly Proof[] = [
     assert.equal(await focused(screen), "取消", "danger confirm without [data-first] still starts on Cancel");
     await screen.key("Escape");
   } },
+  { name: "any dialog with a destructive act first starts on Cancel or on the dialog itself when no safe act exists, so Enter and Space delete nothing", async run({ screen }) {
+    for (const key of ["Enter", " "] as const) {
+      await screen.run(() => {
+        orbit.clear();
+        const deleted: string[] = [];
+        Object.assign(window, { deleted });
+        const { createElement: e, Button, ActionRow, openDialog } = orbit;
+        orbit.stand("view", (ground, life) => [
+          e(Button, { label: ["删除笔记", "Delete note"], onPress: () => {
+            const layer = openDialog(ground, life, {
+              key: "danger:with-cancel", title: ["删除笔记", "Delete note"], width: "small", start: {},
+              draw: () => e(ActionRow, { label: ["删除", "Delete"] }, [
+                e(Button, { label: ["删除", "Delete"], tone: "danger", onPress: () => { deleted.push("with-cancel"); } }),
+                e(Button, { label: ["取消", "Cancel"], onPress: () => layer?.close("closed") }),
+              ]),
+            });
+          } }),
+          e(Button, { label: ["仅危险操作", "Only danger"], onPress: () => {
+            openDialog(ground, life, {
+              key: "danger:only", title: ["移除账号", "Remove account"], width: "small", start: {},
+              draw: () => e(Button, { label: ["移除", "Remove"], tone: "danger", onPress: () => { deleted.push("only"); } }),
+            });
+          } }),
+        ], "padding:20px");
+      });
+
+      await screen.click(await screen.at("#view button", 0));
+      await screen.rest(60);
+      assert.equal(await focused(screen), "取消", `dialog with Delete before Cancel starts on Cancel (${key})`);
+      await screen.key(key);
+      await screen.rest(60);
+      assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-dialog").length, (window as unknown as { deleted: string[] }).deleted.slice()]), [0, []]);
+
+      await screen.click(await screen.at("#view button", 1));
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.activeElement === document.querySelector(".orbit-layer[data-kind=dialog]")), true, `dialog with only a destructive act focuses the dialog itself (${key})`);
+      await screen.key(key);
+      await screen.rest(60);
+      assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-dialog").length, (window as unknown as { deleted: string[] }).deleted.slice()]), [1, []]);
+      await screen.key("Escape");
+      await screen.rest(40);
+    }
+  } },
 ];
