@@ -25,7 +25,7 @@ export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
 export type NotePaneId = string;
-export type NoteViewMode = "live" | "source" | "reading";
+export type NoteViewMode = "live" | "source";
 export type NoteMarkKind = "inline" | "line" | "block";
 export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
 
@@ -377,18 +377,25 @@ export interface NoteMarkClick {
   readonly rect: DOMRect;
 }
 
+export interface NoteEditStep {
+  mapPos(at: number, side?: number): number;
+  readonly invertedDesc: NoteEditStep;
+}
+
 export interface NoteMarkHost {
   readonly note: string;
   readonly pane: NotePaneId;
   readonly mode: NoteViewMode;
   readonly length: number;
-  set(marks: readonly NoteMark[]): void;
+  readonly version: symbol;
+  set(marks: readonly NoteMark[], version: symbol): boolean;
   slice(from: number, to: number): string;
   visible(): readonly NoteSpan[];
   rectOf(id: string): DOMRect | null;
   scrollTo(from: number, to?: number): void;
   onViewport(listener: () => void): () => void;
-  onChange(listener: (changed: readonly NoteSpan[]) => void): () => void;
+  /** A disk edit replaces the whole text in one step. Look up the passage again when its range collapses. */
+  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep) => void): () => void;
 }
 
 export interface NoteMarksData {
@@ -398,7 +405,7 @@ export interface NoteMarksData {
 
 export interface NoteMarksCode {
   watch(host: NoteMarkHost): () => void;
-  onClick?(click: NoteMarkClick): void;
+  onClick?(innermostListeningMark: NoteMarkClick): void;
   onHover?(click: NoteMarkClick | null): void;
 }
 

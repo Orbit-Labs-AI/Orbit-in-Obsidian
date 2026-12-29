@@ -79,7 +79,6 @@ export default class OrbitPlugin extends Plugin {
       this.register(() => tab.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => this.registerEditorExtension(extension),
-        registerMarkdownPostProcessor: processor => this.registerMarkdownPostProcessor(processor),
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
