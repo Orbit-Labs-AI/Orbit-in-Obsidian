@@ -50,6 +50,8 @@ export function withoutTabs(node: unknown, types: readonly string[]): unknown {
   return walk(node);
 }
 
+const withoutPage = (state: Record<string, unknown>) => Object.fromEntries(Object.entries(state).filter(([key]) => !VOLATILE_KEYS.has(key)));
+
 function projectNode(node: unknown): Record<string, unknown> | null {
   if (!isObj(node)) return null;
   const out: Record<string, unknown> = {};
@@ -57,7 +59,7 @@ function projectNode(node: unknown): Record<string, unknown> | null {
   if (Array.isArray(node.children)) out.children = node.children.map(projectNode).filter(Boolean);
   if (isObj(node.state)) {
     const nested = isObj(node.state.state) ? node.state.state : null;
-    const inner = nested ? Object.fromEntries(Object.entries(nested).filter(([k]) => !VOLATILE_KEYS.has(k))) : null;
+    const inner = nested ? withoutPage(nested) : null;
     const namesPage = nested !== null && PAGE_KEYS.some(k => typeof nested[k] === "string" && nested[k] !== "");
     const title = namesPage && node.state.title !== undefined ? { title: node.state.type } : {};
     out.state = { ...node.state, ...title, ...(inner ? { state: inner } : {}) };
@@ -88,6 +90,10 @@ export function captureSidebars(layout: Record<string, unknown> | null, exact = 
     ribbonHidden,
   };
 }
+
+/** What the team gets of somebody's sidebars: the panels, without the page or the search that stood in them. */
+export const forTeam = ({ left, right, ...rest }: SidebarSnapshot): SidebarSnapshot =>
+  ({ ...rest, left: projectNode(left) as SidebarSnapshot["left"], right: projectNode(right) as SidebarSnapshot["right"] });
 
 function keepOwnSizes(sidebar: unknown, own: unknown): unknown {
   const sizes = new Map<string, unknown>();
@@ -189,6 +195,16 @@ export function validStartupEntry(entry: StartupEntry): boolean {
   if (!["tab", "left", "right"].includes(entry.place)) return false;
   if (entry.kind === "view") return /^[A-Za-z0-9._-]{1,100}$/.test(entry.target);
   return entry.target.length > 0 && entry.target.length <= 500 && !entry.target.startsWith("/") && !entry.target.split("/").includes("..");
+}
+
+/** The entries of a list for the team: without the notes that it may not see, and views without the page they showed. */
+export function startupForTeam(entries: readonly StartupEntry[], isShared: (path: string) => boolean): { readonly kept: readonly StartupEntry[]; readonly leftOut: readonly number[] } {
+  const leftOut = entries.flatMap((entry, index) => entry.kind === "note" && !isShared(entry.target) ? [index + 1] : []);
+  const kept = entries.filter((_, index) => !leftOut.includes(index + 1)).map(({ state, ...entry }): StartupEntry => {
+    const inner = isObj(state) ? withoutPage(state) : {};
+    return Object.keys(inner).length ? { ...entry, state: inner as NonNullable<StartupEntry["state"]> } : entry;
+  });
+  return { kept, leftOut };
 }
 
 export function sanitizeTabPaths(
