@@ -7,6 +7,7 @@ import { Host, listProcesses, ownsProcess } from "../../../../orbit-collab-core/
 import {
   actor, openAndPlaceCursor, pauseSync, pluginRequest, pollUntil, readNote, resumeSync, runCommand, syncNow, syncStatus, waitSynced
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import type {
   AdapterName, BlameLine, Comment, Look, PullGoal, SyncSnapshot, UnprovenGap, VisibleComment, WordingPlace
 } from "./types.ts";
@@ -638,17 +639,16 @@ class Dev23Adapter implements PeerAdapter {
   async look(note: string): Promise<Look> {
     const sync = await this.syncSnapshot();
     const text = (await readNote(this.activeHost(), note)) ?? "";
-    const bodyLines = text
-      .replace(/^---\n[\s\S]*?\n---\n*/, "")
-      .split("\n")
-      .map(line => line.replace(/^#+\s*/, "").trim())
-      .filter(Boolean);
+    const expectedLines = renderedBodyLines(text);
     const noteShown = (await pollUntil(async () => {
       const visible = await readVisibleNoteFromHost(this.activeHost(), note);
-      if (!visible.length) return null;
-      if (bodyLines.every(line => visible.includes(line))) return visible;
+      if (!visible.length || hasMarkers(visible)) return null;
+      const shownLines = renderedBodyLines(visible);
+      if (shownLines.length === expectedLines.length && shownLines.every((line, index) => line === expectedLines[index])) {
+        return visible;
+      }
       return null;
-    }, { tries: 8, waitMs: 100 })) ?? (await readVisibleNoteFromHost(this.activeHost(), note));
+    }, { tries: 10, waitMs: 120 })) ?? (await readVisibleNoteFromHost(this.activeHost(), note));
     let blame: BlameLine[] = [];
     try {
       const rawBlame = await git(this.ctx.vault, ["blame", "--porcelain", "--", note], this.ctx.home);

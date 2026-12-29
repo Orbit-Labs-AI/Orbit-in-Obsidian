@@ -8,7 +8,7 @@ export const sides = ["here", "mini"] as const;
 
 type Fields = Record<string, unknown>;
 
-const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments"]);
+const CAPABILITIES = new Set<string>(["pause", "revision", "note-authorship", "sync-status", "conflict-ui", "comments", "incoming-notes"]);
 const ADAPTERS = new Set<string>(["dev23", "orbit"]);
 
 const fields = (value: unknown): Fields => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : {});

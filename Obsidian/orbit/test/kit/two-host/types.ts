@@ -1,7 +1,7 @@
 export type Side = "here" | "mini";
-export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent";
+export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep";
 export type AdapterName = "dev23" | "orbit";
-export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments";
+export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes";
 export type CheckWord = "passed" | "failed" | "unproven";
 
 export interface UnprovenGap {

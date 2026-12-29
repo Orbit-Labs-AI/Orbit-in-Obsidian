@@ -9,7 +9,7 @@ export const ANCHOR_H1 = "## 第一段";
 export const ANCHOR_H2 = "## 第二段";
 
 export const APART_JOURNEYS: readonly JourneyId[] = ["paragraphs", "same-sentence", "offline", "quit-unsent"];
-export const ALL_JOURNEYS: readonly JourneyId[] = ["comment-reply", ...APART_JOURNEYS];
+export const ALL_JOURNEYS: readonly JourneyId[] = ["comment-reply", ...APART_JOURNEYS, "while-asleep"];
 
 export interface JourneyEvaluation {
   checks: NamedCheck[];
@@ -33,14 +33,30 @@ const sides: readonly Side[] = ["here", "mini"];
 const CONFLICT_MARKERS = /^(<{7}|={7}|>{7})( |$)/m;
 
 const nonEmpty = (value: string | undefined): value is string => typeof value === "string" && value.trim().length > 0;
-const hasMarkers = (text: string): boolean => CONFLICT_MARKERS.test(text);
+export const hasMarkers = (text: string): boolean => CONFLICT_MARKERS.test(text);
 const pass = (name: string, reason: string): NamedCheck => ({ name, word: "passed", reason });
 const fail = (name: string, reason: string): NamedCheck => ({ name, word: "failed", reason });
 const unproven = (name: string, reason: string): NamedCheck => ({ name, word: "unproven", reason });
 
+export function renderedBodyLines(markdown: string): string[] {
+  return markdown
+    .replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")
+    .split(/\r?\n/)
+    .map(line => line.replace(/^#{1,6}\s+/, "").trim())
+    .filter(Boolean);
+}
+
+function sameLines(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((line, index) => line === b[index]);
+}
+
+function findSideGap(report: Report, capability: Capability): UnprovenGap | undefined {
+  return report.unproven?.find(gap => gap.capability === capability);
+}
+
 function findGap(reports: Record<Side, Report>, capability: Capability): UnprovenGap | undefined {
   for (const side of sides) {
-    const hit = reports[side].unproven?.find(gap => gap.capability === capability);
+    const hit = findSideGap(reports[side], capability);
     if (hit) return hit;
   }
   return undefined;
@@ -64,6 +80,47 @@ function checkNoteWordKept(look: Look, words: string, label: string): string | n
   return null;
 }
 
+function checkNoteMarkers(look: Look, when: string, person: string, side: Side): string | null {
+  if (hasMarkers(look.note)) {
+    return `${when}, the app of ${person} (${side}) showed raw conflict markers in the note`;
+  }
+  if (look.noteShown !== undefined && hasMarkers(look.noteShown)) {
+    return `${when}, the open editor of ${person} (${side}) showed raw conflict markers`;
+  }
+  return null;
+}
+
+function checkRenderedEditor(look: Look, when: string, person: string, side: Side): { word: "passed" | "failed" | "unproven"; reason: string } {
+  const markers = checkNoteMarkers(look, when, person, side);
+  if (markers) return { word: "failed", reason: markers };
+  if (look.noteShown === undefined) {
+    return { word: "unproven", reason: `${when}, the app of ${person} (${side}) did not report the visible note text in the editor` };
+  }
+  if (!sameLines(renderedBodyLines(look.noteShown), renderedBodyLines(look.note))) {
+    return { word: "failed", reason: `${when}, the open editor of ${person} (${side}) showed different note text than the saved file` };
+  }
+  return { word: "passed", reason: "open editor matches saved file without conflict markers" };
+}
+
+function checkNoteConvergence(reports: Record<Side, Report>, when: string): { word: "passed" | "failed" | "unproven"; reason: string } {
+  let unprovenReason: string | null = null;
+  const incomingGap = findGap(reports, "incoming-notes");
+  if (reports.here.looks.after!.note !== reports.mini.looks.after!.note) {
+    if (!incomingGap) {
+      return { word: "failed", reason: `${when}, the two Macs showed different note text` };
+    }
+    unprovenReason = incomingGap.reason;
+  }
+  for (const side of sides) {
+    const report = reports[side];
+    const editor = checkRenderedEditor(report.looks.after!, when, report.person, side);
+    if (editor.word === "failed") return editor;
+    if (editor.word === "unproven") unprovenReason ||= editor.reason;
+  }
+  if (unprovenReason) return { word: "unproven", reason: unprovenReason };
+  return { word: "passed", reason: "both Macs showed identical final note text matching each open editor" };
+}
+
 function checkNoteAuthor(look: Look, words: string, author: string, label: string): string | null {
   const notePlaces = look.places.filter(entry => entry.place.startsWith("note:") && entry.words.includes(words));
   const wrongPlace = notePlaces.find(entry => entry.author !== author);
@@ -75,21 +132,54 @@ function checkNoteAuthor(look: Look, words: string, author: string, label: strin
   return null;
 }
 
-function checkSettled(look: Look, when: string, person: string, side: Side): string | null {
+function checkSettledOne(
+  look: Look,
+  when: string,
+  person: string,
+  side: Side,
+  report: Report
+): { word: "passed" | "failed" | "unproven"; reason: string } {
   if (look.sync.onlyLocal) {
-    return `${when}, the app of ${person} (${side}) still had unsent local changes (dirty=${look.sync.dirty}, ahead=${look.sync.ahead})`;
+    return {
+      word: "failed",
+      reason: `${when}, the app of ${person} (${side}) still had unsent local changes (dirty=${look.sync.dirty}, ahead=${look.sync.ahead})`,
+    };
   }
   if (!look.sync.saysSynced) {
-    return `${when}, the app of ${person} (${side}) did not settle as synced (state=${look.sync.state})`;
+    const gap = findSideGap(report, "sync-status");
+    if (gap) return { word: "unproven", reason: gap.reason };
+    return {
+      word: "failed",
+      reason: `${when}, the app of ${person} (${side}) did not settle as synced (state=${look.sync.state})`,
+    };
   }
-  return null;
+  return { word: "passed", reason: "settled as synced" };
 }
 
-function checkCommentVisibleAuthor(look: Look, words: string, author: string, name: string): string | null {
+function checkSettledSides(reports: Record<Side, Report>, moment: string, when: string, passReason: string): NamedCheck {
+  let unprovenReason: string | null = null;
+  for (const side of sides) {
+    const report = reports[side];
+    const res = checkSettledOne(report.looks[moment]!, when, report.person, side, report);
+    if (res.word === "failed") return fail("settled", res.reason);
+    if (res.word === "unproven") unprovenReason ||= res.reason;
+  }
+  return unprovenReason ? unproven("settled", unprovenReason) : pass("settled", passReason);
+}
+
+function checkCommentVisibleAuthor(
+  look: Look,
+  words: string,
+  author: string,
+  name: string,
+  allowMissing = false
+): string | null {
   if (!look.shownComments) return null;
   const visible = look.shownComments.find(entry => entry.words === words);
-  if (!visible) return `${name} is not visibly shown in the comments pane`;
-  if (visible.author !== author) return `${name} visibly attributed to ${visible.author || "nobody"} instead of ${author} in the comments pane`;
+  if (!visible) return allowMissing ? null : `${name} is not visibly shown in the comments pane`;
+  if (visible.author !== author) {
+    return `${name} visibly attributed to ${visible.author || "nobody"} instead of ${author} in the comments pane`;
+  }
   return null;
 }
 
@@ -116,13 +206,13 @@ function checkCommentPairStructure(
 
 function checkCommentPairAuthors(
   look: Look,
-  expected: readonly { name: string; author: string; words: string }[]
+  expected: readonly { name: string; author: string; words: string }[],
+  allowMissingVisible = false
 ): string | null {
   for (const [index, { name, author, words }] of expected.entries()) {
     const comment = look.comments[index];
-    if (!comment) continue;
-    if (comment.author !== author) return `${name} from ${comment.author} instead of ${author}`;
-    const paneErr = checkCommentVisibleAuthor(look, words, author, name);
+    if (comment && comment.author !== author) return `${name} from ${comment.author} instead of ${author}`;
+    const paneErr = checkCommentVisibleAuthor(look, words, author, name, allowMissingVisible || !comment);
     if (paneErr) return paneErr;
   }
   return null;
@@ -189,18 +279,25 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
     check(plan, reports) {
       const question = { name: "the question", author: plan.people.here, words: plan.words.here.comment! };
       const answer = { name: "the answer", author: plan.people.mini, words: plan.words.mini.comment! };
+      const commentsGap = findGap(reports, "comments");
       const checks: NamedCheck[] = [];
 
-      let cleanDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        const diff = checkCommentPairStructure(report.looks.before!, []);
-        if (diff) { cleanDiff = `before the question, the app of ${report.person} (${side}) showed ${diff}`; break; }
+      if (commentsGap) {
+        checks.push(unproven("clean-start", commentsGap.reason));
+      } else {
+        let cleanDiff: string | null = null;
+        for (const side of sides) {
+          const report = reports[side];
+          const diff = checkCommentPairStructure(report.looks.before!, []);
+          if (diff) { cleanDiff = `before the question, the app of ${report.person} (${side}) showed ${diff}`; break; }
+        }
+        checks.push(cleanDiff ? fail("clean-start", cleanDiff) : pass("clean-start", "both apps started with no comments"));
       }
-      checks.push(cleanDiff ? fail("clean-start", cleanDiff) : pass("clean-start", "both apps started with no comments"));
 
       const pauseGap = findGap(reports, "pause");
-      if (pauseGap) {
+      if (commentsGap) {
+        checks.push(unproven("question-delivered", commentsGap.reason));
+      } else if (pauseGap) {
         checks.push(unproven("question-delivered", pauseGap.reason));
       } else {
         let qDiff: string | null = null;
@@ -212,32 +309,37 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         checks.push(qDiff ? fail("question-delivered", qDiff) : pass("question-delivered", "both apps showed the question alone in one thread"));
       }
 
-      let keptDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        const diff = checkCommentPairStructure(report.looks.answer!, [question, answer]);
-        if (diff) { keptDiff = `after the answer, the app of ${report.person} (${side}) showed ${diff}`; break; }
-        const qBefore = report.looks.question!.comments[0]?.id;
-        const qAfter = report.looks.answer!.comments[0]?.id;
-        if (qBefore && qAfter && qBefore !== qAfter) {
-          keptDiff = `after the answer, the app of ${report.person} (${side}) changed the question's comment id from ${qBefore} to ${qAfter}`;
-          break;
+      if (commentsGap) {
+        checks.push(unproven("words-kept", commentsGap.reason));
+        checks.push(unproven("convergence", commentsGap.reason));
+      } else {
+        let keptDiff: string | null = null;
+        for (const side of sides) {
+          const report = reports[side];
+          const diff = checkCommentPairStructure(report.looks.answer!, [question, answer]);
+          if (diff) { keptDiff = `after the answer, the app of ${report.person} (${side}) showed ${diff}`; break; }
+          const qBefore = report.looks.question!.comments[0]?.id;
+          const qAfter = report.looks.answer!.comments[0]?.id;
+          if (qBefore && qAfter && qBefore !== qAfter) {
+            keptDiff = `after the answer, the app of ${report.person} (${side}) changed the question's comment id from ${qBefore} to ${qAfter}`;
+            break;
+          }
         }
-      }
-      checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "both apps visibly showed the question and reply with stable ids"));
+        checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "both apps visibly showed the question and reply with stable ids"));
 
-      let convDiff: string | null = null;
-      const hereQ = reports.here.looks.answer!.comments[0]?.id;
-      const miniQ = reports.mini.looks.answer!.comments[0]?.id;
-      if (hereQ && miniQ && hereQ !== miniQ) {
-        convDiff = `after the answer, the question's comment id differed between Macs (${hereQ} vs ${miniQ})`;
+        let convDiff: string | null = null;
+        const hereQ = reports.here.looks.answer!.comments[0]?.id;
+        const miniQ = reports.mini.looks.answer!.comments[0]?.id;
+        if (hereQ && miniQ && hereQ !== miniQ) {
+          convDiff = `after the answer, the question's comment id differed between Macs (${hereQ} vs ${miniQ})`;
+        }
+        const hereA = reports.here.looks.answer!.comments[1]?.id;
+        const miniA = reports.mini.looks.answer!.comments[1]?.id;
+        if (!convDiff && hereA && miniA && hereA !== miniA) {
+          convDiff = `after the answer, the answer's comment id differed between Macs (${hereA} vs ${miniA})`;
+        }
+        checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs converged on the same thread and comment ids"));
       }
-      const hereA = reports.here.looks.answer!.comments[1]?.id;
-      const miniA = reports.mini.looks.answer!.comments[1]?.id;
-      if (!convDiff && hereA && miniA && hereA !== miniA) {
-        convDiff = `after the answer, the answer's comment id differed between Macs (${hereA} vs ${miniA})`;
-      }
-      checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs converged on the same thread and comment ids"));
 
       let authDiff: string | null = null;
       const moments = [
@@ -248,19 +350,17 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         if (authDiff) break;
         for (const side of sides) {
           const report = reports[side];
-          const diff = checkCommentPairAuthors(report.looks[moment]!, expected);
+          const diff = checkCommentPairAuthors(report.looks[moment]!, expected, Boolean(commentsGap));
           if (diff) { authDiff = `${label}, the app of ${report.person} (${side}) showed ${diff}`; break; }
         }
       }
-      checks.push(authDiff ? fail("authorship", authDiff) : pass("authorship", "both comments had the right author in records and visible pane"));
+      checks.push(
+        authDiff ? fail("authorship", authDiff)
+          : commentsGap ? unproven("authorship", commentsGap.reason)
+          : pass("authorship", "both comments had the right author in records and visible pane")
+      );
 
-      let settledDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        settledDiff = checkSettled(report.looks.answer!, "after the answer", report.person, side);
-        if (settledDiff) break;
-      }
-      checks.push(settledDiff ? fail("settled", settledDiff) : pass("settled", "both apps settled as synced"));
+      checks.push(checkSettledSides(reports, "answer", "after the answer", "both apps settled as synced"));
 
       return { checks };
     },
@@ -352,45 +452,66 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       }
 
       let keptDiff: string | null = null;
+      let keptUnproven: string | null = null;
       for (const side of sides) {
+        const other: Side = side === "here" ? "mini" : "here";
         const report = reports[side];
         const after = report.looks.after!;
-        if (hasMarkers(after.note)) { keptDiff = `at the end, the app of ${report.person} (${side}) showed raw conflict markers in the note`; break; }
-        const hereDiff = checkNoteWordKept(after, hereWords, `${plan.people.here}'s paragraph`);
-        if (hereDiff) { keptDiff = `at the end, the app of ${report.person} (${side}) had ${hereDiff}`; break; }
-        const miniDiff = checkNoteWordKept(after, miniWords, `${plan.people.mini}'s paragraph`);
-        if (miniDiff) { keptDiff = `at the end, the app of ${report.person} (${side}) had ${miniDiff}`; break; }
+        const markers = checkNoteMarkers(after, "at the end", report.person, side);
+        if (markers) { keptDiff = markers; break; }
+        const ownDiff = checkNoteWordKept(after, plan.words[side].note!, `${plan.people[side]}'s paragraph`);
+        if (ownDiff) { keptDiff = `at the end, the app of ${report.person} (${side}) had ${ownDiff}`; break; }
+        const otherDiff = checkNoteWordKept(after, plan.words[other].note!, `${plan.people[other]}'s paragraph`);
+        if (otherDiff) {
+          const incomingGap = findSideGap(report, "incoming-notes");
+          if (incomingGap && !after.note.includes(plan.words[other].note!)) {
+            keptUnproven ||= incomingGap.reason;
+          } else {
+            keptDiff = `at the end, the app of ${report.person} (${side}) had ${otherDiff}`;
+            break;
+          }
+        }
       }
-      checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "both paragraphs stayed visibly present with no conflict markers"));
+      checks.push(
+        keptDiff ? fail("words-kept", keptDiff)
+          : keptUnproven ? unproven("words-kept", keptUnproven)
+          : pass("words-kept", "both paragraphs stayed visibly present with no conflict markers")
+      );
 
-      const convDiff = reports.here.looks.after!.note !== reports.mini.looks.after!.note
-        ? "at the end, the two Macs showed different note text"
-        : null;
-      checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs showed identical final note text"));
+      const conv = checkNoteConvergence(reports, "at the end");
+      checks.push(
+        conv.word === "failed" ? fail("convergence", conv.reason)
+          : conv.word === "unproven" ? unproven("convergence", conv.reason)
+          : pass("convergence", "both Macs showed identical final note text matching each open editor")
+      );
 
       const noteAuthorGap = findGap(reports, "note-authorship");
       if (noteAuthorGap) {
         checks.push(unproven("authorship", noteAuthorGap.reason));
       } else {
         let authDiff: string | null = null;
+        let authUnproven: string | null = null;
         for (const side of sides) {
+          const other: Side = side === "here" ? "mini" : "here";
           const report = reports[side];
           const after = report.looks.after!;
+          const incomingGap = findSideGap(report, "incoming-notes");
           const hereAuth = checkNoteAuthor(after, hereWords, plan.people.here, `${plan.people.here}'s paragraph`);
           if (hereAuth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${hereAuth}`; break; }
           const miniAuth = checkNoteAuthor(after, miniWords, plan.people.mini, `${plan.people.mini}'s paragraph`);
           if (miniAuth) { authDiff = `at the end, the app of ${report.person} (${side}) had ${miniAuth}`; break; }
+          if (incomingGap && !after.note.includes(plan.words[other].note!)) {
+            authUnproven ||= incomingGap.reason;
+          }
         }
-        checks.push(authDiff ? fail("authorship", authDiff) : pass("authorship", "both paragraphs were attributed to their authors in the note"));
+        checks.push(
+          authDiff ? fail("authorship", authDiff)
+            : authUnproven ? unproven("authorship", authUnproven)
+            : pass("authorship", "both paragraphs were attributed to their authors in the note")
+        );
       }
 
-      let settledDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        settledDiff = checkSettled(report.looks.after!, "at the end", report.person, side);
-        if (settledDiff) break;
-      }
-      checks.push(settledDiff ? fail("settled", settledDiff) : pass("settled", "both apps settled as synced"));
+      checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
 
       return { checks };
     },
@@ -486,17 +607,25 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         mini: { here: [], mini: [] },
       };
       let keptDiff: string | null = null;
+      let keptUnproven: string | null = null;
       for (const side of sides) {
         const report = reports[side];
         const after = report.looks.after!;
-        if (hasMarkers(after.note)) {
-          keptDiff ||= `at the end, the app of ${report.person} (${side}) showed raw conflict markers in the note`;
-        }
+        const markers = checkNoteMarkers(after, "at the end", report.person, side);
+        if (markers) keptDiff ||= markers;
+        const conflictGap = findSideGap(report, "conflict-ui");
+        const incomingGap = findSideGap(report, "incoming-notes");
         for (const authorSide of sides) {
+          const otherAuthor: Side = authorSide === "here" ? "mini" : "here";
           const words = plan.words[authorSide].note!;
+          const otherWords = plan.words[otherAuthor].note!;
           const author = plan.people[authorSide];
           const matches = findWordingPlaces(after, words);
           if (!matches.length) {
+            if (after.note.includes(otherWords) && (conflictGap || (authorSide !== side && incomingGap))) {
+              keptUnproven ||= (conflictGap ?? incomingGap)!.reason;
+              continue;
+            }
             keptDiff ||= `at the end, the app of ${report.person} (${side}) lost ${author}'s wording`;
             continue;
           }
@@ -511,12 +640,18 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           foundPlaces[side][authorSide] = [...new Set(visible.map(entry => entry.place))];
         }
       }
-      checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "both wordings stayed visibly findable on both Macs"));
+      checks.push(
+        keptDiff ? fail("words-kept", keptDiff)
+          : keptUnproven ? unproven("words-kept", keptUnproven)
+          : pass("words-kept", "both wordings stayed visibly findable on both Macs")
+      );
 
-      const convDiff = reports.here.looks.after!.note !== reports.mini.looks.after!.note
-        ? "at the end, the two Macs showed different note text"
-        : null;
-      checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs showed identical final note text"));
+      const conv = checkNoteConvergence(reports, "at the end");
+      checks.push(
+        conv.word === "failed" ? fail("convergence", conv.reason)
+          : conv.word === "unproven" ? unproven("convergence", conv.reason)
+          : pass("convergence", "both Macs showed identical final note text matching each open editor")
+      );
 
       const noteAuthorGap = findGap(reports, "note-authorship");
       let authDiff: string | null = null;
@@ -525,12 +660,18 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
         if (authDiff) break;
         const report = reports[side];
         const after = report.looks.after!;
+        const conflictGap = findSideGap(report, "conflict-ui");
+        const incomingGap = findSideGap(report, "incoming-notes");
         for (const authorSide of sides) {
           const words = plan.words[authorSide].note!;
           const author = plan.people[authorSide];
           const matches = findWordingPlaces(after, words);
           const visible = matches.filter(entry => entry.uiShown);
           const inNote = after.note.includes(words) || matches.some(entry => entry.place.startsWith("note:"));
+          if (!matches.length) {
+            if (conflictGap) authUnproven ||= conflictGap.reason;
+            else if (authorSide !== side && incomingGap) authUnproven ||= incomingGap.reason;
+          }
           if (inNote) {
             if (noteAuthorGap) {
               authUnproven ||= noteAuthorGap.reason;
@@ -572,13 +713,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("authorship", "both wordings had the right author in every visible place (note, card, copy)")
       );
 
-      let settledDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        settledDiff = checkSettled(report.looks.after!, "at the end", report.person, side);
-        if (settledDiff) break;
-      }
-      checks.push(settledDiff ? fail("settled", settledDiff) : pass("settled", "both apps settled as synced"));
+      checks.push(checkSettledSides(reports, "after", "at the end", "both apps settled as synced"));
 
       return { checks, places: foundPlaces };
     },
@@ -652,13 +787,18 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       const miniNote = plan.words.mini.note!;
       const hereComment = plan.words.here.comment!;
       const miniComment = plan.words.mini.comment!;
+      const commentsGap = findGap(reports, "comments");
       const checks: NamedCheck[] = [];
 
       let cleanDiff: string | null = null;
       for (const side of sides) {
         const report = reports[side];
         const before = report.looks.before!;
-        if (before.note.includes(hereNote) || before.note.includes(miniNote) || before.comments.length !== 0 || before.threads !== 0) {
+        if (before.note.includes(hereNote) || before.note.includes(miniNote)) {
+          cleanDiff = `before disconnecting, the app of ${report.person} (${side}) was not clean`;
+          break;
+        }
+        if (!commentsGap && (before.comments.length !== 0 || before.threads !== 0)) {
           cleanDiff = `before disconnecting, the app of ${report.person} (${side}) was not clean`;
           break;
         }
@@ -672,6 +812,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       const cutOffComment = findSingleComment(cutOff, hereComment);
       const onlineComment = findSingleComment(otherCutOff, miniComment);
       let isoDiff: string | null = null;
+      let isoUnproven: string | null = null;
       if (!hereEdited.note.includes(hereNote)) isoDiff = `right after editing while cut off, the app of ${reports.here.person} (here) lost its own note edit`;
       else if (hereEdited.note.includes(miniNote)) isoDiff = `right after editing while cut off, the app of ${reports.here.person} (here) already showed ${plan.people.mini}'s edit`;
       else if (!hereEdited.sync.onlyLocal) isoDiff = `right after editing while cut off, the app of ${reports.here.person} (here) had no local-only changes`;
@@ -679,29 +820,67 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       else if (miniEdited.note.includes(hereNote)) isoDiff = `right after editing online, the app of ${reports.mini.person} (mini) already showed ${plan.people.here}'s edit`;
       else if (!cutOff.note.includes(hereNote)) isoDiff = `while cut off, the app of ${reports.here.person} (here) lost its own note edit`;
       else if (cutOff.note.includes(miniNote)) isoDiff = `while cut off, the app of ${reports.here.person} (here) already showed ${plan.people.mini}'s edit`;
-      else if (cutOff.threads !== 1) isoDiff = `while cut off, the app of ${reports.here.person} (here) showed ${cutOff.threads} threads instead of 1`;
-      else if (cutOff.comments.length !== 1 || !cutOffComment) isoDiff = `while cut off, the app of ${reports.here.person} (here) showed ${cutOff.comments.length} comments instead of its own comment`;
-      else if (!nonEmpty(cutOffComment.id)) isoDiff = `while cut off, the app of ${reports.here.person} (here) recorded an empty comment id`;
-      else if (!cutOff.shown.includes(hereComment)) isoDiff = `while cut off, the app of ${reports.here.person} (here) did not show its comment in the comments pane`;
       else if (!cutOff.sync.onlyLocal) isoDiff = `while cut off, the app of ${reports.here.person} (here) had no local-only changes to send`;
       else if (!otherCutOff.note.includes(miniNote)) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) lost its own note edit`;
       else if (otherCutOff.note.includes(hereNote)) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) already showed ${plan.people.here}'s edit`;
-      else if (otherCutOff.threads !== 1) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) showed ${otherCutOff.threads} threads instead of 1`;
-      else if (otherCutOff.comments.length !== 1 || !onlineComment) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) showed ${otherCutOff.comments.length} comments instead of its own comment`;
-      else if (!nonEmpty(onlineComment.id)) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) recorded an empty comment id`;
-      else if (!otherCutOff.shown.includes(miniComment)) isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) did not show its comment in the comments pane`;
-      else isoDiff = checkSettled(otherCutOff, "while here was cut off", reports.mini.person, "mini");
-      checks.push(isoDiff ? fail("isolation", isoDiff) : pass("isolation", "each Mac kept only its own edit and single thread while split"));
+      else {
+        const miniSettled = checkSettledOne(otherCutOff, "while here was cut off", reports.mini.person, "mini", reports.mini);
+        if (miniSettled.word === "failed") isoDiff = miniSettled.reason;
+        else if (miniSettled.word === "unproven") isoUnproven ||= miniSettled.reason;
+      }
+      if (!isoDiff) {
+        if (commentsGap) {
+          isoUnproven ||= commentsGap.reason;
+        } else if (cutOff.threads !== 1) {
+          isoDiff = `while cut off, the app of ${reports.here.person} (here) showed ${cutOff.threads} threads instead of 1`;
+        } else if (cutOff.comments.length !== 1 || !cutOffComment) {
+          isoDiff = `while cut off, the app of ${reports.here.person} (here) showed ${cutOff.comments.length} comments instead of its own comment`;
+        } else if (!nonEmpty(cutOffComment.id)) {
+          isoDiff = `while cut off, the app of ${reports.here.person} (here) recorded an empty comment id`;
+        } else if (!cutOff.shown.includes(hereComment)) {
+          isoDiff = `while cut off, the app of ${reports.here.person} (here) did not show its comment in the comments pane`;
+        } else if (otherCutOff.threads !== 1) {
+          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) showed ${otherCutOff.threads} threads instead of 1`;
+        } else if (otherCutOff.comments.length !== 1 || !onlineComment) {
+          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) showed ${otherCutOff.comments.length} comments instead of its own comment`;
+        } else if (!nonEmpty(onlineComment.id)) {
+          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) recorded an empty comment id`;
+        } else if (!otherCutOff.shown.includes(miniComment)) {
+          isoDiff = `while here was cut off, the app of ${reports.mini.person} (mini) did not show its comment in the comments pane`;
+        }
+      }
+      checks.push(
+        isoDiff ? fail("isolation", isoDiff)
+          : isoUnproven ? unproven("isolation", isoUnproven)
+          : pass("isolation", "each Mac kept only its own edit and single thread while split")
+      );
 
       let keptDiff: string | null = null;
+      let keptUnproven: string | null = null;
       for (const side of sides) {
+        const other: Side = side === "here" ? "mini" : "here";
         const report = reports[side];
         const after = report.looks.after!;
-        if (hasMarkers(after.note)) { keptDiff = `after reconnecting, the app of ${report.person} (${side}) showed raw conflict markers in the note`; break; }
-        const hereNoteDiff = checkNoteWordKept(after, hereNote, `${plan.people.here}'s note change`);
-        if (hereNoteDiff) { keptDiff = `after reconnecting, the app of ${report.person} (${side}) had ${hereNoteDiff}`; break; }
-        const miniNoteDiff = checkNoteWordKept(after, miniNote, `${plan.people.mini}'s note change`);
-        if (miniNoteDiff) { keptDiff = `after reconnecting, the app of ${report.person} (${side}) had ${miniNoteDiff}`; break; }
+        const markers = checkNoteMarkers(after, "after reconnecting", report.person, side);
+        if (markers) { keptDiff = markers; break; }
+        const ownNote = side === "here" ? hereNote : miniNote;
+        const otherNote = side === "here" ? miniNote : hereNote;
+        const ownDiff = checkNoteWordKept(after, ownNote, `${plan.people[side]}'s note change`);
+        if (ownDiff) { keptDiff = `after reconnecting, the app of ${report.person} (${side}) had ${ownDiff}`; break; }
+        const otherDiff = checkNoteWordKept(after, otherNote, `${plan.people[other]}'s note change`);
+        if (otherDiff) {
+          const incomingGap = findSideGap(report, "incoming-notes");
+          if (incomingGap && !after.note.includes(otherNote)) {
+            keptUnproven ||= incomingGap.reason;
+          } else {
+            keptDiff = `after reconnecting, the app of ${report.person} (${side}) had ${otherDiff}`;
+            break;
+          }
+        }
+        if (commentsGap) {
+          keptUnproven ||= commentsGap.reason;
+          continue;
+        }
         const cHere = findSingleComment(after, hereComment);
         const cMini = findSingleComment(after, miniComment);
         if (!cHere) { keptDiff = `after reconnecting, the app of ${report.person} (${side}) lost ${plan.people.here}'s comment`; break; }
@@ -720,7 +899,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           break;
         }
       }
-      if (!keptDiff && cutOffComment && onlineComment) {
+      if (!keptDiff && !commentsGap && cutOffComment && onlineComment) {
         const hereAfterH = findSingleComment(reports.here.looks.after!, hereComment);
         const miniAfterH = findSingleComment(reports.mini.looks.after!, hereComment);
         const hereAfterM = findSingleComment(reports.here.looks.after!, miniComment);
@@ -731,42 +910,58 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           keptDiff = `after reconnecting, ${plan.people.mini}'s comment id drifted (${onlineComment.id} vs ${hereAfterM.id} / ${miniAfterM.id})`;
         }
       }
-      checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "both note edits and both comments stayed visibly present with stable ids"));
+      checks.push(
+        keptDiff ? fail("words-kept", keptDiff)
+          : keptUnproven ? unproven("words-kept", keptUnproven)
+          : pass("words-kept", "both note edits and both comments stayed visibly present with stable ids")
+      );
 
       let convDiff: string | null = null;
-      if (reports.here.looks.after!.note !== reports.mini.looks.after!.note) {
-        convDiff = "after reconnecting, the two Macs showed different note text";
-      } else {
-        for (const side of sides) {
-          const report = reports[side];
-          const after = report.looks.after!;
-          if (after.threads !== 2) {
-            convDiff = `after reconnecting, the app of ${report.person} (${side}) showed ${after.threads} threads instead of 2`;
-            break;
+      let convUnproven: string | null = null;
+      const noteConv = checkNoteConvergence(reports, "after reconnecting");
+      if (noteConv.word === "failed") convDiff = noteConv.reason;
+      else if (noteConv.word === "unproven") convUnproven ||= noteConv.reason;
+      if (!convDiff) {
+        if (commentsGap) {
+          convUnproven ||= commentsGap.reason;
+        } else {
+          for (const side of sides) {
+            const report = reports[side];
+            const after = report.looks.after!;
+            if (after.threads !== 2) {
+              convDiff = `after reconnecting, the app of ${report.person} (${side}) showed ${after.threads} threads instead of 2`;
+              break;
+            }
           }
         }
       }
-      checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs converged on identical note text and 2 separate threads"));
+      checks.push(
+        convDiff ? fail("convergence", convDiff)
+          : convUnproven ? unproven("convergence", convUnproven)
+          : pass("convergence", "both Macs converged on identical note text and 2 separate threads")
+      );
 
       const noteAuthorGap = findGap(reports, "note-authorship");
       let authDiff: string | null = null;
       let authUnproven: string | null = null;
+      if (commentsGap) authUnproven ||= commentsGap.reason;
       if (cutOffComment && cutOffComment.author !== plan.people.here) {
         authDiff = `while cut off, the app of ${reports.here.person} (here) attributed its comment to ${cutOffComment.author} instead of ${plan.people.here}`;
       }
-      if (!authDiff && cutOffComment) {
-        const paneErr = checkCommentVisibleAuthor(cutOff, hereComment, plan.people.here, `${plan.people.here}'s comment`);
+      if (!authDiff) {
+        const paneErr = checkCommentVisibleAuthor(cutOff, hereComment, plan.people.here, `${plan.people.here}'s comment`, Boolean(commentsGap) || !cutOffComment);
         if (paneErr) authDiff = `while cut off, the app of ${reports.here.person} (here) had ${paneErr}`;
       }
       if (!authDiff && onlineComment && onlineComment.author !== plan.people.mini) {
         authDiff = `while here was cut off, the app of ${reports.mini.person} (mini) attributed its comment to ${onlineComment.author} instead of ${plan.people.mini}`;
       }
-      if (!authDiff && onlineComment) {
-        const paneErr = checkCommentVisibleAuthor(otherCutOff, miniComment, plan.people.mini, `${plan.people.mini}'s comment`);
+      if (!authDiff) {
+        const paneErr = checkCommentVisibleAuthor(otherCutOff, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !onlineComment);
         if (paneErr) authDiff = `while here was cut off, the app of ${reports.mini.person} (mini) had ${paneErr}`;
       }
       for (const side of sides) {
         if (authDiff) break;
+        const other: Side = side === "here" ? "mini" : "here";
         const report = reports[side];
         const after = report.looks.after!;
         const cHere = findSingleComment(after, hereComment);
@@ -779,21 +974,20 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           authDiff = `after reconnecting, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${cMini.author}`;
           break;
         }
-        if (cHere) {
-          const paneErr = checkCommentVisibleAuthor(after, hereComment, plan.people.here, `${plan.people.here}'s comment`);
-          if (paneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${paneErr}`; break; }
-        }
-        if (cMini) {
-          const paneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`);
-          if (paneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${paneErr}`; break; }
-        }
+        const herePaneErr = checkCommentVisibleAuthor(after, hereComment, plan.people.here, `${plan.people.here}'s comment`, Boolean(commentsGap) || !cHere);
+        if (herePaneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${herePaneErr}`; break; }
+        const miniPaneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !cMini);
+        if (miniPaneErr) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${miniPaneErr}`; break; }
         if (noteAuthorGap) {
           authUnproven ||= noteAuthorGap.reason;
         } else {
+          const incomingGap = findSideGap(report, "incoming-notes");
           const hereNoteAuth = checkNoteAuthor(after, hereNote, plan.people.here, `${plan.people.here}'s note change`);
           if (hereNoteAuth) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${hereNoteAuth}`; break; }
           const miniNoteAuth = checkNoteAuthor(after, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
           if (miniNoteAuth) { authDiff = `after reconnecting, the app of ${report.person} (${side}) had ${miniNoteAuth}`; break; }
+          const otherNote = other === "here" ? hereNote : miniNote;
+          if (incomingGap && !after.note.includes(otherNote)) authUnproven ||= incomingGap.reason;
         }
       }
       checks.push(
@@ -802,13 +996,7 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
           : pass("authorship", "both note changes and both comments had the right author in every place")
       );
 
-      let settledDiff: string | null = null;
-      for (const side of sides) {
-        const report = reports[side];
-        settledDiff = checkSettled(report.looks.after!, "after reconnecting", report.person, side);
-        if (settledDiff) break;
-      }
-      checks.push(settledDiff ? fail("settled", settledDiff) : pass("settled", "both apps settled as synced after reconnecting"));
+      checks.push(checkSettledSides(reports, "after", "after reconnecting", "both apps settled as synced after reconnecting"));
 
       return { checks };
     },
@@ -895,41 +1083,276 @@ export const journeys: Readonly<Record<JourneyId, JourneyDefinition>> = {
       checks.push(isoDiff ? fail("isolation", isoDiff) : pass("isolation", "written edit stayed local before quit and absent on mini while closed"));
 
       let keptDiff: string | null = null;
+      let keptUnproven: string | null = null;
       for (const side of sides) {
         const report = reports[side];
         const after = report.looks.after!;
-        if (hasMarkers(after.note)) { keptDiff = `after reopening, the app of ${report.person} (${side}) showed raw conflict markers in the note`; break; }
+        const markers = checkNoteMarkers(after, "after reopening", report.person, side);
+        if (markers) { keptDiff = markers; break; }
         const diff = checkNoteWordKept(after, hereWords, `${plan.people.here}'s note change`);
-        if (diff) { keptDiff = `after reopening, the app of ${report.person} (${side}) had ${diff}`; break; }
+        if (diff) {
+          const incomingGap = side === "mini" ? findSideGap(report, "incoming-notes") : undefined;
+          if (incomingGap && !after.note.includes(hereWords)) {
+            keptUnproven ||= incomingGap.reason;
+          } else {
+            keptDiff = `after reopening, the app of ${report.person} (${side}) had ${diff}`;
+            break;
+          }
+        }
       }
-      checks.push(keptDiff ? fail("words-kept", keptDiff) : pass("words-kept", "unsent edit survived quit and arrived visibly on both Macs after reopening"));
+      checks.push(
+        keptDiff ? fail("words-kept", keptDiff)
+          : keptUnproven ? unproven("words-kept", keptUnproven)
+          : pass("words-kept", "unsent edit survived quit and arrived visibly on both Macs after reopening")
+      );
 
-      const convDiff = reports.here.looks.after!.note !== reports.mini.looks.after!.note
-        ? "after reopening, the two Macs showed different note text"
-        : null;
-      checks.push(convDiff ? fail("convergence", convDiff) : pass("convergence", "both Macs showed identical note text after reopening"));
+      const conv = checkNoteConvergence(reports, "after reopening");
+      checks.push(
+        conv.word === "failed" ? fail("convergence", conv.reason)
+          : conv.word === "unproven" ? unproven("convergence", conv.reason)
+          : pass("convergence", "both Macs showed identical note text after reopening")
+      );
 
       const noteAuthorGap = findGap(reports, "note-authorship");
       if (noteAuthorGap) {
         checks.push(unproven("authorship", noteAuthorGap.reason));
       } else {
         let authDiff: string | null = null;
+        let authUnproven: string | null = null;
         for (const side of sides) {
           const report = reports[side];
           const after = report.looks.after!;
           const diff = checkNoteAuthor(after, hereWords, plan.people.here, `${plan.people.here}'s note change`);
           if (diff) { authDiff = `after reopening, the app of ${report.person} (${side}) had ${diff}`; break; }
+          if (side === "mini" && !after.note.includes(hereWords)) {
+            const incomingGap = findSideGap(report, "incoming-notes");
+            if (incomingGap) authUnproven ||= incomingGap.reason;
+          }
         }
-        checks.push(authDiff ? fail("authorship", authDiff) : pass("authorship", "reopened edit was attributed to its author in the note"));
+        checks.push(
+          authDiff ? fail("authorship", authDiff)
+            : authUnproven ? unproven("authorship", authUnproven)
+            : pass("authorship", "reopened edit was attributed to its author in the note")
+        );
       }
 
-      let settledDiff: string | null = null;
+      checks.push(checkSettledSides(reports, "after", "after reopening", "both apps settled as synced after reopening"));
+
+      return { checks };
+    },
+  },
+
+  "while-asleep": {
+    id: "while-asleep",
+    title: "One Mac closes Obsidian while the other writes a note change and a comment, then reopens",
+    note: TARGET_NOTE,
+    openQuote: ANCHOR_P1,
+    moments: {
+      here: ["before", "after"],
+      mini: ["before", "edited", "whileOtherAsleep", "after"],
+    },
+    requiredWords: {
+      here: [],
+      mini: ["note", "comment"],
+    },
+    makeWords: token => ({
+      here: {},
+      mini: {
+        note: `对方休眠期间在第二段补充了第 ${token()} 项纪要。`,
+        comment: `休眠期间批注：请上线后核对第 ${token()} 步。`,
+      },
+    }),
+    steps: {
+      here: [
+        { do: "look", moment: "before" },
+        { do: "rememberRevision" },
+        { do: "say", cue: "ready" },
+        { do: "hear", cue: "ready" },
+        { do: "quit" },
+        { do: "say", cue: "asleep" },
+        { do: "hear", cue: "miniWrote" },
+        { do: "reopen" },
+        { do: "pull", goal: { comments: 1, revisionChanged: true } },
+        { do: "look", moment: "after" },
+        { do: "say", cue: "awake" },
+      ],
+      mini: [
+        { do: "look", moment: "before" },
+        { do: "hear", cue: "ready" },
+        { do: "say", cue: "ready" },
+        { do: "hear", cue: "asleep" },
+        { do: "edit", anchor: ANCHOR_P2 },
+        { do: "look", moment: "edited" },
+        { do: "comment", anchor: ANCHOR_H2 },
+        { do: "pull", goal: { comments: 1 } },
+        { do: "look", moment: "whileOtherAsleep" },
+        { do: "say", cue: "miniWrote" },
+        { do: "hear", cue: "awake" },
+        { do: "pull", goal: { comments: 1 } },
+        { do: "look", moment: "after" },
+      ],
+    },
+    check(plan, reports) {
+      const miniNote = plan.words.mini.note!;
+      const miniComment = plan.words.mini.comment!;
+      const commentsGap = findGap(reports, "comments");
+      const checks: NamedCheck[] = [];
+
+      let cleanDiff: string | null = null;
       for (const side of sides) {
         const report = reports[side];
-        settledDiff = checkSettled(report.looks.after!, "after reopening", report.person, side);
-        if (settledDiff) break;
+        const before = report.looks.before!;
+        if (before.note.includes(miniNote)) {
+          cleanDiff = `before sleeping, the app of ${report.person} (${side}) already contained the planned edit`;
+          break;
+        }
+        if (!commentsGap && (before.comments.length !== 0 || before.threads !== 0)) {
+          cleanDiff = `before sleeping, the app of ${report.person} (${side}) was not clean`;
+          break;
+        }
       }
-      checks.push(settledDiff ? fail("settled", settledDiff) : pass("settled", "both apps settled as synced after reopening"));
+      checks.push(cleanDiff ? fail("clean-start", cleanDiff) : pass("clean-start", "both apps started clean before one closed"));
+
+      const miniEdited = reports.mini.looks.edited!;
+      const asleep = reports.mini.looks.whileOtherAsleep!;
+      const asleepComment = findSingleComment(asleep, miniComment);
+      let isoDiff: string | null = null;
+      let isoUnproven: string | null = null;
+      if (!miniEdited.note.includes(miniNote)) {
+        isoDiff = `right after editing while here was closed, the app of ${reports.mini.person} (mini) lost its own note edit`;
+      } else if (!asleep.note.includes(miniNote)) {
+        isoDiff = `while here was closed, the app of ${reports.mini.person} (mini) lost its own note edit`;
+      } else {
+        const miniSettled = checkSettledOne(asleep, "while here was closed", reports.mini.person, "mini", reports.mini);
+        if (miniSettled.word === "failed") isoDiff = miniSettled.reason;
+        else if (miniSettled.word === "unproven") isoUnproven ||= miniSettled.reason;
+      }
+      if (!isoDiff) {
+        if (commentsGap) {
+          isoUnproven ||= commentsGap.reason;
+        } else if (asleep.threads !== 1) {
+          isoDiff = `while here was closed, the app of ${reports.mini.person} (mini) showed ${asleep.threads} threads instead of 1`;
+        } else if (asleep.comments.length !== 1 || !asleepComment) {
+          isoDiff = `while here was closed, the app of ${reports.mini.person} (mini) showed ${asleep.comments.length} comments instead of its own comment`;
+        } else if (!nonEmpty(asleepComment.id)) {
+          isoDiff = `while here was closed, the app of ${reports.mini.person} (mini) recorded an empty comment id`;
+        } else if (!asleep.shown.includes(miniComment)) {
+          isoDiff = `while here was closed, the app of ${reports.mini.person} (mini) did not show its comment in the comments pane`;
+        }
+      }
+      checks.push(
+        isoDiff ? fail("isolation", isoDiff)
+          : isoUnproven ? unproven("isolation", isoUnproven)
+          : pass("isolation", "online Mac wrote its note change and comment and settled while the other Mac was closed")
+      );
+
+      let keptDiff: string | null = null;
+      let keptUnproven: string | null = null;
+      for (const side of sides) {
+        const report = reports[side];
+        const after = report.looks.after!;
+        const markers = checkNoteMarkers(after, "after waking", report.person, side);
+        if (markers) { keptDiff = markers; break; }
+        const noteDiff = checkNoteWordKept(after, miniNote, `${plan.people.mini}'s note change`);
+        if (noteDiff) {
+          const incomingGap = side === "here" ? findSideGap(report, "incoming-notes") : undefined;
+          if (incomingGap && !after.note.includes(miniNote)) {
+            keptUnproven ||= incomingGap.reason;
+          } else {
+            keptDiff = `after waking, the app of ${report.person} (${side}) had ${noteDiff}`;
+            break;
+          }
+        }
+        if (commentsGap) {
+          keptUnproven ||= commentsGap.reason;
+          continue;
+        }
+        const cMini = findSingleComment(after, miniComment);
+        if (!cMini) { keptDiff = `after waking, the app of ${report.person} (${side}) lost ${plan.people.mini}'s comment`; break; }
+        if (after.comments.length !== 1) { keptDiff = `after waking, the app of ${report.person} (${side}) showed ${after.comments.length} comments instead of 1`; break; }
+        if (!nonEmpty(cMini.id)) { keptDiff = `after waking, the app of ${report.person} (${side}) had an empty comment id`; break; }
+        if (!after.shown.includes(miniComment)) {
+          keptDiff = `after waking, the app of ${report.person} (${side}) showed other words in the comments pane: ${JSON.stringify(after.shown)}`;
+          break;
+        }
+      }
+      if (!keptDiff && !commentsGap && asleepComment) {
+        const hereC = findSingleComment(reports.here.looks.after!, miniComment);
+        const miniC = findSingleComment(reports.mini.looks.after!, miniComment);
+        if (hereC && miniC && (hereC.id !== asleepComment.id || miniC.id !== asleepComment.id)) {
+          keptDiff = `after waking, ${plan.people.mini}'s comment id drifted (${asleepComment.id} vs ${hereC.id} / ${miniC.id})`;
+        }
+      }
+      checks.push(
+        keptDiff ? fail("words-kept", keptDiff)
+          : keptUnproven ? unproven("words-kept", keptUnproven)
+          : pass("words-kept", "note change and comment written while asleep arrived visibly on both Macs")
+      );
+
+      let convDiff: string | null = null;
+      let convUnproven: string | null = null;
+      const noteConv = checkNoteConvergence(reports, "after waking");
+      if (noteConv.word === "failed") convDiff = noteConv.reason;
+      else if (noteConv.word === "unproven") convUnproven ||= noteConv.reason;
+      if (!convDiff) {
+        if (commentsGap) {
+          convUnproven ||= commentsGap.reason;
+        } else {
+          for (const side of sides) {
+            const report = reports[side];
+            if (report.looks.after!.threads !== 1) {
+              convDiff = `after waking, the app of ${report.person} (${side}) showed ${report.looks.after!.threads} threads instead of 1`;
+              break;
+            }
+          }
+        }
+      }
+      checks.push(
+        convDiff ? fail("convergence", convDiff)
+          : convUnproven ? unproven("convergence", convUnproven)
+          : pass("convergence", "both Macs converged on identical note text and 1 thread after waking")
+      );
+
+      const noteAuthorGap = findGap(reports, "note-authorship");
+      let authDiff: string | null = null;
+      let authUnproven: string | null = null;
+      if (commentsGap) authUnproven ||= commentsGap.reason;
+      if (asleepComment && asleepComment.author !== plan.people.mini) {
+        authDiff = `while here was closed, the app of ${reports.mini.person} (mini) attributed its comment to ${asleepComment.author} instead of ${plan.people.mini}`;
+      }
+      if (!authDiff) {
+        const paneErr = checkCommentVisibleAuthor(asleep, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !asleepComment);
+        if (paneErr) authDiff = `while here was closed, the app of ${reports.mini.person} (mini) had ${paneErr}`;
+      }
+      for (const side of sides) {
+        if (authDiff) break;
+        const report = reports[side];
+        const after = report.looks.after!;
+        const cMini = findSingleComment(after, miniComment);
+        if (cMini && cMini.author !== plan.people.mini) {
+          authDiff = `after waking, the app of ${report.person} (${side}) attributed ${plan.people.mini}'s comment to ${cMini.author}`;
+          break;
+        }
+        const paneErr = checkCommentVisibleAuthor(after, miniComment, plan.people.mini, `${plan.people.mini}'s comment`, Boolean(commentsGap) || !cMini);
+        if (paneErr) { authDiff = `after waking, the app of ${report.person} (${side}) had ${paneErr}`; break; }
+        if (noteAuthorGap) {
+          authUnproven ||= noteAuthorGap.reason;
+        } else {
+          const noteAuth = checkNoteAuthor(after, miniNote, plan.people.mini, `${plan.people.mini}'s note change`);
+          if (noteAuth) { authDiff = `after waking, the app of ${report.person} (${side}) had ${noteAuth}`; break; }
+          if (side === "here" && !after.note.includes(miniNote)) {
+            const incomingGap = findSideGap(report, "incoming-notes");
+            if (incomingGap) authUnproven ||= incomingGap.reason;
+          }
+        }
+      }
+      checks.push(
+        authDiff ? fail("authorship", authDiff)
+          : authUnproven ? unproven("authorship", authUnproven)
+          : pass("authorship", "note change and comment written while asleep kept the right author on both Macs")
+      );
+
+      checks.push(checkSettledSides(reports, "after", "after waking", "both apps settled as synced after waking"));
 
       return { checks };
     },

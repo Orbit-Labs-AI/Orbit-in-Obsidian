@@ -413,6 +413,7 @@ function goodOfflineRun() {
     comments: [cHere, cMini],
     shown: [cHere.words, cMini.words],
     note: mergedNote,
+    noteShown: mergedNote,
     blame: mergedBlame,
   });
   const dirtySyncing = () => unsent({ state: "syncing", statusText: "正在同步…", statusLabel: "正在同步…", dirty: true, dirtyFiles: [TARGET_NOTE], ahead: 0 });
@@ -520,6 +521,7 @@ function goodQuitUnsentRun() {
   const updated = `## 第一段\n\n${plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
   const afterLook = () => makeLook({
     note: updated,
+    noteShown: updated,
     blame: [{ line: plan.words.here.note!, author: "maint" }, { line: ANCHOR_P2, author: "maint" }],
   });
   return {
@@ -838,4 +840,93 @@ test("orbit: a missing conflict reader cannot prove loss of the alternative word
   const verdict = judge(run.plan, [run.here, run.mini], run.pair);
   assert.equal(verdict.word, "unproven", verdict.reason);
   assert.match(verdict.reason, /conflict/i);
+});
+
+test("rendered editor rule: stale editor without conflict markers fails even when saved files match", () => {
+  const p = goodParagraphsRun();
+  p.mini.looks.after!.noteShown = `${p.mini.looks.after!.note}\n旧缓存行\n`;
+  const pv = judge(p.plan, [p.here, p.mini], p.pair);
+  assert.equal(pv.word, "failed");
+  assert.match(pv.reason, /open editor.*different note text than the saved file/i);
+
+  const s = goodSameSentenceRun();
+  s.here.looks.after!.noteShown = `第一段\n${s.plan.words.mini.note}\n第二段\n旧句子\n`;
+  const sv = judge(s.plan, [s.here, s.mini], s.pair);
+  assert.equal(sv.word, "failed");
+  assert.match(sv.reason, /open editor.*different note text than the saved file/i);
+});
+
+test("rendered editor rule: missing noteShown observation is unproven, never passed", () => {
+  const p = goodParagraphsRun();
+  delete p.mini.looks.after!.noteShown;
+  const pv = judge(p.plan, [p.here, p.mini], p.pair);
+  assert.equal(pv.word, "unproven");
+  assert.match(pv.reason, /did not report the visible note text/i);
+});
+
+test("rendered editor rule: real Live Preview noteShown without frontmatter or heading hashes matches saved file", () => {
+  const p = goodParagraphsRun();
+  const saved = `---\nadded: 2026-11-01\nAuthor:\n  - maint\n---\n\n## 第一段\n\n${p.plan.words.here.note}\n\n## 第二段\n\n${p.plan.words.mini.note}\n`;
+  const shown = `\n第一段\n\n${p.plan.words.here.note}\n\n第二段\n\n${p.plan.words.mini.note}\n`;
+  p.here.looks.after!.note = saved;
+  p.here.looks.after!.noteShown = shown;
+  p.mini.looks.after!.note = saved;
+  p.mini.looks.after!.noteShown = shown;
+  assert.equal(judge(p.plan, [p.here, p.mini], p.pair).word, "passed");
+});
+
+test("orbit: incoming-notes gap marks remote note arrival unproven (carrier-notes-2) but still fails on own word loss", () => {
+  const q = goodQuitUnsentRun();
+  q.here.adapter = q.mini.adapter = "orbit";
+  q.mini.unproven = [{ capability: "incoming-notes", step: "look", reason: "incoming note changes wait for carrier-notes-2 (held why=later)" }];
+  q.mini.looks.after!.note = BASE_NOTE;
+  q.mini.looks.after!.noteShown = BASE_NOTE;
+  const qv = judge(q.plan, [q.here, q.mini], q.pair);
+  assert.equal(qv.word, "unproven", qv.reason);
+  assert.match(qv.reason, /carrier-notes-2/);
+
+  q.here.looks.after!.note = BASE_NOTE;
+  q.here.looks.after!.noteShown = BASE_NOTE;
+  const qLoss = judge(q.plan, [q.here, q.mini], q.pair);
+  assert.equal(qLoss.word, "failed", qLoss.reason);
+  assert.match(qLoss.reason, /missing maint's note change/);
+});
+
+test("while-asleep: passes when online peer writes while other Obsidian is closed and both converge on wake", () => {
+  const plan = makePlan("while-asleep", {
+    here: {},
+    mini: { note: "对方休眠期间在第二段补充了第 hhh111 项纪要。", comment: "休眠期间批注：请上线后核对第 hhh222 步。" },
+  });
+  const cMini: Comment = { id: "c-asleep", parent: null, author: "bob", words: plan.words.mini.comment! };
+  const updated = `## 第一段\n\n${ANCHOR_P1}\n\n## 第二段\n\n${plan.words.mini.note}\n`;
+  const afterLook = () => makeLook({
+    threads: 1,
+    comments: [cMini],
+    shown: [cMini.words],
+    shownComments: [{ author: "bob", words: cMini.words }],
+    note: updated,
+    noteShown: updated,
+    blame: [{ line: ANCHOR_P1, author: "maint" }, { line: plan.words.mini.note!, author: "bob" }],
+  });
+  const here = makeReport(plan, "here", { before: makeLook(), after: afterLook() });
+  const mini = makeReport(plan, "mini", {
+    before: makeLook(),
+    edited: makeLook({
+      note: updated,
+      noteShown: updated,
+      blame: [{ line: plan.words.mini.note!, author: "Not Committed Yet" }],
+      sync: unsent({ state: "working", statusText: "1 个文件待发出", statusLabel: "1 个文件待发出", dirty: true, dirtyFiles: [TARGET_NOTE], ahead: 0 }),
+    }),
+    whileOtherAsleep: afterLook(),
+    after: afterLook(),
+  });
+  assert.equal(judge(plan, [here, mini], makePair()).word, "passed");
+
+  here.adapter = mini.adapter = "orbit";
+  here.unproven = [{ capability: "incoming-notes", step: "look", reason: "incoming note changes wait for carrier-notes-2 (held why=later)" }];
+  here.looks.after!.note = BASE_NOTE;
+  here.looks.after!.noteShown = BASE_NOTE;
+  const vUnproven = judge(plan, [here, mini], makePair());
+  assert.equal(vUnproven.word, "unproven", vUnproven.reason);
+  assert.match(vUnproven.reason, /carrier-notes-2/);
 });
