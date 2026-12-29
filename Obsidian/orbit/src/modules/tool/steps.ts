@@ -38,6 +38,7 @@ const notAChange = () => new Refusal("not-a-change", runSteps.refuses["not-a-cha
 const denied = () => new Refusal("not-allowed", { zh: "请求者不能执行这项修改。", en: "The requester cannot make this change." });
 const finished = (row: Plan) => row.state !== "working" && row.state !== "waits";
 const keyOf = (plan: PlanKey, index: number) => `${plan}/${index + 1}`;
+const reversibleWrite = (operation: AnyOperation) => operation.does === "write" && operation.writes.every(rule => rule.place !== "device");
 const choice = (steps: readonly Step[]) => steps.flatMap((step, n) => step.state === "next" ? [n + 1] : []);
 const waiting = (step: Change, name: Words): Step => ({
   ...step, state: "next", says: name, texts: null, because: [], question: null, shown: "", why: null, act: null, out: null,
@@ -175,12 +176,12 @@ export class Changes implements Steps {
     }, expect);
   }
 
-  #reasons(work: Work, { operation, preview, reversible }: Prepared): Reason[] {
+  #reasons(work: Work, { operation, preview, reversible }: Pick<Prepared, "operation" | "reversible"> & { preview?: Preview }): Reason[] {
     const { run, origin, conversation } = work.proposal, required: Reason[] = [];
     if (operation.agent === "asks") required.push("kind");
     if (operation.does === "reach" && operation !== patchNote) required.push("leaves");
-    else if (!reversible) required.push(preview.destroys ? "deletes" : "irreversible");
-    if (this.#context.workspace.kind === "team" && !preview.private && (work.privateRead || this.#context.use(agentEntry).drew(run))) required.push("private");
+    else if (!reversible) required.push(preview?.destroys ? "deletes" : "irreversible");
+    if (this.#context.workspace.kind === "team" && !preview?.private && (work.privateRead || this.#context.use(agentEntry).drew(run))) required.push("private");
     return reasonsFor(this.#context.own, { agent: run.by.agent!.id, operation: operation.id, origin, conversation }, required);
   }
 
@@ -222,7 +223,7 @@ export class Changes implements Steps {
     const { plan: preview, out } = await actor.call(operation, used, { ...options, dry: true });
     if (!preview) throw changed();
     if (out !== undefined) change.fields.input.check(out, "out");
-    const reversible = note?.back ?? (operation.does === "write" && operation.writes.every(rule => rule.place !== "device"));
+    const reversible = note?.back ?? reversibleWrite(operation);
     this.#markRead(work, preview);
     const entry = this.#context.use(agentEntry);
     const targets = preview.records.flatMap(({ in: name, id, made }): SeenRecord[] => {
@@ -256,20 +257,29 @@ export class Changes implements Steps {
               const current = this.#context.use(agentEntry).get(updated.actor, of, id);
               if (current?.$.revision !== this.#latest(work, revision)) throw changed();
             }
-            if (allowed && (steps[n]!.shown !== step.shown || updated.operation.agent === "asks")) throw changed();
-          } else if (allowed && steps[n]!.because.length) throw changed();
+          }
+          const now = steps[n]!;
+          const different = original ? now.shown !== step.shown
+            : now.says.zh !== step.says.zh || now.says.en !== step.says.en || now.texts !== null;
+          if (allowed && (updated.operation.agent === "asks" || different && now.because.length)) continue;
         }
         const prepared = actions.get(n)!;
         const reasons = this.#reasons(work, prepared);
-        if (!allowed && reasons.length) { steps[n] = { ...steps[n]!, because: reasons }; continue; }
-        if (allowed && reasons.some(reason => !step.because.includes(reason))) throw changed();
+        if (reasons.length && (!allowed || reasons.some(reason => !step.because.includes(reason)))) {
+          steps[n] = { ...steps[n]!, because: reasons };
+          continue;
+        }
         steps[n] = { ...steps[n]!, state: "doing" };
         await this.#save(work, "working");
         if (work.signal.aborted) {
           steps[n] = { ...steps[n]!, state: "next" };
           return this.#save(work, "stopped");
         }
-        if (this.#reasons(work, prepared).some(why => !steps[n]!.because.includes(why))) throw changed();
+        const current = this.#reasons(work, prepared);
+        if (current.some(why => !steps[n]!.because.includes(why))) {
+          steps[n] = { ...steps[n]!, state: "next", because: current };
+          continue;
+        }
         const { operation, input, options } = prepared;
         const { out, act } = await prepared.actor.call(operation, input, options);
         steps[n] = completed(steps[n]!, act ?? null, out);
@@ -344,10 +354,16 @@ export class Changes implements Steps {
           const lifetime = AbortSignal.any([work.lifetime, scope.signal]);
           const group = await this.#actor(proposal, lifetime);
           for (const [n, step] of steps.entries()) {
-            if (step.state !== "next") continue;
             steps[n] = { ...step, question: null };
+            if (step.state !== "next" || !selected.includes(n + 1)) continue;
             const resolved = work.inputs[n]!(steps);
-            if (!selected.includes(n + 1) || resolved.is !== "ready") continue;
+            if (resolved.is !== "ready") {
+              work.actions.delete(n);
+              const operation = this.#operation(step.operation);
+              const because = this.#reasons(work, { operation, reversible: operation === patchNote || reversibleWrite(operation) });
+              steps[n] = { ...steps[n]!, because, shown: digest(JSON.stringify([step.operation, step.input, step.says])) };
+              continue;
+            }
             await this.#prepare(work, n, resolved.input, lifetime);
             const { actor, operation, input: value, options } = work.actions.get(n)!;
             if (operation.agent === "asks") steps[n] = { ...steps[n]!, question: await this.#ask(actor, operation, value, options) };
@@ -372,7 +388,11 @@ export class Changes implements Steps {
           const claimed = await this.#save(work, "working", undefined, row.$.revision);
           if (claimed.state !== "working") return claimed;
           resume();
-          return await this.#perform(work, selected) ?? this.#save(work, "stopped");
+          const finished = await this.#perform(work, selected);
+          if (finished) return finished;
+          row = await this.#save(work, "waits", { chosen: choice(steps), asked: [], question: null });
+          resting = true;
+          proposal.rests?.(true);
         } catch (error) {
           const latest = this.#book.get(work.plan);
           if (latest?.state === "declined") return latest;

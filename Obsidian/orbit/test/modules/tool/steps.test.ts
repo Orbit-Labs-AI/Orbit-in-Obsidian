@@ -134,6 +134,40 @@ test("one press covers a group; independent changes run first, unchecking a chan
   assert.deepEqual([...at.me.all(notes)].map(one => one.title).sort(), ["independent", "last"]);
 });
 
+test("a link covers an unchanged dependent sentence, with its reason visible before the press", { tags: ["agent.approval"] }, async () => {
+  const at = await desk();
+  const running = at.propose([create("parent"), dependent(1, "child")], { origin: "link" });
+  await at.pass();
+  const [waiting] = at.rows();
+  assert.deepEqual(waiting?.steps.map(step => step.because), [["link"], ["link"]]);
+  await at.allow();
+  assert.equal((await at.world.finish(running)).state, "done");
+  assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["child"]);
+});
+
+for (const prior of ["reference", "revision"] as const) test(`a protected step needs a fresh native question after its ${prior} changes, not a repeat of the earlier step`, { tags: ["agent.approval"] }, async () => {
+  const at = await desk(), existing = prior === "revision" ? await at.make() : null;
+  const first = existing ? { operation: rename.id, input: { id: existing, title: "parent" }, expect: [at.me.get(notes, existing)!.$.revision] } : create("parent");
+  const running = at.propose([first, { operation: stamp.id, input: { id: existing ?? ref(1, "id") } }], { origin: "link" });
+  await at.pass();
+  const [initial] = at.rows();
+  assert.deepEqual(initial?.steps[1]?.because, ["kind", "link"]);
+  const pressed = at.me.call(agree, { questions: [initial!.question!, ...initial!.steps.flatMap(step => step.question ? [step.question] : [])] }, { press: at.orbit.press() });
+  await at.pass();
+  assert.ok((await pressed).out.answers.every(one => one.status === "approved"));
+  const [renewed] = at.rows();
+  assert.deepEqual([renewed?.state, renewed?.asked, renewed?.steps[0]?.state], ["waits", [2], "done"]);
+  assert.ok(renewed?.steps[1]?.question);
+  const [record] = [...at.me.all(notes)];
+  assert.equal(record?.title, "parent");
+  assert.ok(!record?.at);
+  await at.allow();
+  const result = await at.world.finish(running);
+  assert.deepEqual([result.state, ...result.steps.map(step => step.state)], ["done", "done", "done"]);
+  assert.equal([...at.me.all(notes)].length, 1);
+  assert.ok(at.me.get(notes, record!.id)?.at);
+});
+
 test("an operation the gate marks asks retains its own question in the same press", { tags: ["agent.approval"] }, async () => {
   const at = await desk(), id = await at.make();
   const running = at.propose([{ operation: stamp.id, input: { id } }]);
