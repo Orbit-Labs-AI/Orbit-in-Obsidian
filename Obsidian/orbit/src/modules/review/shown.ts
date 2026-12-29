@@ -3,7 +3,7 @@ import type { NoteLinks } from "../../contracts/lifecycle.ts";
 import { countedText, reviewLimits, versionOf, type ShownPart } from "../../contracts/review.ts";
 import { digest, type FileInfo, type Files, type Look } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { notePrivacy, type ReadNote } from "./state.ts";
+import { notePrivacy, readVaultFile, type ReadNote } from "./state.ts";
 
 const BYTE_LIMIT = 50_000_000;
 const live = /^(?:orbit(?:-[\w-]+)?|dataview(?:js)?|query|tasks|clock)$/i;
@@ -80,9 +80,13 @@ function candidates(from: string, target: string, links?: NoteLinks): readonly s
 type Content = { readonly text: string } | { readonly hash: string };
 export type PartCache = Map<string, { readonly stamp: string; readonly pending: Promise<Content | null> }>;
 
-async function read(vault: Files, path: string): Promise<Content | null> {
+async function read(vault: Files, path: string, eye: Look, register: FileRegister | undefined): Promise<Content | null> {
+  if (notePrivacy(path, eye, register) !== "shared") return null;
   try {
-    if (/\.md$/i.test(path)) return { text: await vault.read(path) };
+    if (/\.md$/i.test(path)) {
+      const found = await readVaultFile(path, eye, register, vault);
+      return found.is === "ok" && !found.private ? { text: found.note.raw } : null;
+    }
     const bytes = await vault.bytes(path);
     const chunks: string[] = [];
     for (let at = 0; at < bytes.length; at += 8192) chunks.push(digest(String.fromCharCode(...bytes.subarray(at, at + 8192))));
@@ -121,7 +125,7 @@ export async function shownIn(note: ReadNote, eye: Look, register: FileRegister 
       if (readHere.has(path) || bytes <= left) {
         if (!readHere.has(path)) { left -= bytes; readHere.add(path); }
         const stamp = stampOf(info)!, prior = cache.get(path);
-        const pending = prior?.stamp === stamp ? prior.pending : read(vault, path);
+        const pending = prior?.stamp === stamp ? prior.pending : read(vault, path, eye, register);
         cache.set(path, { stamp, pending });
         const content = await pending;
         if (content && visible(path) && stampOf(vault.get(path)) === stamp) {
@@ -136,7 +140,7 @@ export async function shownIn(note: ReadNote, eye: Look, register: FileRegister 
         } else cache.delete(path);
       }
     }
-    if (!version) unchecked.push(at);
+    if (!version && unchecked.length < reviewLimits.parts) unchecked.push(at);
     parts.push({ at, version });
   }
   return { ...note, textVersion: note.version, version: withParts(note.version, parts), parts, unchecked, depends };
