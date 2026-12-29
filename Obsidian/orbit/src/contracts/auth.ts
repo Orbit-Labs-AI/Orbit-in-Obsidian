@@ -34,7 +34,11 @@ const standing = shape({ state, blocked });
 export type Standing = Of<typeof standing>;
 const line = shape({ account, provider, providerName: text(80), label, method: one(["api-key"]), checked: orNull(moment()), ...standing.fields });
 export type AccountLine = Of<typeof line>;
-const way = shape({ provider, providerName: text(80), method: one(["api-key", "server", "program", "plan"]), name: words, says: words, act: one(["connect", "check", "open", "choose", "none"]), blocked });
+const way = shape({
+  provider, providerName: text(80), method: one(["api-key", "server", "program", "plan"]), name: words, says: words,
+  act: one(["connect", "check", "open", "choose", "none"]), blocked,
+  key: maybe(text(80)), notice: maybe(shape({ id: text(80), says: words })),
+});
 export type ConnectWay = Of<typeof way>;
 
 const gone = { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." };
