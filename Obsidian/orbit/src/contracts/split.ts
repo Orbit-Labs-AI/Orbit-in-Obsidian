@@ -241,6 +241,7 @@ export const vaultRules = collection({
 
 export const workspaceProperty = property({
   id: "workspace", feature: "split.sections",
+  replaces: ["team/orbit-identity/property/workspace", "personal/orbit-personal/property/workspace"],
   name: { zh: "分区属性", en: "File section property" },
   type: sectionType,
   what: {
