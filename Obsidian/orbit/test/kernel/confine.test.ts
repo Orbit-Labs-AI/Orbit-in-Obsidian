@@ -110,10 +110,10 @@ test("what follows a private act by itself reaches private notes and nothing els
   }
 });
 
-test("a colleague's device gets no trace of a write into a private note, and the same call is still made once", { tags: ["ops.check-access"] }, async t => {
+for (const reads of [secret, undefined]) test(`a colleague's device gets no trace of a write into a private note${reads ? "" : " before which nothing private was read"}, and the same call is still made once`, { tags: ["ops.check-access"] }, async t => {
   const { world, me, open, go, written, shared } = await start(t), before = shared(), { run } = open("own-chat");
   for (const [speaker, key] of [[run, "of the agent"], [me, "of the person"]] as const) {
-    const call = () => go(speaker.call(put, { into: "private", reads: secret }, { key }));
+    const call = () => go(speaker.call(put, { into: "private", ...(reads && { reads }) }, { key }));
     assert.deepEqual([await call(), await call()], ["written", "written"]);
   }
   assert.deepEqual(written, ["private", "private"], "each key has written once");

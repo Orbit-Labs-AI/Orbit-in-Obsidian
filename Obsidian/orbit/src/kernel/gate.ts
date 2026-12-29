@@ -414,9 +414,12 @@ export class Gate {
     return true;
   }
 
-  confine({ run, cause }: Caller, readers: "private" | "shared" | "unknown"): void {
+  readonly #inPrivate = new WeakSet<Caller>();
+  confine(caller: Caller, readers: "private" | "shared" | "unknown"): void {
+    const { run, cause } = caller;
     if (readers !== "private" && this.#store.privateEvent(cause)) throw privateEvent();
     if (readers === "private" ? run?.shared : run?.reads.signal.aborted) throw privateRun();
+    if (readers === "private") this.#inPrivate.add(caller);
   }
 
   #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): void {
@@ -923,7 +926,9 @@ export class Gate {
           }
           began = true;
           const speaker = this.#speak(active, this.look(by, turn, observe), key ?? this.#host.random(16));
-          return this.#look(reach.run(input, speaker), call, () => { last = this.#host.clock.now(); });
+          const answer = await this.#look(reach.run(input, speaker), call, () => { last = this.#host.clock.now(); });
+          readPrivate ||= this.#inPrivate.has(active);
+          return answer;
         }, () => last);
         out = freeze(operation.output.check(result, "out")) as O;
         await record(JSON.stringify({ out }));
