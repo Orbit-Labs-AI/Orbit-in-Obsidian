@@ -7,11 +7,15 @@ export const accountFacts = shape({
 });
 export type AccountFacts = Of<typeof accountFacts>;
 
+export interface SupplyRole {
+  readonly accounts?: true;
+  readonly used?: true;
+}
 export interface Supply {
   accounts?(look: Look): readonly AccountFacts[];
   used?(look: Look): number;
 }
-export const supplies = point<Record<never, never>, Supply>({
+export const supplies = point<SupplyRole, Supply>({
   id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
 });
 
