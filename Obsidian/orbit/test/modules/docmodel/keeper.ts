@@ -1,11 +1,11 @@
 import { config } from "../../../src/contracts/config.ts"
-import { docmodelModule, getBlocks, growingAnswers, intents, managedNotes, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { blocksChanged, docmodelModule, getBlocks, growingAnswers, intents, managedNotes, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, GrowingRequest, ManagedNotes, NoteText } from "../../../src/contracts/docmodel.ts"
 import { documentModule } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { guardModule } from "../../../src/contracts/guard.ts"
-import { agentEntry, contract, flag, give, implement, operation, shape, text } from "../../../src/kernel/index.ts"
-import type { AgentEntry, Module, Of, Orbit, Speaker } from "../../../src/kernel/index.ts"
+import { agentEntry, contract, fence, flag, give, implement, operation, shape, text } from "../../../src/kernel/index.ts"
+import type { AgentEntry, Module, Screen, Of, Orbit, Speaker } from "../../../src/kernel/index.ts"
 import { closing } from "../../../src/shared/markdown/close.ts"
 
 const words = (text: string) => ({ en: text, zh: text }), lines = "docmodel.managed-regions"
@@ -15,7 +15,7 @@ const keep = operation({
 })
 const keeperModule = contract({
   id: "keeper", name: words("Keeper"), what: words("Keeps lines."), needs: [docmodelModule], operations: { keep },
-  gives: [give(noteRegions, { id: "keeper.regions", feature: lines, data: { use: keep.id } }), give(managedNotes, { id: "keeper.notes", feature: lines, data: {} })],
+  gives: [fence({ id: "keeper.example", feature: lines, name: words("Example"), icon: "book", fence: "orbit-example" }), give(noteRegions, { id: "keeper.regions", feature: lines, data: { use: keep.id } }), give(managedNotes, { id: "keeper.notes", feature: lines, data: {} })],
 })
 const agentModule = contract({ id: "agent", name: words("Agent"), what: words("Runs agents."), uses: [agentEntry] })
 
@@ -90,12 +90,19 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
-  { of: keeperModule, load: async () => ({ default: implement(keeperModule, () => ({
-    operations: { keep: { run: async () => ({ done: true }) } },
-    gives: {
-      "keeper.regions": (text: string) => { const from = text.indexOf("<keeper>"), to = text.indexOf("</keeper>"); return from < 0 || to < 0 ? [] : [{ from, to: to + "</keeper>".length }] },
-      "keeper.notes": (own: ManagedNotes) => { notes = own },
-    },
-  })) }) },
+  { of: keeperModule, load: async () => ({ default: implement(keeperModule, context => {
+    context.hear(blocksChanged, ({ path, changes }) => { if (path === "Passage.md") (window as any).lastBlocks = changes })
+    return {
+      operations: { keep: { run: async () => ({ done: true }) } },
+      gives: {
+        "keeper.example": async (text: string, screen: Screen) => {
+          if (text.trim() === "fail") throw new Error("Broken example")
+          screen.el.textContent = "Drawn: " + text.trim()
+        },
+        "keeper.regions": (text: string) => { const from = text.indexOf("<keeper>"), to = text.indexOf("</keeper>"); return from < 0 || to < 0 ? [] : [{ from, to: to + "</keeper>".length }] },
+        "keeper.notes": (own: ManagedNotes) => { notes = own },
+      },
+    }
+  }) }) },
   { of: agentModule, load: async () => ({ default: implement(agentModule, context => { entry = context.use(agentEntry); return {} }) }) },
 ]

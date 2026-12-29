@@ -24,6 +24,8 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 
 ## Behaviour
 
+- Failures during setup or rendering of a Markdown code block are reported against its contribution, not the whole note. The other blocks still render.
+
 - Whoever may not know a note is answered as if it weren't there: with the same `no-note` in the same words, whether he asks by key, path or name, for a place, a preview or an undo. This is asked before the note is read and again before anything of it is told, also for `managedNotes` and for how a growing answer stands. An agent whose answer others may read knows only the notes that are certainly shared. The person knows all of them, and so does his agent in a conversation that only he reads.
 - What a run has read in private stays private. After that it writes only into notes that the same person alone reads, whichever way it takes, and is refused with `private` everywhere else. The kernel is asked at every write, because a note can leave the private folder, and a run can read something private, while an answer grows. After such a refusal the answer still stands beside its block, and its `text` can be placed elsewhere.
 - What looks alike may be shown, it is never written. A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
