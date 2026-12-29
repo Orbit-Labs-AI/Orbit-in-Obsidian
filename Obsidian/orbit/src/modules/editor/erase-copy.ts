@@ -1,7 +1,6 @@
-import { deleteDraft, draftChanged, drafts, type DraftRecord, type EditorDraftCheckpoints } from "../../contracts/editor.ts";
+import { deleteDraft, draftChanged, drafts, type DraftRecord, type EditorDraftCheckpoints, draftKeyToId } from "../../contracts/editor.ts";
 import { eraseRows, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import type { Context, Rec } from "../../kernel/index.ts";
-import { draftKeyToId } from "./drafts.ts";
 
 function matches(targets: readonly EraseRecordTarget[]) {
   const keys = new Set(targets.flatMap(({ id, in: collection }) => id ? [id, collection + ":" + id] : []));
