@@ -3,17 +3,12 @@ import { openSettings } from "../../../contracts/config.ts";
 import { openNew } from "../../../contracts/detail.ts";
 import { getIdentity, openIdentity } from "../../../contracts/identity.ts";
 import { syncNow, syncStatus } from "../../../contracts/sync.ts";
-import { noteSeen, startTour, type GuideHost } from "../../../contracts/system-guide.ts";
-import { openGuide, type GuideOpenInput } from "../../../contracts/system-reader.ts";
+import { noteSeen, startTour } from "../../../contracts/system-guide.ts";
+import type { GuideOpenInput } from "../../../contracts/system-reader.ts";
 import { createTask, listTasks } from "../../../contracts/task.ts";
 import type { AnyOperation, Name, Operation, Stay, Stop as End } from "../../../kernel/index.ts";
-import type { Screens } from "../../../ui/index.ts";
+import { commentOnNote, howToComment, type Doing } from "./commenting.ts";
 
-export interface Doing {
-  readonly stay: Stay;
-  readonly ui: Pick<Screens, "host" | "note" | "notes">;
-  readonly host: Pick<GuideHost, "lastNote">;
-}
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -33,16 +28,6 @@ export interface Step {
 
 const asked = <I, O>(operation: Operation<I, O>, input: (stay: Stay) => I, is: (answer: O) => boolean): NonNullable<Step["done"]> =>
   (stay, show) => stay.answer(operation, input(stay), answer => { show(is(answer)); });
-
-/** Obsidian tells of the note in front a moment after it was opened. */
-async function inFront({ host, note }: Doing["ui"], path: string) {
-  const life = host.life.child(), { promise, resolve } = Promise.withResolvers<void>();
-  life.effect(() => { if (note.value?.path === path) resolve(); });
-  life.after(1_000, resolve);
-  try { await promise; } finally { life.end(); }
-}
-
-const howToComment = { page: "comment", section: "write-a-comment" };
 
 export const steps: readonly Step[] = [
   {
@@ -71,13 +56,7 @@ export const steps: readonly Step[] = [
     name: { zh: "评论一篇笔记", en: "Comment on a note" },
     says: { zh: "评论显示在正文旁边，不会改动笔记。", en: "The comment stands beside the text and never changes the note." },
     done: asked(listThreads, () => ({ with: "me" as const, state: "all" as const, most: 1 }), ({ threads }) => threads.length > 0),
-    act: async doing => {
-      const { stay, ui, host } = doing, path = ui.note.peek()?.path ?? host.lastNote();
-      if (!path) return stay.call(openGuide, howToComment);
-      await ui.notes.show(path);
-      await inFront(ui, path);
-      return stay.call(openComment, {});
-    },
+    act: commentOnNote,
   },
   {
     id: "setting", needs: [openSettings], page: { page: "settings", section: "say-what-is-wrong-or-find-a-setting" },

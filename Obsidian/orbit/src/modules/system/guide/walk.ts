@@ -1,7 +1,8 @@
 import { type GuideHost } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
 import type { Name, Stay } from "../../../kernel/index.ts";
-import { ActionRow, Button, fill, h, popover, sentence, state, toast, type Life, type Screens, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, fill, h, popover, sentence, state, toast, type Life, type Words } from "../../../ui/index.ts";
+import type { Doing } from "./commenting.ts";
 import { stops, type Stop } from "./stops.ts";
 import { Tour, type Ending, type Shown, type Stage } from "./tour.ts";
 
@@ -20,7 +21,7 @@ type Card = ReturnType<ReturnType<typeof popover>>;
 /** The tour in the first window, where the signs stand. It holds the one card and all that follows the tour, and ends them together. */
 export class Walk implements Stage {
   readonly stops = stops;
-  readonly #ui: Pick<Screens, "host">;
+  readonly #ui: Doing["ui"];
   readonly #host: GuideHost;
   readonly #stay: Stay;
   readonly #seen: () => ReadonlySet<string>;
@@ -32,7 +33,7 @@ export class Walk implements Stage {
   #card: Card = null;
 
   constructor({ ui, host, stay, seen, note, over }: {
-    readonly ui: Pick<Screens, "host">; readonly host: GuideHost; readonly stay: Stay;
+    readonly ui: Doing["ui"]; readonly host: GuideHost; readonly stay: Stay;
     readonly seen: () => ReadonlySet<string>; readonly note: (stop: Stop) => void; readonly over: () => void;
   }) {
     this.#ui = ui;
@@ -88,6 +89,8 @@ export class Walk implements Stage {
     })({ at, ground: this.#ui.host.home, life: this.#life });
   }
 
+  #try({ by, tries }: Stop) { return tries ? tries.act({ stay: this.#stay, ui: this.#ui, host: this.#host }) : this.#stay.call(by, {}); }
+
   #draw(stop: Stop) {
     const shown = this.#shown.value;
     if (shown?.stop !== stop) return null;
@@ -99,7 +102,7 @@ export class Walk implements Stage {
         label: words.tour,
         end: h(Button, { label: last ? words.done : words.next, tone: "main", onPress: () => { this.#tour.next(); } }),
       },
-      h(Button, { label: pair(stop.by.name), onPress: () => this.#stay.call(stop.by, {}) }),
+      h(Button, { label: pair(stop.tries?.name ?? stop.by.name), onPress: () => this.#try(stop) }),
       back && h(Button, { label: words.back, onPress: () => { this.#tour.back(); } })),
     ];
   }

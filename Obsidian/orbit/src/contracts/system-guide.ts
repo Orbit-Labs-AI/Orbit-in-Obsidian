@@ -21,7 +21,7 @@ export const guideProgress = collection({
   place: "device", most: 1, key: { of: one(["here"]) }, fields: { seen: list(passed, 40) },
 });
 export const noteSeen = operation({
-  id: "system.note-seen", feature: tour, does: "write", silent: true, agent: "never",
+  id: "system.note-seen", feature: tour, does: "write", silent: true, agent: "may",
   name: { zh: "记下看过的一站", en: "Note what was seen" },
   what: { zh: "只记在这台设备上，导览下次从停下的地方继续。", en: "Kept on this device only, so that the tour goes on where it stopped." },
   input: shape({ seen: passed }), writes: [writes(guideProgress, { create: true, fields: ["seen"] })], example: { input: { seen: "board" } },

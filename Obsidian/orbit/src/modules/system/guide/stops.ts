@@ -1,8 +1,9 @@
 import { openBoard } from "../../../contracts/board.ts";
-import { openList } from "../../../contracts/comment.ts";
+import { openNew } from "../../../contracts/comment.ts";
 import { openDecisions } from "../../../contracts/decision.ts";
 import { openInbox } from "../../../contracts/inbox.ts";
 import type { AnyOperation, Name } from "../../../kernel/index.ts";
+import { commentOnNote, type Doing } from "./commenting.ts";
 
 export interface Stop {
   readonly id: string;
@@ -10,8 +11,10 @@ export interface Stop {
   readonly says: Name;
   /** Said instead where others work in the same vault. */
   readonly team?: Name;
-  /** What "try" does. Where it can't be done here, the stop is passed over: its module is missing or off, or belongs to a team. */
+  /** What one can try there. Where it can't be done here, the stop is passed over: its module is missing or off, or belongs to a team. */
   readonly by: AnyOperation;
+  /** Where the operation alone is not enough: what is said on the button, and what it does. */
+  readonly tries?: { readonly name: Name; readonly act: (doing: Doing) => PromiseLike<unknown> };
 }
 
 export const stops: readonly Stop[] = [
@@ -24,7 +27,7 @@ export const stops: readonly Stop[] = [
     says: { zh: "需要你处理的事排在最前面，后面是最近的变化。", en: "What needs you comes first, then what has changed." },
   },
   {
-    id: "comments", by: openList, name: { zh: "评论", en: "Comments" },
+    id: "comments", by: openNew, tries: { name: { zh: "写一条评论", en: "Write a comment" }, act: commentOnNote }, name: { zh: "评论", en: "Comments" },
     says: { zh: "在笔记里选中文字就能评论。评论显示在正文旁边，不会改动笔记。", en: "Select words in a note to comment on them. Comments stand beside the text and never change the note." },
   },
   {
