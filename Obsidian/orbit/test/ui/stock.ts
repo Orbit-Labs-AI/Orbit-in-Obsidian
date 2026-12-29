@@ -29,6 +29,8 @@ import { examples as heatmap } from "./parts/heatmap/examples.ts";
 import { Heatmap } from "../../src/ui/parts/heatmap/heatmap.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
+import { DependencyGraph } from "../../src/ui/parts/dependency-graph/dependency-graph.ts";
+import { examples as dependencyGraph } from "./parts/dependency-graph/examples.ts";
 import { Diff } from "../../src/ui/parts/diff/diff.ts";
 import { examples as diff } from "./parts/diff/examples.ts";
 import { Disclosure } from "../../src/ui/parts/disclosure/disclosure.ts";
@@ -47,6 +49,8 @@ import { examples as interactiveBlock } from "./parts/interactive-block/examples
 import { InteractiveBlock } from "../../src/ui/parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "../../src/ui/parts/item-link/item-link.ts";
+import { examples as keptAfterDelete } from "./parts/kept-after-delete/examples.ts";
+import { KeptAfterDelete } from "../../src/ui/parts/kept-after-delete/kept-after-delete.ts";
 import { examples as keyHint } from "./parts/key-hint/examples.ts";
 import { KeyHint } from "../../src/ui/parts/key-hint/key-hint.ts";
 import { examples as loadingState } from "./parts/loading-state/examples.ts";
@@ -83,6 +87,8 @@ import { examples as sentencePattern } from "./parts/sentence-pattern/examples.t
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
+import { examples as stepRows } from "./parts/step-rows/examples.ts";
+import { StepRows } from "../../src/ui/parts/step-rows/step-rows.ts";
 import { examples as table } from "./parts/table/examples.ts";
 import { Table } from "../../src/ui/parts/table/table.ts";
 import { Switch } from "../../src/ui/parts/switch/switch.ts";
@@ -143,14 +149,17 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "layers", declaration: Toast.declaration, examples: toast },
   { group: "layers", declaration: FootLine.declaration, examples: footLine },
   { group: "layers", declaration: AlertBar.declaration, examples: alertBar },
+  { group: "layers", declaration: KeptAfterDelete.declaration, examples: keptAfterDelete },
   { group: "layers", declaration: Confirm.declaration, examples: confirm },
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: Diff.declaration, examples: diff },
   { group: "lists", declaration: List.declaration, examples: list },
+  { group: "lists", declaration: StepRows.declaration, examples: stepRows },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
+  { group: "lists", declaration: DependencyGraph.declaration, examples: dependencyGraph },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },

@@ -46,7 +46,7 @@ export const listView: Draw = (screen, stay) => {
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
         more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
-        facts: [{ id: "when", name: ["日期", "Date"], width: 120, draw: row => {
+        facts: [{ id: "when", name: ["日期", "Date"], width: 168, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
           return day ? asWritten(formatDay(day, language.value)) : null;
         } }],
