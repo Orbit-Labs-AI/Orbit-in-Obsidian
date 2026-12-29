@@ -85,7 +85,7 @@ const steps: [string, () => Promise<void>][] = [
     asking.say("They belong");
     await wait(100);
     asking.cut();
-    await last("failed: model");
+    await last("failed: stream-cut");
     providers.refuse(429);
     await ask("and now?");
     await last("failed: provider");
