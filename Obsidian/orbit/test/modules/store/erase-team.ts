@@ -33,6 +33,7 @@ export function team(t: TestContext) {
       admin?: string;
       maintainers?: readonly string[];
       terms?: readonly MaintainerTermChange[];
+      distrusts?: readonly string[];
       carrier?: Host["carrier"];
       disk?: Disk;
       local?: Disk;
@@ -43,7 +44,7 @@ export function team(t: TestContext) {
     const pair = await newKeys(), pick = random(++seed);
     const keys = keysOf(pair, (id, act) => {
       const known = trusted.get(id);
-      return known?.person === act.by.person && known.device === act.device ? known : undefined;
+      return known?.person === act.by.person && known.device === act.device && !options.distrusts?.includes(known.person) ? known : undefined;
     });
     const gitMaintainers = options.maintainers ?? (options.admin ? [options.admin] : undefined);
     const git: GuardGit = {
