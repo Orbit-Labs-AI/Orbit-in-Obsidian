@@ -295,7 +295,7 @@ export default class OrbitPlugin extends Plugin {
               "笔记可能被截断，已保留较完整的版本。" + (more ? `另有 ${more} 篇。` : ""),
               "This note may be cut short. A fuller version is kept." + (more ? ` ${more} more.` : ""),
             ], {
-              label: ["恢复此版本", "Bring it back"],
+              label: ["恢复这个版本", "Restore this version"],
               onPress: async ({ event }) => {
                 const press = shell.pressed(event);
                 if (!press || this.running !== running) throw new Error("Restoring a version requires a press in this window");

@@ -23,8 +23,8 @@ import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy
 const MOVED_PX = 4;
 const BODY_CLASSES = ["orbit-diagrams", "orbit-diagrams-theme", "orbit-diagrams-fit", "orbit-diagrams-pele", "orbit-diagrams-full"] as const;
 const WORDS = {
-  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "智能体", mapError: "无法绘制文件夹示意图，笔记内容未改变。", wrong: "示意图没有画出来。", wrongLine: "第 {line} 行有误，示意图没有画出来。" },
-  en: { fullView: "Full size", copyImage: "Copy image", copied: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", mapUpper: "Upper", mapMiddle: "Middle", mapAgent: "Lower (Agent)", mapError: "The folder map could not be drawn; the note is unchanged.", wrong: "The diagram could not be drawn.", wrongLine: "Line {line} has a mistake, so the diagram could not be drawn." },
+  zh: { fullView: "全尺寸查看", copyImage: "复制图片", copied: "已复制图片到剪贴板", copyFailed: "无法复制图片到剪贴板", mapUpper: "置顶区", mapMiddle: "文件夹", mapAgent: "Agent", mapError: "无法绘制文件夹示意图，笔记内容未改变。", wrong: "无法绘制示意图。", wrongLine: "第 {line} 行有误，无法绘制示意图。" },
+  en: { fullView: "Full size", copyImage: "Copy image", copied: "Image copied to clipboard", copyFailed: "Unable to copy image to clipboard", mapUpper: "Upper", mapMiddle: "Middle", mapAgent: "Lower (Agent)", mapError: "The folder map could not be drawn; the note is unchanged.", wrong: "The diagram could not be drawn.", wrongLine: "Line {line} has an error, so the diagram could not be drawn." },
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
