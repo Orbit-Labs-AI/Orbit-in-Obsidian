@@ -20,12 +20,12 @@ const web = createWeb({
     },
     async verify(host, signal, proxy) {
       console.log("Checking both address families over HTTPS");
-      const addresses = await desktop.verify(host, signal, proxy);
-      console.log("Verified:", addresses.join(", "));
-      return addresses;
+      const proof = await desktop.verify(host, signal, proxy);
+      console.log("Verified:", proof.kind === "public" ? proof.addresses.join(", ") : "unreachable");
+      return proof;
     },
     async send(hop) {
-      console.log("TLS:", hop.url.hostname, "at", hop.address);
+      console.log("TLS:", hop.url.hostname, "at", hop.address ?? hop.name);
       const reply = await desktop.send(hop);
       console.log("HTTP:", reply.status);
       return reply;

@@ -6,8 +6,9 @@ import { ensureFile } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { archiveProject, createProject, projects } from "../../../src/contracts/project.ts"
 import { clipboard } from "../../../src/contracts/services.ts"
+import { syncModule, transport, type CarrierState, type Transport } from "../../../src/contracts/sync.ts"
 import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
-import { offer, ways, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
+import { offer, updateSettings, ways, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
 import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
@@ -26,21 +27,42 @@ import { data, reading } from "./world.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
+const sync: Module = { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") }
 const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
+
+class Road implements Transport {
+  readonly state: CarrierState = { phase: "settled", waiting: 0, since: null, says: null, cause: null }
+  rounds = 0
+  readonly #pull: () => void
+  constructor(pull: () => void) { this.#pull = pull }
+  watch() { return () => {} }
+  held() { return [] }
+  choices() { return null }
+  async choose() { return false }
+  async keepBranch() { return false }
+  async followAgain() { return false }
+  place() { return null }
+  use() {}
+  nudge() {}
+  async now() { this.rounds += 1; this.#pull() }
+  suspend() {}
+  async drained() {}
+}
 
 class Desk extends VaultDevice {
   readonly opened: { readonly view?: BoardView }[] = []
   readonly copied: string[] = []
   readonly ground: Ground | undefined
-  constructor(world: World, ground?: Ground) { super(world, [project, anchor, module, ...beside, board], "ada"); this.ground = ground }
+  readonly road: Road | undefined
+  constructor(world: World, ground?: Ground, more: readonly Module[] = [], road?: Road) { super(world, [project, anchor, module, ...beside, board, ...more], "ada"); this.ground = ground; this.road = road }
   override setup() {
     const base = super.setup(), here = { here: this.ground ?? { host: { life: { ended: true } } }, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
-    return { ...base, workspace: { ...base.workspace, name: "Guide" }, services: [...base.services ?? [], offer(screens, here as never), offer(clipboard, { write: async data => { this.copied.push(data.text) } })] }
+    return { ...base, ...this.road && { environment: { device: "computer" as const } }, workspace: { ...base.workspace, name: "Guide" }, services: [...base.services ?? [], offer(screens, here as never), offer(clipboard, { write: async data => { this.copied.push(data.text) } }), ...this.road ? [offer(transport, this.road)] : []] }
   }
 }
 
-async function desk(ground?: Ground) {
-  const world = new World(11), device = new Desk(world, ground)
+async function desk(ground?: Ground, more: readonly Module[] = [], road?: Road) {
+  const world = new World(11), device = new Desk(world, ground, more, road)
   for (const path of ["Guide", "Guide/Parts", "Empty"]) device.vault.seedFolder(path)
   for (const path of ["Guide/Rings.md", "Guide/Parts/Seeds.md", "Plan.md", "Quiet.md"]) device.vault.seed(path, `The words of ${path}`)
   const orbit = await device.open(), { me } = orbit, call = async (operation: object, input: object, options: object = {}) => (await world.finish(me.call(operation as never, input as never, options as never))) as { out: any }
@@ -298,5 +320,27 @@ test("opening the board in a vault of 2,000 notes reads none of them", { tags: [
   const before = device.vault.counts.reads, { titles, lines, close } = await window(await show("Vault/7/Note 7.md"))
   lines()
   deepStrictEqual([titles(), device.vault.counts.reads - before], [["One of many"], 0])
+  close()
+})
+
+test("Fetch now syncs once and then rereads this device: a record that lies only at the other device is on the board after one press", { tags: ["board.refresh"] }, async () => {
+  let far: Desk | undefined
+  const road = new Road(() => { for (const name of far!.disk.names("log")) if (!names.includes(name)) device.disk.put(name, far!.disk.peek(name)!) })
+  const from = await desk(undefined, [sync], road), { world, device, orbit, file, make, show, window, call } = from, names = device.disk.names("log"), rings = await file("Guide/Rings.md")
+  await world.finish(orbit.part("sync").start())
+  await call(updateSettings, { set: { "sync.git": true }, for: "device" })
+  await make("Draw the rings", { files: [rings] })
+  const { titles, close } = await window(await show("Guide/Rings.md"))
+  far = new Desk(world)
+  for (const name of names) far.disk.put(name, device.disk.peek(name)!)
+  far.vault.seed("Guide/Rings.md", "The words of Guide/Rings.md")
+  const other = await far.open()
+  await world.finish(other.me.call(createTask, { title: "Colour the rings", files: [rings] } as never))
+  await world.finish(other.still())
+  device.disk.tell = () => {}
+  deepStrictEqual(titles(), ["Draw the rings"], "nobody has told the board")
+  await call(refreshBoard, {})
+  await world.finish(orbit.still())
+  deepStrictEqual([road.rounds, titles()], [1, ["Colour the rings", "Draw the rings"]])
   close()
 })

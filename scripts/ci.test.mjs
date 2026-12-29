@@ -1482,11 +1482,14 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     const jobBlocks = Object.fromEntries(
       [...jobsSection.matchAll(/^  ([a-z-]+):\n([\s\S]*?)(?=^  [a-z-]+:\n|(?![\s\S]))/gm)].map(match => [match[1], match[2]])
     );
-    const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(\d+)$/gm)].map(match => Number(match[1]));
+    const timeouts = [...text.matchAll(/^\s*timeout-minutes:\s*(.+)$/gm)].map(match => match[1].trim());
     const runners = Object.values(jobBlocks).filter(job => !/^    uses: /m.test(job));
     assert.equal(timeouts.length, runners.length + stepTimeouts, name);
-    for (const job of runners) assert.match(job, /^    timeout-minutes: \d+$/m, name);
-    for (const minutes of timeouts) assert.ok(minutes >= 1 && minutes <= maxTimeout, `${name} timeout ${minutes} exceeds ${maxTimeout} min`);
+    for (const job of runners) assert.match(job, /^    timeout-minutes: (?:\d+|\$\{\{ fromJSON\(inputs\.[a-z_]+\) \}\})$/m, name);
+    for (const value of timeouts) {
+      if (/^\d+$/.test(value)) assert.ok(Number(value) >= 1 && Number(value) <= maxTimeout, `${name} timeout ${value} exceeds ${maxTimeout} min`);
+      else assert.match(value, /^\$\{\{ fromJSON\(inputs\.[a-z_]+\) \}\}$/, name);
+    }
     return { actions, jobBlocks };
   }
 
@@ -1565,19 +1568,32 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
-  auditWorkflow("windows-app.yml", appWorkflow, 1, 3, 10, 2);
-  assert.match(appWorkflow, /- name: Run packaged app checks\n        timeout-minutes: 8\n/);
-  assert.match(appWorkflow, /windows-app\.mjs\n      - name: Run the installer on synthetic vaults\n        if: matrix\.shard == 1\n        timeout-minutes: \d+\n        shell: bash\n        run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"\n      - name: Run packaged app checks\n/);
-  assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n\n/m);
+  const packaged = auditWorkflow("windows-app.yml", appWorkflow, 2, 4, 10, 2);
+  assert.deepEqual(Object.keys(packaged.jobBlocks), ["installer", "app"]);
+  assert.match(packaged.jobBlocks.installer, /run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"/);
+  assert.match(packaged.jobBlocks.installer, /ORBIT_PACKAGE_ONLY: '1'/);
+  assert.doesNotMatch(packaged.jobBlocks.app, /ORBIT_PACKAGE_ONLY/);
+  assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_job_timeout\) \}\}/);
+  assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_step_timeout\) \}\}/);
+  assert.match(packaged.jobBlocks.app, /- name: Run packaged app checks\n        timeout-minutes: \$\{\{ fromJSON\(inputs\.app_step_timeout\) \}\}/);
+  assert.match(packaged.jobBlocks.app, /timeout-minutes: \$\{\{ fromJSON\(inputs\.app_job_timeout\) \}\}/);
+  assert.doesNotMatch(packaged.jobBlocks.app, /installer-app\.mjs/);
+  assert.match(appWorkflow, /^on:\n  workflow_call:\n    inputs:\n      artifact_name:\n        required: true\n        type: string\n      app_jobs:\n        required: true\n        type: string\n      installer_os:\n        required: true\n        type: string\n/m);
+  assert.match(appWorkflow, /include: \$\{\{ fromJSON\(inputs\.app_jobs\) \}\}/);
+  assert.match(appWorkflow, /SHARD: \$\{\{ matrix\.index \}\}\/\$\{\{ matrix\.of \}\}/);
+  assert.match(appWorkflow, /name: orbit-app-\$\{\{ runner\.os \}\}-\$\{\{ matrix\.index \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(appWorkflow, /actions\/download-artifact@[a-f0-9]{40}[^\n]*\n        with:\n          name: \$\{\{ inputs\.artifact_name \}\}/);
-  assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}/);
-  assert.match(packageWorkflow, /uses: \.\/\.github\/workflows\/windows-app\.yml\n    with:\n      artifact_name: \$\{\{ needs\.package\.outputs\.artifact_name \}\}/);
+  assert.doesNotMatch(appWorkflow, /concurrency:|cancel-in-progress:\s*true/);
+  assert.match(packageWorkflow, /outputs:\n      artifact_name: \$\{\{ steps\.stage\.outputs\.artifact_name \}\}\n      app_jobs:/);
+  assert.match(packageWorkflow, /node Obsidian\/orbit\/scripts\/apps\.ts --workflow "\$GITHUB_REF_NAME" >> "\$GITHUB_OUTPUT"/);
+  assert.match(packageWorkflow, /uses: \.\/\.github\/workflows\/windows-app\.yml\n    with:\n      artifact_name: \$\{\{ needs\.package\.outputs\.artifact_name \}\}\n      app_jobs: \$\{\{ needs\.package\.outputs\.app_jobs \}\}/);
   assert.doesNotMatch(appWorkflow, /^  (?:workflow_dispatch|push|schedule|pull_request):/m);
   const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
   assert.deepEqual(Object.keys(pkg.jobBlocks), ["package", "app"]);
-  assert.match(packageWorkflow, /push:\n\s+branches:\s*\[ci\/package\]/);
+  assert.match(packageWorkflow, /push:\n\s+branches:\s*\[ci\/package, ci\/package-try, ci\/package-all\]/);
   assert.doesNotMatch(packageWorkflow, /workflow_dispatch:|schedule:|pull_request:/);
-  assert.match(packageWorkflow, /group: next-package-\$\{\{ github\.sha \}\}/);
+  assert.match(packageWorkflow, /cancel-in-progress:\s*false/);
+  assert.match(packageWorkflow, /group: next-package-\$\{\{ github\.ref_name \}\}-\$\{\{ github\.sha \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(pkg.jobBlocks.app, /needs: \[package\]\n    uses: \.\/\.github\/workflows\/windows-app\.yml/);
   assert.match(pkg.jobBlocks.package, /!github\.event\.deleted && !github\.event\.forced/);
   assert.match(packageWorkflow, /npm ci --ignore-scripts --no-audit --no-fund/);
