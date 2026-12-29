@@ -19,9 +19,10 @@ const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answ
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
-    if (!tr.docChanged) return last;
+    const isExact = EXACT.some(event => tr.isUserEvent(event));
+    if (!tr.docChanged || (!isExact && tr.newDoc.eq(tr.startState.doc))) return last;
     const from = last.count < KEPT ? last : start(tr.startState.doc);
-    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
+    return { doc: tr.newDoc, changes: tr.changes, isExact, answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
 });
 

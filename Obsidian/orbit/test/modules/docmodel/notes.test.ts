@@ -106,6 +106,17 @@ test("a note that comes back to an old text: who reads it now can write, and who
   assert.ok((await notes.patch({ path: PATH, since: now.version, edits, by: AGENT })).ok)
 })
 
+test("an editor that puts the very same words there again has changed nothing: what was read before is still written, and still taken back", { tags: ["docmodel.patch"] }, async () => {
+  const { notes, open: [pane], at, version } = await desk(1), again = () => pane!.dispatch({ changes: { from: 0, to: 1, insert: "#" } })
+  again()
+  const done = await notes.patch({ path: PATH, since: version, edits: [words(at("The first"), "coast", "shore")], by: AGENT, key: "k" })
+  assert.ok(done.ok, JSON.stringify(done))
+  again()
+  const back = await notes.patch({ path: PATH, since: done.version, edits: done.back, by: AGENT, key: "back" })
+  assert.ok(back.ok, JSON.stringify(back))
+  assert.equal(pane!.text, TEXT)
+})
+
 test("a colleague copies a table and changes a row of the old one: nobody can tell which row was read", { tags: ["docmodel.patch"] }, async () => {
   const table = "| Name | State |\n| --- | --- |\n| Bo | open |\n| Eve | done |\n", { pages, notes, open: [pane], at, version } = await desk(1, `${table}\nThe end of it.\n`), later = `${table}\n${table.replace("| Bo | open |", "| Bo | shut |")}\nThe end of it.\n`
   pages.outside(PATH, later)
