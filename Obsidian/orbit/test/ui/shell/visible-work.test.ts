@@ -117,8 +117,9 @@ test("whenTabVisible waits for visibilitychange, layout events or window migrati
     },
   };
 
+  const around = { clock: fakeClock(), report: (error: unknown) => { throw error; } };
   let drawn = 0;
-  whenTabVisible(el, workspace, () => {
+  whenTabVisible(around, el, workspace, () => {
     drawn += 1;
     winA.requestAnimationFrame(() => {});
   });
@@ -130,7 +131,7 @@ test("whenTabVisible waits for visibilitychange, layout events or window migrati
 
   shown = false;
   let secondDraw = 0;
-  whenTabVisible(el, workspace, () => {
+  whenTabVisible(around, el, workspace, () => {
     secondDraw += 1;
     (el.ownerDocument === winB.document ? winB : winA).requestAnimationFrame(() => {});
   });
@@ -146,7 +147,7 @@ test("whenTabVisible waits for visibilitychange, layout events or window migrati
 
   shown = false;
   let cancelledDraw = 0;
-  const stop = whenTabVisible(el, workspace, () => { cancelledDraw += 1; });
+  const stop = whenTabVisible(around, el, workspace, () => { cancelledDraw += 1; });
   assert.equal(workspace.count, 3);
   stop();
   shown = true;

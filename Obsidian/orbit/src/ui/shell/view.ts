@@ -4,10 +4,11 @@ import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
-import { whenTabVisible } from "./visibility.ts";
+import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
 /** What the shell gives the views: their page, their look, and the line of places above those in the middle, until it is told to end. */
 export interface Around {
+  readonly host: VisibilityAround;
   readonly looks: Looks;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
   line(place: HTMLElement, declared: Declared, leaf: WorkspaceLeaf): () => void;
@@ -21,7 +22,7 @@ export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, line }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, stage, line }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -73,7 +74,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       this.title = undefined;
       this.givesWay = true;
       const place = this.#page ?? this.contentEl;
-      this.#wait = whenTabVisible(place, this.app.workspace, () => {
+      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
         this.#wait = null;
         if (shown.signal.aborted) return;
         stage(place, declared, {
