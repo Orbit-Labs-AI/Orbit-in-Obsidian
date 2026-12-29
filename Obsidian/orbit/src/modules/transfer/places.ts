@@ -43,7 +43,7 @@ export const oldPlaces: readonly OldPlace[] = [
 
   // Messages, marks, what has happened
   read("messages", "消息和收件人", "Messages and whom they were for", "vault", /^Collaboration\/records\/notice(?:s|-addresses)\//, "message.old"),
-  read("marks", "已读、归档和稍后提醒标记", "What was read, put away and put off", "vault", /^Collaboration\/state\/accounts\/[^/]+\/(?:notify|identity)--|^Orbit\/data\/state\/(?:notify|personal)--/, "inbox.take-over"),
+  read("marks", "已读、归档和稍后提醒标记", "What was read, archived, and snoozed", "vault", /^Collaboration\/state\/accounts\/[^/]+\/(?:notify|identity)--|^Orbit\/data\/state\/(?:notify|personal)--/, "inbox.take-over"),
   read("told", "这台设备已提醒过的内容", "What this device has announced", "plugins", /^orbit-notify\/delivery\//, "inbox.take-over"),
   read("history", "以前的任务变化", "How tasks changed before", "vault", /^Collaboration\/log\/(?:packs\/)?history\/|^Orbit\/data\/history\//, "activity.old"),
   read("numbers", "以前每天的数字", "The numbers of earlier days", "vault", /^Collaboration\/log\/(?:packs\/)?history\/|^Orbit\/data\/history\//, "metrics.old"),
@@ -75,7 +75,7 @@ export const oldPlaces: readonly OldPlace[] = [
   read("first-events", "最早版本的隐藏记录", "Hidden records of the first builds", "vault", /^\.orbit-collab\/events\//, "transfer.start"),
 
   // What stays where it is
-  left("canvases", "导出的白板", "Exported whiteboards", "vault", /^Collaboration\/records\/canvases\/|^Orbit\/画布\//, file),
+  left("canvases", "导出的白板", "Exported canvases", "vault", /^Collaboration\/records\/canvases\/|^Orbit\/画布\//, file),
   left("reports", "Agent 的报告", "Reports of agents", "vault", /^Collaboration\/reports\//, file),
   left("releases", "旧插件的更新通知", "News about old plugin builds", "vault", /^Collaboration\/records\/releases\//, { zh: "说的是旧插件的版本；新版自己更新。", en: "It is about builds of the old plugins. The new Orbit updates itself." }),
   left("made-files", "旧版生成的说明、目录和索引", "Guides, catalogues and indexes", "vault", /^Collaboration\/(?:README\.md|catalog\.json|store\.json|team\/catalog\.json|records\/tasks\.base|state\/index\/|log\/staging\/)|^Collaboration\/log\/packs\/.+\.index\.json$|^Orbit\/(?:README\.md|store\.json|data\/attachments\.json)$|^Attachments\/清单\.json$/, own),
