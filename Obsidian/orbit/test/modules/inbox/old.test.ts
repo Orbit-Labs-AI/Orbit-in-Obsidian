@@ -96,6 +96,48 @@ test("the marks of dev.23 come over once: read, put away and put off, the old fi
   assert.deepEqual((await list()).filter(one => one.title === "Water the plants").map(one => [one.until, one.read]), [[null, false]]);
 });
 
+test("a dev.23 snapshot identifies a reminder but only a fresh row or subject mark puts it away", { tags: ["inbox.reminder-import"] }, () => {
+  const now = Date.UTC(2026, 11, 29), since = now - HOUR;
+  const row = { id: "due", kind: "task", category: "deadline", targetId: "plants" };
+  const subject = createHash("sha256").update(JSON.stringify([row.kind, row.targetId, row.category])).digest("hex");
+  const one = { since: new Date(since).toISOString() } as Listed;
+  const kept = new Map<string, readonly [unknown, number]>([["s:due", [row, now]]]);
+  const result = () => oldSetFor(one, [row], kept, now);
+  const open = result();
+  kept.set("t:due", [1, since]);
+  assert.deepEqual([open, result()], [null, { read: true }]);
+  for (const key of ["a:due", `as:${subject}`]) {
+    kept.set(key, [since - 1, now]);
+    assert.deepEqual(result(), { read: true });
+    kept.set(key, [since, now]);
+    assert.deepEqual(result(), { away: true });
+    kept.delete(key);
+  }
+});
+
+test("confirmed takeover imports private and shared due marks separately and can retry without changing either", { tags: ["inbox.reminder-import", "inbox.account-marks"] }, async () => {
+  const files: Record<string, string> = {};
+  const { me, world, orbit, list, take, marks: saved } = await alone(files);
+  const shared = await me(createTask, { title: "Shared due date", due: SOON });
+  const { would, out } = await world.finish(orbit.me.call(createTask, { title: "My due date", due: SOON }, { dry: true }));
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: orbit.me.via, op: createTask.id, do: would! }, undefined, undefined, true));
+  const rows = [shared, out].map(({ tasks: [task] }) => {
+    const targetId = task!.slice("task:".length);
+    return { id: oldId("me", [targetId, DEADLINE, SOON]), kind: "task", category: "deadline", targetId };
+  });
+  files[`Orbit/data/state/notify--${DEVICE}.json`] = account(DEVICE, Object.fromEntries(rows.map(({ id }) => [`t:${id}`, [1, Math.floor(world.now)]])));
+  files[`.obsidian/plugins/orbit-notify/delivery/${DEVICE}/state.json`] = delivery("me", rows);
+  assert.deepEqual((await list()).map(row => row.private).sort(), [false, true]);
+  await assert.rejects(world.finish(orbit.me.call(takeOver, {})), { code: "person-only" });
+  assert.deepEqual(saved(), []);
+  assert.deepEqual(await take(), { taken: 2, left: [] });
+  assert.deepEqual((await list()).map(row => row.read), [true, true]);
+  assert.deepEqual([...orbit.me.all(marks)].map(mark => Boolean(mark.$.private)).sort(), [false, true]);
+  const before = saved();
+  assert.deepEqual(await take(), { taken: 0, left: [] });
+  assert.deepEqual(saved(), before);
+});
+
 test("a mark made in Orbit since the switch wins over the old one", { tags: ["inbox.reminder-import"] }, async () => {
   const files: Record<string, string> = {};
   const { me, agent, orbit, list, set, take } = await alone(files);
@@ -103,6 +145,9 @@ test("a mark made in Orbit since the switch wins over the old one", { tags: ["in
   await agent(submitTask, { tasks: [task!], report: "Ordered" }, { expect: orbit.me.get(tasks, task!)!.$.revision });
   const [one] = await list();
   await set(one!, { read: false });
+  await assert.rejects(me(updateEntries, {
+    entries: [{ entry: one!.entry, round: one!.round }], set: { read: true }, ifUnmarked: true,
+  }), { code: "changed" });
   const id = oldId("me", [task!.slice("task:".length), "acceptance"]);
   Object.assign(files, {
     [`Orbit/data/state/notify--${DEVICE}.json`]: account(DEVICE, { [`t:${id}`]: [1, Date.parse(one!.since!)] }),

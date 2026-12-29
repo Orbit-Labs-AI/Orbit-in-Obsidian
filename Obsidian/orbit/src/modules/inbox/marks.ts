@@ -1,7 +1,9 @@
-import { markOf, marks, updateEntries } from "../../contracts/inbox.ts";
+import { limits, markOf, marks, updateEntries } from "../../contracts/inbox.ts";
 import { Refusal, type By, type Eye, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 
-export type MarkChange = Of<typeof updateEntries.input>["set"];
+export type MarkInput = Of<typeof updateEntries.input>;
+export type MarkChange = MarkInput["set"];
+export type MarkBatch = { readonly entries: MarkInput["entries"]; readonly personal: boolean };
 type MarkRecord = Rec<typeof marks>;
 export type MarkState = { readonly read: boolean; readonly away: boolean; readonly until: string | null };
 
@@ -37,24 +39,26 @@ export function readMarkState(
 }
 
 export function applyMarkUpdates(
-  tx: Tx,
-  which: readonly { readonly entry: string; readonly round: string }[],
-  set: MarkChange,
-  options: { readonly alone: boolean; readonly personal: boolean; readonly now: number; readonly maxLaterDays: number },
+  tx: Tx, { entries, personal }: MarkBatch, { set, ifUnmarked }: MarkInput, alone: boolean, now: number,
 ): void {
   if ("until" in set) {
-    const ahead = Date.parse(set.until) - options.now;
-    if (ahead <= 0 || ahead > options.maxLaterDays * DAY) throw new Refusal("wrong-time", updateEntries.refuses["wrong-time"]);
+    const ahead = Date.parse(set.until) - now;
+    if (ahead <= 0 || ahead > limits.laterDays * DAY) throw new Refusal("wrong-time", updateEntries.refuses["wrong-time"]);
   }
-  const { person, agent } = tx.by, { alone, personal } = options;
-  for (const { entry, round } of which) {
+  const { person, agent } = tx.by;
+  for (const { entry, round } of entries) {
     const mark = markOf(person, "read" in set ? agent?.id ?? null : null, entry, alone, personal);
     const patch = "read" in set
       ? { readMark: { round, on: set.read } }
       : "away" in set
         ? { awayMark: { round, away: set.away, until: null } }
         : { awayMark: { round, away: false, until: set.until }, readMark: { round, on: false } };
-    if (!tx.get(marks, mark)) tx.create(marks, { person: alone ? "" : person, ...patch }, { key: mark, ...(personal && { private: true }) });
-    else tx.change(marks, mark, patch);
+    const existing = tx.get(marks, mark);
+    if (!existing) tx.create(marks, { person: alone ? "" : person, ...patch }, { key: mark, ...(personal && { private: true }) });
+    else {
+      if (existing.$.private !== personal) throw new Refusal("private", updateEntries.refuses.private);
+      if (ifUnmarked) throw new Refusal("changed", updateEntries.refuses.changed);
+      tx.change(marks, mark, patch);
+    }
   }
 }
