@@ -1,3 +1,5 @@
+import { fallbackProtection, protectionLimits, validProtectionEntry } from "../../contracts/guard-team.ts";
+
 export interface ProtectionRuleSet {
   readonly paths: readonly string[];
   readonly allow: readonly string[];
@@ -7,35 +9,7 @@ export interface ProtectionRuleSet {
   readonly privateFolder?: string;
 }
 
-export const PROTECTION_MAX_ENTRIES = 200;
-export const PROTECTION_MAX_LENGTH = 200;
-
-export const FALLBACK_PROTECTION: ProtectionRuleSet = Object.freeze({
-  paths: Object.freeze([
-    "AGENTS.md",
-    "README.md",
-    ".agents/",
-    ".github/",
-    ".gitignore",
-    ".gitattributes",
-    ".ignore",
-    ".split-explorer",
-    "guides/",
-    "memory/",
-    "templates/",
-    "tools/",
-  ]),
-  allow: Object.freeze([
-    "memory/members/{login}.md",
-    "memory/members/{login}/",
-    "memory/members/{person}.md",
-    "memory/members/{person}/",
-  ]),
-  topLevel: false,
-  gitHook: false,
-  unproven: false,
-  privateFolder: "",
-});
+export const FALLBACK_PROTECTION: ProtectionRuleSet = fallbackProtection;
 
 const WINDOWS_TRAIL = /(?<![. ])[. ]+(?=\/|$)/g;
 
@@ -48,21 +22,13 @@ export function foldVaultPath(input: string): string {
     .toLowerCase();
 }
 
-export function validProtectionEntry(value: unknown): value is string {
-  if (typeof value !== "string" || !value || value.length > PROTECTION_MAX_LENGTH) return false;
-  if (value.startsWith("/") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) return false;
-  const trimmed = value.endsWith("/") ? value.slice(0, -1) : value;
-  if (!trimmed) return false;
-  return trimmed.split("/").every(part => Boolean(part) && part !== "." && part !== "..");
-}
-
 export function validateProtectionPatch(input: {
   readonly paths?: readonly string[];
   readonly allow?: readonly string[];
 }): { readonly ok: true } | { readonly ok: false; readonly invalid: string } {
   for (const list of [input.paths, input.allow]) {
     if (!list) continue;
-    if (list.length > PROTECTION_MAX_ENTRIES) return { ok: false, invalid: `length>${PROTECTION_MAX_ENTRIES}` };
+    if (list.length > protectionLimits.maxEntries) return { ok: false, invalid: `length>${protectionLimits.maxEntries}` };
     for (const entry of list) {
       if (!validProtectionEntry(entry)) return { ok: false, invalid: entry };
     }
@@ -74,43 +40,14 @@ export function effectiveProtection(
   rules: ProtectionRuleSet | null,
   verified: boolean | null,
 ): { readonly rules: ProtectionRuleSet; readonly fallbackActive: boolean } {
-  if (!rules || verified !== true) {
-    if (rules) {
-      const mergedPaths = new Set<string>([...FALLBACK_PROTECTION.paths, ...rules.paths]);
-      if (rules.privateFolder) mergedPaths.add(`${rules.privateFolder.replace(/\/+$/, "")}/`);
-      return {
-        rules: {
-          paths: [...mergedPaths],
-          allow: FALLBACK_PROTECTION.allow,
-          topLevel: true,
-          gitHook: rules.gitHook,
-          unproven: true,
-          ...(rules.privateFolder ? { privateFolder: rules.privateFolder } : {}),
-        },
-        fallbackActive: true,
-      };
-    }
-    return {
-      rules: { ...FALLBACK_PROTECTION, topLevel: verified !== true },
-      fallbackActive: true,
-    };
-  }
-  if (rules.unproven) {
-    const mergedPaths = new Set<string>([...FALLBACK_PROTECTION.paths, ...rules.paths]);
-    if (rules.privateFolder) mergedPaths.add(`${rules.privateFolder.replace(/\/+$/, "")}/`);
-    return {
-      rules: {
-        paths: [...mergedPaths],
-        allow: FALLBACK_PROTECTION.allow,
-        topLevel: rules.topLevel,
-        gitHook: rules.gitHook,
-        unproven: true,
-        ...(rules.privateFolder ? { privateFolder: rules.privateFolder } : {}),
-      },
-      fallbackActive: true,
-    };
-  }
-  return { rules, fallbackActive: false };
+  if (!rules) return { rules: { ...fallbackProtection, topLevel: verified !== true }, fallbackActive: true };
+  if (verified === true && !rules.unproven) return { rules, fallbackActive: false };
+  const paths = new Set([...fallbackProtection.paths, ...rules.paths]);
+  if (rules.privateFolder) paths.add(rules.privateFolder.replace(/\/+$/, "") + "/");
+  return {
+    rules: { ...rules, paths: [...paths], allow: fallbackProtection.allow, topLevel: verified !== true || rules.topLevel, unproven: true },
+    fallbackActive: true,
+  };
 }
 
 interface CompiledSet {

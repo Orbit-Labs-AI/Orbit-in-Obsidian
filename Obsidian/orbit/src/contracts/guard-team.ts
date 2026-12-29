@@ -108,7 +108,7 @@ export const fallbackProtection = Object.freeze({
 
 export function validProtectionEntry(value: unknown): value is string {
   if (typeof value !== "string" || !value || value.length > protectionLimits.maxLength) return false;
-  if (value.startsWith("/") || value.includes("\\") || /[\u0000-\u001f]/.test(value)) return false;
+  if (value.startsWith("/") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) return false;
   return value.replace(/\/$/, "").split("/").every(part => part && part !== "." && part !== "..");
 }
 
