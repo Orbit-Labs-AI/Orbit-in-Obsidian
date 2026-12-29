@@ -18,25 +18,22 @@ Five modules decide what a person sees in Orbit and how the first hour goes. The
 
 ## How they work together
 
-He Yu keeps the quadrat records of the intertidal station on a laptop of her own and has never used Orbit. After the installation Orbit starts at once and leaves her theme alone. One page, **Orbit is ready**, tells her that the Orbit sign at the bottom right opens the board, the inbox and the settings. It asks the one question that has no default: whether to **Send usage data**. She presses **Take the first steps**, and the guide opens with **First steps** at its top. A quiet prompt in the corner offers Orbit's own look; **Try it** puts it on, and **Undo** would bring her theme back.
+He Yu keeps the quadrat records of the intertidal station on a laptop of her own and has never used Orbit. After installation Orbit starts at once, leaves her theme alone and opens no welcome dialog. A quiet prompt in the corner offers Orbit's own look; **Try it** puts it on, and **Undo** would bring her theme back. She runs **Open the guide** from the command palette, and the guide opens with **First steps** at its top.
 
-She reads the list, then opens the board from the Orbit sign, as the first page told her. The board has not been open on this device before, so a floating card points at the row of layouts under its title. It begins with **Switch the layout**, then **Search and filter**, **Display, group and sort**, **New task** and **Keep the views you use**. She is in a hurry and presses **Skip**. The card closes, and the board counts as seen on this device. In the afternoon she opens the guide again, expands **Module guides** and starts the guide of the board once more. The same card returns at its first step.
+She reads the list, then opens the board from the Orbit sign. The board has not been open on this device before, so a floating card points at the row of layouts under its title. It begins with **Switch the layout**, then **Search and filter**, **Display, group and sort**, **New task** and **Keep the views you use**. She is in a hurry and presses **Skip**. The card closes, and the board counts as seen on this device. In the afternoon she opens the guide again, expands **Module guides** and starts the guide of the board once more. The same card returns at its first step.
 
 Later she types "status bar too crowded" into the search box at the top of the settings. The result is **Status bar items**, which she changes in place: the entry she does not need leaves the bar and stays in the command palette. On the **Features** page she switches off GitHub and the split view, because she has no repository and prefers Obsidian's own file list. Their views and commands disappear, and her notes and records stay. Before she closes the laptop she drags the text width sign in the status bar and sets a wider text. That width belongs to this device, so her phone keeps the default.
 
 ```mermaid
 sequenceDiagram
     participant P as He Yu
-    participant F as First page
     participant G as Guide
     participant B as Board
     participant C as Guide card
     participant S as Settings
     participant L as Window layout
 
-    P->>F: Orbit starts and asks what has no default
-    F-->>P: Where Orbit is, usage data, the first steps
-    P->>G: Take the first steps
+    P->>G: Run Open the guide
     G-->>P: The list of first steps
     P->>B: Open the board
     B->>C: First time on this device
