@@ -26,7 +26,7 @@ async function present<T>(answer: Promise<T>): Promise<T | null> {
   }
 }
 
-export async function replaceFile(target: string, bytes: Uint8Array, files: FileSystem = fs): Promise<void> {
+export async function replaceFile(target: string, bytes: Uint8Array, files: FileSystem = fs, beforeCommit?: () => Promise<void>): Promise<void> {
   const real = await present(files.realpath(target));
   if (real) await files.access(real, fs.constants.W_OK);
   const mode = real ? (await files.stat(real)).mode & 0o777 : 0o666;
@@ -40,9 +40,18 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
     } finally {
       await file.close();
     }
+    if (beforeCommit) await beforeCommit();
     await files.rename(temporary, place);
   } catch (error) {
     await files.rm(temporary, { force: true });
     throw error;
   }
+}
+
+export async function replaceVaultFile(basePath: string, relativePath: string, before: string, text: string, check: () => void) {
+  const target = path.join(basePath, relativePath);
+  await replaceFile(target, new TextEncoder().encode(text), fs, async () => {
+    if (await fs.readFile(target, "utf8") !== before) throw new Error("Plugin settings changed while switching");
+    check();
+  });
 }
