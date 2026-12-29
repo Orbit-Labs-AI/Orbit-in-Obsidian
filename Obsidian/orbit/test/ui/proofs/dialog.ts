@@ -534,52 +534,80 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual(restored.slice(0, 2), moved.slice(0, 2), `moved keeps its place when window grows again`);
     await screen.key("Escape");
   } },
-  { name: "a dialog opened by itself or by pointer shows no ring on its first button, while a keyboard user sees where he is from the first key", async run({ screen }) {
+  { name: "what Enter does first is what the eye sees: filled button without a field, named first focus visibly, and delayed keyboard open keeps its ring", async run({ screen }) {
     const setup = () => {
       const { createElement: e, Button, UnfoldingAction } = orbit;
+      const ran: string[] = [];
       const openButtons = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
         orbit.openDialog(ground, life, {
           key: "ready:test", title: ["Orbit 可以用了", "Orbit is ready"], width: "small", start: {},
           draw: form => e("div", { class: "orbit" },
-            e(UnfoldingAction, { icon: "check", label: ["打开看板", "Open the board"], words: "shown", onPress: () => {} }),
-            e(Button, { label: ["开始使用", "Start"], tone: "main", onPress: () => { form.layer.close("done"); } })),
+            e(UnfoldingAction, { icon: "check", label: ["打开看板", "Open the board"], words: "shown", onPress: () => { ran.push("board"); form.layer.close("done"); } }),
+            e(Button, { label: ["开始使用", "Start"], tone: "main", onPress: () => { ran.push("start"); form.layer.close("done"); } })),
         });
       };
-      Object.assign(window, { openButtons });
-      orbit.stand("ready-host", (ground, life) => e(Button, { label: ["触发", "Open"], onPress: () => { openButtons(ground, life); } }), "padding:20px");
+      const openNamed = (ground: Parameters<typeof orbit.openDialog>[0], life: Parameters<typeof orbit.openDialog>[1]) => {
+        orbit.openDialog(ground, life, {
+          key: "named:test", title: ["任务", "Task"], width: "small", start: {},
+          heading: () => e("div", { class: "orbit-text", tabIndex: 0, "data-first": "" }, "定稿第三章"),
+          draw: () => e(Button, { label: ["完成", "Done"], tone: "main", onPress: () => { ran.push("done"); } }),
+        });
+      };
+      Object.assign(window, { ran, openButtons, openNamed });
+      orbit.stand("ready-host", (ground, life) => [
+        e(Button, { label: ["触发", "Open"], onPress: () => { openButtons(ground, life); } }),
+        e(Button, { label: ["慢开", "Slow"], onPress: () => { setTimeout(() => openButtons(ground, life), 650); } }),
+        e(Button, { label: ["命名", "Named"], onPress: () => { openNamed(ground, life); } }),
+      ], "padding:20px");
     };
     const focusState = () => screen.run(() => {
       const active = document.activeElement as HTMLElement | null;
-      const hasRing = (el: Element | null) => Boolean(el && getComputedStyle(el).outlineStyle !== "none" && parseFloat(getComputedStyle(el).outlineWidth) > 0);
+      const hasRing = (el: Element | null) => {
+        if (!el) return false;
+        const cs = getComputedStyle(el);
+        return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || (el.classList.contains("orbit-text") && cs.boxShadow !== "none");
+      };
       return {
         text: active?.textContent ?? "",
         ring: hasRing(active),
         anyButtonRing: [...document.querySelectorAll(".orbit-dialog button")].some(hasRing),
       };
     });
+    const takeRan = () => screen.run(() => (window as unknown as { ran: string[] }).ran.splice(0));
     await screen.run(setup);
+
     await screen.run(() => { (window as unknown as { openButtons: (g: unknown, l: unknown) => void }).openButtons(orbit.grounds.get("ready-host")!, orbit.lives.get("ready-host")!); });
     await screen.rest(60);
-    assert.deepEqual(await focusState(), { text: "打开看板", ring: false, anyButtonRing: false }, "programmatic open shows no ring on first button");
-    await screen.key("Shift");
-    assert.deepEqual(await focusState(), { text: "打开看板", ring: true, anyButtonRing: true }, "first key immediately lights the focused button");
-    await screen.key("Tab");
-    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "Tab advances with ring visible");
-    await screen.key("Escape");
-    await screen.rest(50);
-
-    await screen.click(await screen.at("#ready-host button"));
-    await screen.rest(60);
-    assert.deepEqual(await focusState(), { text: "打开看板", ring: false, anyButtonRing: false }, "pointer open shows no ring on first button");
-    await screen.key("Tab");
-    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "first Tab after pointer open lights the next button");
-    await screen.key("Escape");
-    await screen.rest(50);
-
-    await screen.run(() => { document.querySelector<HTMLElement>("#ready-host button")!.focus(); });
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "programmatic open focuses filled Start without a ring");
     await screen.key("Enter");
     await screen.rest(60);
-    assert.deepEqual(await focusState(), { text: "打开看板", ring: true, anyButtonRing: true }, "keyboard open lights the first button immediately");
+    assert.deepEqual([await takeRan(), await screen.run(there)], [["start"], false], "first Enter runs Start, never Open the board");
+
+    await screen.click(await screen.at("#ready-host button", 0));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: false, anyButtonRing: false }, "pointer open focuses filled Start without a ring");
+    await screen.key("Shift");
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "first key lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[0]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open lights Start immediately");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => { document.querySelectorAll<HTMLElement>("#ready-host button")[1]!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(720);
+    assert.deepEqual(await focusState(), { text: "开始使用", ring: true, anyButtonRing: true }, "keyboard open delayed by 650 ms still lights Start");
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.click(await screen.at("#ready-host button", 2));
+    await screen.rest(60);
+    assert.deepEqual(await focusState(), { text: "定稿第三章", ring: true, anyButtonRing: false }, "maker-named non-field first focus stays visibly ringed even on pointer open");
     await screen.key("Escape");
   } },
 ];

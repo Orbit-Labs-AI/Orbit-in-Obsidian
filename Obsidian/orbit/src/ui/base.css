@@ -101,7 +101,8 @@
     --orbit-ground: var(--modal-background);
   }
 
-  .orbit:focus-visible {
+  .orbit:focus-visible,
+  .orbit[data-show-focus]:focus {
     outline: 2px solid var(--orbit-focus);
     outline-offset: 1px;
     border-radius: var(--radius-s);
