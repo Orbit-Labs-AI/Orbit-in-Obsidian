@@ -94,6 +94,7 @@ export const viewAnswer = operation({
     how: orNull(one(["reply", "comment", "below", "instead"])),
     was: orNull(passage),
     now: orNull(passage),
+    over: orNull(passage),
     seen: orNull(text(80)),
   }),
   refuses: { "no-answer": answerRefusals["no-answer"], "being-written": answerRefusals["being-written"] },
