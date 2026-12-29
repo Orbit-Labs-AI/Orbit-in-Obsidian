@@ -14,6 +14,7 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { device } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
+import { modelHost } from "../../kit/models.ts";
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Program } from "../agent/bench.ts";
@@ -39,7 +40,7 @@ export class Mac {
   identity!: IdentityReads;
   ui?: ReturnType<typeof domHost>;
   worker?: Lab;
-  provider?: { net: Net; secrets: Secrets };
+  provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
   kind: "team" | "solo" = "team";
   constructor(name: string, seed: number) {
@@ -69,14 +70,14 @@ export class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),
-      ...this.tasks ? modules.filter(({ of }) => ["detail", "editor", "project", "task"].includes(of.id)) : [],
+      ...this.tasks ? modules.filter(({ of }) => ["access", "detail", "editor", "project", "task"].includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
       ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.provider || of.id !== "standindoor")) : [sample],
       ...this.provider ? modules.filter(({ of }) => of.id === "auth" || of.id === "model") : [],
     ], { environment: { device: "computer" }, workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
-      services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets)] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });
+      services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });
     await this.orbit.caughtUp();
     await this.orbit.me.call(getIdentity, {});
     this.orbit.me.items(answering, ([item]) => { if (item?.code) this.answers = item.code; });

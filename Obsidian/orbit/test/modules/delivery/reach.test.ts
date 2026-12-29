@@ -428,6 +428,7 @@ for (const scenario of ["approved", "withdrawn at the wire", "never consented"] 
     }
   };
   const { alice, bob } = await pair(t, undefined, lab, {
+    signal: end.signal,
     net: Object.assign(Object.create(web.service) as Net, { open }),
     secrets: { get: async name => ring.get(name), set: async (name, value) => { if (value === null) ring.delete(name); else ring.set(name, value); } },
   });
