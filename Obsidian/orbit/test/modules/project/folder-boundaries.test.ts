@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
 import { connectProject, createProject, getHome, moveFolder, projects, updateProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
-import { undo, type Of, type Setup } from "../../../src/kernel/index.ts";
+import { Refusal, undo, updateSettings, type Of, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { folderKey } from "../../../src/shared/home.ts";
 import { Hub, type Kind } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
-const parts = modules.filter(m => ["access", "project", "task", "detail", "editor"].includes(m.of.id));
+const parts = modules.filter(m => ["access", "guard", "project", "task", "detail", "editor"].includes(m.of.id));
 
 class Desk extends VaultDevice {
   readonly team: boolean;
@@ -25,6 +26,9 @@ class Desk extends VaultDevice {
   }
   async start() {
     await this.open();
+    if (this.team && !this.orbit.me.setting(privateFolder)) {
+      await this.world.finish(this.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Journals" } }, { press: this.orbit.press() }));
+    }
     await this.world.finish(this.orbit.part("project").start());
     await this.settle();
   }
@@ -67,10 +71,13 @@ test("two offline spellings of a folder make one removable assignment, including
   await b.close();
   await b.start();
   for (const desk of [a, b]) assert.deepEqual(desk.paths(guide).map(folderKey), ["guides/café"]);
-  await b.bind(guide, [], ["GUIDES/Café"]);
+  b.vault.moveFolder("guides/Cafe\u0301", "guides/Tea");
+  await b.settle();
+  assert.deepEqual(b.paths(guide), ["guides/Tea"]);
+  await b.bind(guide, [], ["GUIDES/Tea"]);
   await meet();
   assert.deepEqual(a.paths(guide), []);
-  assert.ok(b.vault.has("guides/Cafe\u0301"));
+  assert.ok(b.vault.has("guides/Tea"));
 });
 
 test("rival offline claims stay visible on both devices but an already known owner blocks a third", async t => {
@@ -139,6 +146,10 @@ test("two rapid folder renames, a repeated notification and the reverse move kee
   await d.settle();
   assert.deepEqual(d.paths(id), ["A/Maps"]);
   await assert.rejects(d.bind(id, ["Private/Work/Maps"]), { code: "private" });
+  d.vault.seedFolder("Guides/Journals");
+  d.vault.seed("Guides/Journals/Personal.md", "Not for the team");
+  assert.equal((await d.register()).privacy("Guides/Journals/Personal.md", d.orbit.me), "private");
+  await assert.rejects(d.bind(id, ["Guides/Journals"]), { code: "private" });
 });
 
 test("a parent renamed on one device includes a subfolder added on another before either saw the other change", async t => {
@@ -195,16 +206,24 @@ test("a member who loses the maintainer role cannot change folders directly, thr
   assert.ok(act);
   orbit.setRole(null);
   const input = { project, folders: { add: ["B"] } };
-  await assert.rejects(world.finish(orbit.me.call(connectProject, input, { press: orbit.press() })), /maintainer/i);
+  const denials: string[] = [];
+  const refused = (error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    assert.equal(error.code, "not-allowed");
+    denials.push(error.says.en);
+    return true;
+  };
+  await assert.rejects(world.finish(orbit.me.call(connectProject, input, { press: orbit.press() })), refused);
   const agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
-  await assert.rejects(world.finish(agent.call(connectProject, input)), /maintainer/i);
-  await assert.rejects(world.finish(orbit.me.call(undo, { act })));
+  await assert.rejects(world.finish(agent.call(connectProject, input)), refused);
+  await assert.rejects(world.finish(orbit.me.call(undo, { act })), refused);
   assert.deepEqual(d.paths(project), ["A"]);
   const rename = await world.finish(orbit.me.call(updateProject, { project, set: { name: "Renamed" } }));
   assert.ok(rename.act);
   const bob = orbit.as({ person: "bob" }, "window");
   await assert.rejects(world.finish(bob.call(undo, { act: rename.act })));
   assert.equal(d.row(project).name, "Renamed");
+  for (const text of denials) assert.match(text, /maintainer/i);
 });
 
 test("a new task takes its note's deepest project only when no project or parent was named", async t => {
