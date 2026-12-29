@@ -15,11 +15,11 @@ export class ExportModule {
   readonly ui: Pick<Screens, "host" | "here">;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
-    this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
+  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+    this.adapter = adapter;
     this.wordAdapter = wordAdapter;
     this.ui = ui;
-    this.pdf = new ExportPdfModule(this.adapter, memory);
+    this.pdf = new ExportPdfModule(this.adapter, memory, () => ui.host.language.peek());
   }
 
   get settings(): PdfSettings { return this.pdf.settings; }
@@ -67,7 +67,7 @@ export class ExportModule {
 
   run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
     return runExportOperation(input, {
-      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
+      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
       rememberDir: dir => this.pdf.rememberSettings(null, dir),
       fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
     });

@@ -315,7 +315,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
       resources.desktopLoads++;
       return desktopBackend;
     },
-    getLanguage: () => language,
+
     getVaultName: () => "TestVault",
     getVaultConfig: key => opts.vaultConfig?.[key],
     readOldChoices: async () => ({ ...legacyData, ...storedOwnData }),

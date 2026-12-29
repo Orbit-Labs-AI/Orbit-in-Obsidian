@@ -89,6 +89,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const emitted: Surroundings[] = [];
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
+    language: () => "en",
     app: fakeApp as any,
     clock: device.clock,
     borrowed,

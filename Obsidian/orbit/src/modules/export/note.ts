@@ -339,7 +339,9 @@ function asStringList(value: unknown): string[] | undefined {
   return [single];
 }
 
-function detectLanguage(text: string): StillLanguage {
+export function noteLanguage(text: string, stated?: unknown): StillLanguage {
+  const explicit = asString(stated);
+  if (explicit) return explicit;
   let cjk = 0;
   let latin = 0;
   for (let i = 0; i < text.length; i++) {
@@ -1771,10 +1773,9 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
   let bodySample = "";
   walkStill(blocks, { run: run => { if (run.is === "text") bodySample += run.text + " "; } });
 
-  const propLang = asString(propMap["language"] ?? propMap["lang"]);
   const titleFromProp = asString(propMap["title"]);
   const title = titleFromProp ?? ways.title;
-  const language: StillLanguage = ways.language ?? propLang ?? detectLanguage((title ?? "") + " " + bodySample);
+  const language: StillLanguage = ways.language ?? noteLanguage((title ?? "") + " " + bodySample, propMap["language"] ?? propMap["lang"]);
   const isZh = language.toLowerCase().startsWith("zh");
 
   const authorList = asStringList(propMap["author"] ?? propMap["authors"]);

@@ -323,7 +323,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
     const written = new Map<string, Uint8Array>();
     const mod = new ExportPdfModule({
       ...adapter,
-      getLanguage: () => "en",
+
       availability: () => ({ available: true }),
       desktop: async () => ({
         zlib: { inflate: b => b, deflate: b => b },
@@ -335,7 +335,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
         folder: async () => { throw new Error("unused"); },
         dirnamePath: p => p,
       }),
-    }, { read: () => null, write: async () => {} });
+    }, { read: () => null, write: async () => {} }, () => "en");
     mod.setDocumentFactory((files, title) => ({
       files,
       title,

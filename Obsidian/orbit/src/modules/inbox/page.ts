@@ -80,9 +80,9 @@ export const page = (context: Context): Draw => (screen, stay) => {
     const focusRow = (entry: string) => { life.frame(() => { (el.querySelector<HTMLElement>(`[data-id=${CSS.escape(entry)}]`) ?? el.querySelector<HTMLElement>("[data-id][tabindex='0']"))?.focus(); }); };
     const closeReply = () => { const one = replying.peek(); replying.value = null; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
-      const writes = sourceOf(one)!.reply!(one, stay), label = fill(words.answer, { title: one.title })[language.value === "zh" ? 0 : 1];
+      const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
-        ...writes, shape: "short", label, hint: label, sendLabel: words.reply[language.value === "zh" ? 0 : 1], onCancel: closeReply,
+        ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => { const done = await writes.send(...said); if ("done" in done) closeReply(); return done; },
       });
       own.frame(() => { field.focus("end"); });
@@ -144,7 +144,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
         title: words.title,
         tools: some && of.value === "waiting" && answer.counts.unread > 0 && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
         controls: some ? [h(Segmented, { label: words.which, options: options.value, value: of }), h(PlainField, { label: words.search, placeholder: words.search, value: search, place: "cell", icon: "search", kind: "words" })] : [],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
       !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),

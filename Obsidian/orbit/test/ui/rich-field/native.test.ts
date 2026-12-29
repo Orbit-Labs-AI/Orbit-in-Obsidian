@@ -246,7 +246,7 @@ test("nativeCore tears down a half-made editor if set() throws and sets fresh un
     parent: fakeParent as never,
     shape: "short" as const,
     text: "init",
-    hint: "",
+    hint: [],
     enterSends: false,
     sends: false,
     note: () => "",

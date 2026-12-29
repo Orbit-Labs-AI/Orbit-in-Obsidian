@@ -17,8 +17,8 @@ const CATALOG: Readonly<Record<string, string>> = Object.freeze({
 
 export type TranslateFn = (key: string, values?: Record<string, string | number>) => string;
 
-export function createTranslator(isChinese: () => boolean): TranslateFn {
-  return (key, values = {}) => (isChinese() ? CATALOG[key] ?? key : key).replace(/\{(\w+)\}/g, (match, name: string) => String(values[name] ?? match));
+export function createTranslator(language: () => "zh" | "en"): TranslateFn {
+  return (key, values = {}) => (language() === "zh" ? CATALOG[key] ?? key : key).replace(/\{(\w+)\}/g, (match, name: string) => String(values[name] ?? match));
 }
 
 /** An error as a person reads it. */

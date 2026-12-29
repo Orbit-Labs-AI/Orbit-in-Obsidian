@@ -51,7 +51,8 @@ if (scenario === "first") {
   step("a new vault shows the page once, with everything running behind it", async () => {
     await hand.until("the page stands", stands, "never text, titles, paths or names");
     const words = await hand.run(page);
-    assert.match(words, /Orbit speaks .* Orbit sends/);
+    assert.match(words, /Orbit sends/);
+    assert.doesNotMatch(words, /Orbit speaks/);
     assert.doesNotMatch(words, /team|member|colleague/i);
     assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));
   });
@@ -73,10 +74,10 @@ if (scenario === "first") {
   });
 } else if (scenario === "again") {
   step("Obsidian ends while the page stands: it comes once more, and a press outside closes it", async () => {
-    await hand.until("the page stands", stands, "Orbit speaks");
+    await hand.until("the page stands", stands, "Orbit sends");
     pane = hand; await session.relaunch();
     await ready();
-    await hand.until("the page stands again", stands, "Orbit speaks");
+    await hand.until("the page stands again", stands, "Orbit sends");
     for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, x: 8, y: 300, button: "left", clickCount: 1 });
     await hand.until("the page is gone", gone);
     pane = hand; await session.relaunch();

@@ -14,7 +14,7 @@ import { setAccessibleLabel } from "./frame.ts";
 import { noteInfoOf, paneIdOf, paragraphAt } from "./paragraph.ts";
 import { picksOf } from "./picks.ts";
 import { fieldLife } from "./ports.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { FIELD_WORDS, say } from "./words.ts";
 
 export interface NotePanelsPaneHandle {
   sync(): void;
@@ -110,7 +110,7 @@ class NotePanelWidget extends WidgetType {
     });
     if (!drawn) {
       life.end();
-      body.textContent = say(FIELD_WORDS.panelFailed, detectLanguage(doc.defaultView));
+      this.#endLife = calls.language.subscribe(now => { body.textContent = say(FIELD_WORDS.panelFailed, now); });
     }
     return host;
   }

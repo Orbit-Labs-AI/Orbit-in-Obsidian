@@ -4,7 +4,7 @@ import { isComposingKey } from "./core.ts";
 import { FuzzySuggestModal, Scope, type EditorCommand, type InternalApp } from "./internals.ts";
 import { fieldLife } from "./ports.ts";
 import type { Shape } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { standalone, type FieldLocale, FIELD_WORDS, say } from "./words.ts";
 
 export interface FieldMenuSpec {
   readonly title: string;
@@ -379,7 +379,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
   constructor(
     app: App,
     items: readonly EditorCommand[],
-    win: Window | null,
+    language: FieldLocale,
     restore: () => boolean,
     run: (command: EditorCommand) => void,
     signal: AbortSignal,
@@ -393,9 +393,10 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
       this.#aborted = true;
       this.close();
     };
-    const lang = detectLanguage(win);
-    this.setPlaceholder(say(FIELD_WORDS.palettePlaceholder, lang));
-    this.emptyStateText = say(FIELD_WORDS.paletteEmpty, lang);
+    this.#life.own(language.subscribe(now => {
+      this.setPlaceholder(say(FIELD_WORDS.palettePlaceholder, now));
+      this.emptyStateText = say(FIELD_WORDS.paletteEmpty, now);
+    }));
   }
 
   override onOpen(): void {
@@ -433,7 +434,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
 export function openTextCommandPalette(
   app: InternalApp,
   shape: Shape,
-  win: Window | null,
+  language: FieldLocale | null,
   restoreFocus: () => boolean,
   signal: AbortSignal,
 ): FuzzySuggestModal<EditorCommand> | null {
@@ -442,7 +443,7 @@ export function openTextCommandPalette(
   const modal = new TextCommandModal(
     app,
     items,
-    win,
+    language ?? standalone,
     restoreFocus,
     command => {
       if (signal.aborted) return;
@@ -456,6 +457,7 @@ export function openTextCommandPalette(
 }
 
 export interface ScopeOptions {
+  readonly language?: FieldLocale | undefined;
   readonly shape: Shape;
   readonly allowCommands: boolean;
   readonly restoreFocus: () => boolean;
@@ -493,7 +495,6 @@ function hotkeysOf(app: InternalApp, id: string): readonly Hotkey[] {
 function buildFieldScope(
   app: InternalApp,
   view: EditorView,
-  win: Window | null,
   options: ScopeOptions,
 ): Scope {
   const scope = new Scope(undefined);
@@ -530,7 +531,7 @@ function buildFieldScope(
   for (const { modifiers, key } of bindings) {
     scope.register(modifiers, key, event => {
       if (isComposingKey(event, view)) return true;
-      openTextCommandPalette(app, options.shape, win, options.restoreFocus, options.signal);
+      openTextCommandPalette(app, options.shape, options.language ?? standalone, options.restoreFocus, options.signal);
       return false;
     });
   }
@@ -552,7 +553,7 @@ export function attachFieldScope(
   const enter = (): void => {
     if (options.signal.aborted) return;
     if (!scope) {
-      scope = buildFieldScope(internal, view, win, options);
+      scope = buildFieldScope(internal, view, options);
       app.keymap.pushScope(scope);
     }
     if (!rootGuard && app.scope) {

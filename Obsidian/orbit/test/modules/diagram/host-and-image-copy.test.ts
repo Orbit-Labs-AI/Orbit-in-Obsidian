@@ -324,7 +324,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       mermaidLoadCalls = 0;
       const runtime = createObsidianDiagramAdapter({
         app: app as App,
-        getLanguage: () => lang,
+        language: () => lang,
         onDiagnostic: e => diagnostics.push(e),
         globalObject: globalObj,
         cssText: ".pele {}",
@@ -388,7 +388,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       assert.equal(fullBtn?.getAttribute("aria-label"), "全尺寸查看");
 
       lang = "en";
-      for (const fn of wsHandlers.get("orbit-language:changed") ?? []) fn();
+      runtime.host.followLanguage();
       assert.equal(copyBtn?.getAttribute("aria-label"), "Copy image");
       assert.equal(fullBtn?.getAttribute("aria-label"), "Full size");
 

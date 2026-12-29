@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
@@ -362,11 +363,11 @@ class TestableComposer extends OrbitComposer {
   }
 }
 
-function makeHost(): { readonly app: App; readonly owner: InstanceType<typeof Component> } {
+function makeHost() {
   const owner = new Component();
   owner.load();
   const app = { vault: { getFileByPath: () => null } } as unknown as App;
-  return { app, owner };
+  return { app, owner, language: signal("en" as const) };
 }
 
 test("OrbitText.settle saves clean edits, awaits in-flight saves including changed retries, and avoids double-send on onunload", async () => {

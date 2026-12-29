@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Language } from "@codemirror/language";
@@ -14,7 +15,7 @@ const {
   look,
   lookAgain,
 } = await import("../../../src/ui/rich-field/internals.ts");
-const { detectLanguage, FIELD_WORDS, say } = await import("../../../src/ui/rich-field/words.ts");
+const { FIELD_WORDS, say } = await import("../../../src/ui/rich-field/words.ts");
 
 function makeFakeEnv(options: {
   readonly readOnlyActiveEditor?: boolean;
@@ -210,16 +211,16 @@ test("look unloads probe embed in finally when editMode is missing and destroys 
   assert.equal(look(missingEditMode.app).gone[0]?.name, "embed.editMode after embed.showEditor()");
 });
 
-test("words catalog defaults to Chinese and provides non-empty bilingual zh/en pairs", () => {
-  assert.equal(detectLanguage(undefined), "zh");
-  assert.equal(
-    detectLanguage({ localStorage: { getItem: () => "zh" }, document: { documentElement: { lang: "en" } } } as never),
-    "zh",
-  );
-  assert.equal(
-    detectLanguage({ localStorage: { getItem: () => "en" }, document: { documentElement: { lang: "zh" } } } as never),
-    "en",
-  );
+test("a cached reason follows the interface language without probing the editor again", () => {
+  const { app } = makeFakeEnv({ omitEditMode: true });
+  const language = signal<"zh" | "en">("en");
+  const first = look(app, language);
+  assert.equal(first.gone[0]?.without, say(FIELD_WORDS.missingPlain, "en"));
+  language.value = "zh";
+  assert.equal(first.gone[0]?.without, say(FIELD_WORDS.missingPlain, "zh"));
+});
+
+test("the field catalog provides non-empty bilingual pairs", () => {
   for (const [key, pair] of Object.entries(FIELD_WORDS)) {
     assert.ok(say(pair, "zh").length > 0, `${key} zh`);
     assert.ok(say(pair, "en").length > 0, `${key} en`);

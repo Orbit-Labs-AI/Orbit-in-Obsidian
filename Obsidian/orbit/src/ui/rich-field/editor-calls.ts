@@ -1,13 +1,18 @@
 import type { ChangeDesc, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
+import { standalone, type FieldLocale } from "./words.ts";
+
 export type EditorReport = (where: string, error: unknown, owner: string) => void;
 
 export class EditorCalls {
   readonly #seen = new Set<string>();
   readonly #report: EditorReport | undefined;
 
-  constructor(report?: EditorReport) {
+  readonly language: FieldLocale;
+
+  constructor(report?: EditorReport, language = standalone) {
+    this.language = language;
     this.#report = report;
   }
 

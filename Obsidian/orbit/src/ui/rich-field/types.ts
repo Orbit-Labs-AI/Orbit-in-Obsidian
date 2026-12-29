@@ -6,6 +6,7 @@ export type Shape = "line" | "short" | "long";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
 
 export interface FieldHost {
+  readonly language?: import("./words.ts").FieldLocale;
   readonly app: App;
   readonly owner: Component;
 }

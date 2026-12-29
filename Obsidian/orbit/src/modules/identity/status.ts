@@ -1,3 +1,4 @@
+import type { Host } from "../../ui/host.ts";
 import { devices, identityChanged, known } from "../../contracts/identity.ts";
 import type { Here, IdentityReads } from "../../contracts/identity.ts";
 import type { Stay } from "../../kernel/index.ts";
@@ -17,14 +18,15 @@ export function pending(info: Here, waitingName: WaitingName): Words | null {
 export function drawStatus(
   reads: IdentityReads,
   waitingName: WaitingName,
-  language: "zh" | "en",
+  language: Host["language"] | undefined,
 ): (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => void {
   return (stay, show) => {
     const update = () => {
       const words = pending(reads.here(), waitingName);
-      show(words ? { words: words[language === "zh" ? 0 : 1], tone: "attention" } : { words: "" });
+      show(words ? { words: stay.say({ zh: words[0], en: words[1] }), tone: "attention" } : { words: "" });
     };
-    update();
+    if (language) stay.signal.addEventListener("abort", language.subscribe(update), { once: true });
+    else update();
     stay.on(identityChanged, update);
     stay.live(known, {}, update);
     stay.live(devices, {}, update);

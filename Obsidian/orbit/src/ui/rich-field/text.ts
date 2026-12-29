@@ -76,7 +76,7 @@ export class OrbitText extends Writer implements Text {
 
   constructor(host: FieldHost, parent: HTMLElement, options: TextOptions, shared: Shared) {
     super(host, options, shared);
-    this.syncLanguage(parent);
+
     this.attachFrame(parent);
     this.#base = options.base;
     this.#onTick = options.onTick;
@@ -87,9 +87,7 @@ export class OrbitText extends Writer implements Text {
     this.el.setAttribute("data-shape", shape);
     this.el.setAttribute("tabindex", "0");
     this.el.setAttribute("role", "group");
-    if (this.fieldFrame?.ids?.label) this.el.setAttribute("aria-labelledby", this.fieldFrame.ids.label);
-    else setAccessibleLabel(this.el, options.label, this.el);
-    this.el.setAttribute("aria-description", say(FIELD_WORDS.enterToEdit, this.language));
+
     parent.appendChild(this.el);
 
     this.#rest = doc.createElement("div");
@@ -106,7 +104,7 @@ export class OrbitText extends Writer implements Text {
       this.#onTick
         ? (box, event) =>
             handleCheckboxTick(box, event, {
-              el: this.#rest,
+              el: this.#rest, language: () => this.language,
               text: () => this.#base.text,
               onTick: this.#onTick!,
               isBusy: () => Boolean(this.writing.views.size || this.writing.away),
@@ -160,6 +158,16 @@ export class OrbitText extends Writer implements Text {
       }
     });
 
+    const translate = () => {
+      if (this.fieldFrame?.ids?.label) this.el.setAttribute("aria-labelledby", this.fieldFrame.ids.label);
+      else setAccessibleLabel(this.el, options.label, this.el);
+      this.el.setAttribute("aria-description", say(FIELD_WORDS.enterToEdit, this.language));
+      const hint = this.#rest.querySelector<HTMLElement>(".orbit-hint");
+      if (hint) hint.textContent = options.hint ?? "";
+      this.refresh();
+    };
+    if (host.language) this.register(host.language.subscribe(translate));
+    else translate();
     void this.#draw();
   }
 

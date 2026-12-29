@@ -62,7 +62,7 @@ export default implement(editorModule, context => {
     void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
   });
   context.defer(stopIdentity);
-  const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
+  const language = (): "zh" | "en" => (context.say({ zh: "中文", en: "English" }) === "English" ? "en" : "zh");
   const actor = () => {
     const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {
       me: context.me,

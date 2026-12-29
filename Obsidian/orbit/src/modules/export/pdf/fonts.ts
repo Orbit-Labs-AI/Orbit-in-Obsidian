@@ -110,7 +110,7 @@ export function applyCjkFonts(
     else patch.node.style.removeProperty("font-family");
   }
   const doc = root.ownerDocument;
-  const fonts = cjkFallbackFonts(custom, isMacOS, win.navigator?.languages, doc);
+  const fonts = cjkFallbackFonts(custom, isMacOS, [doc.documentElement.lang], doc);
   if (!fonts) return [];
   const marker = fonts.split(",")[0]!.replace(/["']/g, "").trim().toLowerCase();
   const needsFallback = (current: string) => current && !current.toLowerCase().includes(marker);

@@ -26,7 +26,7 @@ const WORDS = {
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
-export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
+export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly language: () => Language; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
 export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
@@ -126,8 +126,8 @@ class FullViewModal extends Modal {
 }
 
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
-  const { app, getLanguage, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
-  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = getLanguage() === "zh" ? "zh" : "en";
+  const { app, language, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
+  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = language();
   let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
   let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0, checkRunId = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
@@ -137,7 +137,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>();
   const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
 
-  const words = () => WORDS[getLanguage() === "zh" ? "zh" : "en"];
+  const words = () => WORDS[language()];
   const diag = (level: "warn" | "perf", event: string, ms?: number, data?: Record<string, unknown>) => {
     const entry: DiagramDiagnostic = { level, event: `diagrams.${event}`, ...(ms !== undefined ? { ms } : {}), ...(data ? { data } : {}) };
     onDiagnostic?.(entry);
@@ -412,7 +412,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (themeChanged) { styleVersion += 1; this.redrawAll(false); }
     },
     followLanguage() {
-      const next: Language = getLanguage() === "zh" ? "zh" : "en";
+      const next: Language = language();
       if (next === shownLang) return false;
       shownLang = next;
       refreshAllTools();
@@ -448,8 +448,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
         ws.on("window-open" as never, ((win: { doc?: Document }, opened?: Window) => { const d = win?.doc ?? opened?.document; if (d) markBody(d); }) as never),
         ws.on("window-close" as never, ((win: { win?: Window }, closed?: Window) => { const w = win?.win ?? closed; if (w) { lazyObservers.get(w)?.disconnect(); lazyObservers.delete(w); } }) as never),
         ws.on("orbit-split-view:changed" as never, (() => redrawFolderMaps()) as never),
-        ws.on("orbit-language:changed" as never, (() => host.followLanguage()) as never),
-        ws.on("orbit-personal:loaded" as never, (() => host.followLanguage()) as never),
+
       );
     }
     ws?.onLayoutReady?.(() => {
