@@ -593,7 +593,7 @@ async function rootFixture(t: TestContext, initial: Record<string, string>) {
   t.after(() => sync.dispose());
   async function open() {
     const session = start(app, [], {}, words => notices.push(words.en), {
-      language: "en", sync, clock, device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
+      language: () => "en", sync, clock, device: { platform: "phone", form: "phone", system: "ios", macKeys: true },
       restart: () => assert.fail("unexpected restart"),
     });
     try { await session.ready; } finally { await session.close(); }
@@ -675,7 +675,7 @@ test("restoring a second profile neither lists nor opens the first person's kept
       assert.equal(active.length, 1);
       rows.set(active[0]!, person);
     }
-    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => assert.fail("unexpected restart") });
+    const session = start(app, [], first ? {} : { person }, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => assert.fail("unexpected restart") });
     try {
       const { host } = await session.ready;
       assert.equal(host.person.id, person);
