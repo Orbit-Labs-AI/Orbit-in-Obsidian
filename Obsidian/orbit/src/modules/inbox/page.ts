@@ -9,7 +9,8 @@ import {
   AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, Segmented, sentence, state, Time,
   type Child, type Fact, type From, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
-import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type InboxTab, type MarkChange } from "./entries.ts";
+import { MentionProblems, mentionView, readOnOpen } from "./mentions.ts";
+import { createLeavingFlush, markEntries, markShownRead, readCachedSnapshot, type Answer, type MarkChange } from "./entries.ts";
 
 const HOUR = 3_600_000;
 const words = {
@@ -43,11 +44,12 @@ const kindWords: Record<Kind, Words> = {
 const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 const why = (error: unknown): Words => fill(words.failed, { why: error instanceof Refusal ? pair(error.says) : String(error) });
 
-export const page = (context: Context): Draw => (screen, stay) => {
+export const page = (context: Context, issues = new MentionProblems(context)): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen;
     surface.title(words.title);
-    const of = state<InboxTab>("waiting"), search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
+    const view = mentionView(stay.workspace.kind === "team", issues), { of, mentions } = view;
+    const search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
     const identityNow = state<IdentityReads | undefined>(undefined), identityTick = state(0);
     if (typeof stay.items === "function") {
       life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
@@ -55,15 +57,15 @@ export const page = (context: Context): Draw => (screen, stay) => {
     if (typeof stay.on === "function") stay.on(identityChanged, () => { identityTick.value += 1; });
     const send = sends(stay, screen.pressed), sources = surface.items<Item<Record<never, never>, WaitingSource>>(waiting);
     const leavingFlush = createLeavingFlush(stay);
-    const asked = () => ({ of: of.value, ...search.value.trim() && { search: search.value.trim() } });
+    const asked = () => ({ of: of.value, ...view.filter.value, ...search.value.trim() && { search: search.value.trim() } });
     const result = surface.answer<Answer>(listWaiting, () => { turn.value; return { ...asked(), limit: limit.value }; });
     const sourceOf = (one: Listed) => sources.peek().find(source => source.id === one.source)?.code;
-    const shownAnswer = (): Answer | undefined => result.value.peek() ?? (!search.peek().trim() ? readCachedSnapshot(stay, of.peek()) ?? undefined : undefined);
+    const shownAnswer = (): Answer | undefined => result.value.peek() ?? (!mentions.peek() && !search.peek().trim() ? readCachedSnapshot(stay, of.peek()) ?? undefined : undefined);
 
-    life.effect(() => { of.value; search.value; limit.value = limits.page; });
+    life.effect(() => { of.value; view.filter.value; search.value; limit.value = limits.page; });
     life.effect(() => {
       const fresh = result.value.value;
-      if (!fresh || search.value.trim() || limit.value !== limits.page) return;
+      if (!fresh || mentions.value || search.value.trim() || limit.value !== limits.page) return;
       leavingFlush.saveSnapshot(of.value, fresh);
     });
 
@@ -79,7 +81,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
     };
     const open = async (one: Listed) => {
       const act = sourceOf(one)?.opens?.(one);
-      if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item })) && !one.read) await set([one], { read: true });
+      if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item })) && readOnOpen(one)) await set([one], { read: true });
     };
     const putOff = (one: Listed, ms: number) => set([one], { until: new Date(context.now() + ms).toISOString() });
     const later = (one: Listed) => menu((): readonly Line[] => [
@@ -112,6 +114,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const deadline = !isAway() && source?.deadline?.(one, stay) ? [{ id: "deadline", icon: "calendar", label: one.due ? words.changeDue : words.setDue, onPress: pickDue(one) }] : [];
       return [
         ...source?.reply ? [{ id: "reply", icon: "reply", label: words.reply, onPress: () => { replying.value = one; } }] : [],
+        ...issues.actions(one),
         ...steps,
         ...deadline,
         ...isAway() ? [{ id: "back", icon: "archive-restore", label: words.back, onPress: () => set([one], { away: false }) }]
@@ -166,14 +169,14 @@ export const page = (context: Context): Draw => (screen, stay) => {
       return [{ id: "waiting", label: words.waiting }, { id: "away", label: counts?.away ? [`${words.away[0]} ${counts.away}`, `${words.away[1]} ${counts.away}`] as Words : words.away }];
     });
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry, after = (one: Listed): Words => one.until ? words.late : kindWords[one.kind];
-    const belongs = (one: Listed) => one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway(), more = (one: Listed) => one.line && asWritten(one.line);
+    const belongs = (one: Listed) => one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway(), more = (one: Listed) => view.more(one) ?? (one.line && asWritten(one.line));
     const again = { label: words.again, onPress: () => { problem.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
       ? h(EmptyState, { reason: words.noFit, kind: "filtered", primary: { label: words.clear, onPress: () => { search.value = ""; } } })
-      : of.value === "away" ? h(EmptyState, { reason: words.noneAway, icon: "archive" }) : h(EmptyState, { reason: words.none, detail: words.what, icon: "circle-check" });
+      : mentions.value ? h(EmptyState, { reason: view.empty }) : of.value === "away" ? h(EmptyState, { reason: words.noneAway, icon: "archive" }) : h(EmptyState, { reason: words.none, detail: words.what, icon: "circle-check" });
     const foot = (answer: Answer): Child => {
-      const { entries, all, counts } = answer, unreadCount = of.value === "waiting" ? counts.unread : 0;
+      const { entries, all, counts } = answer, unreadCount = !mentions.value && of.value === "waiting" ? counts.unread : 0;
       return h(FootLine, {}, [
         sentence(entries.length < all ? fill(words.some, { n: entries.length, all }) : unreadCount > 0 ? fill(words.shownUnread, { n: all, unread: unreadCount }) : fill(words.shown, { n: all }), {}),
         entries.length < all && h(Button, { label: words.more, onPress: () => { limit.value = Math.min(limits.most, limit.value + limits.atOnce); } }),
@@ -182,16 +185,16 @@ export const page = (context: Context): Draw => (screen, stay) => {
 
     return () => {
       const fresh = result.value.value, failed = result.error.value, one = replying.value;
-      const cached = !fresh && !search.value.trim() ? readCachedSnapshot(stay, of.value) : null;
+      const cached = !fresh && !mentions.value && !search.value.trim() ? readCachedSnapshot(stay, of.value) : null;
       const answer = fresh ?? cached ?? undefined, renewing = !fresh && !!cached && !failed;
-      const some = !!answer && (answer.counts.waiting + answer.counts.away > 0 || search.value !== "");
+      const some = mentions.value || !!answer && (answer.counts.waiting + answer.counts.away > 0 || search.value !== "");
       const hasUnread = !!answer && of.value === "waiting" && answer.entries.some(entry => !entry.read);
       return h(Page, {
         title: words.title,
         ...renewing && { says: sentence(words.renewing, {}) },
         ...some && { find: { label: words.search, value: search } },
-        tools: some && hasUnread && h(Button, { label: words.all, icon: "check-check", onPress: readAll }),
-        controls: some && (of.value === "away" || answer.counts.away > 0) ? [h(Segmented, { label: words.which, options: options.value, value: of })] : [],
+        tools: some && [hasUnread && h(Button, { label: words.all, icon: "check-check", onPress: readAll }), view.tools()],
+        controls: some ? [answer && (of.value === "away" || answer.counts.away > 0) && h(Segmented, { label: words.which, options: options.value, value: of }), view.narrowed()] : [],
         foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),

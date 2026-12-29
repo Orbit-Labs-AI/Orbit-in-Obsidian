@@ -3,6 +3,9 @@ import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { NoteInbox } from "./inbox.ts";
+import { drawConversion } from "./convert/dialog.ts";
+import { conversion } from "./convert/index.ts";
+import { mentionPart } from "./convert/part.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
 import type { Places } from "./places/index.ts";
@@ -44,11 +47,13 @@ export const createMentionModule = (around: Around, front?: Front, names: Live<N
   const inbox = new NoteInbox(context, team, names);
   return {
     gives: {
+      "mention.convert-dialog": drawConversion(context), "mention.on-task": mentionPart,
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
       "mention.reader": reads,
       "mention.inbox": inbox, "mention.buttons": buttons(names, reads.open, front?.everyone),
     },
     operations: {
+      ...conversion(context, places),
       async listPlaces(input, eye) {
         return places ? places.list(input, eye) : { places: [], scanned: 0 };
       },

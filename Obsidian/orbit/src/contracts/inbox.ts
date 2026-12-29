@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
@@ -64,6 +64,10 @@ const round = text(limits.round, { zh: "这一条的哪一轮，来自 inbox.lis
 const kind = one(Object.fromEntries(Object.entries(kinds).map(([id, { zh, en }]) => [id, { zh, en }])) as Record<Kind, Name>);
 
 const fromWhom = shape({ person: text(80), agent: orNull(text(80)) });
+export const mentionFailure = signal<{ entry: string; round: string; why: Name }>({
+  id: "mention.failed", feature: "mention.convert", name: { zh: "未能处理提及", en: "Could not act on a mention" },
+});
+
 const found = {
   broadcast: maybe(flag()),
   passage: maybe(text(4_000)),
@@ -200,6 +204,8 @@ export const listWaiting = operation({
   name: { zh: "查看收件箱", en: "List what waits" },
   what: { zh: "列出等使用者处理的事；已收起和推迟的另外列出。", en: "Lists what waits for the person. What was put away or put off is a list of its own." },
   input: shape({
+    mentions: maybe(flag({ zh: "只列出提及和待决定的事", en: "Only mentions and decisions awaiting action" })),
+    includeAll: maybe(flag({ zh: "提及中也列出通知所有人的条目", en: "Also show broadcasts in Mentions" })),
     of: maybe(one(listKinds, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
     search: maybe(text(200, { zh: "标题、内容、位置或名字里的文字", en: "Words in the title, the line, the place or the name" })),
     limit: maybe(whole(1, limits.most, { zh: "最多几条", en: "How many at most" })),

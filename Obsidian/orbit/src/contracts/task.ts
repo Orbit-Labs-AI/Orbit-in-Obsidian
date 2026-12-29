@@ -6,7 +6,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, digest, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Tx, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
@@ -258,6 +258,25 @@ export const createTask = operation({
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
 });
+
+const sourceKey = new WeakMap<Tx, TaskKey>();
+
+export const taskKeyForCreation = (tx: Tx) => sourceKey.get(tx);
+
+export function taskFromMention(tx: Tx, source: string, input: Of<typeof createTask.input>) {
+  let generation = 0;
+  for (;;) {
+    const task: TaskKey = `task:mention-${digest(JSON.stringify([source, tx.by.person, generation++]))}`;
+    if (tx.visible.get(tasks, task)) return { task, reused: true };
+    if (tx.visible.fate(tasks, task) === "deleted") continue;
+    sourceKey.set(tx, task);
+    try {
+      return { task: tx.do(createTask, input).tasks[0]!, reused: false };
+    } finally {
+      sourceKey.delete(tx);
+    }
+  }
+}
 
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",

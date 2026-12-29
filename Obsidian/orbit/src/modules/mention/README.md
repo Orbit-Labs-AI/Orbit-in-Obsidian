@@ -40,6 +40,12 @@ Use the right arrow in the @ list to open a note, a heading and a paragraph. Cho
 
 `mention.list` reads shared notes on demand. It skips private or inaccessible notes, distinguishes inherited names on nested work from direct ones and reports linked tasks. A note not yet registered has a path and a null file key.
 
+## From a mention to a task
+
+In a team, open a reminder and review the source and suggested title. Create a task or select an existing one to attach. An existing task must still have the revision you chose. The note stays unchanged: Orbit keeps the passage with the link. Detach it from the task details to see the reminder again.
+
+`mention.convert` uses the same task for the same source and recipient, even offline. A deleted task stays deleted. Only the recipient or their agent can change the link. The task, passage, link, and reminder’s read mark commit together.
+
 ## In the text of a note
 
 A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. A name whose box doesn't show the terms yet asks nobody: the box draws them first. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide puts it away. If nobody could be asked, the reason stands there and the name waits again.
