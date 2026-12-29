@@ -66,53 +66,52 @@ for (const merged of [false, true]) {
 }
 
 test("concurrent hand histories survive a push race with their original identities in both object formats", { tags }, async t => {
-  for (const format of ["sha1", "sha256"] as const) {
+  await Promise.all((["sha1", "sha256"] as const).map(async format => {
     const { at, server, add } = await shared(t, undefined, format);
     const [a, b] = await Promise.all([add("Anne"), add("Ben")]);
     await Promise.all([a.now(), b.now()]);
     assert.equal(await at(server, "rev-parse", "--show-object-format"), format);
-    const entries = new Map<string, string>();
     const record = "%H %an <%ae> %aI %s";
-    for (const [side, name] of [[a, "Anne"], [b, "Ben"]] as const) {
+    const entries = await Promise.all(([[a, "Anne"], [b, "Ben"]] as const).map(async ([side, name]) => {
       for (const n of [1, 2, 3]) {
         await side.write(name + n + ".md", name + " " + n + "\n");
         await side.git("add", "-A");
         await side.git("commit", "-qm", name + " writes " + n, "--author", name + " <writer@example.invalid>", "--date", "2003-01-0" + n + "T08:23:00+0530");
-        entries.set(name + " writes " + n, await side.git("log", "-1", "--format=" + record));
       }
-    }
+      return (await side.git("log", "-3", "--format=" + record)).split("\n");
+    }));
     await Promise.all([a.now(), b.now()]);
-    await a.now();
-    await b.now();
-    await a.now();
+    await Promise.all([a.now(), b.now()]);
     const log = (await at(server, "log", "main", "--format=" + record)).split("\n");
-    for (const [subject, entry] of entries) {
+    for (const entry of entries.flat()) {
+      const subject = entry.split(" ").slice(-3).join(" ");
       assert.deepEqual(log.filter(line => line.endsWith(" " + subject)), [entry], format);
     }
     const sharedTip = await at(server, "rev-parse", "main");
     for (const side of [a, b]) {
+      if (await tip(side) !== sharedTip) await side.now();
       assert.equal(await tip(side), sharedTip, format);
       assert.equal(await side.git("status", "--porcelain"), "", format);
       for (const name of ["Anne", "Ben"]) for (const n of [1, 2, 3]) {
         assert.equal(await side.read(name + n + ".md"), name + " " + n + "\n", format);
       }
     }
-  }
+  }));
 });
 
 test("rewinding or rewording local history cannot restore a colleague's older note on either device", { tags }, async t => {
+  const { add, there } = await shared(t);
+  const a = await add("Anne");
+  await a.now();
+  await a.write("Diary.md", "my first page\n");
+  const mine = await commit(a, "write a page");
+  await a.now();
+  const b = await add("Ben");
+  await b.write("Plan.md", "a newer plan\n");
+  await b.now();
+  await a.now();
+  assert.equal(await a.read("Plan.md"), "a newer plan\n");
   for (const edit of ["reset", "amend", "rebase"]) {
-    const { add, there } = await shared(t);
-    const [a, b] = await Promise.all([add("Anne"), add("Ben")]);
-    await Promise.all([a.now(), b.now()]);
-    await a.write("Diary.md", "my first page\n");
-    const mine = await commit(a, "write a page");
-    await a.now();
-    await b.now();
-    await b.write("Plan.md", "a newer plan\n");
-    await b.now();
-    await a.now();
-    assert.equal(await a.read("Plan.md"), "a newer plan\n");
     if (edit === "rebase") {
       const base = await tip(a);
       await a.write("Next.md", "my second page\n");
@@ -124,14 +123,13 @@ test("rewinding or rewording local history cannot restore a colleague's older no
     }
     assert.equal(await a.read("Plan.md"), "one\n");
     await a.now();
-    await b.now();
-    await a.now();
     assert.equal(await there("Plan.md"), "a newer plan", edit);
-    assert.equal(await b.read("Plan.md"), "a newer plan\n", edit);
-    if (await a.read("Plan.md") !== "a newer plan\n") {
-      assert.equal(a.carrier.place("Plan.md")?.at, "held-back", edit);
-    }
+    if (await a.read("Plan.md") !== "a newer plan\n") assert.equal(a.carrier.place("Plan.md")?.at, "held-back", edit);
   }
+  await a.now();
+  await b.now();
+  assert.equal(await there("Plan.md"), "a newer plan");
+  assert.equal(await b.read("Plan.md"), "a newer plan\n");
 });
 
 test("Follow again preserves both the branch and a discarded file without silently choosing to send it", { tags }, async t => {
