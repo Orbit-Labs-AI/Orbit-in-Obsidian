@@ -846,6 +846,66 @@ test("restoring a pre-rename snapshot keeps current paths in both stores and in 
   assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
 });
 
+async function pairedSplit(seed: number, options: { bFile?: string; restricted?: boolean } = {}) {
+  const world = new World(seed), hub = new Hub(world), workspace = { kind: "team" as const, name: "T" };
+  const teamSettings = (name: string) => !options.restricted || name === "ann";
+  const open = (person: string, legacy: string) => openSplit({ world, workspace, person, teamSettings, files: {
+    "Notes/x.md": "", "Drafts/y.md": "", ".split-explorer": legacy,
+  } });
+  const ann = await open("ann", "/Notes/x.md");
+  const ben = await open("ben", options.bFile ?? "/Notes/x.md");
+  const meet = async () => {
+    for (const d of [ann.dev, ben.dev, ann.dev, ben.dev]) await world.finish(hub.meet(d, "git"));
+    await world.finish(Promise.all([ann.orbit.still(), ben.orbit.still()]));
+  };
+  const inspect = async (path: string) => (await world.finish(ann.orbit.me.call(inspectPath, { path }))).out;
+  const rename = async () => {
+    ben.emitFilesChanged({ files: [], moved: [{ from: "Notes", to: "Papers", folder: true, origin: { is: "other" } }] });
+    await world.run(world.now + 500);
+    await world.finish(ben.orbit.still());
+    await meet();
+  };
+  return { ann, ben, world, meet, rename, inspect };
+}
+
+test("undo-last-change restores both device-only marks and sections without publishing them", { tags: ["split.section-history"] }, async () => {
+  const { world, orbit } = await openSplit(), call = orbit.me.call, path = "Notes/plan.md";
+  const inspect = async () => (await world.finish(call(inspectPath, { path }))).out;
+  await world.finish(call(switchSection, { paths: [path], scope: "device", section: "agent" }));
+  await world.finish(call(markKind, { paths: [path], scope: "device", kind: "audit" }));
+  await world.finish(call(undoLastChange, {}));
+  assert.equal((await inspect()).kind, null);
+  assert.equal((await inspect()).section, "agent");
+  await world.finish(call(undoLastChange, {}));
+  assert.equal((await inspect()).section, "human");
+  assert.equal([...orbit.me.all(places)].length, 0);
+});
+
+test("a member's observed rename carries a maintainer's pins, rules and marks", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
+  const { ann, ben, meet, rename, inspect, world } = await pairedSplit(902, { restricted: true });
+  await world.finish(ann.orbit.me.call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Notes", icon: "folder" }] }));
+  await world.finish(ann.orbit.me.call(markKind, { paths: ["Notes/x.md"], kind: "record" }));
+  await meet();
+  await rename();
+  assert.equal((await inspect("Papers/x.md")).section, "agent");
+  assert.equal((await inspect("Papers/x.md")).kind, "record");
+  assert.equal((await inspect("Papers/new.md")).pane, "upper");
+  assert.deepEqual(ben.orbit.problems.map(p => String(p.error)), []);
+});
+
+test("ops.undo cannot give a member the right to edit another person's shared rules or panes", { tags: ["split.section-history"] }, async () => {
+  const { ann, ben, meet, inspect, world } = await pairedSplit(903, { restricted: true });
+  const call = ann.orbit.me.call;
+  await world.finish(call(updatePane, { action: "update", pane: "upper", name: { en: "First", zh: "一" } }));
+  const pin = await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Drafts", icon: "folder" }] }));
+  const rule = await world.finish(call(updateRules, { scope: "vault", patterns: [{ pattern: "/Other", target: "agent", negated: false, foldersOnly: false }] }));
+  await meet();
+  for (const { act } of [pin, rule]) await assert.rejects(world.finish(ben.orbit.me.call(undo, { act: act! })), /maintainer/);
+  await meet();
+  assert.equal((await inspect("Drafts/y.md")).pane, "upper");
+  assert.equal((await inspect("Other/z.md")).section, "agent");
+});
+
 test("team changes check the caller's right to change team settings, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
   const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" }, teamSettings: person => person === "alice" });
   const bob = orbit.as({ person: "bob" }, "window");

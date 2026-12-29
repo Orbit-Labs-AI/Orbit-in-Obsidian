@@ -5,7 +5,7 @@ import {
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { digest, files, filesChanged, implement, key, Refusal, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, key, Refusal, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
@@ -79,6 +79,8 @@ export default implement(splitModule, (context, owner) => {
   };
 
   let ready = false;
+  const observed = new Set<string>();
+  const batch = (moves: readonly { from: string; to: string }[]) => JSON.stringify(moves.map(m => [m.from, m.to]));
   const importLegacy = async (caller: Speaker) => {
     const file = LEGACY_VAULT_RULES_FILE;
     const text = host?.readLegacyRules ? await host.readLegacyRules()
@@ -108,7 +110,7 @@ export default implement(splitModule, (context, owner) => {
     engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
-    if (engine.localLegacy.length && canManage(caller)) refreshRules();
+    if (ready && canManage(caller)) context.work.once("legacy", "soon", resume);
   }));
 
   context.hear(filesChanged, async (change, caller) => {
@@ -121,17 +123,21 @@ export default implement(splitModule, (context, owner) => {
       engine.classifier.invalidate();
       const moves = change.moved.map(({ from, to }) => ({ from, to }));
       const shared = moves.filter((m, i) => change.moved[i]!.origin.is !== "carrier" && !engine.isPrivate(m.to));
-      if (shared.length && canManage(caller)) await caller.call(followPaths, { scope: "vault", moves: shared });
-      for (const scope of ["device", "state", "snapshots"] as const) await caller.call(followPaths, { scope, moves });
+      const key = batch(shared);
+      if (shared.length) observed.add(key);
+      try {
+        const results = await Promise.allSettled((["device", "state", "snapshots", "vault"] as const)
+          .filter(scope => scope !== "vault" || shared.length)
+          .map(scope => caller.call(followPaths, { scope, moves: scope === "vault" ? shared : moves })));
+        const failures = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
+        if (failures.length) throw new AggregateError(failures, "Could not follow every file rename");
+      } finally {
+        observed.delete(key);
+        engine.notify("place", moves.flatMap(m => [m.from, m.to]));
+      }
     }
 
-    if (change.files.length || change.moved.length) {
-      const touched = [
-        ...change.files.map(f => f.path),
-        ...change.moved.flatMap(m => [m.from, m.to]),
-      ];
-      engine.notify("place", touched);
-    }
+    if (change.files.length) engine.notify("place", change.files.map(f => f.path));
   });
 
   const undoLocal = (tx: Tx, entryId?: string) => {
@@ -196,24 +202,33 @@ export default implement(splitModule, (context, owner) => {
     return { updated };
   };
 
-  return {
-    async alarms(caller) {
+  async function resume(caller: Speaker) {
+    try {
       const pending = context.get(deviceState, context.device)?.pending;
       if (pending) {
         const { snapshot } = pending;
         if (!context.get(snapshots, snapshot)) await caller.call(restoreStep, { snapshot, stage: "finish" });
         else if (canManage(caller)) await caller.call(restoreSnapshot, { snapshot });
       }
+    } finally {
       ready = true;
-      await context.work.run({ keys: ["legacy"], from: caller }, importLegacy);
-    },
+      await importLegacy(caller);
+    }
+  }
+
+  return {
+    alarms: caller => context.work.run({ keys: ["legacy"], from: caller }, resume),
     guard: {
       may(asked) {
+        if (team && asked.operation === undo && asked.changes?.some(c => c.in === panes.id || c.in === vaultRules.id)
+            && (asked.by.person !== context.me || !canManage(owner))) {
+          return { yes: false, code: "forbidden", says: maintainers };
+        }
         if (team && asked.by.person === context.me) {
           const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
           const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
             op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
-            (op === updateRules || op === importRules || op === followPaths) && input?.scope === "vault" ||
+            (op === updateRules || op === importRules || op === followPaths && asked.via !== "automatic") && input?.scope === "vault" ||
             op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
           if (shared && !canManage(owner)) return { yes: false, code: "forbidden", says: maintainers };
         }
@@ -363,7 +378,7 @@ export default implement(splitModule, (context, owner) => {
       },
 
       followPaths(tx, { scope, moves }) {
-        if (scope === "vault") checkTeam(tx);
+        if (scope === "vault" && !observed.has(batch(moves))) checkTeam(tx);
         if (scope === "vault" && moves.some(m => engine.isPrivate(m.to))) {
           throw new Refusal("private-in-vault", updateRules.refuses!["private-in-vault"]!);
         }
@@ -516,7 +531,10 @@ export default implement(splitModule, (context, owner) => {
         let latest = choices[0];
         for (const choice of choices) if (!latest || choice.stamp.n > latest.stamp.n) latest = choice;
         const local = engine.readDeviceRules(tx).history.at(-1);
-        if (local && (!latest?.stamp.at || local.at >= Date.parse(latest.stamp.at))) return undoLocal(tx);
+        if (local && (!latest?.stamp.at || local.at >= Date.parse(latest.stamp.at))) {
+          undoLocal(tx);
+          return { undone: true };
+        }
         if (latest) {
           for (const { row, prior } of choices) {
             if (prior.choice !== latest.prior.choice) continue;
