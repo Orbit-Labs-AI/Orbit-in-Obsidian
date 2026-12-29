@@ -1,6 +1,6 @@
 import { act, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
 import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
-import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
+import { asking, compared, looked, readable, type Question as Asked } from "../../shared/question.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
@@ -105,6 +105,7 @@ export class Page {
   readonly #ports: Ports;
   readonly #send: Send;
   readonly #doing = new Set<string>();
+  readonly #homes: ReadonlyMap<string, Home>;
   readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
@@ -118,10 +119,11 @@ export class Page {
   #confirming = false;
   #left = false;
 
-  constructor(ports: Ports, key: Key, data: ItemData, code: ItemCode, others: readonly Part[], home?: Home) {
+  constructor(ports: Ports, key: Key, data: ItemData, code: ItemCode, others: readonly Part[], homes: ReadonlyMap<string, Home> = new Map()) {
     this.#ports = ports;
     this.#send = sends(ports.stay, event => ports.pressed(event));
-    this.#home = home;
+    this.#homes = homes;
+    this.#home = homes.get(data.kind);
     this.key = key;
     this.data = data;
     this.code = code;
@@ -371,7 +373,8 @@ export class Page {
     const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
-    const next = compared(question, fresh, revision => this.#newest(revision));
+    const reads = (key: Key) => { const of = this.#homes.get(key.split(":", 1)[0]!)?.of; return readable(key === this.key ? now.fate : of ? this.stay.fate(of, key) : "unknown"); };
+    const next = compared(question, fresh, reads, revision => this.#newest(revision));
     this.question.value = { ...next, fields: next.again ? this.news.peek() : question.fields };
   }
 

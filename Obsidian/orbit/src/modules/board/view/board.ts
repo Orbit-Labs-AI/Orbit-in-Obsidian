@@ -6,6 +6,7 @@ import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key
 import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type ToolbarAction, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { localDay } from "../../../shared/day.ts"
+import { questionWords, readable } from "../../../shared/question.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
@@ -17,6 +18,7 @@ export type EditField = "due" | "start" | "estimate" | "priority" | "project" | 
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type Guest = Contributed<LayoutData, Draw>
+export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay">
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
@@ -45,6 +47,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Board {
   readonly surface: Surface<Screen, Stay>
   readonly stay: Stay
+  readonly reads: (key: Key) => boolean
+  /** What the program around the board does for other modules that show something on it. */
+  readonly ui: Around
   readonly opened: Opened
   readonly view: State<BoardView>
   readonly name: Live<Words>
@@ -73,18 +78,18 @@ export class Board {
   readonly #sharedNames: Live<string>
   readonly #rights = state(0)
   readonly #call: Send
-  readonly #lines: Screens["lines"]
   readonly #moving = new Map<string, Promise<unknown>>()
   #now = new WeakMap<Item, ItemNow | null>()
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  constructor(surface: Surface<Screen, Stay>, device: string, lines: Screens["lines"] = () => []) {
+  constructor(surface: Surface<Screen, Stay>, device: string, ui: Around) {
     this.surface = surface
-    this.#lines = lines
+    this.ui = ui
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
+    this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
     this.view = opened.view
     life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
@@ -258,11 +263,11 @@ export class Board {
   }
   /** What other modules offer for all that is shown, such as an export: their operations get it as `items`. */
   offered(): readonly MenuLine[] {
-    return this.#lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+    return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
   }
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
-    return [...this.#lines(taskKind.of, { id: item.key }), ...this.#lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
   create(known: Readonly<Record<string, unknown>> = {}) {
@@ -302,7 +307,7 @@ export class Board {
       await before
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
-        if (!row) { toast(ground, { ...about, text: fill(words.gone, { title: item.title }) }); return "refused" }
+        if (!row) { toast(ground, { ...about, text: this.reads(item.key) ? fill(words.gone, { title: item.title }) : pair(questionWords.hidden) }); return "refused" }
         const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)

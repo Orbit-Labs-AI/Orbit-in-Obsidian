@@ -160,7 +160,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     task: key, revision: row.$.revision,
     said: said && { did: said.did, at: said.at, words: said.words, by: context.workspace.kind === "solo" && !said.by.agent ? null : { person: said.by.person, agent: said.by.agent?.id ?? null } },
     fields: part ? null : {
-      title, status, priority, start, due, estimate, archived, created: writtenAt(row.$.made), private: row.$.private,
+      title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
       description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
     },
     project: part ? null : belongs(row, index, eye),
@@ -270,7 +270,7 @@ export function reads(work: Work): Reads {
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
-            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate,
+            file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),

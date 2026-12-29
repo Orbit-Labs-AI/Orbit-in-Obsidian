@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, namedAuthor, parents, splitId, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look, PastAsk } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
@@ -83,6 +83,14 @@ class Live {
       if (came.length + went.length + changed.length <= 200) change = { came, went, changed };
     }
     return this.#show(this.#page = Object.freeze(page), cause, change);
+  }
+}
+
+export class Unopened extends Refusal {
+  readonly collection: string;
+  constructor(collection: string) {
+    super("failed", `the records "${collection}" are not open here; name them in "reads"`);
+    this.collection = collection;
   }
 }
 
@@ -416,7 +424,11 @@ export class Store {
 
   table(of: AnyCollection): Table {
     const table = this.#tables.get(of.id);
-    if (!table) throw new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+    if (!table) {
+      const error = new Unopened(of.id);
+      this.#work.report(of.id, error);
+      throw error;
+    }
     return table;
   }
 
@@ -463,12 +475,62 @@ export class Store {
     this.#work.after(this.#pause, "kernel:retry-load", () => this.#rebuild());
     this.#pause = Math.min(300_000, this.#pause * 4);
   }
-  async #rebuild(): Promise<void> {
+  async prepareIndexRebuild(signal: AbortSignal) {
+    const stale = () => new Refusal("stale", "the device indexes changed");
+    const inspect = async (stop: AbortSignal) => {
+      const known = this.known, files = new Map<string, string>(), names: string[] = [];
+      const encoder = new TextEncoder();
+      let bytes = 0;
+      for (const [name, table] of this.#tables) {
+        if (table.of.place === "device") continue;
+        names.push(name);
+        const path = this.#images.get(name)?.file;
+        if (!path) continue;
+        const prefix = "kernel/" + name + ".";
+        if (!path.startsWith(prefix) || !/^[a-z0-9]{8}\.json$/.test(path.slice(prefix.length)) || path.startsWith("kernel/device.")) throw stale();
+        const data = await this.#host.local.read(path);
+        if (!data?.startsWith('{"rows":[')) throw stale();
+        files.set(path, await this.#host.hash(data));
+        bytes += encoder.encode(data).length;
+        await this.#work.breathe();
+        stop.throwIfAborted();
+      }
+      if (known !== this.known) throw stale();
+      return { indexes: names.length, bytes, files, known, generation: JSON.stringify([names, [...files]]) };
+    };
+    const plan = await this.#work.do([IMAGES], "now", () => inspect(signal), signal);
+    return { indexes: plan.indexes, bytes: plan.bytes, rebuild: async (stop: AbortSignal) => {
+      stop.throwIfAborted();
+      if (plan.known !== this.known) throw stale();
+      const status = await this.check();
+      if (status.unread.length || status.missing.length || status.unwritten) throw stale();
+      let read = 0;
+      await this.#rebuild({ stop, known: plan.known, approved: new Set(plan.files.keys()), verify: async acts => {
+        const seen = new Seen();
+        for (const act of acts) seen.add(...splitId(act.act));
+        if (!this.#order.seen.within(seen) || (await inspect(stop)).generation !== plan.generation) throw stale();
+        read = acts.length;
+      } });
+      return read;
+    } };
+  }
+
+  async #rebuild(request?: { stop: AbortSignal; known: string; approved: ReadonlySet<string>; verify(acts: readonly Act[]): Promise<void> }): Promise<void> {
     await this.#work.do([IMAGES], "now", async () => {
       const acts: Act[] = this.#during = [];
       let failed = false;
-      try { for await (const batch of this.log.all(() => { failed = true; })) { acts.push(...batch); await this.#work.breathe(); } }
-      finally { this.#during = undefined; }
+      try {
+        for await (const batch of this.log.all(() => { failed = true; })) {
+          request?.stop.throwIfAborted();
+          acts.push(...batch);
+          await this.#work.breathe();
+        }
+      } finally { this.#during = undefined; }
+      if (request) {
+        await request.verify(acts);
+        request.stop.throwIfAborted();
+        if (failed || this.#late || this.#retry.size || this.log.waiting || request.known !== this.known) throw new Refusal("stale", "record replay is incomplete");
+      }
       if (failed) return this.#again();
       if (this.#late) {
         if (!this.ready) this.#restore(acts);
@@ -476,18 +538,22 @@ export class Store {
         for (const image of this.#images.values()) this.#obsolete.add(image.file);
         this.#images.clear();
       }
-      for (const [name, old] of this.#tables) if (old.of.place !== "device" && (this.#late || this.#retry.has(name))) {
+      const ready: Table[] = [];
+      for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
         const table = new Table(old.of, this.#order);
         table.replay(acts);
-        this.#publish(table);
+        ready.push(table);
       }
+      for (const table of ready) this.#publish(table);
+      if (request) return this.#save(request.approved);
       this.#work.forget("kernel:retry-load");
       this.#pause = 1000;
       this.#retry.clear();
       this.#late = false;
       this.keep();
-    });
+    }, request?.stop);
   }
+
   load(of: AnyCollection): Promise<void> {
     if (this.has(of)) return Promise.resolve();
     return this.#work.do([IMAGES], "now", async () => {
@@ -538,10 +604,11 @@ export class Store {
     });
   }
 
-  unload(of: AnyCollection): Promise<void> {
+  /** `isHeld` is asked when the turn comes: whoever holds the records again by then found them open and won't load them. */
+  unload(of: AnyCollection, isHeld = () => false): Promise<void> {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
-      if (!table) return;
+      if (!table || isHeld()) return;
       if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
         const file = this.#imageName(of.id);
         this.#images.set(of.id, { print: table.print, file, since: [] });
@@ -590,17 +657,20 @@ export class Store {
     this.#work.after(300_000, "kernel:save", () => void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]));
   }
   #imageName(name: string): string { return `kernel/${name}.${this.#host.random(8)}.json`; }
-  async #save(): Promise<void> {
+  async #save(replace?: ReadonlySet<string>): Promise<void> {
     this.#unsaved = false;
     this.#work.forget("kernel:save");
     await this.log.settle();
-    await this.log.tidy();
-    if (this.log.waiting || this.#late) return;
+    if (!replace) await this.log.tidy();
+    if (this.log.waiting || this.#late) {
+      if (replace) throw new Refusal("stale", "a write is pending");
+      return;
+    }
     const local = this.#host.local, order = this.#order, fresh = new Map<string, string>();
     for (const [name, table] of this.#tables) {
       if (table.of.place === "device" || this.#retry.has(name)) continue;
       const image = this.#images.get(name);
-      if (!image || table.dirty.size > DELTA) {
+      if (replace || !image || table.dirty.size > DELTA) {
         if (image) this.#obsolete.add(image.file);
         const file = table.rows.size ? this.#imageName(name) : "";
         this.#images.set(name, { print: table.print, file, since: [] });
@@ -661,8 +731,11 @@ export class Store {
       if (next) this.#directories.set(name, next);
       else this.#directories.delete(name);
     }
-    await this.log.retire(captured);
-    for (const name of this.#obsolete) { if (name) await local.remove(name); this.#obsolete.delete(name); }
+    if (!replace) await this.log.retire(captured);
+    for (const name of this.#obsolete) if (!replace || replace.has(name)) {
+      if (name) await local.remove(name);
+      this.#obsolete.delete(name);
+    }
   }
   async saveNow(): Promise<void> { await this.#work.do([IMAGES], "now", () => this.#save()); }
 
