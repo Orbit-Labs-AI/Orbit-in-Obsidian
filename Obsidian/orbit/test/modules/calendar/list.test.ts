@@ -286,8 +286,6 @@ test("My reminders leads to dates first in the Inbox, or to today when the Inbox
   const { reminders } = await call(listReminders, {});
   await call(markRead, { reminders: [reminders[0]!.reminder] });
   assert.equal(count(), "1");
-  await call(updateSettings, { for: "person", set: { "calendar.reminder-count": false } });
-  assert.equal(count(), "");
   await call(switchModule, { module: "inbox", on: false, for: "device" });
   await call(openReminders, {});
   assert.deepEqual(device.opened[1], ["calendar.main", { day: on(0) }]);

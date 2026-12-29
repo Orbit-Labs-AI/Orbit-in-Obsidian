@@ -266,7 +266,7 @@ export const maxMinutes = setting({
   normal: 60,
   name: { zh: "一次最长运行多久", en: "Longest run" },
   short: { zh: "一次最长", en: "Longest run" },
-  what: { zh: "到时间后停下，已经做的保留，可以继续。", en: "Then it stops; what is done stays, and it can go on." },
+  what: { zh: "设置 Agent 单次运行的最长时间。到时停止，已完成的内容保留，可以继续运行。", en: "Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued." },
   words: [
     { zh: "时间 限制 超时 运行多久", en: "time limit timeout duration" },
     { zh: "Agent 中途停了", en: "agent stopped halfway" },
@@ -289,7 +289,7 @@ export const programPaths = setting({
   normal: [],
   name: { zh: "其他 Agent 程序的位置", en: "Where other agent programs are" },
   short: { zh: "其他 Agent 程序", en: "Other agent programs" },
-  what: { zh: "只在 Orbit 找不到已经安装的程序时需要。", en: "Needed only where Orbit doesn't find an installed program." },
+  what: { zh: "指定 Agent 程序的完整路径，仅在 Orbit 找不到已安装的程序时需要填写。", en: "Gives the full path of agent programs. It is needed only where Orbit doesn't find an installed program." },
   words: [
     { zh: "Claude Codex Pi 路径 外部 Agent 命令行", en: "claude codex pi path outside agent command line" },
     { zh: "找不到 Claude Code 找不到 Codex", en: "claude code not found codex not found" },

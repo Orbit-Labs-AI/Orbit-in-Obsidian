@@ -115,7 +115,7 @@ async function accounts(t: TestContext, s: Awaited<ReturnType<typeof openSenses>
 test("the desktop Model and accounts row opens the consent sheet by a real button before installation", tags, async t => {
   const { local, state } = fixture(), s = await openSenses(t, { local });
   const { box, opened } = await accounts(t, s);
-  const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
+  const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-state")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
   ok(row, box.textContent ?? "");
   const button = row.querySelector("button");
   ok(button, "the uninstalled model needs an actionable control");

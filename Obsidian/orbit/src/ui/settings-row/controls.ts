@@ -140,6 +140,6 @@ export const SettingState = component({
   keys: [],
   states: { good: ["正常", "Fine"], warn: ["需要处理", "Needs somebody"], busy: ["正在进行", "Under way"], off: ["没有启用", "Not in use"] },
 }, ui => ({ tone, name, says, children }) => createElement("div", { ...ui.at(undefined, { tone }), role: "status" },
-  createElement("span", ui.at("sign"), createElement(Icon, { name: SIGNS[tone] })),
-  createElement("div", ui.at("words"), createElement("p", ui.at("name"), ui.say(name)), says && createElement("p", ui.at("says"), ui.say(says))),
+  createElement("div", ui.at("words"),
+    createElement("p", ui.at("name"), createElement("span", null, ui.say(name)), createElement("span", ui.at("sign"), createElement(Icon, { name: SIGNS[tone] }))), says && createElement("p", ui.at("says"), ui.say(says))),
   children && createElement("div", ui.at("acts"), children)));
