@@ -241,7 +241,7 @@ async function startHistory(options: {
 }
 
 test("open-history mounts the note timeline with the current note and restore control", { tags: ["history.note-timeline", "history.restore"] }, async t => {
-  const path = "History.md";
+  const path = "Projects/Notes/History.md";
   const git = fakeSource("git", {
     entries: [{ id: "git:shown", at: "2026-12-29T10:00:00.000Z", path, note: path, text: "Earlier" }],
   });
@@ -259,6 +259,10 @@ test("open-history mounts the note timeline with the current note and restore co
   assert.equal(ui.errors.length, 0, String(ui.errors[0]));
   assert.match(el.textContent ?? "", /Earlier/);
   assert.match(el.textContent ?? "", /Restore this version/);
+  assert.equal(el.querySelector(".orbit-page")?.hasAttribute("data-wide"), false);
+  assert.equal(el.querySelector(".orbit-page-title")?.firstChild?.textContent, "History");
+  assert.equal(el.querySelector(".orbit-page-beside")?.textContent, "Projects/Notes");
+  assert.doesNotMatch(el.textContent ?? "", /Hide property-only/);
 });
 
 test("K-way merge across four sources pages cleanly with immutable cursors and bilingual source states", { tags: ["history.note-timeline"] }, async t => {

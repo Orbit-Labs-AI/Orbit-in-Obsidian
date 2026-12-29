@@ -3,7 +3,7 @@ import type { ItemCode } from "../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../contracts/project.ts"
 import { tasks as taskRecords, type Assignee, type DeletedPlace, type Task, type TieSources } from "../../contracts/task.ts"
 import type { By, Stop, Watch } from "../../kernel/index.ts"
-import { boardRows, tally, type BoardRows, type TallyAsk } from "./rows/rows.ts"
+import { boardRows, lazyTally, type BoardRows, type TallyAsk } from "./rows/rows.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Asking, type Item, type Naming } from "./tasks.ts"
 
 export function sameRefs<T>(a: readonly T[] | null | undefined, b: readonly T[] | null | undefined): boolean {
@@ -61,17 +61,16 @@ interface KnownEntry {
 interface SourceEntry {
   readonly tasks: Tasks
   readonly projects: readonly Project[]
-  readonly known: readonly Assignee[]
   readonly language: string
   readonly me: string
   readonly today: string
   readonly workspace: "solo" | "team"
   readonly code: ItemCode | undefined
-  readonly knownLabels: readonly string[]
-  /** Filled while the source is asked for its values. */
+  readonly naming: { current: Naming }
+  readonly knownLabels: ReadonlyMap<string, readonly [Assignee, string]>
   readonly personLabels: ReadonlyMap<string, string>
   readonly fileLabels: ReadonlyMap<string, string>
-  readonly value: ReturnType<typeof sourceOf>
+  readonly value: RowSource<Item>
 }
 
 interface ShownEntry {
@@ -235,8 +234,8 @@ export class BoardCache {
   known(tasks: Tasks, me: string, workspace: "solo" | "team"): readonly Assignee[] {
     const entry = this.#knownEntry
     if (entry && entry.tasks === tasks && entry.me === me && entry.workspace === workspace) return entry.value
-    const now = knownIn(tasks.items, me, workspace), known = (all: readonly Assignee[]) => all.map(valueOf).join("\n")
-    const value = entry && known(entry.value) === known(now) ? entry.value : now
+    const now = knownIn(tasks.items, me, workspace), key = (all: readonly Assignee[]) => all.map(valueOf).join("\n")
+    const value = entry && key(entry.value) === key(now) ? entry.value : now
     if (!this.#disposed) this.#knownEntry = { tasks, me, workspace, value }
     return value
   }
@@ -244,7 +243,6 @@ export class BoardCache {
   source(
     tasks: Tasks,
     projects: readonly Project[],
-    known: readonly Assignee[],
     language: string,
     ask: Pick<Asking, "me" | "today" | "workspace">,
     code: ItemCode | undefined,
@@ -257,38 +255,49 @@ export class BoardCache {
       entry &&
       entry.tasks === tasks &&
       entry.projects === projects &&
-      entry.known === known &&
       entry.language === language &&
       entry.me === ask.me &&
       entry.today === ask.today &&
       entry.workspace === ask.workspace &&
       entry.code === code &&
-      entry.value.choicesReady &&
-      entry.knownLabels.length === known.length &&
-      entry.knownLabels.every((label, i) => naming.person(known[i]!) === label) &&
+      (entry.naming.current.known === naming.known || typeof entry.naming.current.known === "function" && typeof naming.known === "function") &&
+      [...entry.knownLabels.values()].every(([one, label]) => naming.person(one) === label) &&
       [...entry.personLabels].every(([id, label]) => personOf(id) === label) &&
       [...entry.fileLabels].every(([key, label]) => fileOf(key) === label)
-    ) return entry.value
-    const knownLabels = known.map(one => naming.person(one))
+    ) {
+      entry.naming.current = naming
+      return entry.value
+    }
+    const names = { current: naming }
+    const seenKnown = new Map<string, readonly [Assignee, string]>()
     const seenPersons = new Map<string, string>()
     const seenFiles = new Map<string, string>()
     const value = sourceOf({
       ...naming,
+      known: typeof naming.known === "function" ? () => {
+        const { known } = names.current
+        return typeof known === "function" ? known() : known
+      } : naming.known,
+      person: one => {
+        const label = names.current.person(one)
+        seenKnown.set(valueOf(one), [one, label])
+        return label
+      },
       personOf: id => {
-        const label = personOf(id)
+        const label = names.current.personOf?.(id) ?? id
         seenPersons.set(id, label)
         return label
       },
       fileOf: key => {
-        const label = fileOf(key)
+        const label = names.current.fileOf?.(key) ?? key
         seenFiles.set(key, label)
         return label
       },
     }, ask)
     if (!this.#disposed) {
       this.#sourceEntry = {
-        tasks, projects, known, language, me: ask.me, today: ask.today, workspace: ask.workspace, code,
-        knownLabels, personLabels: seenPersons, fileLabels: seenFiles, value,
+        tasks, projects, language, me: ask.me, today: ask.today, workspace: ask.workspace, code,
+        naming: names, knownLabels: seenKnown, personLabels: seenPersons, fileLabels: seenFiles, value,
       }
       this.#shownEntry = null
       this.#countsEntry = null
@@ -309,7 +318,7 @@ export class BoardCache {
     const key = JSON.stringify([view, ask])
     const entry = this.#countsEntry
     if (entry && entry.tasks === tasks && entry.source === source && entry.key === key) return entry.value
-    const value = tally(tasks.items, source, view, ask)
+    const value = lazyTally(tasks.items, source, view, ask)
     if (!this.#disposed) this.#countsEntry = { tasks, source, key, value }
     return value
   }

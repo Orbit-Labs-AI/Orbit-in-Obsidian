@@ -76,7 +76,7 @@ shellInstaller(() => {
   }));
 
   it("the installer of a development build takes another release only when an option asks for one, and that of a full release takes the newest full one", download(async ({ install, requests, root, vault, env }) => {
-    const installerOf = label => path.join(packageRelease({ out: path.join(root, label), from: path.join(root, "builds"), label }).out, "install.sh");
+    const installerOf = label => path.join(packageRelease({ out: path.join(root, label), from: path.join(root, "builds"), label, edition: "team" }).out, "install.sh");
     const development = installerOf("0.1.0-dev.17"), full = installerOf("0.0.8");
     const target = vault("Which Release");
     for (const [script, options, tag] of [

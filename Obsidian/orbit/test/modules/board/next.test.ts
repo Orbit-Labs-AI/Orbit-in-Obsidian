@@ -9,7 +9,6 @@ import { recordOf, type Raw } from "./world.ts"
 const people = { agents: [{ id: "helper", name: "Helper", of: "ann" }], workspace: { me: "ann", solo: false } }
 const statuses = ["todo", "todo", "backlog", "in-progress", "in-review", "done", "canceled"], days = [undefined, "2026-12-20", "2026-12-29", "2027-01-04"]
 
-/** A desk of tasks of which some are parts of others, wait for others, for decisions and for tasks in the trash, some of them in a circle. */
 function desk(count: number, seed: number) {
   const random = seeded(seed), below = (n: number) => Math.floor(random() * n), pick = <T,>(from: readonly T[]): T => from[below(from.length)]!
   const key = (n: number) => "task:t" + n, near = (n: number) => key(Math.max(0, n - 1 - below(6)))
@@ -19,10 +18,15 @@ function desk(count: number, seed: number) {
     return recordOf(raw, people as never, { parent: random() < 0.5 ? random() < 0.1 ? "task:gone" + below(3) : near(n) : null, prerequisites: waits, archived: random() < 0.05, ...more } as Partial<Task>)
   }
   const deleted = new Map(["gone0", "gone1", "gone2"].map((id, n) => ["task:" + id, { key: "task:" + id, title: id, parent: n ? "task:t" + n : null, project: null, beforeMove: null } as unknown as DeletedPlace]))
-  const work = { records: 0 }
+  const work = { records: 0, touched: new Set<string>() }
   const look = {
-    get: (_: unknown, key: string) => ({ key }), fate: (_: unknown, key: string) => deleted.has(key) ? "deleted" : "here",
-    wrote: (_: unknown, _key: string, field: string) => { if (field === "askedBy") work.records++; return { act: "a", n: 1, at: "2026-12-28T08:00:00Z", by: { person: "ann" }, device: "mac" } },
+    get: (_: unknown, key: string) => ({ key }),
+    fate: (_: unknown, key: string) => deleted.has(key) ? "deleted" : "here",
+    wrote: (_: unknown, key: string, field: string) => {
+      work.touched.add(key)
+      if (field === "askedBy" || field === "assignees") work.records++
+      return { act: "a", n: 1, at: "2026-12-28T08:00:00Z", by: { person: "ann" }, device: "mac" }
+    },
   } as unknown as Look
   const ties = { reader: () => (key: string) => key.startsWith("decision:") ? { title: key, state: key === "decision:d0" ? "finished" : "open" } : undefined } as unknown as TieSources
   const asking: Asking = { look, me: "ann", device: "mac", workspace: "team", today: "2026-12-29", ties, deleted }
@@ -50,13 +54,14 @@ test("a changed, new, deleted or moved task gives what a reading of everything g
   ok(Object.values(kinds).every(count => count > 20), JSON.stringify(kinds))
 })
 
-test("among 5,000 tasks a change reads the kin of what changed, not the board", { tags: ["board.long-lists"] }, () => {
+test("among 5,000 tasks opening reads no facts eagerly and a change reads only the kin of what changed", { tags: ["board.long-lists"] }, () => {
   const { make, asking, work } = desk(0, 9), rows = Array.from({ length: 5_000 }, (_, n) => make(n, { parent: n % 5 ? "task:t" + (n - n % 5) as never : null, prerequisites: [] }))
   let tasks = new Tasks(rows, asking)
-  equal(work.records >= 5_000, true)
+  equal(work.touched.size, 0)
   work.records = 0
+  work.touched.clear()
   tasks = tasks.next(rows.map((row, n) => n === 2_501 ? { ...row, status: "in-progress" } as Task : row), asking)
-  ok(work.records <= 5, `${work.records} records were read`)
+  ok(work.touched.size <= 5, `${work.touched.size} tasks were read`)
   equal(tasks.items.length, 5_000)
 })
 

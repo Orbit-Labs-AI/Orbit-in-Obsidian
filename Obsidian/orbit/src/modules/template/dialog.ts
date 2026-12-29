@@ -11,6 +11,8 @@ import {
   type Child, type PickerOption, type State, type Words,
 } from "../../ui/index.ts";
 
+import { TOO_LARGE } from "./fill.ts";
+
 type Mode = Of<typeof openTemplates["input"]>["as"];
 type ListedTemplate = Of<typeof listTemplates["output"]>["templates"][number];
 type TemplateDetail = Of<typeof getTemplate["output"]>;
@@ -307,6 +309,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
       }
 
       const info = detail.value.value;
+      const tooLarge = info && info.text === undefined;
       const taskOn = context.isOn(taskModule);
       const chosenCount = info ? info.tasks.filter(t => !skippedTasks.value[t.line]).length : 0;
       const actionLabel: Words = mode === "insert"
@@ -363,6 +366,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
               text: fill(["有 {n} 处 Templater 内容不会运行，已留在笔记外。", info.left.length === 1 ? "1 Templater part will not run and stays out of the note." : "{n} Templater parts will not run and stay out of the note."], { n: info.left.length }),
             })]
           : []),
+        tooLarge && h(AlertBar, { tone: "warn", text: pair(TOO_LARGE) }),
         info?.text ? sentence(["预览：{text}", "Preview: {text}"], { text: asWritten(info.text.slice(0, 400)) }, "side") : null,
         trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
         h(ActionRow, {
@@ -370,7 +374,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           end: h(Button, {
             tone: "main",
             label: actionLabel,
-            blocked: busy.value ? ["正在处理", "Working"] : !info ? ["请选择一个模板", "Choose a template"] : undefined,
+            blocked: busy.value ? ["正在处理", "Working"] : !info ? ["请选择一个模板", "Choose a template"] : tooLarge ? pair(TOO_LARGE) : undefined,
             onPress: from => submitUse(from.event),
           }),
         }),

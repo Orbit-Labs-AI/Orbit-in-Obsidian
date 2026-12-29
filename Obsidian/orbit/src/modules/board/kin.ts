@@ -3,10 +3,6 @@ import type { DeletedPlace, Task } from "../../contracts/task.ts"
 const endsOf = (row: Pick<Task, "parent"> & Partial<Pick<Task, "prerequisites">>): string[] =>
   [...row.parent ? [row.parent] : [], ...(row.prerequisites ?? []).filter(key => key.startsWith("task:"))]
 
-/**
- * Who can say something about whom: along parents, parts and prerequisites, through deleted tasks as well.
- * What the board tells of a task depends on nobody outside its kin, so a change is read again for the kin of what changed and for nobody else.
- */
 export class Kin {
   #rows: readonly Task[]
   readonly #byKey = new Map<string, Task>()
@@ -20,7 +16,6 @@ export class Kin {
     for (const row of rows) this.#put(row)
   }
 
-  /** All that is to be read again when `now` takes the place of `before`; undefined for rows that are not the ones known here. */
   follow(before: readonly Task[], now: readonly Task[]): ReadonlySet<string> | undefined {
     if (before !== this.#rows) return undefined
     const near = new Set<string>(), came: Task[] = [], went: Task[] = []
@@ -51,6 +46,7 @@ export class Kin {
     this.#byKey.set(row.key, row)
     this.#name(row.key, endsOf(row))
   }
+
   #name(key: string, ends: readonly string[]): void {
     for (const end of ends) {
       const all = this.#namedBy.get(end)

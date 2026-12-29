@@ -182,7 +182,7 @@ export function reads(work: Work): Reads {
       for (const _row of eye.deletedOf(tasks)) all++;
       const rows = eye.all(tasks);
       if (!all) {
-        for (const _row of rows) break; // whoever watches this hears of the first task that goes to the trash
+        for (const _row of rows) break;
         return { all, places: [] };
       }
       const live = new Set<TaskKey>(), named = new Set<TaskKey>(), gone: Task[] = [];

@@ -469,6 +469,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
         const personOf = (key: string) => asWritten(people.value.find(p => p.key === key)?.label ?? key);
         const more = (): readonly Line[] => [
           ...!isNarrow ? [choice("layout", WORDS.layoutLabel, layoutOptions.map(({ id, label }) => [id, label]), () => layoutTab.value, id => { persistLayout(id as DiffLayout); })] : [],
+          { id: "history.props", label: WORDS.hideProps, section: "change", checked: hideProperties.value, onPress: () => { persistHideProperties(!hideProperties.peek()); } },
           choice("range", WORDS.timeCol, (Object.keys(rangeWords) as TimeRange[]).map(id => [id, rangeWords[id]]), () => range.value, id => { range.value = id as TimeRange; }),
           ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key }) => [key, personOf(key)] as const)], () => person.value, id => { person.value = id; })] : [],
           ...visibleSources.value.length >= 2 ? [choice("source", WORDS.sourceCol, [[null, WORDS.allSources], ...visibleSources.value.map(({ source }) => [source, pair(sources[source])] as const)], () => sourceFilter.value, id => { sourceFilter.value = id as SourceId | null; })] : [],
@@ -478,7 +479,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           curFilters.person !== null && h(FilterChip, { key: "person", label: personOf(curFilters.person), onRemove: () => { person.value = null; } }),
           curFilters.source !== null && h(FilterChip, { key: "source", label: pair(sources[curFilters.source]), onRemove: () => { sourceFilter.value = null; } }),
           newCount.value > 0 && h(FilterChip, { key: "new", label: WORDS.sinceLastLook, count: newCount.value, on: onlyNew }),
-          h(FilterChip, { key: "props", label: WORDS.hideProps, on: hideProperties }),
+          hideProperties.value && h(FilterChip, { key: "props", label: WORDS.hideProps, onRemove: () => { persistHideProperties(false); } }),
         ];
 
         const primaryActions = (before: string, after: string) => h(ActionRow, {
@@ -495,7 +496,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
           !isNarrow && nowText !== null && mode !== "now" && h(Button, {
             label: WORDS.highlight,
-            icon: "search",
+            icon: "locate",
             onPress: () => void highlightFirstChange(before, after),
           }),
           h(Button, {
@@ -602,7 +603,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           after: row => {
             const parts: string[] = [];
             if (row.hasNew) parts.push(say(WORDS.newBadge));
-            if (row.folded.length) parts.push("+" + row.folded.length);
+            if (row.folded.length) parts.push(say(fill(["另 {n} 版", "{n} more"], { n: String(row.folded.length) })));
             if (row.marks.length) parts.push(String(row.marks.length));
             return parts.length ? parts.join(" · ") : null;
           },
@@ -653,8 +654,9 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
         const mobileFoot = showDetailOnly && active && activeText !== undefined && !diffLoading.value && !diffError.value
           ? primaryActions(prevText ?? "", activeText) : undefined;
         return h(Page, {
-          title: path ? asWritten(path) : WORDS.title,
-          tools: headTools, wide: true,
+          title: path ? asWritten(path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "")) : WORDS.title,
+          ...(path?.includes("/") ? { beside: asWritten(path.slice(0, path.lastIndexOf("/"))) } : {}),
+          tools: headTools,
           ...(path && !error.value ? { views: { label: WORDS.compareLabel, value: compareMode, options: compareOptions }, counts, more } : {}),
           ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
           ...(mobileFoot ? { foot: mobileFoot } : {}),

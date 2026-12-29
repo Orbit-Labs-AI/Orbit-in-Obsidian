@@ -1,9 +1,33 @@
-import { compileFilter, resolveFilter, type FieldValue } from "../../../shared/filter.ts"
-import type { BoardView, Field, Filters, HiddenState, RowSource, Value } from "../../../contracts/board.ts"
+import { compileFilter, resolveFilter, type FieldValue, type FilterIssue, type ResolvedFilter } from "../../../shared/filter.ts"
+import type { BoardView, Field, Filter, FilterContext, Filters, HiddenState, RowSource, Value } from "../../../contracts/board.ts"
 import type { BoardIssue } from "./rows.ts"
 import { rankKey } from "../../../shared/rank.ts"
 
 const hiddenStates: readonly HiddenState[] = ["archived", "canceled", "done"]
+const guards = new WeakMap<object, (item: unknown, resolved: ResolvedFilter) => boolean>()
+
+export function guardField<T>(field: Field<T>, test: (item: T, resolved: ResolvedFilter) => boolean): Field<T> {
+  guards.set(field, (item, resolved) => test(item as T, resolved))
+  return field
+}
+
+export function filterTest<T>(
+  field: Field<T> | undefined,
+  filter: Filter,
+  context: FilterContext | undefined,
+  onIssue?: (issue: FilterIssue) => void,
+): (item: T) => boolean {
+  const resolved = resolveFilter(filter, context)
+  if ("kind" in resolved) {
+    onIssue?.(resolved)
+    return () => false
+  }
+  if (!field) return () => false
+  if (Array.isArray(resolved) && resolved.length === 0) return () => false
+  const accepts = compileFilter(filter, context)
+  const may = guards.get(field)
+  return may ? (item: T) => may(item, resolved) && accepts(field.read(item)) : (item: T) => accepts(field.read(item))
+}
 
 export function normalizeValue(value: Value | undefined): Value {
   return value === "" || value == null || (typeof value === "number" && !Number.isFinite(value)) ? null : value
@@ -58,8 +82,7 @@ export function query<T>(source: RowSource<T>, view: BoardView, issues: BoardIss
   }
   const filters = Object.entries(view.filters ?? {}).map(([name, filter]) => {
     const field = resolve(name)
-    const accepts = compileFilter(filter, source.context, issue => issues.push({ ...issue, field: name }))
-    return { name, test: (item: T) => !!field && accepts(field.read(item)) }
+    return { name, test: filterTest(field, filter, source.context, issue => issues.push({ ...issue, field: name })) }
   })
   const hidden = {
     done: 0, canceled: 0, archived: 0, search: 0, collapsed: 0,

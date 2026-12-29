@@ -407,7 +407,6 @@ export class Network {
     return this.issuesById.get(id) ?? emptyIssues;
   }
 
-  /** Only what a task waits for: nothing is walked for it, unlike for all that `task` tells. */
   waitsOf(id: string): Pick<TaskRead, "waitingFor" | "waitingUntil"> | undefined {
     const { tasks, index } = this.relations, i = index.get(id);
     if (i === undefined) return;

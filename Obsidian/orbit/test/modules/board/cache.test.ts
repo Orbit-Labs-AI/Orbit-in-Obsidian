@@ -76,13 +76,17 @@ test("the latest file and person labels win even before the first filter reads i
     const tab = await openOnce(orbit, world, cache)
     try {
       const { tasks, projects } = tab, items = tasks.items.map(item => ({ ...item, acceptor: "mei" }))
-      const known: readonly [] = []
-      const source = (path: string, name: string) => cache.source(tasks, projects, known, "en", {
+      const known = [{ to: "person", person: "ada" }] as const
+      const source = (path: string, name: string, assignee: string) => cache.source(tasks, projects, "en", {
         me: "ada", today: tab.board.today.value, workspace: "team",
-      }, undefined, { items, projects, known, say: words => words.en, person: one => one.person, personOf: () => name, fileOf: () => path })
-      source("Old.md", "Old name")
-      const current = source("New.md", "Mei Chen")
-      deepStrictEqual([current.fields.files!.values?.[0]?.label, current.fields.acceptor!.values?.find(one => one.value === "mei")?.label], ["New.md", "Mei Chen"])
+      }, undefined, { items, projects, known: () => known, say: words => words.en, person: () => assignee, personOf: () => name, fileOf: () => path })
+      source("Old.md", "Old name", "Old assignee")
+      const current = source("New.md", "Mei Chen", "Ada Tan")
+      deepStrictEqual([
+        current.fields.files!.values?.[0]?.label,
+        current.fields.acceptor!.values?.find(one => one.value === "mei")?.label,
+        current.fields.assignees!.values?.[0]?.label,
+      ], ["New.md", "Mei Chen", "Ada Tan"])
     } finally { await tab.close() }
   } finally {
     cache.dispose()
