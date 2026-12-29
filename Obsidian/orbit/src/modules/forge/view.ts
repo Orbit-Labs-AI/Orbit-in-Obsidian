@@ -26,6 +26,7 @@ const words = {
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
   none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
   noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
+  unknownAge: ["本机副本，无法确定核对时间", "Device copy, age unknown"],
   fresh: ["刚刚核对过", "Just checked"], recent: ["本机副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
   openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copied: ["已复制链接", "Link copied"],
@@ -89,7 +90,8 @@ export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context
 }
 type Observer = ReturnType<typeof observe>;
 
-function ageOf(reading: Reading, now: number): Words {
+export function ageOf(reading: Reading, now: number): Words {
+  if (now < reading.checked) return words.unknownAge;
   if (reading.source === "live") return words.fresh;
   return now - reading.checked < lifetime ? words.recent : fill(words.copy, { n: Math.floor((now - reading.checked) / lifetime) });
 }

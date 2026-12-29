@@ -8,7 +8,7 @@ export const lifetime = 60_000;
 type RecordOf = Record<string, unknown>;
 type Timing = Pick<Context, "work" | "now" | "signal">;
 type Row = { value: Item; id: number; node: string };
-type Comment = { value: Message; id: number };
+type Comment = { value?: Message; id: number };
 type Page<T> = { url: string; tag: string; rows: T[]; next: string };
 type Copy = { size: number; order: number; byNumber: ReadonlyMap<number, Item>; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
 class Failure extends Error {
@@ -52,6 +52,7 @@ function row(raw: RecordOf, repo: string, number: number): Row {
   } };
 }
 function comment(raw: RecordOf, review: boolean): Comment {
+  if (review && raw.state === "PENDING") return { id: idOf(raw.id) };
   return { id: idOf(raw.id), value: {
     author: who(raw), body: raw.body === null ? "" : string(raw.body),
     at: when(review ? raw.submitted_at : raw.created_at), ...(review && { review: string(raw.state, 32) }),
@@ -61,7 +62,7 @@ function comment(raw: RecordOf, review: boolean): Comment {
 function following(link: string, start: string, page: number): string {
   const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
   if (!match) {
-    if (/\bnext\b/i.test(link)) throw new Failure();
+    if (/;\s*rel\s*=\s*"?next\b/i.test(link.replace(/<[^>]*>/g, ""))) throw new Failure();
     return "";
   }
   const next = new URL(match[1]!), base = new URL(start);
@@ -186,7 +187,7 @@ export class GitHub {
         const why = error instanceof Failure ? error.problem : "failed";
         if (why === "rejected") { this.end(); this.#rejected(); }
         else if (["denied", "missing", "gone", "moved"].includes(why)) this.clear();
-        else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", partial: true, problem: why, ...this.#wait() };
+        else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", problem: why, ...this.#wait() };
         return { ...empty(why), ...this.#wait() };
       }).finally(() => { if (!signal.aborted) this.#running.delete(key); });
     this.#running.set(key, reading);
@@ -311,7 +312,7 @@ export class GitHub {
       if (saved && number && (!comments.length || (saved.reviews.length && !reviews.length))) throw error;
       problem = error instanceof Failure ? error.problem : "failed";
     }
-    const conversation = [...comments, ...reviews].flatMap(page => page.rows.map(row => row.value))
+    const conversation = [...comments, ...reviews].flatMap(page => page.rows.flatMap(row => row.value ?? []))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const partial = !!(problem || items.at(-1)?.next || comments.at(-1)?.next || reviews.at(-1)?.next);
     const answer: Reading = { source: "live", checked, partial, items: values, conversation,

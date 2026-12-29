@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { select, foreign, urlOf } from "../../../src/modules/forge/display.ts";
 import type { Item } from "../../../src/contracts/forge.ts";
+import { ageOf } from "../../../src/modules/forge/view.ts";
+
+test("a clock set backwards does not make an old copy look recent", () => {
+  const age = ageOf({ source: "copy", checked: 86_400_001, partial: false, items: [], conversation: [] }, 1);
+  assert.match(age[1], /unknown/i);
+});
 
 const base: Item = {
   number: 1, author: "alice", labels: ["docs"], title: "指南", kind: "issue",

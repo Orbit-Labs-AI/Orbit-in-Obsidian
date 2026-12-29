@@ -37,8 +37,30 @@ test("the saved copy and its age are explicit; opening a recent copy or reading 
   assert.equal(offline.problem, "offline");
   assert.equal(offline.source, "copy");
   assert.equal(offline.checked, again.checked);
+  assert.equal(offline.partial, false);
   assert.equal(offline.items.length, 1);
   assert.equal(fake.requests.length, 2);
+});
+
+test("only rel=next advances a list, even when every page URL contains next", async () => {
+  const { fake, client } = start();
+  fake.items = Array.from({ length: 105 }, (_, i) => ({ ...issue(i + 1), repository_url: "https://api.github.com/repos/vercel/next.js" }));
+  const list = await client.read("vercel/next.js");
+  assert.equal(list.items.length, 105);
+  assert.equal(list.partial, false);
+});
+
+test("a pending review without a submission date cannot hide submitted reviews", async () => {
+  const { fake, client } = start();
+  fake.items = [issue(1, true)];
+  fake.reviews = [
+    { ...comment(10), submitted_at: "2026-11-28T11:00:00Z", state: "APPROVED" },
+    { ...comment(11), state: "PENDING" },
+  ] as ReturnType<typeof comment>[];
+  const answer = await client.read(repo, 1);
+  assert.deepEqual(answer.conversation.flatMap(c => c.review ?? []), ["APPROVED"]);
+  assert.equal(answer.partial, false);
+  assert.equal(answer.items[0]?.checks, "success");
 });
 
 test("a whole pull request read, its checks, conversation and reviews are shared by simultaneous readers", async () => {
@@ -125,7 +147,7 @@ test("a failed comment refresh preserves old text and the oldest time, not a fre
   assert.equal(failed.conversation[0]?.body, "Message 1");
   assert.equal(failed.checked, first.checked);
   assert.equal(failed.problem, "failed");
-  assert.equal(failed.partial, true);
+  assert.equal(failed.partial, first.partial);
 });
 
 for (const [status, problem] of [[401, "rejected"], [403, "denied"], [404, "missing"], [410, "gone"], [301, "moved"]] as const) {
