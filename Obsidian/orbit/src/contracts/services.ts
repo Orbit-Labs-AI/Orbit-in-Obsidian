@@ -1,5 +1,15 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+
+export const deviceAccess = {
+  auth: { net: "key" },
+  model: { net: "key" },
+  forge: { net: "connection" },
+  card: { web: "card.fetch-online" },
+  cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
+  export: { net: "never" },
+  agent: { processes: "agent.programs" },
+} as const;
 
 export interface NetRequest {
   readonly url: string;
@@ -39,11 +49,8 @@ export const net: Service<Net> = service<Net>("net", {
   zh: "此设备当前无法访问网络。",
 }, "named");
 
-type OperationCheckedPress = Gesture;
-
 export interface WebRequest {
   readonly url: string;
-  readonly press?: OperationCheckedPress | undefined;
   readonly kind: "head" | "page" | "picture";
   readonly most: number;
 }
@@ -203,7 +210,7 @@ export const clipboard: Service<Clipboard> = service<Clipboard>("clipboard", {
 }, "named");
 
 export interface SaveAs {
-  save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
+  save(name: string, data: Uint8Array): Promise<string | null>;
 }
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {

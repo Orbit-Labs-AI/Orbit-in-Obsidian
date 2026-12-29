@@ -73,6 +73,21 @@ async function disableOrbit(host) {
   assert.deepEqual(result, { locks: 0, closed: true, timers: 0, workers: 0, processes: 0, printing: 0, leaving: 0 });
 }
 
+async function testClosedServices(host, url) {
+  const before = arrivals.length;
+  const result = await host.eval(async base => {
+    const { entries, processes, net } = window.app.plugins.plugins.orbit.services;
+    const signal = new AbortController().signal;
+    const provider = (id, module) => entries.find(([token]) => token.id === id)[1].for({ module, by: { person: "me" }, signal });
+    let blocked = false;
+    try { await provider("net", "model").fetch({ url: base + "/ok", why: "test", most: 100 }, signal); }
+    catch (error) { blocked = error.code === "off"; }
+    return { blocked, sent: net.stats.starts, started: processes?.stats.starts ?? 0, manual: provider("web", "card").needsPress };
+  }, url);
+  assert.deepEqual(result, { blocked: true, sent: 0, started: 0, manual: true });
+  assert.equal(arrivals.length, before);
+}
+
 async function testFiles(host, vaultPath, tag) {
   const result = await host.eval(async prefix => {
     const plugin = window.app.plugins.plugins.orbit;
@@ -387,7 +402,7 @@ async function testDesktopProcessesAndPrinting(host) {
   assert.equal(result.activeBeforeUnload, 1);
   assert.ok(result.spawnedPid > 0);
   assert.equal(isAlive(result.spawnedPid), true);
-  if (result.pdfHeader) assert.equal(result.pdfHeader, "%PDF-");
+  assert.equal(result.pdfHeader, "%PDF-");
   assert.equal(result.printingActive, 0);
 
   await disableOrbit(host);
@@ -488,6 +503,7 @@ try {
 
     console.log("Desktop borrowed internals:", JSON.stringify(desktopState.borrowed));
     await host.cdp.send("Performance.enable");
+    await testClosedServices(host, serverBase);
     await testFiles(host, device.vault, "desktop");
     await testSurroundings(host, true);
     await testNetSecretsClipboardLeaving(host, serverBase, true);
@@ -528,6 +544,7 @@ try {
     assert.ok(!phoneState.borrowed.checked.includes("electronPrint"));
 
     console.log("Phone borrowed internals:", JSON.stringify(phoneState.borrowed));
+    await testClosedServices(host, serverBase);
     await testFiles(host, device.vault, "phone");
     await testSurroundings(host, false);
     await testNetSecretsClipboardLeaving(host, serverBase, false);
