@@ -296,14 +296,32 @@ test("writing consent filters stored rows and local unflushed rows from everyone
   assert.equal(teamActivity.values["metrics.words"], 60);
 });
 
-test("consent cutoff uses UTC day bounds, post-cutoff since on switch day, and anonymous withdrawal", { tags: ["metrics.member-scope"] }, () => {
+test("consent cutoff uses a timezone-safe window so local days neither leak pre-switch nor drop post-resume words", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T17:00:00.000Z"), consent = { since: new Map([["bob", cut]]), after: (p: string | null) => p ? consent.since.get(p) ?? -Infinity : -Infinity };
+  const rec = (d: string, words: number, madeAt: string) => ({
+    ...row(d as Day, "bob", { [noteKey(`tz-${words}.md`)]: { own: words } }),
+    $: { made: { by: { person: "bob" }, at: madeAt }, last: { by: { person: "bob" }, at: "2026-12-30T06:00:00.000Z" }, private: false },
+  } as unknown as DayCount);
+  const team = writingOf([
+    rec("2026-12-30", 1000, "2026-12-29T16:30:00.000Z"),
+    rec("2026-12-29", 50, "2026-12-30T05:00:00.000Z"),
+    rec("2026-12-27", 700, "2026-12-30T05:00:00.000Z"),
+    rec("2026-12-31", 20, "2026-12-30T05:00:00.000Z"),
+  ], { me: "ann", device: "dev", who: "everyone", consent });
+  assert.equal(team.days.get("2026-12-30" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 0);
+  assert.equal(team.days.get("2026-12-29" as Day)?.get("bob")?.values["metrics.words"] ?? 0, 50);
+  assert.equal(team.days.get("2026-12-27" as Day)?.has("bob") ?? false, false);
+  assert.equal(team.days.get("2026-12-31" as Day)?.get("bob")?.values["metrics.words"], 20);
+});
+
+test("consent cutoff uses the timezone window, post-cutoff since on switch day, and anonymous withdrawal", { tags: ["metrics.member-scope"] }, () => {
   const cut = Date.parse("2026-12-29T12:00:00.000Z"), d1 = "2026-12-28" as Day, d2 = day;
   const rec = (d: Day, person: string | undefined, words: number, madeAt: string, since?: string) => ({
     ...row(d, person ?? "", { [noteKey((person ?? "anon") + "-" + words + ".md")]: { own: words } }, { ...(since !== undefined ? { since } : {}) } as Partial<DayCount>),
     $: { made: { by: person ? { person } : undefined, at: madeAt }, last: { by: person ? { person } : undefined, at: "2026-12-29T20:00:00.000Z" }, private: false },
   } as unknown as DayCount);
   const rows = [
-    rec(d1, "bob", 700, "2026-12-29T14:00:00.000Z"),
+    rec(d1, "bob", 700, "2026-12-29T11:00:00.000Z"),
     rec(d2, "bob", 40, "2026-12-29T11:00:00.000Z"),
     rec(d2, "bob", 25, "2026-12-29T11:00:00.000Z", "2026-12-29T12:00:00.000Z"),
   ];

@@ -52,6 +52,33 @@ test("turning sharing off privatizes shared buckets and resuming stamps new shar
   assert.deepEqual(shared.notes[noteKey("Two.md")], { own: 3, is: "new" });
 });
 
+test("a device that misses the off toggle privatizes cutoff window buckets when cutoff advances and bounds resume stamps", { tags: ["metrics.member-scope", "metrics.incremental"] }, async () => {
+  const store = new Store(), live = new Live(store, options);
+  const cutAt = Date.parse("2026-12-10T17:00:00.000Z");
+  await live.sharing(true, cutAt - 3_600_000, -Infinity);
+  await live.observe([seen("Old.md", "old ".repeat(500))]);
+  const unstamped = (await live.pending()).rows.filter(row => !row.apart);
+  assert.equal(unstamped.length, 1);
+  assert.equal(unstamped[0]?.since, undefined);
+
+  const privatized = await live.sharing(true, cutAt + 5_000, cutAt);
+  assert.equal(privatized, true);
+  const after = (await live.pending()).rows, sumOwn = (rows: typeof after) => rows.reduce((total, row) => total + Object.values(row.notes).reduce((n, item) => n + (item.own ?? 0), 0), 0);
+  assert.equal(sumOwn(after.filter(row => !row.apart)), 0);
+  assert.equal(sumOwn(after.filter(row => row.apart)), 500);
+
+  await live.observe([seen("New.md", "fresh words after resume")]);
+  const shared = (await live.pending()).rows.filter(row => !row.apart);
+  assert.equal(shared.length, 1);
+  assert.equal(sumOwn(shared), 4);
+  assert.equal(shared[0]?.since, new Date(cutAt).toISOString());
+
+  await live.observe([{ ...seen("Later.md", "later words here"), day: "2026-12-15" }]);
+  const later = (await live.pending()).rows.find(row => !row.apart && row.day === "2026-12-15");
+  assert.ok(later);
+  assert.equal(later.since, undefined);
+});
+
 test("typed text wins over note origin, confirmed agents stay separate, and sync arrivals never become human writing", { tags: ["metrics.agent-writing", "metrics.outside-words", "metrics.bulk-writing"] }, async () => {
   const live = new Live(new Store(), options);
   const agent = "---\nAuthor:\n  - agent\n---\nthree words here";

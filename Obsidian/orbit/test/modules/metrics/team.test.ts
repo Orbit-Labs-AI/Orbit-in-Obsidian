@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withdraw } from "../../../src/contracts/decision.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { byMember, listMetrics, metricsModule, noteKey, shareWriting, updateDays, type Asked } from "../../../src/contracts/metrics.ts";
+import { byMember, days as daysCollection, listMetrics, metricsModule, noteKey, shareWriting, updateDays, type Asked } from "../../../src/contracts/metrics.ts";
 import { updateSettings, type Day } from "../../../src/kernel/index.ts";
 import { localDay } from "../../../src/shared/day.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -121,6 +121,23 @@ test("same-day writing after resume counts only post-resume words in team and si
   assert.equal(bobListed, 15);
   assert.equal(bobAlone.figures[0]?.value, bobListed);
   assert.equal(everyone.figures[0]?.value, 10 + bobListed);
+  await close();
+});
+
+test("an unstamped complete flush in the cutoff window never publishes pre-switch words", { tags: ["metrics.member-scope"] }, async () => {
+  const { world, ann, bob, meet, close } = await two();
+  const share = (value: boolean) => world.finish(bob.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: value } }, { press: bob.press() }));
+  await share(false);
+  await meet();
+  await share(true);
+  await meet();
+  await world.run(world.now + 60_000);
+  await world.finish(bob.me.call(updateDays, { days: [{ day, from: "counted", notes: { [noteKey("Late.md")]: { own: 500 } } }], complete: true }, { press: bob.press() }));
+  await meet();
+
+  const everyone = (await world.finish(ann.me.call(listMetrics, query))).out;
+  assert.equal(everyone.figures[0]?.value ?? 0, 0);
+  assert.equal([...bob.me.all(daysCollection)].filter(row => !row.$.private && row.notes[noteKey("Late.md")]).length, 0);
   await close();
 });
 

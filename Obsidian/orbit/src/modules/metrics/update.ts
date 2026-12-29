@@ -1,5 +1,6 @@
 import { countKey, days, limits, shareWriting, type DayCount, type NoteDay, type updateDays } from "../../contracts/metrics.ts";
-import { digest, personSettings, settings, type Of, type Tx } from "../../kernel/index.ts";
+import { digest, personSettings, settings, type Day, type Of, type Tx } from "../../kernel/index.ts";
+import { addDays } from "../../shared/day.ts";
 import { authorOf } from "../../shared/author.ts";
 
 export const fields = ["own", "ownCut", "agent", "agentCut", "outside", "outsideCut", "bulk", "bulkCut"] as const;
@@ -61,16 +62,31 @@ export function writeDays(tx: Tx, input: Of<typeof updateDays.input>, device: st
     const time = Date.parse(stamp.at ?? "");
     cutoff = blocked || !Number.isFinite(time) ? Infinity : time;
   }
-  const finiteCut = Number.isFinite(cutoff) ? cutoff : null, cutDay = finiteCut !== null ? new Date(finiteCut).toISOString().slice(0, 10) : "";
+  const finiteCut = Number.isFinite(cutoff) ? cutoff : null;
+  const bounds = finiteCut !== null
+    ? { cutDay: new Date(finiteCut).toISOString().slice(0, 10), winEnd: addDays(new Date(finiteCut).toISOString().slice(0, 10) as Day, 1) }
+    : null;
+  const nowIso = new Date(tx.now).toISOString();
 
   for (const next of input.days) {
     const priv = Boolean(input.private), key = countKey(next.day, next.from, tx.by.person, device, priv), row = tx.get(days, key);
     if (!row && emptyCount(next)) continue;
-    if (!priv && finiteCut !== null && next.day <= cutDay && row && !(row.since && Date.parse(row.since) >= finiteCut)) {
-      writeRow(tx, key, false, next, {}, true, next.since ?? new Date(finiteCut).toISOString(), true);
-      continue;
+    if (!priv && finiteCut !== null && bounds && next.day <= bounds.winEnd) {
+      const sinceMs = next.since !== undefined ? Date.parse(next.since) : NaN;
+      if (Number.isFinite(sinceMs) && sinceMs >= finiteCut) {
+        writeRow(tx, key, false, next, {}, true, next.since, true);
+        continue;
+      }
+      if (next.from === "counted") {
+        if (input.complete || next.day < bounds.cutDay) {
+          if (!row || (row.since && Date.parse(row.since) >= finiteCut)) continue;
+          writeRow(tx, key, false, { ...next, notes: {} }, {}, true, undefined, true);
+          continue;
+        }
+        writeRow(tx, key, false, next, {}, true, nowIso, true);
+        continue;
+      }
     }
-    const since = !priv && finiteCut !== null && next.day <= cutDay ? next.since ?? new Date(finiteCut).toISOString() : next.since;
-    writeRow(tx, key, priv, next, !input.complete ? row?.notes ?? {} : {}, Boolean(input.complete), since);
+    writeRow(tx, key, priv, next, !input.complete ? row?.notes ?? {} : {}, Boolean(input.complete), next.since);
   }
 }
