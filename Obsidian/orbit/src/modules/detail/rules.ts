@@ -66,12 +66,12 @@ export interface Arranged {
   readonly advanced: readonly string[];
   readonly add: readonly string[];
 }
-export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace, placed = false): Arranged {
+export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace, placed = false, told: readonly Name[] = []): Arranged {
   const { words } = sentenceOf(data, values, workspace), said = new Set(placesOf(words.en)), clauses: Name[] = [];
   const facts: string[] = [], advanced: string[] = [], add: string[] = [], centre: string[] = [], folded: string[] = [];
   for (const [name, field] of Object.entries(data.fields)) {
     if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
-    if (field.in === "advanced") advanced.push(name);
+    if (field.in === "advanced") { if (field.shown !== "set" || hasValue(values[name])) advanced.push(name); }
     else if (field.says && hasValue(values[name])) clauses.push({ zh: field.says.zh.replace("{value}", `{${name}}`), en: field.says.en.replace("{value}", `{${name}}`) });
     else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
     else if (field.write && may(name)) add.push(name);
@@ -81,7 +81,7 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
     if (filled.has(name) || part.empty) (part.place === "centre" ? centre : folded).push(name);
     else if (part.add && may(name)) add.push(name);
   }
-  return { words: withClauses(words, placed ? [...clauses, within] : clauses), centre, folded, facts, advanced, add };
+  return { words: withClauses(words, [...clauses, ...told, ...placed ? [within] : []]), centre, folded, facts, advanced, add };
 }
 
 export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {

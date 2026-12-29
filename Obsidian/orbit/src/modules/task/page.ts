@@ -23,7 +23,7 @@ type Held = ReturnType<typeof rights>;
 type Doing = keyof typeof steps;
 
 const seen = ({ key, title, $ }: Task): Seen<TaskKey> => ({ key, title, revision: $.revision });
-const inOrder = (rows: readonly Task[]) => rows.map(row => ({ row, at: rankKey(row.rank, row.key) })).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.row.key < b.row.key ? -1 : 1).map(one => one.row);
+export const inOrder = (rows: readonly Task[]) => rows.map(row => ({ row, at: rankKey(row.rank, row.key) })).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.row.key < b.row.key ? -1 : 1).map(one => one.row);
 const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => keys.filter(key => key !== undefined && key !== null);
 const damaged = (row: Task) => row.$.open.some(one => one.is === "unreadable");
 
@@ -213,7 +213,7 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
   return lines;
 }
 
-class Source {
+export class Source {
   readonly stay: Stay;
   readonly work: Work;
   readonly #shows = new Set<() => void>();
@@ -283,7 +283,7 @@ class Source {
         title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
         prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
-      path: [...projectName ? [{ title: projectName }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
+      path: [...project && projectName ? [{ title: projectName, item: project }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },
     };
     if (!index.rows.has(key)) {
@@ -328,11 +328,12 @@ class Source {
   }
 }
 
-export function page(work: Work): ItemCode {
+/** One reading of the tasks for each window, however many pages and parts look at it. */
+export function sourcesOf(work: Work) {
   let identityNow: IdentityReads | undefined;
   const sources = new WeakMap<Stay, Source>();
   watchPoint(work.context, identityReads, identity => { identityNow = identity; });
-  const of = (stay: Stay) => {
+  const of = (stay: Stay): Source => {
     let source = sources.get(stay);
     if (!source) {
       const made = source = new Source(work, stay);
@@ -342,6 +343,10 @@ export function page(work: Work): ItemCode {
     }
     return source;
   };
+  return { of, identity: () => identityNow };
+}
+
+export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>): ItemCode {
   const rows = (draw: (row: Task, source: Source, readOnly: boolean) => readonly Row[]) => ({
     rows: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => {
       const source = of(stay);
@@ -372,7 +377,7 @@ export function page(work: Work): ItemCode {
       me: stay.me,
       workspace: stay.workspace.kind,
       device: work.context.device,
-      identity: identityNow,
+      identity: identity(),
       nameOf: id => stay.nameOf(id),
     }));
     return stay.say({ zh, en });

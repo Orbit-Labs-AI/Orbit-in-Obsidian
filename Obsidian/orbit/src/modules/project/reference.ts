@@ -5,7 +5,7 @@ import {
 } from "../../contracts/project.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
 import { Refusal, type Context, type Look, type May } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
+import { lets, rolesOf } from "./rights.ts";
 import { identities } from "../../shared/held.ts";
 
 const stay = {
@@ -29,16 +29,9 @@ export function mayChangeProject(
 ): May {
   const solo = context.workspace.kind === "solo";
   const who = identities(context.workspace.kind, context.me, context.device);
-  const wrote = look.wrote(projects, row.key, "lead");
-  const lead = row.lead && wrote ? who(row.lead, wrote) : null;
-  const rule = projectRights[action], roles = new Set(["member"]);
-  if (solo && context.me === look.by.person) roles.add("maintains");
-  if (!row.lead) roles.add("unowned");
-  if (look.by.person === lead) roles.add("leads");
-  const maker = authorOf(row.$.made);
-  if (maker && look.by.person === who(maker.person, row.$.made)) roles.add("made");
+  const roles = rolesOf(look, row, look.by.person, { solo, me: context.me, who }), rule = projectRights[action];
   const state = deleted ? "deleted" : row.archived ? "archived" : "live";
-  if (!rule.roles.some(role => roles.has(role))) return { yes: false, code: "not-allowed", says: stay.notAllowed };
+  if (!lets(action, roles)) return { yes: false, code: "not-allowed", says: stay.notAllowed };
   if (rule.state !== "any" && rule.state !== state) return { yes: false, code: "unavailable", says: stay.unavailable };
   return { yes: true };
 }
