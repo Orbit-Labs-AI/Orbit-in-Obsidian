@@ -852,6 +852,7 @@ export default implement(documentModule, context => {
       },
     },
     gives: {
+      "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
       "document.notes": creation.receive,
       "document.privacy": {
         classify(target, path) {

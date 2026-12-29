@@ -3086,9 +3086,12 @@
           "zh": "在合适的位置新建笔记",
           "for": "everybody",
           "from": [
+            "document",
             "split"
           ],
           "owns": [
+            "document.agent-create-update",
+            "document.create-attributed",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]

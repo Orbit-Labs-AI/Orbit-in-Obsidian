@@ -364,14 +364,6 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
-export const notesToBuild = {
-  gives: [
-    newNoteDialog,
-    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
-    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
-  ],
-} as const;
-
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -388,6 +380,9 @@ export const documentModule = contract({
   signals: [registerChanged],
   points: [fileRegister, noteScope],
   gives: [
+    command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
+    newNoteDialog,
+    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
     give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
     give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {

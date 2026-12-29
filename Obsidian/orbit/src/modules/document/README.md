@@ -20,6 +20,10 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
 
+## New note
+
+Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
+
 ## Behaviour
 
 - Inside an operation, pass its `eye` to the register, for example `register.about(key, eye)`, `register.keyOf(path, eye)` and `register.keysOf(path, eye)`. Every lookup requires a caller. For the owner’s own window or watcher, pass the owner’s view explicitly. A lookup never changes the index.

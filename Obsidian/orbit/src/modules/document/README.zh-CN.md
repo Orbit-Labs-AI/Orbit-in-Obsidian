@@ -20,6 +20,10 @@
 - `registeredFiles`（`document.files`，`shownAs: "path"`）：记录集合，使 `nameOf(fileKey)` 自动返回当前路径。
 - `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。
 
+## 新建笔记
+
+运行 **新建笔记** 命令，或从文件或文件夹菜单中选择它。输入标题时即可预览保存路径。选择已有的文件夹；如果在团队中工作，还可添加合著者。按回车键创建并打开笔记。按 Esc 键可将草稿保留在本机，重启 Obsidian 后仍可继续填写。
+
 ## 行为
 
 - 在操作内，请将该操作的 `eye` 传给登记模块，例如 `register.about(key, eye)`、`register.keyOf(path, eye)` 和 `register.keysOf(path, eye)`。每次查询都要指明调用者。本人的窗口或监听器应显式传入本人的视图。查询永远不会修改索引。
