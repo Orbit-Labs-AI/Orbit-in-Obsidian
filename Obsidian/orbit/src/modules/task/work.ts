@@ -56,9 +56,13 @@ export class Work {
     return undefined;
   }
 
-  requireShared(file: FileKey, look: Look) {
+  shared(file: FileKey, look: Look) {
     const found = this.register?.about(file, look);
-    if (found?.is !== "here" || found.private || this.register?.privacy(found.path, look) !== "shared")
+    return found?.is === "here" && !found.private && this.register?.privacy(found.path, look) === "shared";
+  }
+
+  requireShared(file: FileKey, look: Look) {
+    if (!this.shared(file, look))
       throw new Refusal("private", { en: "The note is private or its sharing is unknown. Nothing was written.", zh: "笔记为私密或共享范围不明，未写入任何内容。" });
   }
 
@@ -76,7 +80,7 @@ export class Work {
   *rows(look: Look, scope?: "shared") {
     for (const row of look.all(tasks, scope)) {
       if (!this.here(row, look)) continue;
-      if (scope === "shared" && row.home) this.requireShared(row.home.file, look);
+      if (scope === "shared" && row.home && !this.shared(row.home.file, look)) continue;
       yield row;
     }
   }

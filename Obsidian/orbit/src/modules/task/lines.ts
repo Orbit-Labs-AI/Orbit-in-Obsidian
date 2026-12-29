@@ -189,7 +189,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         const here = box.ticked === ticked(row) && sameExceptTick(box, project(row, solo));
         return { state: here ? "here" : "changed", at: box.at, path, line: text.slice(0, box.from).split("\n").length - 1, words: box.raw.slice(0, 2_000).toWellFormed() };
       } catch (error) {
-        if (error instanceof Refusal && error.code === "no-note") return old;
+        if (error instanceof Refusal && error.code === "no-note") throw missing();
         throw error;
       }
     } },

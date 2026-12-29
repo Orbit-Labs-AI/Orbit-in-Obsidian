@@ -6,7 +6,7 @@ import { checkboxes, makeNoteTask, readSource, writePage } from "../../../src/co
 import { filesChanged } from "../../../src/kernel/index.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
 import { peopleOfNote } from "../../../src/modules/task/notebook.ts";
-import { Desk } from "../docmodel/desk.ts";
+import { Desk, deskWithRuns } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { taskParts } from "./fixture.ts";
@@ -16,6 +16,41 @@ class Team extends Desk {
 }
 
 const path = "Team/Guide.md", other = "New/Manual.md";
+
+test("a task moved to Private leaves the readable page without blocking later shared tasks", { tags: ["task.readable-copy"] }, async t => {
+  const { one, me, file } = await setup("- [ ] Move me\n");
+  t.after(() => one.close());
+  const at = (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at;
+  await one.finish(me.call(promoteCheckbox, { file, at, due: "2027-05-01" }));
+  const page = () => one.pages.files.get("Orbit/Tasks.md") ?? "";
+  await one.finish(me.call(writePage, {}));
+  assert.match(page(), /Move me/);
+  await one.move(path, "Private/Diary.md");
+  await one.finish(me.call(createTask, { title: "Another task" }));
+  await one.finish(me.call(writePage, {}));
+  assert.doesNotMatch(page(), /Move me|Diary/);
+  assert.match(page(), /Another task/);
+});
+
+test("the source and checkboxes of a private home never disclose words or paths to a colleague or shared answer", { tags: ["task.open-source", "task.checkbox"] }, async t => {
+  const { one, bounded, entry } = await deskWithRuns({ [path]: "- [ ] Hidden title\n" }, taskParts);
+  t.after(() => one.close());
+  const me = one.orbit.me, { file } = await one.finish(me.call(ensureFile, { path }));
+  const at = (await one.finish(me.call(checkboxes, { file }))).rows[0]!.at;
+  const { task } = await one.finish(me.call(promoteCheckbox, { file, at, due: "2027-05-01" }));
+  await one.move(path, "Private/Diary.md");
+  const shared = bounded("ao", () => true, { at: "comment:shared" }).speaker;
+  for (const who of [one.orbit.as({ person: "bea" }, "window"), shared]) {
+    for (const request of [() => one.finish(who.call(readSource, { task })), () => one.finish(who.call(checkboxes, { file })), () => one.finish(who.call(getTask, { task }))]) {
+      const response = await request().catch((error: Error) => ({ ...error, message: error.message }));
+      assert.doesNotMatch(JSON.stringify(response), /Hidden title|Diary|Private\/|Guide/, who.by.person + (who.by.agent?.id ?? ""));
+    }
+  }
+  assert.equal(entry.drew(shared), false);
+  const own = bounded("ao", () => true, { at: "own-chat" }).speaker;
+  await assert.rejects(one.finish(own.call(readSource, { task })), { code: "private" });
+  assert.equal(entry.drew(own), true);
+});
 
 async function setup(body: string) {
   const world = new World(), one = new Desk(world, undefined, true, taskParts);

@@ -58,7 +58,7 @@ export const writeLine = operation({
 export const readSource = operation({
   id: "task.open-source", feature: "task.open-source", does: "reach", agent: "may",
   name: { zh: "查看任务原文", en: "Show the original passage of a task" },
-  what: { zh: "按笔记编号查找原文，找不到时保留原来的文字。", en: "Find the current note by its key or show the original words when it is gone." },
+  what: { zh: "按笔记编号查找原文。笔记仍可读而任务行已消失时，显示原来的文字。", en: "Find the note by its key. If the line is gone and the note remains readable, show the original words." },
   input: shape({ task }),
   output: shape({ at: orNull(at), path: orNull(text(1_100)), line: orNull(whole(0, 10_000_000)), words: text(2_000),
     state: one(["here", "changed", "missing-id", "duplicate-id", "gone"]) }),
