@@ -37,6 +37,7 @@ import {
   type HtmlPiece,
   type HtmlTag,
 } from "./html.ts";
+import { placeFor } from "../../shared/markdown/place.ts";
 import { walkStill } from "./still-walk.ts";
 
 export type ExportOmissionKind =
@@ -110,6 +111,8 @@ export interface NoteExportWays {
     source: string,
   ) => ResolvedMermaid | null | undefined | Promise<ResolvedMermaid | null | undefined>;
   readonly orbit?: (spec: {
+    readonly file: string;
+    readonly at: string;
     readonly info: string;
     readonly source: string;
   }) => readonly Still[] | Still | null | undefined | Promise<readonly Still[] | Still | null | undefined>;
@@ -745,7 +748,7 @@ interface ConverterState {
   readonly maxEmbedDepth: number;
   readonly footnotes: StillFootnote[];
   readonly emittedFootnoteIds: Set<string>;
-  readonly referencedFootnotes: { id: string; block: Extract<Block, { kind: "footnote" }>; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
+  readonly referencedFootnotes: { id: string; block: Extract<Block, { kind: "footnote" }>; file: string; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
   inlineFootnoteSerial: number;
   headingSerial: number;
   embedSerial: number;
@@ -770,6 +773,7 @@ function recordBlockMarks(tree: MarkdownTree, block: Block, state: ConverterStat
 }
 
 interface DocContext {
+  readonly file: string;
   readonly tree: MarkdownTree;
   readonly linkDefs: Map<string, LinkDef>;
   readonly footnoteDefs: Map<string, Extract<Block, { kind: "footnote" }>>;
@@ -787,6 +791,7 @@ function buildDocContext(
   fnPrefix: string,
   depth: number,
   ancestors: ReadonlySet<string>,
+  file: string,
 ): DocContext {
   const linkDefs = collectLinkDefinitions(tree);
   const footnoteDefs = collectFootnoteDefinitions(tree);
@@ -824,7 +829,7 @@ function buildDocContext(
     }
   }
 
-  return { tree, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
+  return { tree, file, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
 }
 
 function noteUnusedFootnotes(ctx: DocContext, state: ConverterState): void {
@@ -1085,7 +1090,7 @@ async function renderInlineRange(
       state.referencedFootnotes.push({
         id,
         block: def,
-        tree: ctx.tree,
+        file: ctx.file, tree: ctx.tree,
         linkDefs: ctx.linkDefs,
         anchors: ctx.anchors,
         fnPrefix: ctx.fnPrefix,
@@ -1324,7 +1329,7 @@ async function resolveNoteEmbed(
   if (!ref.heading && !ref.block) nextAncestors.add(noteKey);
 
   const fnPrefix = "emb" + ++state.embedSerial + "-";
-  const childCtx = buildDocContext(resolved.tree, state, fnPrefix, ctx.depth + 1, nextAncestors);
+  const childCtx = buildDocContext(resolved.tree, state, fnPrefix, ctx.depth + 1, nextAncestors, ref.target ? resolved.key : ctx.file);
 
   let targetBlocks: readonly Block[];
   if (ref.heading) {
@@ -1685,7 +1690,7 @@ async function convertBlock(ctx: DocContext, state: ConverterState, block: Block
       if (lang === "orbit" || lang.startsWith("orbit-")) {
         if (state.ways.orbit) {
           try {
-            const frozen = await state.ways.orbit({ info, source: body });
+            const frozen = await state.ways.orbit({ info, source: body, file: ctx.file, at: placeFor(ctx.tree, block) });
             if (frozen) {
               return Array.isArray(frozen) ? [...frozen] : [frozen as Still];
             }
@@ -1744,14 +1749,14 @@ export async function fromNote(tree: MarkdownTree, ways: NoteExportWays = {}): P
 
   const rootAncestors = new Set<string>();
   if (ways.path) rootAncestors.add(ways.path);
-  const ctx = buildDocContext(tree, state, "", 0, rootAncestors);
+  const ctx = buildDocContext(tree, state, "", 0, rootAncestors, ways.path ?? "");
 
   const blocks = await convertAll(ctx, state, tree.roots);
   noteUnusedFootnotes(ctx, state);
 
   for (const ref of state.referencedFootnotes) {
     const fnCtx: DocContext = {
-      tree: ref.tree,
+      file: ref.file, tree: ref.tree,
       linkDefs: ref.linkDefs,
       footnoteDefs: new Map(),
       anchors: ref.anchors,

@@ -22,15 +22,21 @@ export interface WordInspectionResult {
   readonly stats: WordInspectionStats;
 }
 
+interface WordOptions {
+  readonly renderDiagrams?: boolean;
+  readonly orbit?: NoteExportWays["orbit"];
+}
+
 function buildNoteWays(
   note: ExportNoteRef,
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
-  options?: { readonly renderDiagrams?: boolean },
+  options?: WordOptions,
 ): NoteExportWays {
   const renderDiagrams = options?.renderDiagrams ?? true;
   return {
     path: note.path,
+    ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
@@ -198,7 +204,7 @@ export async function inspectNotesForWord(
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   title?: string,
-  options?: { readonly renderDiagrams?: boolean },
+  options?: WordOptions,
 ): Promise<WordInspectionResult> {
   const docs: StillDocument[] = [];
   const omissionLists: (readonly ExportOmission[])[] = [];

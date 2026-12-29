@@ -1,6 +1,7 @@
 import type { ExportHostAdapter, ExportNoteRef, PdfDesktopBackend, PdfSettings } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { counted, toast, type Screens, type Words } from "../../ui/index.ts";
+import type { NoteExportWays } from "./note.ts";
 import { openSession } from "./dialog.ts";
 import { ExportPdfModule, type ExportMemory } from "./pdf/module.ts";
 import { inspectNotesForWord, runExportOperation, type ExportRunInput, type ExportRunOutput, type ExportRunProgress, type WordInspectionResult } from "./run.ts";
@@ -9,12 +10,14 @@ import { notMade, wasSaved, type Format } from "./session.ts";
 /** Everything that exports: the dialog, the command without one, and what scripts call. */
 export class ExportModule {
   readonly adapter: ExportHostAdapter;
+  readonly orbit: NoteExportWays["orbit"];
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: ExportPdfModule;
   readonly ui: Pick<Screens, "host" | "here">;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, orbit?: NoteExportWays["orbit"]) {
+    this.orbit = orbit;
     this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
     this.wordAdapter = wordAdapter;
     this.ui = ui;
@@ -61,12 +64,12 @@ export class ExportModule {
   }
 
   inspect(files: readonly ExportNoteRef[], title: string): Promise<WordInspectionResult> {
-    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { renderDiagrams: false });
+    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { renderDiagrams: false, orbit: this.orbit });
   }
 
   run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
     return runExportOperation(input, {
-      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
+      orbit: this.orbit, adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
       rememberDir: dir => this.pdf.rememberSettings(null, dir), ...options,
     });
   }
