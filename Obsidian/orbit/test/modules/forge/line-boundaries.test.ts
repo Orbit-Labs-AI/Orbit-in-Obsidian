@@ -1,3 +1,4 @@
+import { documentModule } from "../../../src/contracts/document.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { authModule } from "../../../src/contracts/auth.ts";
@@ -25,6 +26,7 @@ async function desk(t: TestContext, fake = new FakeGitHub(), person: keyof typeo
     ...taskModules,
     { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ], person);
   const values = new Map<string, string>();

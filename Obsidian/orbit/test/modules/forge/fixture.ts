@@ -5,6 +5,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { authModule } from "../../../src/contracts/auth.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { FakeGitHub, repo } from "./fake-github.ts";
@@ -14,6 +15,7 @@ export async function start(options: { team?: boolean; processes?: Processes; ol
     ...taskModules,
     { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const device = new Device(world, modules, "ada");

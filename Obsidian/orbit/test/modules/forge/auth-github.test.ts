@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { authModule } from "../../../src/contracts/auth.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import {
   accountMatch, autoConnect, disconnectGitHub, forgeModule, gitHubConsumers, gitHubEntry,
   identityGate, memberScope, openConnect, readGitHub, retryConnection, type Entry, type GitHubConsumers,
@@ -186,6 +187,7 @@ test("per-member isolation separates GitHub connection, keychain slot and cached
     ...taskModules,
     { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const device = new Device(world, modules, "alice");
@@ -246,6 +248,7 @@ test("team vault defers GitHub connection while identity is stopped or unverifie
     ...taskModules,
     { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
   ];
   const fake = new FakeGitHub();

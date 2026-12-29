@@ -11,6 +11,7 @@ import { long } from "../../long.ts";
 import type { Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { steady } from "../../steady.ts";
+import { attachTies } from "../../ties.ts";
 import { walk } from "../../walk.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { menu } from "../menu/menu.ts";
@@ -185,6 +186,7 @@ export const DependencyGraph = component({
       let went = 0;
       return { move(dx, dy) { went = Math.abs(dx) > 2 * Math.abs(dy) ? dx : 0; }, drop() { if (Math.abs(went) > SWIPE_PX) turn(went < 0 ? 1 : -1); }, cancel() {} };
     });
+    attachTies({ ground, life, root: element, scroller: element, getTies: () => props.peek().ties });
   };
   let begun = false, handled: HTMLElement | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null, body: HTMLElement | null = null, sizes: ReturnType<typeof life.child> | null = null;
   ui.drawn(() => {
