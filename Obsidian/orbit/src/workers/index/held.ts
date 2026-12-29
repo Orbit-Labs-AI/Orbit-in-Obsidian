@@ -101,7 +101,7 @@ class Shelf {
     this.#ahead = 0;
   }
 
-  *held() { for (const [path, { sheet }] of this.#files) if (sheet && isNote(path)) yield path; }
+  *held() { for (const [path, { sheet }] of this.#files) if (sheet) yield path; }
 
   /** `forget` hears of every note whose text no longer counts. */
   change({ files, gone, whole }: Extract<ToIndex, { do: "files" }>, forget: (path: string) => void) {
@@ -171,12 +171,12 @@ class Shelf {
     return { file, sheet, left: (text === null ? "unread" : null) as LeftOut | null };
   }
 
-  next() {
+  next(alsoFiles = false) {
     if (!this.#eager || this.#characters >= this.#room) return;
     const ordered = this.ordered;
     while (this.#ahead < ordered.length) {
       const file = ordered[this.#ahead++]!;
-      if (!file.tried && !file.loading && isNote(file.meta.path)) return file;
+      if (!file.tried && !file.loading && (alsoFiles || isNote(file.meta.path))) return file;
     }
   }
 }
@@ -326,7 +326,7 @@ export function createIndex(worker: Worker) {
       if (paths.length === atOnce) break;
     }
     if (!active.size) {
-      const next = shelf.next();
+      const next = shelf.next(meaning.isOn);
       if (next) { next.loading = true; paths.push(next.meta.path); }
     }
     if (paths.length) worker.send({ is: "wants", paths });
@@ -371,7 +371,8 @@ export function createIndex(worker: Worker) {
         const read = shelf.read(message, worker);
         if (!read) break;
         const { file, sheet, left } = read;
-        if (file.sheet && isNote(file.meta.path)) meaning.offer(file.meta.path, "notes", true);
+        if (file.sheet) meaning.offer(file.meta.path, "notes", true, isNote(file.meta.path));
+        else meaning.drop(file.meta.path);
         for (const search of active.values()) {
           if (!search.waiting.delete(file)) continue;
           if (search.awaited.delete(file)) search.sources.set(file, sheet.links);
@@ -401,7 +402,7 @@ export function createIndex(worker: Worker) {
       case "meaning":
         sets.clear();
         whole = undefined;
-        meaning.switch(message, shelf.held());
+        meaning.switch(message, shelf.held(), isNote);
         moved = true;
         schedule();
         break;
