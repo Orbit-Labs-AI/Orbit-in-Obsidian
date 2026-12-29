@@ -1,7 +1,7 @@
 import { touching } from "./access-touches.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
+  checked, collection, command, contract, flag, give, kernelProof, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
 import type { AgentId, DeviceId, GroupId, KeyText, OldName, PersonId, Source } from "./identity-team.ts";
@@ -636,6 +636,7 @@ export const identityModule = contract({
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, earlierNames, folderMoves, memberFolders, groups, known, people],
+  uses: [kernelProof],
   settings: [memberFolder, rosterNote, weeklyFolder],
   points: [cardLines, members, identityReads],
   signals: [identityChanged],

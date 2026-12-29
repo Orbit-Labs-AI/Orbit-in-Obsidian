@@ -33,8 +33,8 @@ import type {
   Source,
 } from "../../contracts/identity.ts";
 import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
-import { implement, Refusal, Seen } from "../../kernel/index.ts";
-import type { Draw, Eye, Of, Rec, Revision, Speaker, Tx } from "../../kernel/index.ts";
+import { implement, kernelProof, Refusal, Seen } from "../../kernel/index.ts";
+import type { Act, ActProver, Draw, Eye, Of, Rec, Revision, Speaker, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { fill, toast } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -328,6 +328,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const isPrivate = ({ act }: { readonly act?: string }) => act !== undefined && context.isPrivateAct(act);
+    const isCurrent = () => context.newest(devices)?.read === heard || (isAwaited = true, false);
     const reads: IdentityReads = {
       here() {
         const list = effective(), own = list.get(me.key) ?? rules.begin(me, first, new Map(), undefined, undefined, undefined, generatedName).get(me.key)!;
@@ -377,8 +378,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
       vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act) : rules.vouches(now(), me, key, device, person),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
-      isCurrent: () => context.newest(devices)?.read === heard || (isAwaited = true, false),
+      isCurrent,
     };
+    const proof = context.use(kernelProof);
+    const judge: ActProver = (key: string, act: Act) => rules.proves(now(), me, claims, key, act.device, act.by.person, act.act, isCurrent());
+    const proofChanged = proof.share(judge, context.signal);
+    context.hear(identityChanged, proofChanged);
+    const unconfirmed = { read: () => proof.unconfirmed(), watch: (hear: () => void, signal: AbortSignal) => proof.watch(hear, signal) };
 
     const unanswered = () => {
       const list = effective();
@@ -519,7 +525,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined, unconfirmed),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host?.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,

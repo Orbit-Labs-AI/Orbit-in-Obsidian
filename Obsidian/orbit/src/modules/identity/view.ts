@@ -7,6 +7,7 @@ import {
   linkRecords,
   listAgents,
   listDevices,
+  openIdentity,
   removeDevice,
   renewDevice,
   takeFolder,
@@ -16,7 +17,7 @@ import {
   updateAgent,
 } from "../../contracts/identity.ts";
 import type { DeviceRow, Here, Member, Place, Source } from "../../contracts/identity.ts";
-import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
+import type { Gesture, Screen, Stay, Unconfirmed } from "../../kernel/index.ts";
 import {
   ActionRow,
   Advanced,
@@ -95,11 +96,16 @@ const dayLabel = (day: string, nowMs: number): Words => {
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
 
+export interface UnconfirmedSource {
+  read(): readonly Unconfirmed[];
+  watch(hear: () => void, signal: AbortSignal): () => void;
+}
 interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
   readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
+  readonly unconfirmed?: UnconfirmedSource | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -118,7 +124,7 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team, unconfirmed } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
     const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
@@ -180,6 +186,7 @@ const IdentityPage = component(
     stay.on(identityChanged, () => { syncOldLink(); scheduleRefresh(); });
     life.own(stay.live(known, {}, () => { syncOldLink(); scheduleRefresh(); }));
     life.own(stay.live(devices, {}, () => { scheduleRefresh(); }));
+    if (unconfirmed) life.own(unconfirmed.watch(scheduleRefresh, life.signal));
 
     let answered: { readonly at: Element; readonly source: Source } | null = null;
     ui.drawn(() => {
@@ -416,6 +423,24 @@ const IdentityPage = component(
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
           rows.length === 1 && h(SettingItemRow, { key: "another", icon: "plus", name: W.anotherDevice, beside: info.key ? W.oneDeviceHint : W.notYetHint })),
+        (unconfirmed?.read() ?? []).length > 0 && h(SettingGroup, { key: "unconfirmed", name: W.unconfirmed },
+          (unconfirmed?.read() ?? []).map(({ act, reason, signer }) => {
+            const who = team?.members.of(act.by.person)?.name ?? act.by.person;
+            const at = Number.isNaN(Date.parse(act.at)) ? act.at : new Date(act.at).toISOString().slice(0, 16).replace("T", " ");
+            const kind = act.op === "review.approve" ? W.unconfirmedApprove
+              : act.op === "review.send-back" ? W.unconfirmedSendBack
+                : act.op === "decision.vote" || act.op === "decision.withdraw-vote" ? W.unconfirmedBallot
+                  : act.op === "decision.conclude" || act.op === "decision.apply" || act.op === "decision.reopen" ? W.unconfirmedOutcome
+                    : act.op === "decision.archive" || act.op === "decision.restore" ? W.unconfirmedArchive
+                      : act.op === "identity.update-member" || act.op === "identity.create-member" || act.op === "identity.delete-member" ? W.unconfirmedMember
+                        : W.unconfirmedOther;
+            return h(SettingItemRow, {
+              key: "unconfirmed:" + act.act, id: "unconfirmed:" + act.act, icon: "shield-check", name: kind,
+              beside: fill(W.unconfirmedWho, { who: asWritten(who), at }),
+              notes: [reason === "signature" ? W.unconfirmedSignature : W.unconfirmedDevice],
+            }, reason === "device" && signer ? h(ActionRow, { label: W.unconfirmed },
+              h(Button, { label: W.unconfirmedDeviceLink, tone: "quiet", onPress: async () => { await stay.call(openIdentity, { source: signer }); } })) : null);
+          })),
         h(SettingGroup, { key: "agents", name: W.localAgentsHead }, page.agents.map(({ id, name, beside, turn }) => h(
           SettingItemRow,
           { key: id, icon: "orbit", name: asWritten(name), ...beside && { beside } },
@@ -465,8 +490,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"], unconfirmed?: UnconfirmedSource) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team, unconfirmed } }));
   };
 }

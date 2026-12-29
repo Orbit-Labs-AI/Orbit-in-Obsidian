@@ -601,6 +601,26 @@ export const mine = (list: List, me: Me): readonly PersonId[] => [
   ]),
 ];
 
+/** Whether a truly signed act counts as its author's: her confirmed device wrote it before any removal that had not seen it. */
+export function proves(
+  list: List, me: Me, found: Found, key: KeyText, device: DeviceId, person: PersonId, act: string, current = true,
+): "yes" | "no" | "device" | "wait" {
+  if (!current) return "wait";
+  if (key === me.key) return device === me.device && person === me.person ? "yes" : "no";
+  const row = list.get(key), claimed = row?.card ?? found.get(key)?.card;
+  if (!claimed || claimed.device !== device || claimed.person !== person) return "no";
+  for (const other of list.values()) {
+    if (other.source === key || other.answer !== "yes" || !other.card) continue;
+    if (other.card.device === device && other.card.key !== key) return "no";
+  }
+  if (row?.answer === "no") return "no";
+  const ended = isGone(list, me, key) || stops(list, me, key).length > 0;
+  if (row?.answer !== "yes") return ended ? "no" : "device";
+  if (!ended) return "yes";
+  const cut = removals(list, me, key, person);
+  return cut.length > 0 && cut.every(seen => covers(seen, act)) ? "yes" : "no";
+}
+
 export function vouches(list: List, me: Me, key: KeyText, device: DeviceId, person: PersonId): boolean {
   const row = list.get(key);
   return row?.card?.device === device && row.card.person === person

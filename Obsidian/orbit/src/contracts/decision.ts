@@ -65,7 +65,7 @@ const voteFields = {
 };
 export const decisions = collection({
   oldRights: { voters: [], tieBreaker: [] },
-  id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" },
+  id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" }, proven: true,
   key: { key: decision }, shownAs: "question",
   fields: {
     ...voteFields,

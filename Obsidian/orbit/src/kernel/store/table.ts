@@ -51,8 +51,10 @@ export class Table {
 
   readonly recovery: Recovery | undefined;
   readonly review: ((act: Act, change: Change) => boolean) | undefined;
-  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery, review?: (act: Act, change: Change) => boolean) {
+  readonly #proof: ((act: Act) => boolean) | undefined;
+  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery, review?: (act: Act, change: Change) => boolean, proof?: (act: Act) => boolean) {
     this.review = review;
+    this.#proof = proof;
     this.of = of;
     this.recovery = recovery;
     this.#order = order;
@@ -233,6 +235,7 @@ export class Table {
   }
 
   admits(act: Act): boolean {
+    if (this.#proof && !this.#proof(act)) return false;
     const fields = this.of.authorOnly;
     if (!fields || this.#order.personal.has(act.act)) return true;
     if (this.#ruling?.act === act.act) return this.#ruling.allowed;
@@ -505,7 +508,7 @@ export class Table {
     this.#ordered = undefined;
   }
   copy(ids: Iterable<string>): Table {
-    const table = new Table(this.of, this.#order, this.recovery);
+    const table = new Table(this.of, this.#order, this.recovery, undefined, this.#proof);
     for (const [id, row] of this.rows) table.rows.set(id, row);
     for (const id of ids) {
       const row = this.rows.get(id);
