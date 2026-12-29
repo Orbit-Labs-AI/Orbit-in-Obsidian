@@ -422,12 +422,18 @@ export function drawForm(
           life.frame(wire);
         });
 
+        let lastKb = 0;
         const updateKeyboardOffset = () => {
           if (!row || !win) return;
           const vv = win.visualViewport;
           const kb = vv ? Math.max(0, Math.round(win.innerHeight - vv.offsetTop - vv.height)) : 0;
           if (hostBlock) hostBlock.style.setProperty("--orbit-kb", `${kb}px`);
           row.toggleAttribute("data-kb-open", kb > 0);
+          if (kb > 0 && lastKb === 0 && hostBlock && doc.activeElement instanceof win.HTMLElement && hostBlock.contains(doc.activeElement)) {
+            const target = doc.activeElement.closest<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-block-long") ?? doc.activeElement;
+            target.scrollIntoView({ block: "nearest" });
+          }
+          lastKb = kb;
         };
         updateKeyboardOffset();
         if (win) {

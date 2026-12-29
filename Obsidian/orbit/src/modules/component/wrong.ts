@@ -179,10 +179,11 @@ export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {
       key: `off-mark:${off.module.of.id}`,
       mount(root: HTMLElement, life: Life) {
         root.hidden = true;
+        root.setAttribute("data-orbit-off-mark", "");
         const row = root.closest(".orbit-action-row");
         if (row) {
           row.setAttribute("data-orbit-off", "");
-          life.own(() => row.removeAttribute("data-orbit-off"));
+          life.own(() => { if (!row.querySelector("[data-orbit-off-mark]")) row.removeAttribute("data-orbit-off"); });
         }
       },
     }),

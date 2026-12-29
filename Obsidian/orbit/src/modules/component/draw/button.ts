@@ -64,7 +64,7 @@ export function drawButton(
         const row = root.closest(".orbit-action-row");
         if (row) {
           row.setAttribute("data-orbit-button", "");
-          life.own(() => row.removeAttribute("data-orbit-button"));
+          life.own(() => { if (!row.querySelector(".orbit-block-says")) row.removeAttribute("data-orbit-button"); });
         }
         const wire = () => wireActionDescribedBy(row, "orbit-block-btn-says-");
         wire();
