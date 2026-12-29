@@ -269,7 +269,7 @@ test("probing access operations without a string path reports no guard error", {
   const solo = await home(VAULT), team = await home(VAULT, { team: true });
   t.after(async () => { await solo.close(); await team.close(); });
   for (const input of [{}, { path: 42 }]) {
-    assert.deepEqual(solo.orbit.me.may(protectPlace, input), { yes: true });
-    for (const op of [updateRule, deleteRule, protectPlace]) assert.deepEqual(team.orbit.me.may(op, input), { yes: true }, op.id);
+    assert.deepEqual(solo.orbit.me.may(protectPlace, input as never), { yes: true });
+    for (const op of [updateRule, deleteRule, protectPlace]) assert.deepEqual(team.orbit.me.may(op, input as never), { yes: true }, op.id);
   }
 });
