@@ -38,7 +38,7 @@ async function listed(agents: readonly AgentRow[] = [alphaino], ...paths: string
   });
   const asking = (query: string, inside: readonly Row[] = []): TriggerAsking<Row> => ({ query, note: "", where: "short", sends: true, inside, signal: new AbortController().signal });
   const find = async (query: string, inside: readonly Row[] = []): Promise<readonly string[]> =>
-    (await list.find(asking(query, inside))).map(row => row.is === "agent" || row.is === "note" ? row.name : "title" in row ? row.title : "(" + row.says[1] + ")");
+    (await list.find(asking(query, inside))).map(row => row.is === "entry" ? row.entry.name : row.is === "agent" || row.is === "note" ? row.name : "title" in row ? row.title : "(" + row.says[1] + ")");
   return { vault, notes, list, asking, find };
 }
 const typed = (list: { readonly notAfter?: RegExp }, before: string): string | null =>
@@ -48,6 +48,13 @@ test("@ opens the list after a Chinese word, a sign or a blank, and never within
   const { list } = await listed();
   for (const [before, query] of [["@", ""], ["请@张", "张"], ["see (@al", "al"], ["你好，@", ""], ["かな@al", "al"]] as const) assert.equal(typed(list, before), query, before);
   for (const before of ["ada@orbit", "a.@x", "obsidian://@x", "meet @ noon", "2@x", "é@x"]) assert.equal(typed(list, before), null, before);
+});
+
+test("the team strip names each person once and leaves out me and quotes", { tags: ["mention.recipients"] }, () => {
+  const names = new Names(["Ada", "Bob", "Chen"].map(name => ({ address: { to: "person", person: name.toLowerCase() }, names: [name] })), true, { vault: "Team", person: "ada" });
+  const told = new Set<string>();
+  goingOf({ text: "@Ada @Bob @Bob\n\n> @Chen", picks: [], lapsed: [] }, names, parse, told);
+  assert.deepEqual([...told], ["@Bob"]);
 });
 
 test("my agents stand first, then notes; a blank belongs to a name that goes on, and closes the list otherwise", { tags: ["mention.choose"] }, async () => {

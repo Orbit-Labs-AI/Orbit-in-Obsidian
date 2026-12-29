@@ -1,7 +1,7 @@
 import { normalizeVaultPath, noteTitle as titleOf } from "../../shared/path.ts";
 import { reviewKeyOf, reviewRefusals, reviewSeen, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { digest, Refusal, type By, type Eye, type Files, type Look, type May, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Files, type Look, type Tx } from "../../kernel/index.ts";
 
 export interface TargetInput { readonly review?: ReviewKey | undefined; readonly file?: FileKey | undefined; readonly path?: string | undefined }
 export interface Target { readonly review: ReviewKey | null; readonly file: FileKey | null; readonly path: string | null; readonly fileState: ReviewFileState; readonly rows: readonly Review[] }
@@ -18,6 +18,12 @@ export const cleanPath = (raw: string) => normalizeVaultPath(raw.trim());
 export const noteTitle = (path: string | null, fallback: string): string => path ? titleOf(path) || path : fallback;
 export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye: Look): FileKey => register ? register.canonical(key, eye) : key;
 export const notePrivacy = (path: string, look: Look, register: FileRegister | undefined): NotePrivacy => register ? register.privacy(path, look) : "unknown";
+
+export function visibleNote(file: FileKey, look: Look, register: FileRegister | undefined) {
+  const about = register?.about(file, look);
+  if (!about || about.is === "unknown" || about.path && notePrivacy(about.path, look, register) === "unknown") return null;
+  return about;
+}
 
 /** Whether this device showed this very version of the file to this person (review.seen), never just listed or checked. */
 export function shownHere(look: Pick<Look, "get" | "by">, file: FileKey, version: string | null): boolean {
@@ -42,7 +48,7 @@ export async function readVaultFile(
   if (info.folder) return { is: "folder" };
   const raw = await vault.read(info.path);
   if (notePrivacy(info.path, look, register) !== scope) return { is: "missing" };
-  return { is: "ok", note: { path: info.path, raw, version: versionOf(raw), versionAt: info.changed }, private: scope === "private" };
+  return { is: "ok", note: { path: info.path, raw, version: versionOf(raw), versionAt: Math.trunc(info.changed) }, private: scope === "private" };
 }
 
 /** The record that every device finds first, then those that another device made of the same note before both had met. */
@@ -63,18 +69,11 @@ export function resolveTarget(input: TargetInput, look: Look, register: FileRegi
   const named = direct?.file ?? input.file ?? (path ? register?.keyOf(path, look) : undefined), file = named ? canonicalFileKey(register, named, look) : null;
 
   let fileState: ReviewFileState = "unknown";
-  if (file && register) {
-    const about = register.about(file, look);
-    if (about.is === "unknown") {
-      if (!direct) return { review: null, file: null, rows: [], path: givenPath, fileState: "unknown" };
-      path = null;
-    } else if (about.is === "here") {
-      if (notePrivacy(about.path, look, register) !== "unknown") { fileState = "here"; path = about.path; }
-      else path = null;
-    } else {
-      fileState = about.is;
-      path = about.path ?? path;
-    }
+  if (file) {
+    const about = visibleNote(file, look, register);
+    if (!about) return { review: null, file: null, rows: [], path: givenPath, fileState: "unknown" };
+    fileState = about.is;
+    path = about.path;
   } else if (path && vault?.get(path)) fileState = "here";
 
   const found = file ? reviewsOf(look, register, file) : [], rows = direct && !found.some(row => row.review === direct.review) ? [direct, ...found] : found;
@@ -99,15 +98,9 @@ export function filed(tx: Tx, { register, file, review, note, private: isPrivate
   return { file: known, rows };
 }
 /** The first record of a note has the key that every device finds. A key is given once: where Undo has taken that record away, it stays away with its answers, and the next one gets a key of its own. */
-export const createReview = (tx: Tx, file: FileKey, values: Pick<Review, "requests" | "decisions">, isPrivate = false): ReviewKey => {
+export const createReview = (tx: Tx, file: FileKey, values: Pick<Review, "requests" | "decisions"> & Partial<Pick<Review, "asked" | "due" | "enough">>, isPrivate = false): ReviewKey => {
   const key = reviewKeyOf(file), fresh = tx.fate(reviews, key) === "deleted" || tx.get(reviews, key) !== undefined;
   return tx.create(reviews, { file, asked: [], ...values }, { ...!fresh && { key }, ...isPrivate && { private: true } });
 };
 export const entryId = (device: string, tx: Tx, tag: string, seed: string): string => digest(JSON.stringify([device, tx.by.person, tx.by.agent?.id ?? null, tx.now, tag, seed]));
 export const momentOf = (tx: Tx): string => new Date(tx.now).toISOString();
-
-/** Pure rule reserving decisions for humans (for undo and conflict guards). */
-export function mayChangeReview(field: keyof typeof reviews.fields | "$gone", by: By): May {
-  if (!by.agent || field !== "decisions" && field !== "$gone") return { yes: true };
-  return { yes: false, code: "person-only", says: { zh: "只有本人能作出或撤回审阅结论。", en: "Only a person can record or alter a review decision." } };
-}

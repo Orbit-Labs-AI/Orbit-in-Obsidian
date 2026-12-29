@@ -189,57 +189,57 @@ export const CONTENT_SETTINGS: readonly OldSettingEntry[] = [
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "showMedia",
-    "to": "card.x-show-media",
-    "for": "person",
-    "fromOld": "Set to false only if all four old booleans (showMedia, playInline, showQuotes, showPreviews) were false; otherwise true."
+    "to": "card.x-media",
+    "for": "person"
   },
   {
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "playInline",
-    "to": "card.x-show-media",
-    "for": "person",
-    "fromOld": "Set to false only if all four old booleans (showMedia, playInline, showQuotes, showPreviews) were false; otherwise true."
+    "to": "card.x-play-here",
+    "for": "person"
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-tweet-card",
+    "key": "blurSensitive",
+    "to": "card.x-cover-sensitive",
+    "for": "person"
   },
   {
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "showQuotes",
-    "to": "card.x-show-media",
-    "for": "person",
-    "fromOld": "Set to false only if all four old booleans (showMedia, playInline, showQuotes, showPreviews) were false; otherwise true."
+    "to": "card.x-quotes",
+    "for": "person"
   },
   {
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "showPreviews",
-    "to": "card.x-show-media",
-    "for": "person",
-    "fromOld": "Set to false only if all four old booleans (showMedia, playInline, showQuotes, showPreviews) were false; otherwise true."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-tweet-card",
-    "key": "showMetrics",
-    "to": "card.x-show-details",
-    "for": "person",
-    "fromOld": "Set to false only if all three old booleans (showMetrics, showNotes, showReplyTo) were false; otherwise true."
+    "to": "card.x-previews",
+    "for": "person"
   },
   {
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "showNotes",
-    "to": "card.x-show-details",
-    "for": "person",
-    "fromOld": "Set to false only if all three old booleans (showMetrics, showNotes, showReplyTo) were false; otherwise true."
+    "to": "card.x-community-notes",
+    "for": "person"
   },
   {
     "edition": "team",
     "plugin": "orbit-tweet-card",
     "key": "showReplyTo",
-    "to": "card.x-show-details",
-    "for": "person",
-    "fromOld": "Set to false only if all three old booleans (showMetrics, showNotes, showReplyTo) were false; otherwise true."
+    "to": "card.x-reply-to",
+    "for": "person"
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-tweet-card",
+    "key": "showMetrics",
+    "to": "card.x-counts",
+    "for": "person"
   },
   {
     "edition": "team",

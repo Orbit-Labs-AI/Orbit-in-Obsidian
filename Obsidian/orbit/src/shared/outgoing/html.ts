@@ -2,8 +2,8 @@ import type { Span } from "../markdown/tree.ts";
 import type { Cut, FileRef, NoteRef, Ways } from "../outgoing.ts";
 import {
   MEDIA_TAGS, MENTION_BEFORE, PAIRED_MEDIA_TAGS, RESOURCE_TAGS, URL_ATTRS, WEB_SCHEME,
-  classifyTarget, commentWhat, findCloseTag, htmlTagAt, sortedSpansOverlap, summary,
-  trimTrailingPunctuation, wikiWords, type HtmlLimits,
+  classifyTarget, commentWhat, findCloseTag, htmlTagAt, labelForRef, removed, sortedSpansOverlap, summary,
+  trimTrailingPunctuation, wikiWords, type HtmlLimits, type HtmlTag,
 } from "./helpers.ts";
 
 export interface HtmlScanContext {
@@ -25,8 +25,8 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
   const { source, addCut } = ctx;
   const slice = source.slice(from, to);
   const blocked: Span[] = [];
-  if (slice.includes(":")) {
-    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+))/gi;
+  if (slice.includes(":") || slice.includes("\\\\")) {
+    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
     for (const m of slice.matchAll(bareAddress)) {
       const hitFrom = from + m.index;
       const isBracketed = m[1] !== undefined;
@@ -36,7 +36,7 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
       const inner = isBracketed ? m[1]! : m[0].slice(0, trimmedLen);
       if (WEB_SCHEME.test(inner)) { blocked.push({ from: hitFrom, to: hitTo }); continue; }
       if (isBracketed && !/^(?:obsidian|file|app|vscode|cursor|zotero|zed|windsurf|subl|idea|notion|bear|raycast|alfred|things|omnifocus|hook|logseq|craftdocs|javascript|data|vbscript|about|blob):|[a-z][a-z0-9+.-]*:\/\//i.test(inner)) continue;
-      if (addCut({ from: hitFrom, to: hitTo, insert: "", kind: "local-address", does: "out", what: summary(inner) })) {
+      if (addCut(removed(hitFrom, hitTo, "local-address", summary(inner)))) {
         blocked.push({ from: hitFrom, to: hitTo });
       }
     }
@@ -47,7 +47,7 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
       const hitFrom = from + m.index;
       const hitTo = hitFrom + m[0].length;
       if (sortedSpansOverlap(blocked, hitFrom, hitTo)) continue;
-      if (addCut({ from: hitFrom, to: hitTo, insert: "", kind: "orbit-mark", does: "out", what: m[1]! })) {
+      if (addCut(removed(hitFrom, hitTo, "orbit-mark", m[1]!))) {
         blocked.push({ from: hitFrom, to: hitTo });
       }
     }
@@ -98,7 +98,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
       const tag = htmlTagAt(source, pos, to, limits);
       if (tag) {
         flushText(pos);
-        if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre" || tag.name === "style")) {
+        if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre")) {
           const closer = findCloseTag(source, tag.name, tag.end, to, limits);
           pos = closer ? closer.end : to;
           textStart = pos;
@@ -127,6 +127,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
               continue;
             }
           }
+          stripPrivateUrlAttrs(tag, addCut, true);
           pos = tag.end;
           textStart = pos;
           continue;
@@ -158,7 +159,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
             }
           }
           if (hasLocal) {
-            addCut({ from: tag.start, to: fullEnd, insert: "", kind: "local-address", does: "out", what: summary(localAddr) });
+            addCut(removed(tag.start, fullEnd, "local-address", summary(localAddr)));
             pos = fullEnd;
             textStart = pos;
             continue;
@@ -171,13 +172,14 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
             if (tag.name === "img" && vaultFiles.length === 1 && !primary.isSrcset) {
               handleAttachment(tag.start, fullEnd, primaryRef, true);
             } else {
-              addCut({ from: tag.start, to: fullEnd, insert: "", kind: "attachment", does: "out", what: summary(primaryRef.target), ref: primaryRef });
+              addCut(removed(tag.start, fullEnd, "attachment", summary(primaryRef.target), primaryRef));
             }
             pos = fullEnd;
             textStart = pos;
             continue;
           }
-          if (tag.name === "script" && closer) { pos = closer.end; textStart = pos; continue; }
+        } else if (!tag.close) {
+          stripPrivateUrlAttrs(tag, addCut, false);
         }
         pos = tag.end;
         textStart = pos;
@@ -189,7 +191,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
       const closeInRegion = source.indexOf("%%", pos + 2);
       if (closeInRegion >= 0 && closeInRegion < to) {
         const end = closeInRegion + 2;
-        addCut({ from: pos, to: end, insert: "", kind: "comment", does: "out", what: commentWhat(source.slice(pos, end)) });
+        addCut(removed(pos, end, "comment", commentWhat(source.slice(pos, end))));
         pos = end;
         textStart = pos;
         continue;
@@ -197,7 +199,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
       const info = ctx.getPctInfo();
       const nextUnpaired = info.unpaired.find(at => at >= blockEnd);
       const cutEnd = nextUnpaired !== undefined ? nextUnpaired + 2 : info.closedStarts.some(at => at >= blockEnd) ? blockEnd : source.length;
-      addCut({ from: pos, to: cutEnd, insert: "", kind: "comment", does: "out", what: commentWhat(source.slice(pos, cutEnd)) });
+      addCut(removed(pos, cutEnd, "comment", commentWhat(source.slice(pos, cutEnd))));
       if (cutEnd > to) ctx.advanceSkipUntil(cutEnd);
       return cutEnd;
     }
@@ -205,4 +207,35 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
   }
   flushText(to);
   return to;
+}
+
+function stripPrivateUrlAttrs(tag: HtmlTag, addCut: (cut: Cut) => boolean, skipHref: boolean): void {
+  for (const attr of tag.attrs) {
+    if (skipHref && (attr.name === "href" || attr.name === "xlink:href")) continue;
+    if (attr.name === "srcset") {
+      let firstBad: { readonly kind: Cut["kind"]; readonly what: string; readonly ref?: FileRef } | null = null;
+      for (const part of attr.value.split(",")) {
+        const url = part.trim().split(/\s+/)[0] ?? "";
+        if (!url) continue;
+        const cls = classifyTarget(url, true, true);
+        if (cls.kind === "local") { firstBad = { kind: "local-address", what: summary(cls.address) }; break; }
+        if (cls.kind === "attachment" || cls.kind === "vault-note") {
+          const target = cls.kind === "attachment" ? cls.target : cls.ref.note;
+          firstBad ??= { kind: "attachment", what: summary(target), ref: { target, words: "", width: null } };
+        }
+      }
+      if (firstBad) {
+        addCut(removed(attr.from, attr.to, firstBad.kind, firstBad.what, firstBad.ref));
+      }
+    } else if ((URL_ATTRS as readonly string[]).includes(attr.name)) {
+      const cls = classifyTarget(attr.value, true, false);
+      if (cls.kind === "local") {
+        addCut(removed(attr.from, attr.to, "local-address", summary(cls.address)));
+      } else if (cls.kind === "attachment") {
+        addCut(removed(attr.from, attr.to, "attachment", summary(cls.target), { target: cls.target, words: "", width: null }));
+      } else if (cls.kind === "vault-note" || cls.kind === "anchor-block") {
+        addCut(removed(attr.from, attr.to, "vault-link", summary(labelForRef(cls.ref)), cls.ref));
+      }
+    }
+  }
 }

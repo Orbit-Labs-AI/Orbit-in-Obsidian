@@ -322,6 +322,18 @@ test("a note is made whole, once, and never over one that is there", { tags: ["d
   await one.close()
 })
 
+test("a raw inverse must be exactly the approved note and binds the original bytes to the key", { tags: ["docmodel.managed-regions"] }, async t => {
+  const { one, notes } = await start(), me = one.orbit.me, work = forWork(me)
+  t.after(() => one.close())
+  const restore = (raw: string) => notes.create({ path: PAGE, key: "restore", text: "Original.\n", raw }, work)
+  assert.equal(await refused(one, restore("Unapproved.\n")), "broken")
+  assert.equal(one.pages.files.has(PAGE), false)
+  const raw = "\uFEFFOriginal.\r\n"
+  await one.world.finish(restore(raw))
+  assert.equal((await one.world.finish(notes.read({ file: PAGE, snapshot: true }, me))).raw, raw)
+  assert.equal(await refused(one, restore("Original.\n")), "reused")
+})
+
 test("two make the same note at once: one stands, the other is told", { tags: ["docmodel.managed-regions"] }, async () => {
   const { one, notes } = await start(), make = (who: Speaker, text: string) => notes.create({ path: PAGE, key: "page", text }, forWork(who))
   const both = await one.world.finish(Promise.allSettled([make(one.orbit.me, "Ada.\n"), make(one.agent, "Agent.\n")]))
@@ -492,8 +504,34 @@ test("the notes of a module end with it, and it gets new ones when it is back", 
   await turn(true)
   await one.world.run()
   assert.notEqual(doors.task, notes)
+  assert.equal(await refused(one, notes.read({ file: DELTA }, me)), "off")
   assert.equal((await one.world.finish(doors.task.read({ file: DELTA }, me))).text, TEXT)
   await one.close()
+})
+
+test("a refused start leaves notes pending until the holder runs, without reissuing anyone else's notes", { tags: ["docmodel.managed-regions"] }, async t => {
+  const received: ManagedNotes[] = [], other: ManagedNotes[] = []
+  const property = keeps("property", notes => received.push(notes))
+  let ready = false, attempts = 0
+  const one = await openDesk({ [DELTA]: TEXT }, true, [keeps("task", notes => other.push(notes)), {
+    of: property.of, async load() {
+      attempts++
+      if (!ready) throw new Refusal("off", "The window is not ready")
+      return property.load()
+    },
+  }])
+  t.after(() => one.close())
+  await one.world.finish(one.orbit.part("docmodel").start())
+  await one.world.run()
+  assert.equal(attempts, 1)
+  assert.equal(received.length, 0)
+  assert.equal(other.length, 1)
+  ready = true
+  await one.world.finish(one.orbit.part("property").start())
+  await one.world.run()
+  assert.equal(received.length, 1)
+  assert.equal(other.length, 1)
+  assert.equal((await one.world.finish(received[0]!.read({ file: DELTA }, one.orbit.me))).text, TEXT)
 })
 
 test("a module that needs docmodel gets its notes when it starts, whoever starts first", { tags: ["docmodel.managed-regions"] }, async () => {

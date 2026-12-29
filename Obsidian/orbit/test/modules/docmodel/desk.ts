@@ -22,17 +22,17 @@ export const TEXT = "# Delta\n\nThe coast retreats each year.\n\n## Sediment\n\n
 export class Desk extends Device {
   readonly pages: MemoryPages
   readonly hasPages: boolean
-  readonly #bridge: ReturnType<typeof createSignalBridge>
+  readonly bridge: ReturnType<typeof createSignalBridge>
   constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) {
     const bridge = createSignalBridge()
-    super(world, [...modules, bridge.module, ...more], "ada")
+    super(world, [...modules.filter(({ of }) => !more.some(one => one.of.id === of.id)), bridge.module, ...more], "ada")
     this.pages = notes
     this.hasPages = hasPages
-    this.#bridge = bridge
+    this.bridge = bridge
   }
   /** As the host tells it after every save. */
-  pageChanged(change: PageChange) { this.#bridge.emit(pageChanged, change) }
-  async fileChanged(path: string) { await this.tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
+  pageChanged(change: PageChange) { this.bridge.emit(pageChanged, change) }
+  async fileChanged(path: string, is: "created" | "changed" | "deleted" = "changed") { await this.tell({ files: [{ path, is, origin: { is: "other" } }], moved: [] }) }
   /** Somebody moves a note, and the host tells it. */
   async move(from: string, to: string) {
     const { files } = this.pages
@@ -41,8 +41,8 @@ export class Desk extends Device {
     await this.tell({ files: [], moved: [{ from, to, folder: false, origin: { is: "typed" } }] })
   }
   async tell(change: FileChange) {
-    await this.world.finish(this.orbit.part(this.#bridge.module.of.id).start())
-    this.#bridge.emit(filesChanged, change)
+    await this.world.finish(this.orbit.part(this.bridge.module.of.id).start())
+    this.bridge.emit(filesChanged, change)
     await this.world.run()
   }
   override setup(): Setup {

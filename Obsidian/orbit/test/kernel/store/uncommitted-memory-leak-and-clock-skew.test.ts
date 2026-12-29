@@ -37,7 +37,7 @@ for (const cut of ["partial", "unreadable", "different"]) test("a failed log wit
   let name = "";
   a.disk.hook = (kind, path) => {
     if (kind === "rename" && path.endsWith(".jsonl")) name = path;
-    if (kind === "flush" && path === "log/" + a.id) {
+    if (kind === "flush" && path === logRoot + a.id) {
       if (cut === "partial") a.disk.data.set(name, a.disk.data.get(name)!.slice(0, 5));
       if (cut === "different") a.disk.data.set(name, "another version");
       throw new Error("directory unavailable");

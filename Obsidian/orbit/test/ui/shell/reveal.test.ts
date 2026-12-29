@@ -5,7 +5,7 @@ import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { signal } from "@preact/signals";
 import { Life } from "../../../src/ui/life.ts";
-import { glow, locate, unfoldSource } from "../../../src/ui/shell/reveal.ts";
+import { glow, locate, unfoldSource } from "../../../src/ui/note-layer/reveal.ts";
 
 const note = "# Fees\n\nTwelve boats lie here.\n\nNine of them pay. ^rate\n\n## Night\n\nTwelve boats\nlie here.\n";
 const at = (place: Parameters<typeof locate>[1], text = note) => { const span = locate(text, place); return span && text.slice(span.from, span.to); };

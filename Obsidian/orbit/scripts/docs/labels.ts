@@ -127,6 +127,14 @@ function resolveContractOwners(
         continue;
       }
     }
+    const dash = stem.indexOf("-");
+    if (dash > 0) {
+      const parent = stem.slice(0, dash);
+      if (existsSync(join(orbitSrcDir, "modules", parent))) {
+        owners.set(stem, parent);
+        continue;
+      }
+    }
     owners.set(stem, stem);
   }
   return owners;

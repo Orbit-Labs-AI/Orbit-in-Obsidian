@@ -1,5 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute, join, posix, win32 } from "node:path";
+import { writeBeside } from "./disk.ts";
 import { Refusal } from "../../kernel/index.ts";
 import { assertVaultPath, isProtectedVaultPath } from "../host/names.ts";
 
@@ -143,4 +144,9 @@ export async function requirePlainFile(root: string, path: string): Promise<void
     requireFile: true,
     singleLink: true,
   });
+}
+
+export async function replacePlainFile(root: string, path: string, text: string, confirm: () => Promise<void>) {
+  await requirePlainFile(root, path);
+  await writeBeside(joinDiskPath(root, path.split("/")), text, confirm);
 }

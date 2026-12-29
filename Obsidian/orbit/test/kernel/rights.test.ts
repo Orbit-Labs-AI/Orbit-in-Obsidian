@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { open } from "./store/adapter.ts";
+import { assertSteps, countSteps } from "../kit/count-steps.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { createTask, changeTask, tasks } from "../kit/world/contracts/tasks.ts";
@@ -122,22 +123,30 @@ test("a saved preview binds the request and the actual changed heads, not just t
   assert.equal(a.task(id)?.title, "original");
 });
 
-test("a preview or a saved edit costs less than a millisecond through the gate", async t => {
-  const a = await open(7);
+test("a preview or a saved edit goes through the gate in few steps, and the thousandth in no more than the first ones", async t => {
+  const a = await open(7), steps = countSteps(), part = 100;
   const first = await a.create("initial");
-  const count = 10_000;
-  const start = performance.now();
-  for (let i = 0; i < count; i++) await a.edit(first.out.id, { title: "preview" + i }, { dry: true });
-  const previews = performance.now() - start;
-  assert.equal(a.task(first.out.id)?.title, "initial");
+  type Edit = (i: number) => PromiseLike<unknown>;
+  const costOf = async (from: number, one: Edit) => {
+    steps();
+    for (let i = from; i < from + part; i++) await one(i);
+    return steps() / part;
+  };
   const ids: string[] = [];
-  const writes = performance.now();
-  for (let i = 0; i < 100; i++) ids.push((await a.create("task" + i)).out.id);
-  for (let i = 100; i < count; i++) await a.edit(ids[i % 100]!, { title: "edit" + i });
-  const elapsed = performance.now() - writes;
-  t.diagnostic(`${count} previews: ${previews.toFixed(1)} ms; ${count} saved writes: ${elapsed.toFixed(1)} ms`);
-  assert.equal(a.task(ids[99]!)?.title, "edit9999");
-  assert.ok(previews / count < 1 && elapsed / count < 1);
+  for (let i = 0; i < part; i++) ids.push((await a.create("task" + i)).out.id);
+  const edits: readonly (readonly [string, number, Edit])[] = [
+    ["a preview", 700, i => a.edit(first.out.id, { title: "preview" + i }, { dry: true })],
+    ["a saved edit", 2_000, i => a.edit(ids[i % part]!, { title: "edit" + i })],
+  ];
+  for (const [what, most, one] of edits) {
+    const early = await costOf(0, one);
+    for (let i = part; i < 9 * part; i++) await one(i);
+    const late = await costOf(9 * part, one);
+    assertSteps(t, late, most, what);
+    assert.ok(late < early * 1.2, `${what}: ${early} steps at first, ${late} after a thousand`);
+  }
+  assert.equal(a.task(first.out.id)?.title, "initial");
+  assert.equal(a.task(ids[99]!)?.title, "edit999");
   await a.close();
 });
 

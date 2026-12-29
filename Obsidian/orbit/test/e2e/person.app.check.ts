@@ -156,7 +156,7 @@ const comments = async (path: string) => {
 };
 const openThread = async () => {
   await comments(path);
-  await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-item-link"));
+  await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']"));
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {
@@ -194,10 +194,9 @@ const complete = (text: string) => {
 try {
   await step("install", { writes: true }, async () => {
     await start(true);
-    await hand.until("the first page", () => document.querySelector(".orbit-setting-sheet"));
-    await look("1-first-page", ".orbit-setting-sheet");
-    await press("Start");
-    await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet"));
+    await hand.until("the quiet look notice", () => document.querySelector(".orbit-toast-card"));
+    assert.equal(await hand.run(() => !!document.querySelector(".orbit-setting-sheet")), false, "install opened a first-start dialog");
+    await look("1-first-notice", ".orbit-toast-card");
   });
   await step("write a note", { needs: ["install"], writes: true }, async () => {
     await command("file-explorer:new-file");

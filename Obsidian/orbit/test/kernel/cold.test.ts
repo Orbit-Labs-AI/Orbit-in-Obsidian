@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { assertLocalBudget } from "../kit/timing.ts";
+import { assertSteps, countSteps } from "../kit/count-steps.ts";
 import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { digest, Orbit, type Disk } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
@@ -31,8 +31,8 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
     };
     const first = await opened();
     const made = await Promise.all(Array.from({ length: COUNT }, (_, i) => first.orbit.me.call(createTask, { title: `Task number ${i}`, due: `2027-0${1 + i % 9}-1${i % 10}`, people: [`person${i % 7}`], body: `Text of task ${i}. `.repeat(20) })));
-    const { me } = first.orbit, clicks: number[] = [];
-    for (let i = 0; i < 2000; i++) { const start = performance.now(); void me.call(changeTask, { id: made[i * 3]!.out.id, status: i % 2 ? "doing" : "done" }); clicks.push(performance.now() - start); }
+    const { me } = first.orbit, steps = countSteps(), clicks: number[] = [];
+    for (let i = 0; i < 2000; i++) { steps(); void me.call(changeTask, { id: made[i * 3]!.out.id, status: i % 2 ? "doing" : "done" }); clicks.push(steps()); }
     await first.orbit.still();
     const state = rows(first.orbit);
     await first.orbit.close();
@@ -43,7 +43,7 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
     ok(receipts.length <= 1 && again.own.reads.length - receipts.length <= 3, again.own.reads.join());
     strictEqual(rows(again.orbit), state);
     const scans: number[] = [];
-    for (let i = 0; i < 21; i++) { const start = performance.now(); [...again.orbit.store.table(tasks).all()].filter(task => task.status !== "done" && task.people.includes("person3")).sort((a, b) => a.due! < b.due! ? -1 : 1).slice(0, 100); scans.push(performance.now() - start); }
+    for (let i = 0; i < 3; i++) { steps(); [...again.orbit.store.table(tasks).all()].filter(task => task.status !== "done" && task.people.includes("person3")).sort((a, b) => a.due! < b.due! ? -1 : 1).slice(0, 100); scans.push(steps()); }
     for (let i = 0; i < 5; i++) await again.orbit.me.call(createTask, { title: `New ${i}` });
 
     const other = await opened("another device");
@@ -54,8 +54,8 @@ test("ten thousand tasks: a cold start reads the local image and only what is ne
     deepStrictEqual([later.disk.reads.length, [...later.orbit.store.table(tasks).all()].length], [1, COUNT + 6], "one new file, one read");
 
     const heap = process.memoryUsage().heapUsed / 2 ** 20;
-    assertLocalBudget(context, middle(clicks), 1, "click through the gate");
-    assertLocalBudget(context, middle(scans), 16, "filter and sort 10,000 tasks");
+    assertSteps(context, middle(clicks), 400, "a click through the gate");
+    assertSteps(context, middle(scans), 5 * COUNT, "filtering and sorting 10,000 tasks");
     context.diagnostic(`first rows after ${again.ms.toFixed(0)} ms with the image, ${other.all.toFixed(0)} ms from the files alone; one click ${(middle(clicks) * 1000).toFixed(0)} µs; filter and sort ${middle(scans).toFixed(1)} ms; image ${(again.own.characters / 2 ** 20).toFixed(1)} MB, log ${(other.disk.characters / 2 ** 20).toFixed(1)} MB; heap ${heap.toFixed(0)} MB`);
   } finally {
     for (const orbit of open) await orbit.close();

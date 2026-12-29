@@ -5,9 +5,9 @@ import {
   CARD_WIDTH_SUFFIX, FILE_EXTS, MAX_EMBED_DEPTH, ORBIT_COMMENT, QUERY_LANGS, REVIEW_HOOKED_TYPE,
   REVIEW_OPENING_LINES, REVIEW_PLAIN_TITLE, REVIEW_PLAIN_TYPE, STANDALONE_ID_LINE, applyContainerPrefix,
   baseName, classifyTarget, collectFuturePctInfo, commentWhat, decodePct, escapeBracket, expandBlockCut, extOf,
-  extractFenceBody, extractRawDest, findFallbackFrontmatter, formatAttachmentInsert, formatMdDest, isWholeLine,
+  extractFenceBody, extractRawDestSpan, findFallbackFrontmatter, findLinkDefColon, formatAttachmentInsert, formatMdDest, isWholeLine,
   labelForRef, lineQuotePrefixBefore, normalizeRefLabel, orbitMarkWhat, parseImageLabel, refKey,
-  sortedSpansOverlap, summary, wellFormed, wikiWords, withoutKeep, type HtmlLimits,
+  snippetWays, removed, sortedSpansOverlap, summary, wellFormed, wikiWords, withoutKeep, type HtmlLimits,
 } from "./helpers.ts";
 import { scanHtmlRegion } from "./html.ts";
 
@@ -58,7 +58,7 @@ export function runSinglePass(
 
   const cleanSnippet = (raw: string): string => {
     if (!raw) return "";
-    const cleaned = recurse(raw, withoutKeep(ways), ancestors, depth + 1, true);
+    const cleaned = recurse(raw, snippetWays(ways), ancestors, depth + 1, true);
     for (const f of cleaned.files) files.push(f);
     for (const n of cleaned.notes) addNote(n);
     return wellFormed(cleaned.text);
@@ -96,14 +96,7 @@ export function runSinglePass(
     } else if (isOrbit) {
       while (cutFrom > boundaryStart && (source[cutFrom - 1] === " " || source[cutFrom - 1] === "\t")) cutFrom--;
     }
-    addCut({
-      from: cutFrom,
-      to: cutTo,
-      insert: "",
-      kind: isOrbit ? "orbit-mark" : "comment",
-      does: "out",
-      what: isOrbit ? orbitMarkWhat(raw) : commentWhat(raw),
-    });
+    addCut(removed(cutFrom, cutTo, isOrbit ? "orbit-mark" : "comment", isOrbit ? orbitMarkWhat(raw) : commentWhat(raw)));
     return { from: cutFrom, to: cutTo };
   };
 
@@ -125,12 +118,12 @@ export function runSinglePass(
         fmEnd = nl + 1;
       }
       if (props.keys.length === 0) {
-        addCut({ from: 0, to: fmEnd, insert: "", kind: "property", does: "out", what: "---" });
+        addCut(removed(0, fmEnd, "property", "---"));
       } else {
         for (let i = 0; i < props.keys.length; i++) {
           const item = props.keys[i]!;
           const to = i + 1 < props.keys.length ? props.keys[i + 1]!.from : fmEnd;
-          addCut({ from: i === 0 ? 0 : item.from, to, insert: "", kind: "property", does: "out", what: summary(item.key, "---") });
+          addCut(removed(i === 0 ? 0 : item.from, to, "property", summary(item.key, "---")));
         }
       }
     } else {
@@ -143,8 +136,8 @@ export function runSinglePass(
           const lineEnd = nl < 0 || nl >= gapTo ? gapTo : nl + 1;
           const line = source.slice(pos, lineEnd).trim();
           addCut(line.startsWith("#")
-            ? { from: pos, to: lineEnd, insert: "", kind: "comment", does: "out", what: summary(line.slice(1), "#") }
-            : { from: pos, to: lineEnd, insert: "", kind: "property", does: "out", what: "---" });
+            ? removed(pos, lineEnd, "comment", summary(line.slice(1), "#"))
+            : removed(pos, lineEnd, "property", "---"));
           pos = lineEnd;
         }
       };
@@ -157,12 +150,12 @@ export function runSinglePass(
             const lineEnd = nl < 0 || nl >= itemEnd ? itemEnd : nl + 1;
             const rawLine = source.slice(pos, lineEnd);
             if (/^[ \t]+#/.test(rawLine)) {
-              addCut({ from: pos, to: lineEnd, insert: "", kind: "comment", does: "out", what: summary(rawLine.trim().slice(1), "#") });
+              addCut(removed(pos, lineEnd, "comment", summary(rawLine.trim().slice(1), "#")));
             }
             pos = lineEnd;
           }
         } else {
-          addCut({ from: item.from, to: itemEnd, insert: "", kind: "property", does: "out", what: summary(item.key, "---") });
+          addCut(removed(item.from, itemEnd, "property", summary(item.key, "---")));
         }
         cursor = itemEnd;
       }
@@ -182,7 +175,7 @@ export function runSinglePass(
         if (nl < 0) { fmEnd = source.length; break; }
         fmEnd = nl + 1;
       }
-      addCut({ from: 0, to: fmEnd, insert: "", kind: "property", does: "out", what: "---" });
+      addCut(removed(0, fmEnd, "property", "---"));
       skipUntil = Math.max(skipUntil, fmEnd);
     }
   }
@@ -235,7 +228,7 @@ export function runSinglePass(
       return;
     }
     if (embed) {
-      addCut({ from, to, insert: "", kind: "attachment", does: "out", what: summary(ref.target), ref });
+      addCut(removed(from, to, "attachment", summary(ref.target), ref));
     } else {
       const words = ref.words || baseName(ref.target);
       addCut({ from, to, insert: words, kind: "attachment", does: words ? "changed" : "out", what: summary(ref.target), ref });
@@ -248,7 +241,7 @@ export function runSinglePass(
     const isCycle = ancestors.has(key) || (!ref.heading && !ref.block && !!noteOnlyKey && ancestors.has(noteOnlyKey));
     const embeddedRaw = !isCycle && depth < MAX_EMBED_DEPTH ? (ways?.embed?.(ref) ?? null) : null;
     if (embeddedRaw === null) {
-      addCut({ from, to, insert: "", kind: "embed", does: "out", what: summary(labelForRef(ref)), ref });
+      addCut(removed(from, to, "embed", summary(labelForRef(ref)), ref));
       return;
     }
     const nextAncestors = new Set(ancestors);
@@ -364,11 +357,14 @@ export function runSinglePass(
         const destSpan: Span = { from: closeBracket, to: tok.to };
         if (cls.kind === "web" || cls.kind === "empty") {
           if (!tok.embed && (tok.title === "card" || tok.title === "nocard")) {
-            const rawDest = extractRawDest(source, closeBracket + 1, tok.to - 1);
+            const { raw: rawDest } = extractRawDestSpan(source, closeBracket + 1, tok.to - 1);
             const widthMatch = CARD_WIDTH_SUFFIX.exec(tok.label);
             const cutFrom = widthMatch ? labelStart + widthMatch.index : closeBracket;
             addCut({ from: cutFrom, to: tok.to, insert: `](${rawDest})`, kind: "card-mark", does: "changed", what: tok.title });
             claimedSpans.push({ from: cutFrom, to: tok.to });
+          } else if (tok.title !== null) {
+            const { end: destEnd } = extractRawDestSpan(source, closeBracket + 1, tok.to - 1);
+            claimedSpans.push({ from: closeBracket, to: destEnd });
           } else {
             claimedSpans.push(destSpan);
           }
@@ -384,7 +380,7 @@ export function runSinglePass(
           continue;
         }
         if (tok.embed) {
-          if (cls.kind === "local") addCut({ from: tok.from, to: tok.to, insert: "", kind: "local-address", does: "out", what: summary(cls.address) });
+          if (cls.kind === "local") addCut(removed(tok.from, tok.to, "local-address", summary(cls.address)));
           else if (cls.kind === "vault-note" || cls.kind === "anchor-heading" || cls.kind === "anchor-block") handleEmbed(tok.from, tok.to, cls.ref, containerPrefix);
           else {
             const { words, width } = parseImageLabel(tok.label);
@@ -429,7 +425,7 @@ export function runSinglePass(
           let cutFrom = tok.from;
           let cutTo = tok.to;
           if (cutFrom > start && source[cutFrom - 1] === "<" && cutTo < activeEnd && source[cutTo] === ">") { cutFrom--; cutTo++; }
-          addCut({ from: cutFrom, to: cutTo, insert: "", kind: "local-address", does: "out", what: summary(cls.address) });
+          addCut(removed(cutFrom, cutTo, "local-address", summary(cls.address)));
           claimedSpans.push({ from: cutFrom, to: cutTo });
           tokenSkipUntil = Math.max(tokenSkipUntil, cutTo);
         } else {
@@ -461,8 +457,15 @@ export function runSinglePass(
     if (loc.from < skipUntil || block.kind === "properties") continue;
 
     if (block.kind === "comment") {
-      const span = expandBlockCut(source, tree, block, loc.from, loc.to);
-      addCut({ from: span.from, to: span.to, insert: "", kind: "comment", does: "out", what: commentWhat(source.slice(loc.from, loc.to)) });
+      const rawComment = source.slice(loc.from, loc.to);
+      let end = loc.to;
+      if (rawComment.startsWith("%%") && !(rawComment.length >= 4 && rawComment.endsWith("%%"))) {
+        const info = getPctInfo();
+        const nextUnpaired = info.unpaired.find(at => at >= loc.to);
+        end = nextUnpaired !== undefined ? nextUnpaired + 2 : source.length;
+      }
+      const span = expandBlockCut(source, tree, block, loc.from, end);
+      addCut(removed(span.from, span.to, "comment", commentWhat(source.slice(loc.from, end))));
       skipUntil = Math.max(skipUntil, span.to);
       continue;
     }
@@ -471,8 +474,17 @@ export function runSinglePass(
       const isHooked = REVIEW_HOOKED_TYPE.test(block.type);
       const isPlain = !isHooked && loc.line - bodyStartLine < REVIEW_OPENING_LINES && REVIEW_PLAIN_TYPE.test(block.type) && REVIEW_PLAIN_TITLE.test(block.title);
       if (isHooked || isPlain) {
-        const cutTo = loc.own.to < source.length && source[loc.own.to] === "\n" ? loc.own.to + 1 : loc.own.to;
-        addCut({ from: loc.own.from, to: cutTo, insert: "", kind: "review", does: "out", what: summary(block.title || block.type, "review") });
+        let end = loc.own.to;
+        while (end < loc.to) {
+          const lineStart = source[end] === "\n" ? end + 1 : end;
+          if (lineStart >= loc.to) break;
+          const nl = source.indexOf("\n", lineStart);
+          const lineEnd = nl < 0 || nl > loc.to ? loc.to : nl;
+          if (!/^[ \t]*>/.test(source.slice(lineStart, lineEnd))) break;
+          end = lineEnd;
+        }
+        const cutTo = end < source.length && source[end] === "\n" ? end + 1 : end;
+        addCut(removed(loc.own.from, cutTo, "review", summary(block.title || block.type, "review")));
         skipUntil = Math.max(skipUntil, cutTo);
         continue;
       }
@@ -483,7 +495,7 @@ export function runSinglePass(
       const lang = info.split(/\s+/)[0]?.toLowerCase() ?? "";
       if (QUERY_LANGS.has(lang)) {
         const span = expandBlockCut(source, tree, block, loc.from, loc.to);
-        addCut({ from: span.from, to: span.to, insert: "", kind: "query", does: "out", what: summary(info || lang, "query") });
+        addCut(removed(span.from, span.to, "query", summary(info || lang, "query")));
         skipUntil = Math.max(skipUntil, span.to);
         continue;
       }
@@ -492,7 +504,7 @@ export function runSinglePass(
         const body = extractFenceBody(source, block, loc.from, Math.min(loc.to, span.to), tree.prefix(block));
         const frozen = depth < MAX_EMBED_DEPTH ? (ways?.freeze?.(body, info) ?? null) : null;
         if (frozen === null) {
-          addCut({ from: span.from, to: span.to, insert: "", kind: "live-block", does: "out", what: summary(info || "orbit", "orbit") });
+          addCut(removed(span.from, span.to, "live-block", summary(info || "orbit", "orbit")));
           skipUntil = Math.max(skipUntil, span.to);
         } else {
           const inner = recurse(frozen, withoutKeep(ways), ancestors, depth + 1, true);
@@ -510,12 +522,14 @@ export function runSinglePass(
       if (cls.kind === "web") {
         if (block.title === "card" || block.title === "nocard") {
           const m = /[ \t\n]+(?:"(?:card|nocard)"|'(?:card|nocard)'|\((?:card|nocard)\))[ \t]*$/.exec(source.slice(loc.from, loc.to));
-          if (m) addCut({ from: loc.from + m.index, to: loc.to, insert: "", kind: "card-mark", does: "out", what: block.title });
+          if (m) addCut(removed(loc.from + m.index, loc.to, "card-mark", block.title));
         }
       } else if (cls.kind === "anchor-heading") {
         const dest = ways?.link?.(cls.ref) ?? null;
         if (dest !== null && dest !== block.address) {
-          const idx = source.slice(loc.from, loc.to).indexOf(block.address);
+          const rawDef = source.slice(loc.from, loc.to);
+          const colon = findLinkDefColon(rawDef);
+          const idx = rawDef.indexOf(block.address, colon >= 0 ? colon + 2 : 0);
           if (idx >= 0) {
             addCut({ from: loc.from + idx, to: loc.from + idx + block.address.length, insert: formatMdDest(dest), kind: "vault-link", does: "changed", what: summary(labelForRef(cls.ref)), goes: dest, ref: cls.ref });
           }
@@ -526,7 +540,7 @@ export function runSinglePass(
         const dest = fref ? (ways?.along?.(fref) ?? null) : nref ? (ways?.link?.(nref) ?? null) : null;
         if (dest !== null) {
           if (fref) files.push({ ref: fref, to: dest });
-          const colon = source.slice(loc.from, loc.to).indexOf("]:");
+          const colon = findLinkDefColon(source.slice(loc.from, loc.to));
           if (colon >= 0) {
             const ref = fref ?? nref!;
             addCut({ from: loc.from + colon + 2, to: loc.to, insert: " " + formatMdDest(dest), kind: fref ? "attachment" : "vault-link", does: "changed", what: summary(fref ? fref.target : labelForRef(nref!)), goes: dest, ref });
@@ -536,7 +550,7 @@ export function runSinglePass(
           const kind: Taken = cls.kind === "local" ? "local-address" : cls.kind === "attachment" ? "attachment" : "vault-link";
           const what = cls.kind === "local" ? summary(cls.address) : cls.kind === "attachment" ? summary(cls.target) : summary(labelForRef(cls.ref));
           const ref = fref ?? nref;
-          addCut({ from: span.from, to: span.to, insert: "", kind, does: "out", what, ...(ref ? { ref } : {}) });
+          addCut(removed(span.from, span.to, kind, what, ref));
           skipUntil = Math.max(skipUntil, span.to);
           continue;
         }
@@ -548,7 +562,7 @@ export function runSinglePass(
       if (orphanId) {
         const span = expandBlockCut(source, tree, block, loc.from, loc.to);
         const idVal = orphanId[1]!;
-        addCut({ from: span.from, to: span.to, insert: "", kind: /^orbit-/i.test(idVal) ? "orbit-mark" : "block-id", does: "out", what: summary(idVal) });
+        addCut(removed(span.from, span.to, /^orbit-/i.test(idVal) ? "orbit-mark" : "block-id", summary(idVal)));
         skipUntil = Math.max(skipUntil, span.to);
         continue;
       }
@@ -578,7 +592,7 @@ export function runSinglePass(
     for (const mark of pendingMarks) {
       if (sortedSpansOverlap(cuts, mark.from, mark.to) || sortedSpansOverlap(resolvedSpans, mark.from, mark.to)) continue;
       if (splitsCharacter(source, mark.from) || splitsCharacter(source, mark.to)) continue;
-      cuts.push({ from: mark.from, to: mark.to, insert: "", kind: mark.kind, does: "out", what: summary(mark.value) });
+      cuts.push(removed(mark.from, mark.to, mark.kind, summary(mark.value)));
     }
     cuts.sort((a, b) => a.from - b.from || a.to - b.to);
   }
@@ -592,4 +606,3 @@ export function runSinglePass(
   }
   return { cuts: cleanCuts, files, notes };
 }
-

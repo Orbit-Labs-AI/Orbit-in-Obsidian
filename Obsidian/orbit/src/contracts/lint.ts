@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, either, files, flag, give, json, list, maybe, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
+  collection, command, contract, either, files, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Of, Press, Stop, Words } from "../kernel/index.ts";
+import type { Eye, Key, Of, Press, Stop, Words } from "../kernel/index.ts";
 import { docmodelModule, noteEdit } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
 import { noteLinks } from "./lifecycle.ts";
@@ -24,6 +24,7 @@ export interface CheckedNote {
   /** Null for text that stands in no note yet. */
   readonly path: string | null;
   readonly text: string;
+  readonly task?: Key<"task">;
 }
 /** One way to mend a finding: changes of this text that are one step of undo, or something else that a press does. */
 export type NoteRepair = { readonly says: Words } & (
@@ -106,7 +107,7 @@ export const checkNotes = operation({
       after: maybe(text(1_100, { zh: "上一次回答中的 next", en: "`next` of the answer before" })),
       rules: only,
     }),
-    shape({ text: text(1_000_000, { zh: "还没有写进笔记的 Markdown", en: "Markdown that stands in no note yet" }), from: maybe(notePath, { zh: "按放在这篇笔记里来查找链接", en: "Follow its links as if it stood in this note" }), rules: only }),
+    shape({ text: text(1_000_000, { zh: "笔记、评论或任务中的 Markdown", en: "Markdown from a note, comment or task" }), task: maybe(key("task", { zh: "使用这条任务中已选定的名字", en: "Use the names chosen in this task" })), from: maybe(notePath, { zh: "按放在这篇笔记里来查找链接", en: "Follow its links as if it stood in this note" }), rules: only }),
   ),
   output: shape({
     notes: list(shape({

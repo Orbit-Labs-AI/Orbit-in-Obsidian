@@ -17,7 +17,7 @@ import {
   verifyNotices,
   verifyNoticesMarkdown,
 } from "../../scripts/notices.ts";
-import { fixture } from "./fixture.ts";
+import { fixture, pluginManifest } from "./fixture.ts";
 
 const mitBody = [
   "Permission is hereby granted, free of charge, to any person obtaining a copy",
@@ -60,7 +60,7 @@ const apacheLicense = readFileSync(
 
 test("bundled main, worker, scoped, and nested packages are detected while external, type-only, tree-shaken, and unused packages are excluded", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": [
       'import "obsidian";',
       'import "@codemirror/view";',
@@ -133,7 +133,7 @@ test("bundled main, worker, scoped, and nested packages are detected while exter
 
 test("missing or stale THIRD_PARTY_NOTICES.txt fails verification with actionable diagnostics while matching file passes", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'import { greet } from "alpha"; export const out = greet();',
     "node_modules/alpha/package.json": JSON.stringify({ name: "alpha", version: "1.0.0", license: "MIT" }),
     "node_modules/alpha/LICENSE": `MIT License\n\nCopyright (c) 2025 Alpha\n\n${mitBody}\n`,
@@ -178,7 +178,7 @@ test("missing or stale THIRD_PARTY_NOTICES.txt fails verification with actionabl
   assert.equal(writeRun.status, 0, writeRun.stderr);
   const okRun = spawnSync(process.execPath, [cli, "--check", "--dir", root], { encoding: "utf8" });
   assert.equal(okRun.status, 0, okRun.stderr);
-  const checkedFiles = await checkPlugin(root);
+  const { files: checkedFiles } = await checkPlugin(root);
   assert.ok(checkedFiles.has("main.js"));
   writeFileSync(noticePath, readFileSync(noticePath, "utf8").replace("alpha@1.0.0", "stale@0.0.1"));
   await assert.rejects(checkPlugin(root), /THIRD_PARTY_NOTICES\.txt is out of date.*missing: alpha@1\.0\.0/);
@@ -194,7 +194,7 @@ test("Apache-2.0 NOTICE inclusion, copyright preservation, SPDX deduplication, c
   ].join("\n");
 
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": [
       'import { a } from "apache-sdk";',
       'import { b } from "mit-one";',
@@ -268,7 +268,7 @@ test("missing or unapproved bundled package licenses fail clearly and stay align
     const pkg: Record<string, unknown> = { name: "bad-pkg", version: "1.0.0" };
     if (license !== undefined) pkg.license = license;
     const root = fixture(t, {
-      "manifest.json": "{}",
+      "manifest.json": pluginManifest,
       "src/main.ts": 'import { x } from "bad-pkg"; export const y = (n: number) => x(n);',
       "node_modules/bad-pkg/package.json": JSON.stringify(pkg),
       "node_modules/bad-pkg/index.js": "export function x(n) { return n + 1; }",
@@ -284,7 +284,7 @@ test("missing or unapproved bundled package licenses fail clearly and stay align
 
 test("notice generation is byte-identical across repeated runs and distinct working directories without leaking paths", async t => {
   const makeFiles = () => ({
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'import { b } from "zeta"; import { a } from "alpha"; export const out = [a(), b()];',
     "node_modules/zeta/package.json": JSON.stringify({ name: "zeta", version: "2.0.0", license: "MIT", author: "Zeta Dev" }),
     "node_modules/zeta/index.js": "export const b = () => 2;",

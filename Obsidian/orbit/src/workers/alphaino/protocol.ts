@@ -5,7 +5,7 @@ import type * as Wire from "../../shared/model/session.ts";
 
 export type { RouteFailureReason, WorkerStreamReply } from "../../shared/model/exchange.ts";
 
-export type { Call, Command, Decision, HostReply, Receipt, Uncertain } from "../../shared/model/session.ts";
+export type { Call, Command, Decision, HostReply, Receipt, ToolSpec, Uncertain } from "../../shared/model/session.ts";
 export type Route = Omit<Wire.Call, "text" | "pictures">;
 export type Operation = Wire.Operation<JsonObject>;
 export type Reply = Wire.HostReply | WorkerStreamReply;
@@ -23,6 +23,20 @@ export function operationOf(value: unknown): Operation {
   if (!isOperation(value)) throw new Error("Invalid operation");
   return { operation: value.operation, input: value.input };
 }
+
+const bad = /[\0\uD800-\uDFFF]/u;
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+export function isToolSpec(v: unknown): v is Wire.ToolSpec {
+  if (!obj(v)) return false;
+  const { name, description, parameters } = v;
+  return typeof name === "string" && !!name.trim() && name.length <= 80 && !bad.test(name)
+    && typeof description === "string" && description.length <= 4_000 && !bad.test(description)
+    && obj(parameters) && isJsonValue(parameters);
+}
+export function validTools(t: unknown): t is readonly Wire.ToolSpec[] {
+  return Array.isArray(t) && t.length <= 20 && t.every(isToolSpec) && new Set(t.map(x => x.name)).size === t.length;
+}
+
 
 export function isStreamReply(reply: Reply): reply is WorkerStreamReply {
   return reply.kind === "status" || reply.kind === "bytes" || reply.kind === "end" || reply.kind === "no";

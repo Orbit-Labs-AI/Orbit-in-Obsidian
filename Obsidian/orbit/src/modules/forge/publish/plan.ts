@@ -1,3 +1,5 @@
+import { accessReads } from "../../../contracts/access.ts";
+import { checkReview, reviewModule } from "../../../contracts/review.ts";
 import { canRegisterPath, pagePrivacy, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { attempts, type Account } from "../../../contracts/forge-act.ts";
 import { checkNote, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
@@ -6,7 +8,7 @@ import { surroundings } from "../../../contracts/services.ts";
 import { digest, files, Refusal, type Context, type Eye, type Files, type Of } from "../../../kernel/index.ts";
 import { isWhole, listTaken, outgo, type FileRef, type NoteRef, type Ways } from "../../../shared/outgoing.ts";
 import { allows } from "../display.ts";
-import { object } from "../facts.ts";
+import { encodeRef, fields, isObj, object, repositoryAccess, sameLogin, textOf } from "../facts.ts";
 import type { Line } from "../once.ts";
 import type { Session } from "../session.ts";
 import { baseTitle, findPrior, getFileRegister, noteDigest } from "./records.ts";
@@ -86,38 +88,17 @@ function isStaysHere(path: string, ctx: Context, eye: Eye, fileReg: FileRegister
   return priv === "unknown" && ctx.workspace.kind === "team" && /^\./.test(clean);
 }
 
-async function readCheckedText(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): Promise<string | null> {
+async function readChecked<T>(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined, read: (path: string) => Promise<T>): Promise<T | null> {
   if (isStaysHere(path, ctx, eye, fileReg)) return null;
   const info = store.get(path);
   if (!info || info.folder) return null;
-  const text = await store.read(info.path);
+  const text = await read(info.path);
   if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
   return text;
 }
 
-async function readCheckedBytes(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): Promise<Uint8Array | null> {
-  if (isStaysHere(path, ctx, eye, fileReg)) return null;
-  const info = store.get(path);
-  if (!info || info.folder) return null;
-  const data = await store.bytes(info.path);
-  if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
-  return data;
-}
-
-function resolveVaultNote(vault: Files, fromPath: string, note: string): string | null {
-  const clean = cleanPath(note.replace(/\.md$/i, "")) + ".md";
-  if (vault.get(clean)) return clean;
-  const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/") + 1) : "";
-  if (dir && vault.get(dir + clean)) return dir + clean;
-  const lower = clean.toLowerCase();
-  for (const info of vault.all()) {
-    if (!info.folder && (info.path.toLowerCase() === lower || info.path.toLowerCase().endsWith("/" + lower))) return info.path;
-  }
-  return null;
-}
-
-function resolveVaultAsset(vault: Files, fromPath: string, target: string): string | null {
-  const clean = cleanPath(target);
+function resolveVaultFile(vault: Files, fromPath: string, target: string, note = false): string | null {
+  const clean = note ? cleanPath(target.replace(/\.md$/i, "")) + ".md" : cleanPath(target);
   if (vault.get(clean)) return clean;
   const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/") + 1) : "";
   if (dir && vault.get(dir + clean)) return dir + clean;
@@ -151,7 +132,7 @@ function findProjectForNote(eye: Eye, path: string, file: FileKey | undefined): 
   return best;
 }
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
   return btoa(binary);
@@ -166,14 +147,14 @@ function decodeBase64(value: string): Uint8Array {
 }
 
 async function inspectRemoteFile(line: Line, repo: string, to: string, ref: string, localBytes: Uint8Array, signal: AbortSignal) {
-  const encoded = to.split("/").map(encodeURIComponent).join("/");
+  const encoded = encodeRef(to);
   const reply = await line.get(`/repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`, signal);
   if (reply.is === "refused" && reply.why === "missing") return { there: "nothing" as const, blob: null };
-  if (reply.is !== "done" || typeof reply.data !== "object" || reply.data === null || Array.isArray(reply.data)) {
+  if (reply.is !== "done" || !isObj(reply.data)) {
     return { there: "nothing" as const, blob: null };
   }
   const data = reply.data as RecordOf;
-  const blob = typeof data.sha === "string" && data.sha ? data.sha.slice(0, 64) : null;
+  const blob = textOf(data.sha).slice(0, 64) || null;
   if (typeof data.content === "string") {
     try {
       const remoteBytes = decodeBase64(data.content);
@@ -208,7 +189,21 @@ export async function makePlan(
   const validNote = !!info && !info.folder && /\.md$/i.test(path);
   if (!validNote) pushStop("no-note");
   if (validNote && isStaysHere(path, ctx, eye, fileReg)) pushStop("stays-here");
-  if (ctx.workspace.kind === "team" && eye.by.person !== ctx.me) pushStop("not-yours");
+  const permitted = (path: string) => {
+    let allowed = false;
+    ctx.items(accessReads, items => {
+      allowed = items.find(item => item.module === "access")?.code?.may({ does: "edit", path }, eye.by).yes === true;
+    })();
+    return allowed;
+  };
+  const pending = async (path: string, content: string) => {
+    if (ctx.workspace.kind !== "team") return false;
+    if (inReviewByFrontmatter(content)) return true;
+    if (!ctx.isOn(reviewModule)) return false;
+    const { out } = await ctx.own.call(checkReview, { path });
+    return out.exists && !out.approved && out.state !== "withdrawn";
+  };
+  if (eye.by.person !== ctx.me || validNote && !permitted(path)) pushStop("not-yours");
 
   const targetHost = account?.host ?? (session.host || null);
   const blockedEarly = stops.includes("stays-here") || stops.includes("no-note") || stops.includes("not-yours");
@@ -216,7 +211,7 @@ export async function makePlan(
   const { prior, sameAs } = blockedEarly
     ? { prior: undefined, sameAs: null }
     : findPrior(eye, file, path, fileReg, ctx, targetHost);
-  const hostPrior = prior && targetHost && prior.host.toLowerCase() === targetHost.toLowerCase() ? prior : undefined;
+  const hostPrior = prior && targetHost && sameLogin(prior.host, targetHost) ? prior : undefined;
   const project = findProjectForNote(eye, path, file);
   const repositories = project ? [...project.repositories] : [];
   const chosenRepo = input.repository !== undefined
@@ -230,13 +225,13 @@ export async function makePlan(
   let raw = "";
   if (validNote && !blockedEarly && store) {
     try {
-      const checked = await readCheckedText(store, path, ctx, eye, fileReg);
+      const checked = await readChecked(store, path, ctx, eye, fileReg, p => store.read(p));
       if (checked === null) pushStop("stays-here");
       raw = checked ?? "";
     } catch { pushStop("no-note"); }
   }
   const legacyProperty = hasLegacyPublished(raw);
-  if (validNote && ctx.workspace.kind === "team" && inReviewByFrontmatter(raw)) pushStop("in-review");
+  if (validNote && !stops.includes("stays-here") && !stops.includes("not-yours") && await pending(path, raw)) pushStop("in-review");
 
   const ticked: Ticked = {
     keep: [...(input.ticked?.keep ?? hostPrior?.ticked?.keep ?? [])],
@@ -253,23 +248,19 @@ export async function makePlan(
   if (validNote && store) {
     const seenEmbeds = new Set<string>();
     for (const wanted of embedSet) {
-      const resolved = resolveVaultNote(store, path, wanted);
+      const resolved = resolveVaultFile(store, path, wanted, true);
       if (!resolved || seenEmbeds.has(resolved)) continue;
       seenEmbeds.add(resolved);
       if (isStaysHere(resolved, ctx, eye, fileReg)) {
         pushStop("stays-here");
         continue;
       }
-      try {
-        const text = await readCheckedText(store, resolved, ctx, eye, fileReg);
-        if (text === null) { pushStop("stays-here"); continue; }
-        if (ctx.workspace.kind === "team" && inReviewByFrontmatter(text)) {
-          pushStop("in-review");
-          continue;
-        }
-        embedTexts.set(resolved, text);
-        includedNotes.push(resolved);
-      } catch {}
+      if (!permitted(resolved)) { pushStop("not-yours"); continue; }
+      const text = await readChecked(store, resolved, ctx, eye, fileReg, p => store.read(p));
+      if (text === null) { pushStop("stays-here"); continue; }
+      if (await pending(resolved, text)) { pushStop("in-review"); continue; }
+      embedTexts.set(resolved, text);
+      includedNotes.push(resolved);
     }
   }
 
@@ -288,14 +279,14 @@ export async function makePlan(
   const mediaCap = ctx.has(surroundings) && ctx.use(surroundings).form !== "computer" ? MAX_MOBILE_MEDIA_BYTES : MAX_MEDIA_BYTES;
   if (validNote && store && as === "pull") {
     for (const wanted of alongSet) {
-      const resolved = resolveVaultAsset(store, path, wanted);
+      const resolved = resolveVaultFile(store, path, wanted);
       if (!resolved) continue;
       if (isStaysHere(resolved, ctx, eye, fileReg)) {
         pushStop("stays-here");
         continue;
       }
       try {
-        const bytes = await readCheckedBytes(store, resolved, ctx, eye, fileReg);
+        const bytes = await readChecked(store, resolved, ctx, eye, fileReg, p => store.bytes(p));
         if (bytes === null) { pushStop("stays-here"); continue; }
         if (totalAssetBytes + bytes.byteLength > mediaCap) continue;
         totalAssetBytes += bytes.byteLength;
@@ -309,13 +300,13 @@ export async function makePlan(
     ...(keepSet.size ? { keep: keepSet } : {}),
     along: (ref: FileRef) => {
       if (!store || as === "issue") return null;
-      const resolved = resolveVaultAsset(store, path, ref.target);
+      const resolved = resolveVaultFile(store, path, ref.target);
       const entry = resolved ? assetBuffers.get(resolved) : undefined;
       return entry ? "assets/" + safeSegment(resolved!.split("/").pop() ?? "file") : null;
     },
     embed: (ref: NoteRef) => {
       if (!store) return null;
-      const resolved = resolveVaultNote(store, path, ref.note);
+      const resolved = resolveVaultFile(store, path, ref.note, true);
       return resolved ? embedTexts.get(resolved) ?? null : null;
     },
   };
@@ -353,7 +344,7 @@ export async function makePlan(
     });
     if (as === "pull") {
       for (const f of outgoing.files) {
-        const resolved = store ? resolveVaultAsset(store, path, f.ref.target) : null;
+        const resolved = store ? resolveVaultFile(store, path, f.ref.target) : null;
         const buf = resolved ? assetBuffers.get(resolved) : undefined;
         if (!buf || plannedFiles.some(p => p.to === buf.dest)) continue;
         plannedFiles.push({
@@ -374,18 +365,16 @@ export async function makePlan(
   let pulls: PublishPlan["pulls"] = [];
   let into: PublishPlan["into"] = null;
   let remoteIssueFingerprint: string | null = null;
-  const intoNumber = input.into ?? (hostPrior && hostPrior.as === as && chosenRepo && hostPrior.repository.toLowerCase() === chosenRepo.toLowerCase() ? hostPrior.number : undefined);
+  const intoNumber = input.into ?? (hostPrior && hostPrior.as === as && chosenRepo && sameLogin(hostPrior.repository, chosenRepo) ? hostPrior.number : undefined);
 
-  if (!blockedPrivately && account && chosenRepo && repository(chosenRepo)) {
+  if (!stops.length && account && chosenRepo && repository(chosenRepo)) {
     try {
       const line = await session.lineOf(account);
       const repoReply = await line.get(`/repos/${chosenRepo}`, eye.signal);
       if (repoReply.is === "done") {
-        const infoObj = object(repoReply.data);
-        const perms = infoObj.permissions && typeof infoObj.permissions === "object" ? infoObj.permissions as RecordOf : {};
-        const writes = perms.push === true || perms.maintain === true || perms.admin === true;
+        const { writes, branch: defaultBranch } = repositoryAccess(object(repoReply.data));
         if (!writes) pushStop("read-only");
-        if (!base && typeof infoObj.default_branch === "string" && infoObj.default_branch) base = infoObj.default_branch.slice(0, 255);
+        if (!base && defaultBranch) base = defaultBranch;
       } else if (repoReply.is === "refused" && (repoReply.why === "denied" || repoReply.why === "missing" || repoReply.why === "gone")) {
         pushStop("read-only");
       } else if (repoReply.is === "refused" && repoReply.why === "account") {
@@ -399,9 +388,9 @@ export async function makePlan(
           pulls = pullsReply.data.flatMap(entry => {
             if (typeof entry !== "object" || entry === null) return [];
             const p = entry as RecordOf;
-            const author = p.user && typeof p.user === "object" ? String((p.user as RecordOf).login ?? "") : "";
-            const ref = p.head && typeof p.head === "object" ? String((p.head as RecordOf).ref ?? "") : "";
-            if (author.toLowerCase() !== account.login.toLowerCase() || !ref.startsWith(BRANCH_PREFIX)) return [];
+            const author = String(fields(p.user).login ?? "");
+            const ref = String(fields(p.head).ref ?? "");
+            if (!sameLogin(author, account.login) || !ref.startsWith(BRANCH_PREFIX)) return [];
             const num = typeof p.number === "number" ? p.number : 0;
             return num > 0 ? [{ number: num, title: String(p.title ?? "").slice(0, 1_024), branch: ref.slice(0, 255) }] : [];
           }).slice(0, 100);
@@ -412,10 +401,11 @@ export async function makePlan(
             const p = object(prReply.data);
             const merged = p.merged === true || !!p.merged_at;
             const prState = merged ? "merged" : p.state === "closed" ? "closed" : "open";
-            const head = p.head && typeof p.head === "object" && typeof (p.head as RecordOf).sha === "string" ? String((p.head as RecordOf).sha) : null;
-            const ref = p.head && typeof p.head === "object" && typeof (p.head as RecordOf).ref === "string" ? String((p.head as RecordOf).ref) : null;
-            const prAuthor = p.user && typeof p.user === "object" ? String((p.user as RecordOf).login ?? "") : "";
-            const ownPublishPull = prState === "open" && !!ref && ref.startsWith(BRANCH_PREFIX) && prAuthor.toLowerCase() === account.login.toLowerCase();
+            const headInfo = fields(p.head);
+            const head = typeof headInfo.sha === "string" ? headInfo.sha : null;
+            const ref = typeof headInfo.ref === "string" ? headInfo.ref : null;
+            const prAuthor = String(fields(p.user).login ?? "");
+            const ownPublishPull = prState === "open" && !!ref && ref.startsWith(BRANCH_PREFIX) && sameLogin(prAuthor, account.login);
             into = { number: intoNumber, head, state: prState, changedThere: false };
             if (ownPublishPull) branch = ref!.slice(0, 255);
             else if (prState === "open") pushStop("read-only");
@@ -433,9 +423,9 @@ export async function makePlan(
         const issueReply = await line.get(`/repos/${chosenRepo}/issues/${intoNumber}`, eye.signal);
         if (issueReply.is === "done") {
           const row = object(issueReply.data);
-          const remoteBody = typeof row.body === "string" ? row.body.replace(/\r\n?/g, "\n") : "";
-          const remoteTitle = typeof row.title === "string" ? row.title : "";
-          const remoteUpdated = typeof row.updated_at === "string" ? row.updated_at : "";
+          const remoteBody = textOf(row.body).replace(/\r\n?/g, "\n");
+          const remoteTitle = textOf(row.title);
+          const remoteUpdated = textOf(row.updated_at);
           const remoteState = row.state === "closed" ? "closed" : "open";
           remoteIssueFingerprint = digest(JSON.stringify({ title: remoteTitle, body: remoteBody, updated: remoteUpdated, state: remoteState }));
           const changedThere = Boolean(hostPrior?.sum && digest(remoteBody) !== hostPrior.sum);
@@ -457,11 +447,11 @@ export async function makePlan(
   let left: PublishPlan["left"] = null;
   if (!blockedPrivately) {
     for (const row of eye.all(attempts)) {
-      const m = row.mark && typeof row.mark === "object" && !Array.isArray(row.mark) ? row.mark as RecordOf : null;
+      const m = isObj(row.mark) ? row.mark : null;
       if (m?.kind === "publish" && m.file === file
-        && (!chosenRepo || String(m.repository ?? "").toLowerCase() === chosenRepo.toLowerCase())
-        && (!m.host || !account || String(m.host).toLowerCase() === account.host.toLowerCase())
-        && (!m.login || !account || String(m.login).toLowerCase() === account.login.toLowerCase())) {
+        && (!chosenRepo || sameLogin(String(m.repository ?? ""), chosenRepo))
+        && (!m.host || !account || sameLogin(String(m.host), account.host))
+        && (!m.login || !account || sameLogin(String(m.login), account.login))) {
         left = {
           attempt: row.attempt,
           branch: typeof m.branch === "string" ? m.branch : null,

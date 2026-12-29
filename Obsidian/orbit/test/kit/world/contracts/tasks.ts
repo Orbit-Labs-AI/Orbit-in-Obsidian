@@ -47,8 +47,8 @@ export const takeOverTasks = operation({
 });
 
 const yesOrNo = one(["yes", "no"]);
-export const showDone = setting({ id: "tasks.showDone", feature: "task.show-done", type: yesOrNo, normal: "no", for: "person", level: "main", name: { en: "Show finished tasks", zh: "显示已完成的任务" }, what: { en: "Show finished tasks", zh: "显示已完成的任务" }, says: { yes: { en: "shown", zh: "显示" }, no: { en: "hidden", zh: "不显示" } } });
-export const keepsPage = setting({ id: "tasks.page", feature: "task.page", type: yesOrNo, normal: "yes", for: "person", level: "main", name: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" }, what: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" }, says: { yes: { en: "kept", zh: "保留" }, no: { en: "not kept", zh: "不保留" } } });
+export const showDone = setting({ id: "tasks.showDone", feature: "task.show-done", agent: "asks", type: yesOrNo, normal: "no", for: "person", level: "main", name: { en: "Show finished tasks", zh: "显示已完成的任务" }, what: { en: "Show finished tasks", zh: "显示已完成的任务" }, says: { yes: { en: "shown", zh: "显示" }, no: { en: "hidden", zh: "不显示" } } });
+export const keepsPage = setting({ id: "tasks.page", feature: "task.page", agent: "asks", type: yesOrNo, normal: "yes", for: "person", level: "main", name: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" }, what: { en: "Keep a readable page of all tasks", zh: "保留一份可直接阅读的任务页" }, says: { yes: { en: "kept", zh: "保留" }, no: { en: "not kept", zh: "不保留" } } });
 export const taskBoard = view({ id: "tasks.board", feature: "task.board", name: { en: "Tasks", zh: "任务" }, icon: "square-check", place: "main" });
 
 export const taskPart = contract({

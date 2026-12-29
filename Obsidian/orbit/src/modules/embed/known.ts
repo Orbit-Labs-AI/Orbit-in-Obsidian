@@ -83,7 +83,7 @@ export class KnownItems {
     const kind = blocks.kinds.find(one => one.name === kindOfItem(item));
     const id = kind?.lines["id"]?.takes.read(item);
     if (!kind || !id || !("value" in id) || id.value !== item) return { zh: "这种条目没有实时块。", en: "This kind of item has no live block." };
-    const body = write({ kind, title: itemTitle(title), values: { id: item }, inputs: {}, at: {}, written: {}, findings: [], complete: 2 }, null);
+    const body = write({ kind, title: itemTitle(title), values: { id: item }, inputs: {}, at: {} }, null);
     return read(body, blocks).findings[0]?.says ?? dress("```orbit\n" + body + "\n```", prefix);
   }
 

@@ -13,6 +13,11 @@ const call = (name: string, input: unknown) => hand.run(async (name, input) => {
   return (await orbit.me.call(orbit.named(name), input)).out;
 }, name, input);
 const box = ".orbit-dialog .orbit-composer .cm-content";
+const openDiscussion = async () => {
+  await call("detail.open", { item });
+  await hand.until("discussion or its disclosure", selector => document.querySelector(selector) || [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].some(button => button.innerText.trim() === "Comments"), box);
+  if (!await hand.run(selector => Boolean(document.querySelector(selector)), box)) await hand.press("open comments", "Comments");
+};
 const focus = async () => {
   await hand.until("the task composer", selector => !!document.querySelector(selector), box);
   await hand.run(selector => document.querySelector(selector)!.scrollIntoView({ block: "center" }), box);
@@ -54,7 +59,7 @@ let item: string;
 const steps: [string, () => Promise<void>][] = [
   ["start a thread on the task and reply without a second dialog", async () => {
     [item] = (await call("task.create", { title: "Count the boats" })).tasks;
-    await call("detail.open", { item });
+    await openDiscussion();
     await focus();
     await hand.type("Which boats?");
     await hand.press("post", "Comment");
@@ -67,7 +72,31 @@ const steps: [string, () => Promise<void>][] = [
     await hand.picture("conversation");
   }],
 ];
-if (scenario === "long") steps.push(
+if (scenario === "acts") steps.push(
+  ["making a task from a comment opens a draft with a link and writes no new task", async () => {
+    const point = await hand.run(() => {
+      const first = document.querySelector<HTMLElement>(".orbit-dialog [data-entry]")!;
+      first.scrollIntoView({ block: "nearest" });
+      const rect = first.getBoundingClientRect();
+      return { x: rect.left + 20, y: rect.top + 12 };
+    });
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await hand.reach("comment menu", () => [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(btn => btn.textContent?.trim() === "More actions"));
+    await hand.until("copy comment link", shows, "Copy link");
+    await hand.press("task from comment", "Make a task of it");
+    await hand.until("task title and a link to this comment", () => {
+      const fields = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content")];
+      return fields.some(field => field.textContent === "Which boats?") && fields.some(field => field.textContent?.includes("Original comment"));
+    });
+    await hand.picture("new-task");
+    assert.deepEqual(await hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const [tasks] = orbit.part("task").of.collections;
+      return [...orbit.me.all(tasks)].map((row: any) => row.key);
+    }), [item]);
+  }],
+);
+else if (scenario === "long") steps.push(
   ["a narrow dialog opens at a comment among 200 without drawing the entire discussion", async () => {
     await hand.press("close", "Close");
     await size(360);
@@ -90,13 +119,15 @@ if (scenario === "long") steps.push(
     await frame();
     const metrics = await hand.run(() => {
       const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
-      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const body = stream.closest<HTMLElement>(".orbit-dialog-body")!;
       const rect = document.querySelector<HTMLElement>(".orbit-thread-composer")!.getBoundingClientRect();
-      return { drawn: stream.querySelectorAll("[data-entry]").length, stream: stream.clientHeight, full: stream.scrollHeight, dialog: dialog.clientHeight, composer: rect.bottom, height: innerHeight };
+      const reply = [...document.querySelectorAll<HTMLElement>(".orbit-thread-composer button")].find(button => button.innerText.trim() === "Reply" || button.getAttribute("aria-label") === "Reply")!;
+      const button = reply.getBoundingClientRect();
+      return { drawn: stream.querySelectorAll("[data-entry]").length, stream: stream.clientHeight, full: stream.scrollHeight, body: body.clientHeight, scroll: body.scrollHeight, composer: rect.bottom, height: innerHeight, reply: reply.contains(document.elementFromPoint(button.left + button.width / 2, button.top + button.height / 2)) };
     });
     console.log({ initial, ...metrics });
     await hand.picture("200");
-    assert.ok(metrics.drawn < 200 && metrics.stream < metrics.full && metrics.composer <= metrics.height);
+    assert.ok(metrics.drawn > 0 && metrics.drawn < 200 && metrics.stream === metrics.full && metrics.body < metrics.scroll && metrics.composer <= metrics.height && metrics.reply);
   }],
 );
 else if (scenario === "looks") steps.push(["read the same conversation in both languages and themes", visuals]);
@@ -136,7 +167,7 @@ else steps.push(
     await hand.until("closed", () => !document.querySelector(".orbit-dialog"));
     await session.relaunch();
     await ready();
-    await call("detail.open", { item });
+    await openDiscussion();
     await hand.until("the draft after restart", selector => document.querySelector(selector)?.textContent?.includes("Leave this for later"), box);
     await hand.picture("restored");
     await hand.click(12, 260);

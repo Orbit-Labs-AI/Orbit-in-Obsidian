@@ -1,3 +1,6 @@
+import type { Profiler } from "node:inspector";
+import { stepsIn } from "../../kit/steps.ts";
+
 /** One window that a proof looks at and works in: a page of Chrome or a window of the real Obsidian. */
 export type Send = (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
 type Point = { readonly x: number; readonly y: number };
@@ -83,6 +86,15 @@ export class Screen {
     const { result: length } = await this.send("Runtime.callFunctionOn", { objectId: objects.objectId, functionDeclaration: "function () { return this.length }", returnByValue: true }) as { result: { value: number } };
     await this.send("Runtime.releaseObject", { objectId: objects.objectId });
     return length.value;
+  }
+
+  /** As `countSteps` of the test kit, for what runs in this window. */
+  async countSteps() {
+    const take = async () => stepsIn((await this.send("Profiler.takePreciseCoverage") as { result: Profiler.ScriptCoverage[] }).result);
+    await this.send("Profiler.enable");
+    await this.send("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+    await take();
+    return take;
   }
 
   async picture(): Promise<Buffer> {

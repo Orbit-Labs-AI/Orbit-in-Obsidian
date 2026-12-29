@@ -21,5 +21,5 @@ export type {
   YamlSetOperation,
   YamlValue,
 } from "./yaml-errors.ts";
-export { parseYamlValue, readYaml } from "./yaml-read.ts";
+export { parseYamlValue, readFrontmatter, readYaml } from "./yaml-read.ts";
 export { editYaml } from "./yaml-edit.ts";

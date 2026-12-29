@@ -180,6 +180,21 @@ test("each optional service can be absent alone with bilingual missing text whil
   }
 });
 
+test("an alarm has the services of its own contract without pretending to be an operation", async () => {
+  const world = new World(), mac = new Device(world, []), kit = createTestServices({ clock: mac.clock });
+  const seen: string[] = [];
+  const modules = [net, surroundings].map(service => {
+    const of = contract({ id: "alarm-" + service.id, uses: [service], alarms: true });
+    return { of, load: async () => ({ default: implement(of, context => ({ alarms() {
+      seen.push(of.id + ":" + context.has(net) + ":" + context.has(surroundings));
+    } })) }) };
+  });
+  const orbit = await world.finish(Orbit.open(mac.host(), [...kit.modules, ...modules], kit.setup({ person: "me", workspace: { kind: "solo", name: "" } })));
+  await world.finish(orbit.caughtUp());
+  assert.deepEqual(seen.sort(), ["alarm-net:true:false", "alarm-surroundings:false:true"]);
+  await world.finish(orbit.close());
+});
+
 test("only forge can read a legacy GitHub key, and the login is never interpreted as a path", async () => {
   const world = new World(), mac = new Device(world, []), names: string[] = [];
   const api = oldGitHubKey({ getSecret(name) {

@@ -28,4 +28,9 @@ export const examples: readonly Example[] = [
   { name: ["同步跳过的文件，很多", "Many files that the sync has skipped"], shows: ["long"], press: true, draw: () =>
     createElement(Button, { label: ["跳过了 36 个文件", "36 files skipped"], onPress: popover({ title: ["同步跳过的文件", "Files that the sync has skipped"], draw: () =>
       Array.from({ length: 36 }, (_, index) => { const [name, path] = calls[index % calls.length]!; return createElement("div", { key: index, class: "orbit" }, sentence(asWritten(`${name}（${path}）`), {})); }) }) }) },
+  { name: ["导览中的一处", "A stop of the tour"], shows: ["stays"], press: true, draw: () =>
+    createElement(Button, { icon: "square-kanban", label: ["看板", "The board"], onPress: popover({ title: ["看板", "The board"], aside: () => ["1/4", "1 of 4"], stays: true, draw: close => [
+      sentence(["打开后先看到现在可以开始的任务。", "It opens on what you can begin now."], {}),
+      createElement(Button, { label: ["完成", "Done"], tone: "main", onPress: close }),
+    ] }) }) },
 ];
