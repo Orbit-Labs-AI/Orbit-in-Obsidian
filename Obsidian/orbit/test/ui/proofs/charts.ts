@@ -5,6 +5,37 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench & { wear(theme: string, size: string): void };
 
 export const charts: readonly Proof[] = [
+  { name: "a trend changing from a sparkline to a full plot follows its new width and keeps its data table out of a frozen view", async run({ screen }) {
+    await screen.run(() => {
+      const full = orbit.state(false), frozen = orbit.state(false);
+      orbit.stand("resize-trend", () => [
+        orbit.createElement("button", { id: "full-plot", onClick: () => { full.value = true; } }, "Full"),
+        orbit.createElement("button", { id: "freeze-plot", onClick: () => { frozen.value = true; } }, "Freeze"),
+        orbit.h(orbit.TrendChart, {
+          title: ["每天完成的任务", "Tasks completed each day"],
+          points: [1, 2, 3].map(i => ({ key: String(i), label: [`第${i}天`, `Day ${i}`] as const })),
+          series: [{ id: "tasks", name: ["任务", "Tasks"], values: [3, 5, 2] }],
+          variant: full.value ? "line" : "sparkline", frozen: frozen.value,
+        }),
+      ], "width:560px");
+    });
+    await screen.rest();
+    assert.ok(await screen.run(() => !!document.querySelector("#resize-trend .orbit-trend-chart-spark-plot")));
+    await screen.click(await screen.at("#full-plot"));
+    await screen.rest();
+    const width = () => screen.run(() => document.querySelector<SVGSVGElement>("#resize-trend svg.orbit-trend-chart-svg")!.viewBox.baseVal.width);
+    assert.equal(await width(), 560);
+    await screen.run(() => { document.getElementById("resize-trend")!.style.width = "300px"; });
+    await screen.rest();
+    assert.equal(await width(), 300);
+    await screen.click(await screen.at("#resize-trend .orbit-unfolding-action"));
+    await screen.rest();
+    assert.equal(await screen.run(() => document.querySelectorAll("#resize-trend tbody tr").length), 3);
+    await screen.click(await screen.at("#freeze-plot"));
+    await screen.rest();
+    assert.equal(await width(), 300);
+    assert.equal(await screen.run(() => document.querySelectorAll("#resize-trend section :is(button, table, [tabindex])").length), 0);
+  } },
   { name: "trend chart shows starting point on focus, guards IME and Alt keys, marks selected, formats fractions/percent/hours, and toggles table", async run({ screen }) {
     await screen.run(() => {
       const picked: string[] = [];
