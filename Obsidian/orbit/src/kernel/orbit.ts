@@ -703,11 +703,8 @@ export class Orbit {
     const watch = this.#watch(caller, part, reads.observe);
     const services = new Map<Service, unknown>();
     const own = this.#voice(signal, part);
-    const voice = Object.freeze<Context["own"]>({
-      ...this.#speaker(own),
-      get: (of, id) => { own.observe(of.id); return watch.get(of, id); },
-      all: (of, scope) => { own.observe(of.id); return watch.all(of, scope); },
-    });
+    const { get, all } = this.#gate.look(caller.by, signal, (name, id) => { own.observe(name); return reads.follow(name, id); });
+    const voice = Object.freeze<Context["own"]>({ ...this.#speaker(own), get, all });
     this.#callers.set(voice, own);
     const source = (from?: Speaker, use?: "job" | "emit"): Caller => {
       this.#gate.outside();

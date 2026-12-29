@@ -350,6 +350,10 @@ export class Gate {
       if (external) throw privateRun();
       if (hidden) return false;
     };
+    const follow: typeof observe = (name, id) => {
+      if (this.#deciding) return this.#deciding.observe?.(name, id);
+      for (const turn of turns()) if (!turn.own && !turn.run) turn.observe?.(name, id);
+    };
     const newest: Context["newest"] = (of, scope) => {
       const active = this.#deciding ? [this.#deciding] : turns();
       for (const turn of active) if (turn.run?.shared) {
@@ -361,7 +365,7 @@ export class Gate {
       }
       return last;
     };
-    return { observe, newest };
+    return { observe, follow, newest };
   }
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal"): Look & Archive {

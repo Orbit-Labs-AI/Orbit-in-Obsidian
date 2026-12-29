@@ -102,6 +102,33 @@ test("the question is answered by what the speaker has read until now, also when
   assert.throws(() => team.confine("private"), denied, "and nothing that others will read goes the other way");
 });
 
+for (const at of ["own-chat", "comment:shared"] as const) test(`a module finds what it has kept for itself while a run for ${at} is at work, and the run learns nothing by it`, { tags: ["ops.check-access"] }, async t => {
+  const receipts = kernel.collection({ id: "docmodel.receipts", feature, place: "device", key: { id }, fields: { text: kernel.text(200) } });
+  const note = operation({ ...base("note"), id: "docmodel.note", does: "write", silent: true, agent: "never", input: given, writes: [kernel.writes(receipts, { create: true })] });
+  const work = operation({ ...base("work"), id: "docmodel.work", does: "reach", agent: "may", says: () => "work", input: kernel.shape({}) });
+  const found: (string | undefined)[] = [];
+  let context!: kernel.Context, entry!: kernel.AgentEntry;
+  const keeper = drive(contract({ id: "docmodel", name: words("docmodel"), guards: "shared", collections: [receipts], operations: { note, work } }), given => {
+    context = given;
+    return {
+      guard: { may: () => ({ yes: true }), sees: () => false },
+      operations: { note: (tx: kernel.Tx, { id }: { id: string }) => { tx.create(receipts, { text: id }, { key: id }); }, work: { async run() {
+        await given.work.run({ lane: "now", from: given.own }, turn => turn.call(note, { id: "kept" }));
+        found.push(given.own.get(receipts, "kept")?.text, [...given.own.all(receipts)][0]?.text);
+      } } },
+    };
+  });
+  const host = drive(contract({ id: "agent", name: words("agent"), uses: [agentEntry] }), given => { entry = given.use(agentEntry); return {}; });
+  const world = new World(), one = new Desk(world, [keeper, host], "ada"), { me } = await one.open();
+  t.after(() => one.close());
+  for (const part of ["docmodel", "agent"]) await world.finish(one.orbit.part(part).start());
+  const run = entry.open({ from: me, agent: { id: "ao" }, signal: new AbortController().signal, bounds: () => ({ yes: true }), answer: { at } });
+  assert.equal(await world.finish(codeOf(run.call(work, {}))), "written");
+  assert.deepEqual([found, entry.drew(run)], [["kept", "kept"], false]);
+  assert.equal(context.look(run).get(receipts, "kept")?.text, at === "own-chat" ? "kept" : undefined);
+  assert.equal(entry.drew(run), at === "own-chat", "what it reads itself counts");
+});
+
 test("what follows a private act by itself reaches private notes and nothing else", { tags: ["ops.check-access"] }, async t => {
   const { world, me, heard, go } = await start(t);
   for (const [paper, codes] of [["paper:other", ["written", "private", "private", "private"]], ["open:other", ["written", "written", "written", "written"]]] as const) {
