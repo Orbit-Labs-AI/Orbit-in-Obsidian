@@ -2,7 +2,7 @@ import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
   type Contract, type Of, type Rec, type Speaker, type Stop, type Words,
 } from "../kernel/index.ts";
-import { reasons, requests, states, type RunKey, type Why } from "./agent.ts";
+import type { RunKey, State, Why } from "./agent.ts";
 import type { RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
@@ -16,6 +16,12 @@ export const crewLimits = {
   maxOutputBytes: 8 * 1024 * 1024,
   maxTimeoutMinutes: 240,
 } as const;
+
+const partStates = ["working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
+const partReasons = [
+  "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
+  "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed",
+] as const satisfies readonly [Why, ...Why[]];
 
 export const programKinds = {
   claude: { zh: "Claude Code", en: "Claude Code" },
@@ -181,9 +187,9 @@ export const swarmParts = collection({
     title: text(200),
     model: maybe(text(200)),
     thinking: maybe(text(80)),
-    state: one(states),
+    state: one(partStates),
     activity: text(crewLimits.maxActivity),
-    why: maybe(one(reasons)),
+    why: maybe(one(partReasons)),
     cost: maybe(costRecord),
     result: maybe(text(200_000)),
     session: text(80),
@@ -328,7 +334,7 @@ export const scanPrograms = operation({
   },
   input: shape({ kinds: maybe(list(one(programKinds), 4)) }),
   output: shape({ programs: list(programView, 20) }),
-  writes: [writes(programs, { create: true, delete: true })],
+  writes: [writes(programs, { create: true, fields: ["kind", "agent", "name", "status", "executable", "version", "protocol", "bounds", "bounded", "models", "why", "checkedAt"] })],
   refuses: {
     "desktop-only": crewRefusals["desktop-only"],
     "not-trusted": crewRefusals["not-trusted"],
@@ -356,7 +362,7 @@ export const startPart = operation({
     thinking: maybe(orNull(text(80))),
   }),
   output: shape({ part: key("part"), request: key("request"), depth: whole(1, crewLimits.maxDepth) }),
-  writes: [writes(swarmParts, { create: true }), writes(requests, { create: true })],
+  writes: [writes(swarmParts, { create: true })],
   refuses: {
     "cross-person": crewRefusals["cross-person"],
     "depth-limit": crewRefusals["depth-limit"],
@@ -394,11 +400,11 @@ export const updatePart = operation({
   input: shape({
     part: key("part"),
     run: maybe(key("run")),
-    state: maybe(one(states)),
+    state: maybe(one(partStates)),
     activity: maybe(text(crewLimits.maxActivity)),
     model: maybe(orNull(text(200))),
     thinking: maybe(orNull(text(80))),
-    why: maybe(orNull(one(reasons))),
+    why: maybe(orNull(one(partReasons))),
     cost: maybe(costRecord),
     result: maybe(text(200_000)),
     endedAt: maybe(moment()),
@@ -419,7 +425,7 @@ export const stopPart = operation({
     en: "Stops one active swarm part and its children while other parts continue.",
   },
   input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which part to stop" }) }),
-  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt"] }), writes(requests, { fields: ["state"] })],
+  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt"] })],
   refuses: {
     "not-trusted": crewRefusals["not-trusted"],
     "not-running": crewRefusals["not-running"],
@@ -438,9 +444,9 @@ const partSummary = shape({
   title: text(200),
   model: orNull(text(200)),
   thinking: orNull(text(80)),
-  state: one(states),
+  state: one(partStates),
   activity: text(crewLimits.maxActivity),
-  why: orNull(one(reasons)),
+  why: orNull(one(partReasons)),
   cost: orNull(costRecord),
   startedAt: moment(),
   endedAt: orNull(moment()),
@@ -506,8 +512,8 @@ export type HarnessEvent =
   | { readonly kind: "usage"; readonly seq: number; readonly replay: boolean; readonly cost: CostRecord }
   | { readonly kind: "answer"; readonly seq: number; readonly replay: boolean; readonly text: string }
   | { readonly kind: "settled"; readonly seq: number; readonly replay: boolean; readonly stopReason: string }
-  | { readonly kind: "failed"; readonly seq: number; readonly replay: boolean; readonly why: Why; readonly detail?: string }
-  | { readonly kind: "disconnected"; readonly seq: number; readonly replay: boolean; readonly detail?: string };
+  | { readonly kind: "failed"; readonly seq: number; readonly replay: boolean; readonly why: Why; readonly detail?: string | undefined }
+  | { readonly kind: "disconnected"; readonly seq: number; readonly replay: boolean; readonly detail?: string | undefined };
 
 export interface HarnessSession {
   readonly sessionId: string;

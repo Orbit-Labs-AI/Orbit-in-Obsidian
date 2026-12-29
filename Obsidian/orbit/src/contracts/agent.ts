@@ -3,6 +3,9 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import {
+  atOnce, harnessAdapters, listPrograms, maxMinutes, programChoices, programPaths, programs, scanPrograms,
+} from "./crew.ts";
 import { below, comments, threads } from "./comment.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
@@ -193,16 +196,23 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, requests],
+  collections: [answers, programs, requests],
   reads: [comments, threads],
   uses: [agentEntry],
-  operations: { createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, desk, drivers, requestsView],
+  settings: [atOnce, maxMinutes, programPaths],
+  operations: { createRequest, dropAnswer, keepAnswer, listPrograms, moveRequest, placeAnswer, scanPrograms, settleRequest, stopRequest, viewAnswer },
+  points: [answering, desk, drivers, harnessAdapters, programChoices, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
+    give(harnessAdapters, { id: "agent.harness-once", feature: "agent.programs", data: { protocol: "once", kinds: ["claude", "codex", "agy", "pi"] } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
+    give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy" } }),
+    give(programChoices, { id: "agent.program-choices-here", feature: "agent.programs", data: {} }),
+    give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude" } }),
+    give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex" } }),
+    give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
   ],
 });
