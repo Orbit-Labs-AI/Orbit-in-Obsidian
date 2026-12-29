@@ -314,7 +314,7 @@ test("unknown kinds and disabled modules cannot reuse cached data", async t => {
 
 test("rights revoked in an open view remove cached matches", async t => {
   let allowed = true;
-  const access = contract({ id: "access", name, guards: true });
+  const access = contract({ id: "search-test-rights", name, guards: true });
   const v = await setup(t, [{ of: access, load: async () => ({ default: implement(access, () => ({
     guard: { may: () => ({ yes: true }), sees: (_, of) => of !== tasks || allowed },
   })) }) }]);

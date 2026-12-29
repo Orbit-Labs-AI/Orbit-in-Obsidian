@@ -1,6 +1,7 @@
 import { fileKinds, find, itemSources, type Answer, type FindInput, type ItemSource } from "../../contracts/search.ts";
 import { Refusal, type Context, type Eye, type Item, type Name, type Stop } from "../../kernel/index.ts";
 import { atOnce, batches, type ToIndex } from "../../shared/search/types.ts";
+import { onStop } from "./line.ts";
 
 type Packet = Extract<ToIndex, { do: "items" }>;
 type Row = NonNullable<Packet["items"]>[number];
@@ -74,11 +75,11 @@ export class SearchItems {
       this.#ready.resolve();
     }));
     context.defer(context.rights(() => this.#invalidate()));
-    context.signal.addEventListener("abort", () => {
+    onStop(context.signal, () => {
       this.#ready.resolve();
       this.#views.clear();
       this.#forget();
-    }, { once: true });
+    });
   }
 
   #drop(upload: Upload) {
@@ -107,12 +108,12 @@ export class SearchItems {
   open(signal: AbortSignal, viewer: Eye) {
     if (signal.aborted || viewer.signal.aborted || viewer.by.agent || viewer.by.person !== this.#home.me) return;
     this.#views.set(signal, viewer);
-    AbortSignal.any([signal, viewer.signal]).addEventListener("abort", () => {
+    onStop(AbortSignal.any([signal, viewer.signal]), () => {
       const first = this.#views.keys().next().value === signal;
       this.#views.delete(signal);
       if (!this.#views.size) this.#forget();
       else if (first) this.#invalidate();
-    }, { once: true });
+    });
   }
 
   async #read(upload: Upload, item: Source, eye: Eye, all: boolean, reuse: boolean) {
@@ -121,7 +122,7 @@ export class SearchItems {
     const signal = AbortSignal.any([timeout.signal, upload.stop.signal, eye.signal]);
     const stopped = Promise.withResolvers<null>();
     const cancel = () => stopped.resolve(null);
-    signal.addEventListener("abort", cancel, { once: true });
+    const unwatch = onStop(signal, cancel);
     const collect = async () => {
       const source = item.code ?? await item.load();
       if (signal.aborted) {
@@ -129,8 +130,8 @@ export class SearchItems {
         return null;
       }
       if (reuse && !this.#watches.has(source)) this.#watches.set(source, source.watch(() => this.#invalidate()));
-      const { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf } = eye;
-      const reader: Eye = { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, signal };
+      const { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, may } = eye;
+      const reader: Eye = { by, all: list, get, fate, wrote, deleted, deletedOf, nameOf, readPrivate, text, texts, travel, asOf, may, signal };
       const rows: Row[] = [];
       for await (const row of source.entries(reader, all ? "all" : "shared", path => this.#to.closed(path))) {
         if (signal.aborted) return null;
@@ -146,7 +147,7 @@ export class SearchItems {
     } catch {
       rows = null;
     } finally {
-      signal.removeEventListener("abort", cancel);
+      unwatch();
       this.#home.work.forget(timer);
     }
     if (upload.stop.signal.aborted || eye.signal.aborted) return;
