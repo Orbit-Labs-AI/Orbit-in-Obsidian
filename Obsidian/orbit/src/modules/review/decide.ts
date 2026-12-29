@@ -7,7 +7,7 @@ import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
 import { mayDo } from "./rights.ts";
 import { seenVersionOf, waitForSave } from "./seen.ts";
-import { createReview, entryId, filed, momentOf, notePrivacy, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
+import { createReview, entryId, filed, momentOf, notePrivacy, noteTitle, prepare, readVaultFile, refuse, resolveTarget, visibleNote, type Seen, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
@@ -18,6 +18,8 @@ type KeptText =
 
 /** Finds the text that a verdict was about, checking live records first and then deleted ones kept in the archive (so another reviewer's Undo never strips a shared text). */
 async function keptTextOf(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<KeptText> {
+  const about = visibleNote(file, eye, register);
+  if (about?.is !== "here") return { is: "missing" };
   const keys = new Set([file, ...register?.keysOf(file, eye) ?? []]);
   const live = [...eye.all(reviewTexts)].filter(one => one.version === version && one.file && keys.has(one.file));
   const archived = [...eye.deletedOf(reviewTexts)].filter(one => one.version === version && one.file && keys.has(one.file));
@@ -26,6 +28,7 @@ async function keptTextOf(eye: Look & Archive, register: FileRegister | undefine
     if (!length && !eye.wrote(reviewTexts, kept, "text")) { tooLong = true; continue; }
     try {
       const { text } = await eye.text(reviewTexts, kept, "text");
+      if (visibleNote(file, eye, register)?.path !== about.path) return { is: "missing" };
       if (versionOf(text) === version) return { is: "text", text };
     } catch (error) {
       if (!(error instanceof Refusal) || error.code !== "on-its-way") throw error;
@@ -89,7 +92,8 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     const open = now ? [...now.holding ? [now.holding] : [], ...now.others, ...now.people.flatMap(one => one.decision ? [one.decision] : [])].map(one => one.id) : [];
     const supersedes = [...new Set([...open, ...known.map(one => one.id)])].slice(-reviewLimits.supersedes);
     let seq = known.length, id = entryId(context.device, tx, kind, `${file}:${round}:${version}:${seq}`);
-    const existing = rows[0];
+    const existing = reads.recordFor(tx, rows, "reviewer");
+    if (team && !existing) refuse("not-asked");
     while (existing && (tx.wrote(reviews, existing.review, "decisions", id) !== null || known.some(one => one.id === id))) {
       id = entryId(context.device, tx, kind, `${file}:${round}:${version}:${++seq}`);
     }
@@ -132,12 +136,12 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
           : approvedKept.is === "too-long" && currentRaw.length > reviewLimits.text;
       }
       const answered = now.answered ?? now.approvedVersion;
-      const answeredKept = !input.withText || !answered ? null : answered === now.approvedVersion && approvedKept ? approvedKept : await keptTextOf(eye, register, file, answered);
+      const answeredKept = !input.withText || !answered || currentRaw === null ? null : answered === now.approvedVersion && approvedKept ? approvedKept : await keptTextOf(eye, register, file, answered);
       const answeredText = answeredKept?.is === "text" ? answeredKept.text : null;
       return {
         exists: true, approved, review: now.review, file, path, title: noteTitle(path, now.review), fileState,
         state: now.state, round: now.round, currentVersion, approvedVersion: now.approvedVersion, reason: now.reason, note: now.note, waiting: now.waiting, since: now.since,
-        holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), answered: now.answered, ...standingOf(now), ...input.withText && { answeredText, currentText }, revision: now.revision,
+        holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), answered: now.answered, ...standingOf(now), ...input.withText && { answeredText, currentText, tooLong: answeredKept?.is === "too-long" || currentRaw !== null && currentText === null }, revision: now.revision,
       };
     },
   };

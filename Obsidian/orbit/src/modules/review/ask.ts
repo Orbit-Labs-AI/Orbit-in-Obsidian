@@ -14,15 +14,16 @@ interface Changes {
 }
 type Plan = Pick<Held, "asked" | "enough" | "due">;
 
-function apply(tx: Tx, rows: readonly Review[], plan: Plan, entry: ReviewRequest | null, changed: Changes) {
+function apply(tx: Tx, rows: readonly Review[], target: Review, plan: Plan, entry: ReviewRequest | null, changed: Changes) {
   const add = plan.asked.filter(person => !rows.some(row => row.asked.includes(person)));
   for (const row of rows) {
-    const first = row === rows[0], remove = row.asked.filter(person => !plan.asked.includes(person));
+    const first = row === target, remove = row.asked.filter(person => !plan.asked.includes(person));
+    const settings = first || !entry || row.asked.length > 0;
     const patch = {
       ...first && entry && { requests: { add: [entry] } },
       ...(first && add.length || remove.length) && { asked: { add: first ? add : [], remove } },
-      ...changed.enough !== undefined && (row.enough !== plan.enough || row.$.open.some(one => one.is === "other-value" && one.field === "enough")) && { enough: plan.enough },
-      ...changed.due !== undefined && (row.due !== plan.due || row.$.open.some(one => one.is === "other-value" && one.field === "due")) && { due: plan.due },
+      ...settings && changed.enough !== undefined && (row.enough !== plan.enough || row.$.open.some(one => one.is === "other-value" && one.field === "enough")) && { enough: plan.enough },
+      ...settings && changed.due !== undefined && (row.due !== plan.due || row.$.open.some(one => one.is === "other-value" && one.field === "due")) && { due: plan.due },
     };
     if (Object.keys(patch).length) tx.change(reviews, row.review, patch);
   }
@@ -66,7 +67,11 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
     };
     const held: Held = { ...plan, requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [], void: previous?.void ?? [] };
     const review = now?.review ?? createReview(tx, file, { requests: held.requests, decisions: [], ...!reads.solo && plan }, seen.private);
-    if (now) apply(tx, rows, plan, entry, reads.solo ? {} : changes);
+    if (now) {
+      const target = reads.recordFor(tx, rows, kind === "give-back" ? "reviewer" : "asker");
+      if (!target && kind === "give-back") refuse("not-asked");
+      apply(tx, rows, target ?? rows[0]!, plan, entry, reads.solo ? {} : changes);
+    }
     return { review, file, round, state: reads.evaluate(held, version).evaluation.state, version };
   };
   return {

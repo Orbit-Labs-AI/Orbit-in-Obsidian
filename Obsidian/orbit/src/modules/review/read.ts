@@ -5,7 +5,7 @@ import { identities } from "../../shared/held.ts";
 import { Reviewers, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
-import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, reviewsOf } from "./state.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, reviewsOf, visibleNote } from "./state.ts";
 import { seenVersionOf } from "./seen.ts";
 import { Versions } from "./versions.ts";
 
@@ -53,6 +53,14 @@ export class Reviews {
     const team = this.solo ? undefined : this.reviewers.team(held);
     return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
   }
+  recordFor(look: Look, rows: readonly Review[], as: "reviewer" | "asker"): Review | undefined {
+    if (this.solo || rows.length < 2) return rows[0];
+    return rows.find(row => {
+      const { held, evaluation } = this.standing(look, [row], null);
+      return as === "reviewer" ? evaluation.state !== "withdrawn" && held.asked.includes(look.by.person) : askerOf(held)?.by === look.by.person;
+    });
+  }
+
   remarks(look: Look, register: FileRegister | undefined, file: FileKey, round: number, held?: Held): readonly Remark[] {
     const { requests } = held ?? this.standing(look, reviewsOf(look, register, file), null).held;
     const began = requests.filter(one => one.round === round && one.kind !== "give-back").map(one => one.at).toSorted()[0];
@@ -60,9 +68,11 @@ export class Reviews {
   }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
-    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = register?.about(file, look);
-    const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about && about.is !== "unknown" ? about.path : null;
-    const can = mayDo({ person: look.by.person, solo, maintains: solo || this.reviewers.maintains(look.by.person), writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
+    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = visibleNote(file, look, register);
+    const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about?.path ?? null;
+    const owned = !solo && rows.length > 1 && this.recordFor(look, rows, "asker");
+    const asker = owned && owned.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === look.by.person) ? look.by.person : team?.asker ?? null;
+    const can = mayDo({ person: look.by.person, solo, maintains: solo || this.reviewers.maintains(look.by.person), writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, asker);
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
@@ -78,13 +88,13 @@ export class Reviews {
     const groups = new Map<FileKey, Review[]>();
     for (const row of look.all(reviews)) if (row.file) {
       const file = canonicalFileKey(register, row.file, look), group = groups.get(file);
-      if (group) group.push(row); else groups.set(file, [row]);
+      if (group) group.push(row); else if (visibleNote(file, look, register)) groups.set(file, [row]);
     }
     return [...groups].map(([file, rows]) => inOrder(rows, file));
   }
   #pathOf(look: Look, register: FileRegister | undefined, rows: readonly Review[]): string | null {
-    const about = register?.about(canonicalFileKey(register, rows[0]!.file!, look), look);
-    return about?.is === "here" && notePrivacy(about.path, look, register) !== "unknown" ? about.path : null;
+    const about = visibleNote(canonicalFileKey(register, rows[0]!.file!, look), look, register);
+    return about?.is === "here" ? about.path : null;
   }
 
   /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */

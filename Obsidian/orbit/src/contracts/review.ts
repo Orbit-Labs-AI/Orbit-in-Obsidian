@@ -165,7 +165,6 @@ export interface ReviewEvaluation {
   readonly round: number; readonly state: ReviewState; readonly holding: ReviewDecision | null;
   /** What the same person decided on another device without knowing of what holds. */
   readonly others: readonly ReviewDecision[]; readonly latestRequest: ReviewRequest | null;
-  /** null also for an approval of dev.23, which never noted the text: it shows as approved, and nobody may rely on it. */
   readonly approvedVersion: string | null; readonly reason: string; readonly note: string;
   readonly waiting: boolean; readonly since: string | null;
   /** In a team: everybody who is asked or has answered in this round, and whose turn it is. */
@@ -186,12 +185,12 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const whose = (one: ReviewDecision) => team ? one.by : "", every = team?.enough === "every", asked = team ? team.asked : [""];
   const withdrawn = latestRequest?.kind === "withdraw";
   const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && (!team || asked.includes(one.by))).toSorted((a, b) => compareDecisions(a, b, currentVersion));
-  const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
+  const settles = (one: ReviewDecision, old: ReviewDecision) => !!one.version && one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
   const open = given.filter(old => !given.some(one => settles(one, old)));
   const answers = new Map<string, ReviewDecision>();
   for (const one of open) if (!answers.has(whose(one))) answers.set(whose(one), one);
 
-  const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
+  const fits = (one: ReviewDecision) => !!one.version && (!currentVersion || holds(one.version));
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
   const missing = asked.filter(one => !answers.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
@@ -299,6 +298,7 @@ export const reviewCheckOutput = shape({
   currentVersion: orNull(versionDigest), approvedVersion: orNull(versionDigest), reason: text(limits.reason), note: text(limits.note),
   waiting: flag(), since: orNull(moment()), holding: orNull(decisionSummary), others: list(decisionSummary, limits.entries), ...howItStands,
   answered: orNull(versionDigest, { zh: "调用者上次答复的是哪一版；没有答复过，或不知道是哪一版，就是 null", en: "The version that the caller answered last; null when he hasn’t answered, or nobody knows for which one" }),
+  tooLong: maybe(flag({ zh: "任一版本过长，无法比较全文", en: "One of the versions is too long for a full comparison" })),
   answeredText: maybe(orNull(text(limits.text), { zh: "调用者上次答复时的全文，没有答复过就是通过的那一版；null 表示没有保存", en: "The text that the caller answered last, else the one that was approved; null when none was kept" })), currentText: maybe(orNull(text(limits.text))),
   revision: orNull(text<Revision>(20_000)),
 });

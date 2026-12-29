@@ -18,7 +18,11 @@ export const noteTitle = (path: string | null, fallback: string): string => path
 export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye: Look): FileKey => register ? register.canonical(key, eye) : key;
 export const notePrivacy = (path: string, look: Look, register: FileRegister | undefined): NotePrivacy => register ? register.privacy(path, look) : "unknown";
 
-/** The single place in review that checks privacy and reads a note from the vault. */
+export function visibleNote(file: FileKey, look: Look, register: FileRegister | undefined) {
+  const about = register?.about(file, look);
+  if (!about || about.is === "unknown" || about.path && notePrivacy(about.path, look, register) === "unknown") return null;
+  return about;
+}
 export async function readVaultFile(
   path: string,
   look: Look,
@@ -53,18 +57,11 @@ export function resolveTarget(input: TargetInput, look: Look, register: FileRegi
   const named = direct?.file ?? input.file ?? (path ? register?.keyOf(path, look) : undefined), file = named ? canonicalFileKey(register, named, look) : null;
 
   let fileState: ReviewFileState = "unknown";
-  if (file && register) {
-    const about = register.about(file, look);
-    if (about.is === "unknown") {
-      if (!direct) return { review: null, file: null, rows: [], path: givenPath, fileState: "unknown" };
-      path = null;
-    } else if (about.is === "here") {
-      if (notePrivacy(about.path, look, register) !== "unknown") { fileState = "here"; path = about.path; }
-      else path = null;
-    } else {
-      fileState = about.is;
-      path = about.path ?? path;
-    }
+  if (file) {
+    const about = visibleNote(file, look, register);
+    if (!about) return { review: null, file: null, rows: [], path: givenPath, fileState: "unknown" };
+    fileState = about.is;
+    path = about.path;
   } else if (path && vault?.get(path)) fileState = "here";
 
   const found = file ? reviewsOf(look, register, file) : [], rows = direct && !found.some(row => row.review === direct.review) ? [direct, ...found] : found;

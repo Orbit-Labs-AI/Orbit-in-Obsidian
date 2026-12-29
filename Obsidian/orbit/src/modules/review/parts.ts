@@ -1,7 +1,7 @@
 import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { sends, type PartCode } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { personStates, reviewTexts, reviews, type PersonState, type ReviewCheckOutput, type ReviewKey } from "../../contracts/review.ts";
+import { personStates, reviews, type PersonState, type ReviewCheckOutput, type ReviewKey } from "../../contracts/review.ts";
 import type { Context, Draw, Name, Stay, Stop } from "../../kernel/index.ts";
 import { asWritten, h, list, mount, Native, PersonMark, state, StateMark, Time, type Life, type Words } from "../../ui/index.ts";
 import { changesOf, comparedWith } from "./diff.ts";
@@ -48,8 +48,7 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
       const { item } = screen.input as { item: ReviewKey }, now = checked(stay, life, () => ({ review: item, withText: true }));
       return () => {
         const out = now.value, from = out && comparedWith(out);
-        const tooLong = out ? (out.fileState === "here" && out.currentVersion !== null && out.currentText === null) || [...stay.all(reviewTexts)].some(one => one.version === from) : false;
-        return from ? changesOf(out, tooLong) : null;
+        return from ? changesOf(out, out?.tooLong === true) : null;
       };
     });
   };

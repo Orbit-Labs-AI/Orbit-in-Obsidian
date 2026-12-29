@@ -64,11 +64,11 @@ test("a withdrawn review waits for nobody, and a late answer to it changes nothi
   assert.deepEqual(stands([asked, withdrawn], [late], v1), { state: "withdrawn", turn: [], people: ["bob waiting", "carol waiting"], holding: null });
 });
 
-test("an approval of an old Orbit shows as approved and names no version that anybody could rely on", { tags: ["review.legacy"] }, () => {
+test("a legacy answer with no version remains in history and needs a new decision", { tags: ["review.legacy"] }, () => {
   const old = evaluateReview({ requests: [], decisions: [says("me", "approve", { version: "" })] }, v2);
-  assert.equal(old.state, "approved");
+  assert.equal(old.state, "changed");
   assert.equal(old.approvedVersion, null);
-  assert.equal(old.waiting, false);
+  assert.equal(old.waiting, true);
 });
 
 test("the version is the words and properties, not line ends, byte order mark or the coloured line of an old Orbit", { tags: ["review.what-counts"] }, () => {
