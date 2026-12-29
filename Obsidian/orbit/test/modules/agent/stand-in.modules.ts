@@ -31,7 +31,7 @@ const driver = implement(standIn, context => {
   const page: StandIn = { asked: [], say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
   Object.assign(globalThis, { standIn: page });
   return { gives: { "standin.driver": {
-    terms: async () => ({ model: "stand-in", thinking: null, account: "nobody", destination: "nowhere.example", seal: "s", source: "1" }),
+    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: "nobody", destination: "nowhere.example", seal: "s", source: "1" }),
     async run(handoff: Handoff) {
       const draft = (await writer!).begin(handoff);
       page.asked.push({ request: handoff.request, ask: handoff.ask });

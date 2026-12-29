@@ -20,6 +20,7 @@ export const words = {
   askHere: ["提问", "Ask"],
   askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
   asked: ["会请求谁", "Who is asked"],
+  hide: ["收起", "Hide"],
   model: ["模型", "Model"],
   level: ["思考档位", "Thinking level"],
   itsOwn: ["按它的设置", "its own setting"],

@@ -18,7 +18,7 @@ Turns an @ into an agent or a note, and hands what somebody asks to the module `
 
 ## In the text of a note
 
-A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. If nobody could be asked, the reason stands below the paragraph and the name waits again.
+A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its paragraph. Then the paragraph is taken as it stands, every name that waits in it is asked once, and the answer is written below; for an item of a list, a callout or a table that is below the whole of it. A box below the paragraph, which is drawn and never written, shows the model before the question, then how far the request came; Hide takes it away. If nobody could be asked, the reason stands there and the name waits again.
 
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
 

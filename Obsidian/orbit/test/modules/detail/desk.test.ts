@@ -794,3 +794,31 @@ test("unknown writers and times say unknown in a team and never mention others a
   ok(tView.wrote(datedUnknown)[1]!.startsWith("unknown, "));
   ok(!tView.wrote(datedUnknown)[1]!.includes("gh-bob"));
 });
+
+test("#4371: a live imported task without a known author shows Unknown for askedBy and unknown acceptor in a team, stays quiet alone, and omits askedBy on blank pages", async () => {
+  const { arrange } = await import("../../../src/modules/detail/rules.ts");
+  const { taskItem } = await import("../../../src/contracts/task.ts");
+  for (const mode of ["team", "solo"] as const) {
+    const one = mode === "team" ? await team() : await alone(), key = "task:old-live" as TaskKey;
+    const set = { title: "Old draft", status: "in-review", priority: "none", rank: "s", archived: false, editing: "asker" };
+    const sum = await one.orbit.store.hash(["book.md", null, null, null, set]);
+    await one.world.finish(one.orbit.store.commit({ by: { person: "gh-bob" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }));
+    const page = await one.open(key), now = page.now.peek()!;
+    if (now.fate !== "here") throw new Error(now.fate);
+    const ui = arrange(taskItem, taskItem.parts, now.values, new Set(), name => !now.mayNot.includes(name), mode);
+    const view = viewOf(one, page);
+    if (mode === "team") {
+      deepStrictEqual([now.values["askedBy"], now.values["acceptor"]], [null, null]);
+      ok(ui.facts.includes("askedBy"));
+      const list = view.facts(ui.facts) as { props?: { properties?: readonly { id: string; draw?: readonly [string, string] }[] } };
+      deepStrictEqual(list.props?.properties?.find(p => p.id === "askedBy")?.draw, ["未知", "Unknown"]);
+      ok(now.lines.some(line => line.words.en === "It waits for acceptance; the acceptor is unknown."));
+      await one.world.finish(one.desk.openNew("task.create", {}));
+      const blankUi = arrange(taskItem, {}, one.blank().values.peek(), new Set(), name => one.blank().may(name), "team");
+      strictEqual(blankUi.facts.includes("askedBy"), false);
+    } else {
+      strictEqual(ui.facts.includes("askedBy"), false);
+      ok(now.lines.every(line => !/unknown/i.test(line.words.en)));
+    }
+  }
+});

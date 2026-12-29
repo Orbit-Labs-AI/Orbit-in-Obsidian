@@ -114,13 +114,13 @@ export const recordPrivacy = operation({
 
 const discussion = shape({
   key: key(["comment", "thread"]), on: orNull(text<Key>(400)), anchored: flag(), resolved: flag(),
-  revision: text(80), private: flag(),
+  revision: text(80), current: list(text(80), 2), private: flag(),
   lines: list(shape({ key: key("comment"), text: text(21_000), private: flag() }), 10_000),
 });
 export type Discussion = Of<typeof discussion>;
 export const readDiscussion = operation({
   id: "context.discussion", feature: "context.pack", does: "read", agent: "may",
-  name: { zh: "读取请求所引用的讨论", en: "Read a discussion for a request" },
+  name: { zh: "读取请求所引用的讨论", en: "Read a thread for a request" },
   what: { zh: "按评论、讨论或任务编号读取当前调用者可见的讨论和回复。", en: "Reads the threads and replies visible to this caller by comment, thread or task key." },
   input: shape({ on: key(["comment", "thread", "task"], { zh: "评论、讨论或任务", en: "Comment, thread or task" }) }),
   output: list(discussion, 10_000),

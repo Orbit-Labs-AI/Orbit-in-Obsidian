@@ -104,7 +104,7 @@ const steps: [string, () => Promise<void>][] = [
     await last("failed: interrupted");
     await ask("once more, who?", "Comment");
     const asking = await asked();
-    assert.match(JSON.stringify(asking.body), /Question:\\n[^"]*once more, who\?/);
+    assert.match(asking.parsed.contents[0].parts[0].text, /Question:\n@AlphainO once more, who\?$/);
     asking.say("The club owns them.");
     asking.end();
     await last("answered");

@@ -94,7 +94,7 @@ interface Drawn { readonly growing: readonly Growing[]; readonly marks: Decorati
  * Always the beginning of a line. In Obsidian 1.16.2 the editor reads a line together with a box that hangs at its end,
  * and the first letters typed there then take the line breaks behind it away. Only the last line of a note has no other place.
  */
-const seatOf = ({ doc }: EditorState, { from, to, where }: Growing) => {
+export const seatOf = ({ doc }: EditorState, { from, to, where }: Pick<Growing, "from" | "to" | "where">) => {
   if (where === "before") return { at: doc.lineAt(from).from, side: -1 };
   const line = doc.lineAt(to);
   return line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
