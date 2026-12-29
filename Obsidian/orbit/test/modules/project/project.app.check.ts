@@ -28,6 +28,10 @@ const picture = async (name: string) => { await rest(); await hand.picture(name)
 const toMain = () => hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-body:not([inert]) button[data-tone='main']")!.focus(); });
 const text = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "");
 const stands = (words: string) => hand.until(`"${words}" stands in the dialog`, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words);
+const notesTab = (n: number) => hand.until(`the notes tab shows ${n}`, (n: number) => {
+  const tab = document.querySelector<HTMLElement>('.orbit-dialog [data-fold="notes"]');
+  return tab?.querySelector<HTMLElement>(".orbit-disclosure-name")?.innerText.trim() === say("笔记", "Notes") && tab.querySelector<HTMLElement>(".orbit-disclosure-count")?.innerText.trim() === String(n);
+}, n);
 const titled = (title: string) => hand.until(`the page of "${title}"`, title => document.querySelector<HTMLElement>(".orbit-dialog-title :is(.cm-content, .markdown-rendered)")?.innerText.trim() === title, title);
 /** Each step begins on the page of the project in a dialog of its own, whatever the one before left behind. */
 const onPage = async () => {
@@ -64,7 +68,7 @@ await walk(session, hand, "project", ready, [
     await hand.reach("the project in the facts of the task", name => [...document.querySelectorAll<HTMLElement>('.orbit-dialog-body:not([inert]) .orbit-property-list[data-along="row"] [data-orbit-property="where"] [role=link]')].find(one => one.innerText.trim() === name), name);
     await titled(name);
     await stands(say("10 项任务完成了 1 项", "1 of 10 tasks done"));
-    await stands(say("24 篇笔记", "24 notes"));
+    await notesTab(24);
     await hand.until("what is next is in sight, though the task was shorter", () => { const rows = [...document.querySelectorAll(".orbit-dialog-body:not([inert]) [role=row][data-id]")]; return rows.length === 7 && rows.at(-1)!.getBoundingClientRect().bottom < document.querySelector(".orbit-dialog")!.getBoundingClientRect().bottom; });
     await picture("1-project");
   }],
@@ -113,7 +117,7 @@ await walk(session, hand, "project", ready, [
     assert.equal(await marked(), say("归档", "Archive"));
     await enter();
     await stands(say("取消归档", "Take out of the archive"));
-    await stands(say("24 篇笔记", "24 notes"));
+    await notesTab(24);
     await picture("3-archived");
     await toMain();
     await enter(MOD);
@@ -121,7 +125,8 @@ await walk(session, hand, "project", ready, [
   }],
   ["its notes: the latest twenty, then all of the folder, and a press opens one", async () => {
     await onPage();
-    await hand.press("the notes in the folded line", say("24 篇笔记", "24 notes"));
+    await notesTab(24);
+    await hand.reach("the notes tab", () => document.querySelector<HTMLElement>('.orbit-dialog [data-fold="notes"]'));
     await stands(say("“Guides/Harbour”中的全部 24 篇", "All 24 in Guides/Harbour"));
     await picture("4-notes");
     await hand.until("what one has opened is in sight", () => { const dialog = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), row = document.querySelector(".orbit-dialog .orbit-disclosure [role='row'][data-id]")?.getBoundingClientRect(); return row && row.top > dialog.top && row.bottom < dialog.bottom; });
