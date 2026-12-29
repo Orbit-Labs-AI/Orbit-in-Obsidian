@@ -148,8 +148,12 @@ export class ExportPdfModule {
     this.#check();
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error(CLOSED);
+    const files = [input].flat().flatMap(one => this.adapter.getNoteByPath(typeof one === "string" ? one : one.path) ?? []);
+    const privateCopy = files.some(file => this.adapter.privateNote?.(file.path));
+    if (privateCopy) await desktop.checkPrivatePlace?.(target, "file");
     const { bytes, check, omissions } = await this.#render(input, overrides, title);
     this.#check();
+    if (privateCopy) await desktop.checkPrivatePlace?.(target, "file");
     check?.();
     await desktop.writeFile(target, bytes);
     return { path: target, size: bytes.byteLength, omissions };
@@ -163,6 +167,7 @@ export class ExportPdfModule {
   ): Promise<{ count: number; failed: { file: ExportNoteRef; error: unknown }[]; omissions: readonly ExportOmission[] }> {
     const desktop = await this.adapter.desktop();
     if (!desktop) throw new Error("The folder dialog is not available.");
+    if (files.some(file => this.adapter.privateNote?.(file.path))) await desktop.checkPrivatePlace?.(folder, "folder");
     const destination = await desktop.folder(folder);
     const failed: { file: ExportNoteRef; error: unknown }[] = [], omissions: ExportOmission[] = [];
     let count = 0;

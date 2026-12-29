@@ -76,6 +76,8 @@
 {"old":"kernel/runtime.incremental-comments","to":"comment.marks","why":"The author's colour moves from the mark to his name, because several people can write in one thread."}
 {"old":"settings/comment.commands-hotkeys-menus","to":"comment.write","why":"One command looks at what is selected: words, blocks or nothing."}
 {"old":"settings/config.comments-settings","to":"comment.margin","why":"Two switches in the settings; width, state and filter are changed where they are seen."}
+{"old":"team/orbit-identity/record/Collaboration/log/admin/<event-id>.json","reader":"Obsidian/orbit/src/shared/old-discussion.ts#acceptsAdmin","test":"Obsidian/orbit/test/modules/transfer/records/comments.test.ts#blocker 5: dev.23 log/admin and Layout 1 admin receipts are claimed and attribute actions to receipt.admin"}
+{"old":"team/orbit-identity/record/Collaboration/log/purged/<uuid>.json","reader":"Obsidian/orbit/src/shared/old-discussion.ts#purges","test":"Obsidian/orbit/test/modules/transfer/records/comments.test.ts#blocker 1: purge receipts with reaction/ballot tuples purge roots and cascade to offline replies"}
 {"old":"work/board.discussions-tab","to":"comment.all-threads","why":"The vault-wide discussions list moves from Board to the comment module."}
 {"old":"work/board.here-filter","to":"comment.find","why":"One filter for the sidebar, the margin and agents."}
 {"old":"work/comment.resolve-all","to":"comment.resolve","why":"Closing a whole discussion is resolving several threads, without a closing post of its own."}

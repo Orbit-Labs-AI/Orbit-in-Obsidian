@@ -33,10 +33,10 @@ for (const unsigned of [true, false]) {
     });
     const lines = await partOf(mac, "identity.overview", stop.signal);
     const said = () => lines().map(line => line.kind === "item" ? [line.name.en, line.beside?.en, line.beside?.zh] : [line.kind]);
-    assert.deepEqual(said(), [["row"], ["Mac", "This device", "这台设备"], ["AlphainO", undefined, undefined]]);
+    assert.deepEqual(said(), [["row"], ["section"], ["Mac", "This device", "这台设备"], ["AlphainO", "Agent on this device", "这台设备上的 Agent"]]);
     assert.deepEqual(lines().flatMap(pressesOf).map(pressedId), [page.id], "one way leads to the page, and nothing else is offered");
     await mac.press(updateAgent, { agent: "alphaino", name: "Harbour" });
-    assert.deepEqual(said()[2], ["Harbour", undefined, undefined]);
+    assert.deepEqual(said()[3], ["Harbour", "Agent on this device", "这台设备上的 Agent"]);
   });
 }
 

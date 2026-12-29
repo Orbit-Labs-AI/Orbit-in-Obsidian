@@ -5,12 +5,15 @@ import {
 } from "../../../src/contracts/auth.ts";
 import { supplies, type AccountFacts, type Supply } from "../../../src/contracts/model.ts";
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
-import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Speaker } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Screen, type Speaker } from "../../../src/kernel/index.ts";
+import { drawKeyEntry } from "../../../src/modules/auth/dialogs.ts";
 import { modules as own } from "../../../src/modules/index.ts";
+import { h, Native, openDialog } from "../../../src/ui/index.ts";
 import { exampleKeys, sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
 import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const auth = own.find(({ of }) => of === authModule)!;
 const other = "sk-ant-sample-0002-not-a-key", third = "sk-ant-sample-0003-not-a-key";
@@ -785,4 +788,204 @@ test("the check of a new key runs for the person who entered it", { tags: ["auth
   const { account } = await it.world.finish(entry.connect({ provider: "anthropic", label: "Work key", key: sampleKeys.anthropic }, { caller: person, press }));
   await it.world.finish(entry.replace({ account, key: other }, { caller: person, press: it.by().press }));
   deepStrictEqual(asked, [createAccount.id, checkAccount.id, updateAccount.id, checkAccount.id]);
+});
+
+test("closing the key dialog while a check runs asks nothing once the keychain kept the key, and still asks for unsent, refused, unkept or newer keys", { tags: ["auth.api-key", "auth.key-check"] }, async t => {
+  const turn = () => new Promise<void>(resolve => queueMicrotask(resolve));
+  const flush = async (env: ReturnType<typeof domHost>, world: World, ms = 0) => {
+    if (ms) await world.run(world.now + ms); else await world.run();
+    await turn();
+    await turn();
+    env.flushFrames();
+  };
+  const openEntry = async (
+    it: Awaited<ReturnType<typeof open>>,
+    env: ReturnType<typeof domHost>,
+    input: { readonly provider?: string; readonly account?: AccountKey },
+    key: string,
+  ) => {
+    const entry = await it.entry(), ending = new AbortController(), draw = drawKeyEntry(entry, () => it.orbit.me, () => {});
+    const stay = it.orbit.stay(it.orbit.me, ending.signal);
+    const layer = openDialog(env.ground, env.life, {
+      key, title: ["连接账号", "Connect an account"], start: {},
+      draw: () => h(Native, {
+        mount: (el: HTMLElement) => {
+          const screen: Screen & { readonly host: typeof env.host } = {
+            el, host: env.host, input, signal: ending.signal,
+            title() {}, heading() {}, close: () => layer?.close("done"), pressed: () => it.orbit.press(),
+          };
+          draw(screen, stay);
+        },
+      }),
+      onClose: () => { ending.abort(); },
+    });
+    ok(layer?.open);
+    await flush(env, it.world, 10);
+    const inputEl = () => env.dom.document.querySelector<HTMLInputElement>('.orbit-dialog input[type="password"]');
+    const button = (label: string) => [...env.dom.document.querySelectorAll<HTMLButtonElement>(".orbit-dialog button")].find(one => one.textContent?.trim() === label);
+    const questions = () => [...env.dom.document.querySelectorAll('[role="alertdialog"]')];
+    const type = async (value: string) => {
+      const field = inputEl()!;
+      field.value = value;
+      field.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+      await turn();
+      env.flushFrames();
+    };
+    const discard = async () => {
+      strictEqual(questions().length, 1);
+      match(questions()[0]!.textContent ?? "", /Close without saving the key/);
+      const btn = [...questions()[0]!.querySelectorAll<HTMLButtonElement>("button")].find(one => one.textContent?.includes("Discard and close"));
+      ok(btn);
+      btn.click();
+      await turn();
+      env.flushFrames();
+      strictEqual(questions().length, 0);
+    };
+    return { layer, inputEl, button, questions, type, discard };
+  };
+
+  const env = domHost();
+  t.after(() => env.dispose());
+  const it = await open();
+  t.after(() => it.here.close());
+  const google2 = "AIza-sample-0002-not-a-key";
+  it.providers.accepted.add(google2);
+
+  {
+    const ui = await openEntry(it, env, { provider: "google" }, "auth.connect:unsent");
+    await ui.type(sampleKeys.google);
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.layer.open, true);
+    await ui.discard();
+    strictEqual(ui.layer.open, false);
+  }
+
+  {
+    const ui = await openEntry(it, env, { provider: "google" }, "auth.connect:refused");
+    await ui.type(sampleKeys.anthropic);
+    ui.button("Connect")!.click();
+    await flush(env, it.world, 10);
+    match(env.dom.document.body.textContent ?? "", /Anthropic/);
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.layer.open, true);
+    await ui.discard();
+    strictEqual(ui.layer.open, false);
+  }
+
+  {
+    it.vault.says = new Error("locked");
+    const ui = await openEntry(it, env, { provider: "google" }, "auth.connect:not-kept");
+    await ui.type(sampleKeys.google);
+    ui.button("Connect")!.click();
+    await flush(env, it.world, 10);
+    strictEqual(ui.inputEl()!.value, sampleKeys.google);
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.layer.open, true);
+    await ui.discard();
+    strictEqual(ui.layer.open, false);
+    const created = (await it.list())[0]!.account;
+    await it.remove(created);
+  }
+
+  {
+    let release!: () => void;
+    const waits = new Promise<void>(done => { release = done; });
+    it.web.setHandler(async (request, signal) => {
+      await waits;
+      return it.providers.answer(request, signal);
+    });
+    const ui = await openEntry(it, env, { provider: "google" }, "auth.connect:silent");
+    await ui.type(sampleKeys.google);
+    ui.button("Connect")!.click();
+    await flush(env, it.world, 10);
+    strictEqual(it.vault.raw.size, 1);
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.questions().length, 0);
+    strictEqual(ui.layer.open, false);
+    release();
+    await it.world.finish(Promise.resolve());
+    await flush(env, it.world, 10);
+    deepStrictEqual((await it.list()).map(({ label, state }) => [label, state]), [["Google", "ready"]]);
+  }
+
+  {
+    let release!: () => void;
+    const waits = new Promise<void>(done => { release = done; });
+    it.web.setHandler(async (request, signal) => {
+      await waits;
+      return it.providers.answer(request, signal);
+    });
+    const ui = await openEntry(it, env, { provider: "google" }, "auth.connect:newer");
+    await ui.type(google2);
+    ui.button("Connect")!.click();
+    await flush(env, it.world, 10);
+    strictEqual(ui.inputEl()!.value, "");
+    await ui.type("AIza-sample-9999-not-a-key");
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.layer.open, true);
+    await ui.discard();
+    strictEqual(ui.layer.open, false);
+    release();
+    await it.world.finish(Promise.resolve());
+    await flush(env, it.world, 10);
+    deepStrictEqual((await it.list()).map(({ label, state }) => [label, state]), [["Google", "ready"], ["Google 2", "ready"]]);
+  }
+
+  {
+    const account = (await it.list())[0]!.account;
+    let release!: () => void;
+    const waits = new Promise<void>(done => { release = done; });
+    it.web.setHandler(async (request, signal) => {
+      await waits;
+      return it.providers.answer(request, signal);
+    });
+    const ui = await openEntry(it, env, { account }, "auth.new-key:silent");
+    await ui.type(google2);
+    ui.button("Save and check")!.click();
+    await flush(env, it.world, 10);
+    strictEqual(ui.inputEl()!.value, "");
+    env.pressKey("Escape");
+    await turn();
+    env.flushFrames();
+    strictEqual(ui.questions().length, 0);
+    strictEqual(ui.layer.open, false);
+    release();
+    await it.world.finish(Promise.resolve());
+    await flush(env, it.world, 10);
+    strictEqual((await it.list()).find(one => one.account === account)?.state, "ready");
+  }
+
+  {
+    const entry = await it.entry();
+    let keptCalls = 0;
+    await rejects(it.world.finish(entry.connect({ provider: "google", label: "Wrong", key: sampleKeys.anthropic }, { ...it.by(), kept: () => { keptCalls += 1; } })), code("others-key"));
+    strictEqual(keptCalls, 0);
+    it.vault.says = new Error("locked");
+    const blocked = await it.world.finish(entry.connect({ provider: "google", label: "Unkept", key: sampleKeys.google }, { ...it.by(), kept: () => { keptCalls += 1; } }));
+    strictEqual(blocked.blocked?.why, "not-kept");
+    strictEqual(keptCalls, 0);
+    await it.remove(blocked.account);
+    let release!: () => void;
+    const waits = new Promise<void>(done => { release = done; });
+    it.web.setHandler(async (request, signal) => {
+      await waits;
+      return it.providers.answer(request, signal);
+    });
+    const connecting = entry.connect({ provider: "google", label: "Once", key: sampleKeys.google }, { ...it.by(), kept: () => { keptCalls += 1; } });
+    await it.world.run(it.world.now + 10);
+    strictEqual(keptCalls, 1);
+    release();
+    strictEqual((await it.world.finish(connecting)).state, "ready");
+    strictEqual(keptCalls, 1);
+  }
 });

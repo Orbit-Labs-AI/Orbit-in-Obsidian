@@ -42,13 +42,13 @@ export const Path = component({
     onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing && onOpen && !step.missing) { event.preventDefault(); onOpen(event.metaKey || event.ctrlKey); } },
   }, ui.say(step.name), step.missing && createElement("span", { class: "orbit", id: ui.id(`why-${step.id}`), hidden: true }, ui.say(step.missing)));
   return ({ steps, most, line }) => {
-    const hidden = open.value ? 0 : Math.max(0, steps.length - 1 - most), rest = steps.slice(1 + hidden), [first] = steps;
+    const leads = steps.some(step => step.onOpen !== undefined), hidden = open.value ? 0 : Math.max(0, steps.length - 1 - most), rest = steps.slice(1 + hidden), [first] = steps;
     const item = (key: string, kid: unknown, last: boolean, first = false) => createElement("li", { ...ui.at("item"), key, ref: first ? next : undefined }, kid as null, !last && createElement(Icon, { name: "chevron-right" }));
     return first && createElement("nav", { ...ui.at(undefined, { line }), "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say("label")),
       createElement("ol", ui.at("steps"),
         item(first.id, draw(first), steps.length === 1),
-        hidden > 0 && item("\nmore", createElement("span", { ...ui.at("more"), role: "button", tabIndex: 0, "aria-expanded": false, onClick: show, onKeyDown: byKeys(show) }, createElement(Icon, { name: "ellipsis" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("more"))), false),
+        hidden > 0 && item("\nmore", !leads ? createElement(Icon, { name: "ellipsis" }) : createElement("span", { ...ui.at("more"), role: "button", tabIndex: 0, "aria-expanded": false, onClick: show, onKeyDown: byKeys(show) }, createElement(Icon, { name: "ellipsis" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("more"))), false),
         rest.map((step, at) => item(step.id, draw(step), at === rest.length - 1, at === 0))));
   };
 });

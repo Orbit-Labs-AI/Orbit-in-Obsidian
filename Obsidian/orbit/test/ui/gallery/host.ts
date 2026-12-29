@@ -66,7 +66,7 @@ export function pageHost(language: Language = "zh", window: Win = globalThis.win
       win.addEventListener("keydown", listener, true);
       return () => win.removeEventListener("keydown", listener, true);
     },
-    front: ({ document: view }) => ({ elements: [...view.querySelectorAll(".modal")], presses: ".clickable-icon", bars: [...view.querySelectorAll(".mobile-navbar")], dialog: view.querySelector(".modal") !== null }),
+    front: ({ document: view }) => ({ elements: [...view.querySelectorAll(".modal")], presses: ".clickable-icon", bars: [...view.querySelectorAll(".mobile-navbar")], main: view.querySelector(".mod-root"), dialog: view.querySelector(".modal") !== null }),
     above: target => target.closest(".above-ours") !== null,
     report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
