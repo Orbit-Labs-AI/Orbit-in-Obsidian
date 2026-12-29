@@ -1,6 +1,6 @@
 import {
   collection, command, contract, digest, flag, give, key, list, long, maybe, one, operation, orNull, setting, shape, text, view, way, whole, writes,
-  type Contract, type Key, type Name, type Of, type Rec,
+  type Contract, type Key, type Name, type Of, type Rec, type Stay,
 } from "../kernel/index.ts";
 import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
@@ -37,14 +37,15 @@ export type Brought = Of<typeof file>;
 /** Always made with `{ private: true }`, like every record of a chat. `about`: what each question is about; `model` and `thinking`: for the next question, nothing means as this device is set. */
 export const chats = collection({
   id: "alphaino.chats", feature: "alphaino.chat-list", name: { zh: "对话", en: "Chats" }, key: { chat: key("chat") }, shownAs: "title",
-  fields: { title, about: maybe(about), model: maybe(model), thinking: maybe(thinking) },
+  fields: { title, about: maybe(about), model: maybe(model), thinking: maybe(thinking), last: maybe(key("turn")) },
+  quiet: ["last"],
 });
 export type Chat = Rec<typeof chats>;
 
 /** Never changed once it is written. Without `after` it is a question, otherwise the answer to that one. `about` has the question first in what was asked, so it stands here without it. */
 export const turns = collection({
   id: "alphaino.turns", feature: "alphaino.chat", name: { zh: "对话中的问与答", en: "Questions and answers of chats" }, key: { turn: key("turn") },
-  fields: { chat: maybe(key("chat")), after: maybe(key("turn")), words: long(limits.words), names, about, files, request: maybe(key("request")), whole: flag() },
+  fields: { chat: maybe(key("chat")), after: maybe(key("turn")), words: long(limits.words), wordsDigest: maybe(text(80)), names, about, files, request: maybe(key("request")), whole: flag() },
 });
 export type Turn = Rec<typeof turns>;
 
@@ -60,7 +61,7 @@ export const readings = collection({
 
 /** What goes along with the next question of a chat, or of a new one: kept at once, so that nothing is lost when a phone ends the app. */
 export const nexts = collection({
-  id: "alphaino.nexts", feature: "alphaino.attach", name: { zh: "下一个问题带上的内容", en: "What goes along with the next question" }, place: "device", most: 200,
+  id: "alphaino.nexts", feature: "alphaino.attach", name: { zh: "下一个问题带上的内容", en: "What goes along with the next question" }, place: "device",
   key: { next: key("next") },
   fields: { about, files, model: maybe(model), thinking: maybe(thinking) },
 });
@@ -107,7 +108,7 @@ export const createQuestion = operation({
     chat: maybe(chat), words, names: maybe(names), about: maybe(about), files: maybe(files), model: maybe(model), thinking: maybe(thinking),
   }),
   output: shape({ chat: key("chat"), turn: key("turn") }),
-  writes: [writes(chats, { create: true }), writes(turns, { create: true })],
+  writes: [writes(chats, { create: true, fields: ["last"] }), writes(turns, { create: true })],
   refuses: { empty: chatRefusals.empty, taken: chatRefusals.taken, deleted: chatRefusals.deleted },
   says: (_, language) => language === "zh" ? "把问题写进对话" : "Write a question into a chat",
   example: { input: { words: "What does this note leave open?" } },
@@ -119,7 +120,7 @@ export const addAnswer = operation({
   what: { zh: "写下一个请求的回答，只写一次；对话和问题由请求决定。只有处理它的运行可以写。", en: "Writes the answer to a request, once; the request says which chat and question. Only the run that works on it may do so." },
   input: shape({ request, words, whole: flag({ zh: "是否写完", en: "Whether it was finished" }) }),
   output: shape({ turn: key("turn"), already: flag({ zh: "之前已写入", en: "It stood there before" }) }),
-  writes: [writes(turns, { create: true })],
+  writes: [writes(chats, { fields: ["last"] }), writes(turns, { create: true })],
   refuses: { empty: chatRefusals.empty, deleted: chatRefusals.deleted, "not-yours": chatRefusals["not-yours"], over: refusals.over },
   says: (_, language) => language === "zh" ? "把回答写进对话" : "Write the answer into the chat",
 });
@@ -213,6 +214,22 @@ export const setNext = operation({
   writes: [writes(nexts, { create: true, fields: ["about", "files", "model", "thinking"] })],
 });
 
+export const clearNext = operation({
+  id: "alphaino.clear-next", feature: "alphaino.attach", does: "write", silent: true, agent: "asks",
+  name: { zh: "清除下一个问题的附件和选项", en: "Clear attachments and choices for the next question" },
+  what: { zh: "清除这台设备上这次发送用过的内容，不改动后来加上的内容。", en: "Clear what this sending used on this device, without clearing anything added since." },
+  input: shape({ chat: setNext.input.fields.chat }), writes: [writes(nexts, { delete: true })],
+});
+
+export async function saveNext(stay: Pick<Stay, "get" | "call">, input: Of<typeof setNext.input>): Promise<void> {
+  const row = stay.get(nexts, nextOf(input.chat));
+  const model = input.model === undefined ? row?.model : input.model;
+  const thinking = input.thinking === undefined ? row?.thinking : input.thinking;
+  if (input.about.length || input.files.length || model || thinking) {
+    await stay.call(setNext, input, row ? { expect: row.$.revision } : {});
+  } else if (row) await stay.call(clearNext, { chat: input.chat }, { expect: row.$.revision });
+}
+
 export const sendQuestion = operation({
   id: "alphaino.send-question",
   feature: "alphaino.program",
@@ -287,7 +304,7 @@ export const alphainoModule = contract({
   },
   collections: [chats, nexts, readings, turns],
   reads: [requests, answers],
-  operations: { addAnswer, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
+  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, keepReading, listChats, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",

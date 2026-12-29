@@ -4,10 +4,10 @@ import {
   type alphainoModule, type Chat, type ChatKey, type getChat, type Turn, type TurnKey,
 } from "../../contracts/alphaino.ts";
 import { answers } from "../../contracts/answer.ts";
-import { Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
 
 type Handlers = Pick<Implementation<typeof alphainoModule>["operations"],
-  "addAnswer" | "createQuestion" | "deleteChat" | "getChat" | "keepReading" | "listChats" | "restoreChat" | "setNext" | "updateChat">;
+  "addAnswer" | "clearNext" | "createQuestion" | "deleteChat" | "getChat" | "keepReading" | "listChats" | "restoreChat" | "setNext" | "updateChat">;
 type Reading = Of<typeof keepReading.input>;
 
 const missing = () => new Refusal("missing", { zh: "找不到这条记录。", en: "The record is not here." });
@@ -46,11 +46,21 @@ function idle(look: Look, chat: ChatKey): void {
   }
 }
 
+const changed = () => new Refusal("changed", { zh: "对话里有了新内容，没有撤销。", en: "The chat has new content. Nothing was undone." });
+
 async function checkUndo(act: Act, eye: Eye): Promise<void> {
   for (const change of act.do) {
     const chat = change.in === chats.id ? change.id as ChatKey
       : change.in === turns.id ? eye.get(turns, change.id as TurnKey)?.chat : null;
-    if (chat && eye.get(chats, chat)) idle(eye, chat);
+    if (!chat) continue;
+    const row = eye.get(chats, chat);
+    if (!row) continue;
+    idle(eye, chat);
+    if (change.in === chats.id && (change.made || act.op === "alphaino.restore-chat" || act.op === "alphaino.delete-chat") &&
+      row.$.last.act !== act.act) throw changed();
+    if (change.in === turns.id && change.made) {
+      for (const turn of eye.all(turns)) if (turn.after === change.id) throw changed();
+    }
   }
 }
 
@@ -95,28 +105,33 @@ export function inOrder(rows: readonly Turn[]): readonly Turn[] {
 }
 
 async function readChat({ chat, budget = 12_000, before }: Of<typeof getChat.input>, eye: Eye): Promise<Of<typeof getChat.output>> {
-  const row = current(eye, chat);
+  current(eye, chat);
   const all = inOrder([...eye.all(turns)].filter(turn => turn.$.private && turn.chat === chat));
-  let left = before ? all.findIndex(item => item.turn === before) : all.length;
-  if (left < 0) throw missing();
-  const newest = [];
-  while (left && budget && newest.length < 10_000) {
-    const item = all[left - 1]!;
-    if (newest.length && item.words.length > budget) break;
-    const { text, revision } = await eye.text(turns, item.turn, "words");
-    if (revision !== item.$.revision) throw missing();
+  const end = before ? all.findIndex(item => item.turn === before) : all.length;
+  if (end < 0) throw missing();
+  let left = end, room = budget;
+  while (left && room > 0 && end - left < 10_000) {
+    const size = all[left - 1]!.words.length;
+    if (left < end && size > room) break;
+    left--;
+    room -= size;
+  }
+  const page = all.slice(left, end);
+  const bodies = await eye.texts(turns, page.map(item => item.turn), "words");
+  const row = current(eye, chat);
+  const shown = page.map(item => {
+    const text = bodies.get(item.turn);
+    if (text === undefined || eye.get(turns, item.turn)?.$.revision !== item.$.revision) throw missing();
     const words = text.length > budget ? text.slice(0, budget).replace(/[\uD800-\uDBFF]$/, "") : text;
-    newest.push({
+    return {
       turn: item.turn, after: item.after, at: item.$.made.at ?? null, words, cut: text.length - words.length,
       about: item.about, files: item.files, whole: item.whole,
-    });
-    left--;
-    budget -= words.length;
-  }
-  if (current(eye, chat).$.revision !== row.$.revision) throw missing();
-  return { title: row.title, model: row.model, thinking: row.thinking, about: row.about, turns: newest.reverse(), left };
+    };
+  });
+  return { title: row.title, model: row.model, thinking: row.thinking, about: row.about, turns: shown, left };
 }
 
+const notAllowed = () => new Refusal("not-allowed", keepReading.refuses["not-allowed"]);
 const recording = new WeakMap<By, Set<Reading>>();
 
 export async function keepSources(caller: Speaker, input: Reading): Promise<void> {
@@ -132,28 +147,28 @@ export function chatHandlers(me: string): Handlers {
   return {
     createQuestion: {
       checkUndo,
-      async look({ turn }, eye) {
-        if (!turn || !eye.get(turns, turn)?.$.private) return;
-        return eye.text(turns, turn, "words");
-      },
-      do(tx, { chat, turn, words, about = [], names = [], files = [], model, thinking }, earlier: Awaited<ReturnType<Eye["text"]>> | undefined) {
+      async look({ words }) { return digest(words); },
+      do(tx, { chat, turn, words, about = [], names = [], files = [], model, thinking }, wordsDigest: string) {
         if (tx.by.person !== me) throw missing();
         if (!words.trim()) throw refuse("empty");
         if (chat) current(tx.visible, chat, true);
         const had = turn && tx.visible.get(turns, turn);
         if (had) {
           if (!had.$.private || had.after || !had.chat || had.chat !== (chat ?? chatOf(had.turn)) ||
-            earlier?.revision !== had.$.revision || earlier.text !== words ||
+            had.words.length !== words.length || had.wordsDigest !== wordsDigest ||
             JSON.stringify([had.about, had.names, had.files]) !== JSON.stringify([about, names, files])) throw refuse("taken");
           current(tx.visible, had.chat, true);
           return { chat: had.chat, turn: had.turn };
         }
         if (turn && tx.fate(turns, turn) === "deleted") throw refuse("taken");
-        const made = tx.create(turns, { chat: chat ?? null, words, names, about, files, whole: true }, { private: true, ...(turn && { key: turn }) });
-        if (chat) return { chat, turn: made };
+        const made = tx.create(turns, { chat: chat ?? null, words, wordsDigest, names, about, files, whole: true }, { private: true, ...(turn && { key: turn }) });
+        if (chat) {
+          tx.change(chats, chat, { last: made });
+          return { chat, turn: made };
+        }
         const key = chatOf(made);
         if (tx.fate(chats, key) !== "unknown") throw refuse("taken");
-        tx.create(chats, { title: titleOf(words), about, model: model ?? null, thinking: thinking ?? null }, { key, private: true });
+        tx.create(chats, { title: titleOf(words), about, last: made, model: model ?? null, thinking: thinking ?? null }, { key, private: true });
         tx.change(turns, made, { chat: key });
         return { chat: key, turn: made };
       },
@@ -169,13 +184,13 @@ export function chatHandlers(me: string): Handlers {
       const turn = answerOf(request), had = tx.visible.get(turns, turn);
       if (had?.$.private && had.request === request && had.after === after && had.chat === chat) return { turn, already: true };
       if (had || tx.fate(turns, turn) === "deleted") throw cannot("over");
-      if (!isActive(row.state)) {
-        const kept = tx.get(answers, request);
-        if (row.state === "answered" || kept?.state !== "writing" || kept.agent.id !== by.id || kept.agent.session !== row.run ||
-          kept.text !== words || kept.whole !== whole) throw cannot("over");
-      }
+      const kept = tx.get(answers, request);
+      if ((row.state !== "publishing" && row.state !== "failed" && row.state !== "stopped") ||
+        kept?.state !== "writing" || kept.agent.id !== by.id || kept.agent.session !== row.run ||
+        kept.text !== words || kept.whole !== whole) throw cannot("over");
       if (!words.trim()) throw refuse("empty");
       tx.create(turns, { chat, after, words, whole, request, names: [], about: [], files: [] }, { key: turn, private: true });
+      tx.change(chats, chat, { last: turn });
       return { turn, already: false };
     },
     updateChat(tx, { chat, title, ...choice }) {
@@ -205,18 +220,32 @@ export function chatHandlers(me: string): Handlers {
       return { chats: page, next: start + limit < rows.length ? page.at(-1)!.chat : null };
     },
     getChat: readChat,
-    keepReading(tx, input) {
-      if (tx.by.person !== me || tx.by.agent || ![...recording.get(tx.by) ?? []].some(allowed => JSON.stringify(allowed) === JSON.stringify(input))) {
-        throw new Refusal("not-allowed", keepReading.refuses["not-allowed"]);
-      }
-      const { request, ...rest } = input;
-      if (!tx.get(requests, request)) throw missing();
-      tx.create(readings, rest, { key: readingOf(request), private: true });
+    keepReading: {
+      async checkUndo() { throw notAllowed(); },
+      async look(input, eye) {
+        if (eye.by.person !== me || eye.by.agent || ![...recording.get(eye.by) ?? []].some(allowed => JSON.stringify(allowed) === JSON.stringify(input))) throw notAllowed();
+      },
+      do(tx, { request, sources, left, earlier }) {
+        const key = readingOf(request), saved = tx.get(readings, key);
+        if (saved) {
+          if (saved.$.private && saved.left === left && saved.earlier === earlier && JSON.stringify(saved.sources) === JSON.stringify(sources)) return;
+          throw notAllowed();
+        }
+        const row = tx.get(requests, request);
+        if (!row) throw missing();
+        if (!isActive(row.state) || tx.get(turns, answerOf(request))) throw notAllowed();
+        tx.create(readings, { sources, left, earlier }, { key, private: true });
+      },
     },
-    setNext(tx, { chat, about, files, model = null, thinking = null }) {
+    clearNext(tx, { chat }) {
+      if (tx.by.person !== me) throw missing();
+      tx.delete(nexts, nextOf(chat));
+    },
+    setNext(tx, { chat, about, files, model, thinking }) {
       if (tx.by.person !== me) throw missing();
       if (chat !== NEW) current(tx.visible, chat as ChatKey);
-      const key = nextOf(chat), had = tx.get(nexts, key), value = { about, files, model, thinking };
+      const key = nextOf(chat), had = tx.get(nexts, key);
+      const value = { about, files, ...(model !== undefined && { model }), ...(thinking !== undefined && { thinking }) };
       if (had) tx.change(nexts, key, value);
       else if (about.length || files.length || model || thinking) tx.create(nexts, value, { key });
     },
