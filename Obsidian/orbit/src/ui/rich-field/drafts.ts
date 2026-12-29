@@ -179,7 +179,7 @@ export class Writing {
     const { text, picks = [], lapsed = [], base, sending, question, at } = draft;
     this.#confirmed = draft;
     this.#pendingEdits = 0;
-    this.#editedAt = Date.parse(at);
+    this.#editedAt = at ? Date.parse(at) : 0;
     this.text = text;
     this.picks = [...picks];
     this.lapsed = [...lapsed];

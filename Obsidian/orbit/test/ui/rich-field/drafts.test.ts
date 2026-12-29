@@ -68,6 +68,17 @@ test("editor.composer: late acknowledgement never confirms later typing, even on
   assert.equal(store.events.filter(e => e.startsWith("put:end")).length, 2, "close is not another edit");
 });
 
+test("editor.composer: an undated restored draft can record a send without becoming the newest edit", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "undated"];
+  const writing = new Writing(store, key, clock);
+  writing.adopt({ key, text: "Old words", at: "" });
+  writing.sending = "send-key";
+  assert.equal(await writing.flush(), "kept");
+  const saved = await store.get(key);
+  assert.equal(saved?.sending, "send-key");
+  assert.equal(saved?.at, new Date(0).toISOString());
+});
+
 test("editor.composer: a refused deletion is retried, not reported as a clean flush", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "clear"];
   const writings = new Writings(store, clock);
