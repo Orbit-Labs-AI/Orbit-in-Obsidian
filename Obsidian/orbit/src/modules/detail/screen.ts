@@ -26,6 +26,7 @@ export class Screen implements Stage, Seat {
   desk!: Desk;
   #form: DetailForm | null = null;
   protected readonly pages = new WeakMap<Shown, PageView>();
+  readonly #blanks = new WeakMap<Blank, BlankView>();
   readonly #leaving = new Map<Shown, Promise<boolean>>();
 
   constructor(ui: Screens, writing: FieldsService, pair: Pair, near: () => Seat | null) { this.ui = ui; this.writing = writing; this.pair = pair; this.#near = near; }
@@ -109,7 +110,11 @@ export class Screen implements Stage, Seat {
   }
 
   protected viewOf(shown: Shown, life: Life): PageView | BlankView {
-    if (shown instanceof Blank) return new BlankView(this, shown, life);
+    if (shown instanceof Blank) {
+      const view = new BlankView(this, shown, life);
+      this.#blanks.set(shown, view);
+      return view;
+    }
     const view = new PageView(this, shown, life);
     this.pages.set(shown, view);
     return view;
@@ -143,7 +148,7 @@ export class Screen implements Stage, Seat {
       if (!command) return;
       event.preventDefault();
       event.stopPropagation();
-      if (top instanceof Blank) { void desk.create(top, event); return; }
+      if (top instanceof Blank) { void (this.#blanks.get(top)?.create(event) ?? desk.create(top, event)); return; }
       if (!top) return;
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);

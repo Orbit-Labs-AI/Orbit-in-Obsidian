@@ -27,6 +27,7 @@ export class Desk {
   readonly trail = state<Trail | null>(null);
   readonly waiting = state<readonly Waiting[]>([]);
   readonly at = state<string | null>(null);
+  readonly atTurn = state(0);
   readonly #ground = state<readonly Shown[]>([]);
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
@@ -102,7 +103,7 @@ export class Desk {
     if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
     const { ports: { stay } } = this, code = kind.code ?? await kind.load(), known = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)), { values: fit, unfit } = fitting(kind.data, stay.workspace.kind, { ...code.begins?.(stay, known), ...known });
     if (unfit.length) { const names = this.#names(kind, unfit); throw new Refusal("no-place", { zh: `空白页上没有地方显示：${names.zh}。`, en: `The empty page has no place for this: ${names.en}.` }); }
-    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait);
+    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait, false, this.#homes.get(kind.data.kind));
     if (byAgent && this.top) {
       await blank.keep();
       this.ports.tell({ key, title: blank.title, says: offered, blank: key });
@@ -126,7 +127,7 @@ export class Desk {
     if (!row || !kind) return false;
     if (this.#ground.peek().some(shown => shown.key === key)) return true;
     const { values, unfit } = fitting(kind.data, this.ports.stay.workspace.kind, row.values as Values, true);
-    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait, true);
+    const blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, values, this.ports.wait, true, this.#homes.get(kind.data.kind));
     if (unfit.length) { const names = this.#names(kind, unfit); blank.trouble.value = { zh: `这里没有地方显示：${names.zh}。新建时不会带上。`, en: `This page has no place for: ${names.en}. It will not be part of what you create.` }; }
     const made = row.sent ? await blank.became() : null;
     if (made) { await blank.leave(); await this.open({ item: made }); return true; }
@@ -135,7 +136,7 @@ export class Desk {
   }
   async forget(key: BlankKey): Promise<void> {
     const row = this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
-    if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true).drop();
+    if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true, this.#homes.get(kind.data.kind)).drop();
   }
 
   async create(blank: Blank, event: unknown): Promise<Key | null> {
@@ -197,17 +198,20 @@ export class Desk {
         if (this.top === top) break;
       }
       this.at.value = at;
+      if (at !== null) this.atTurn.value += 1;
       return true;
     }
     const code = kind.code ?? await kind.load(), others: Part[] = [];
     for (const other of this.#others) if (other.data.on === "every" || other.data.on.includes(kind.data.kind)) {
-      others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
+      const loaded = other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; });
+      others.push({ name: other.id, module: other.module, data: other.data, code: loaded, load: other.load });
     }
     if (this.#turn !== turn) return false;
     const page = new Page(this.ports, item, kind.data, code, others, this.#homes);
     await page.ready();
     if (this.#turn !== turn) { await page.leave(); return false; }
     this.at.value = at;
+    if (at !== null) this.atTurn.value += 1;
     this.#place(page, how === "open" && this.top ? "into" : how !== "open" && !this.top ? "open" : how);
     return true;
   }

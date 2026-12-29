@@ -1,6 +1,7 @@
 import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
+import type { Face } from "./ui.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
@@ -74,7 +75,7 @@ export interface PartData {
   readonly says?: { readonly one: Name; readonly many: Name };
   /** It stands open while one of its rows can still be ticked, until the person has folded it. */
   readonly waits?: true;
-  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
+  readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act; readonly notes?: (item: never, paths: readonly string[]) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
@@ -122,7 +123,7 @@ function sound(data: ItemData): ItemData {
 export const itemKind = <const K extends string>(kind: K) => ({
   field: <const T extends Type<any>>(type: T, more: Omit<FieldData, "type" | "write" | "fits"> & { readonly fits?: (value: Of<T>, workspace: Workspace) => boolean; readonly write?: (item: Seen<Key<K>>, change: Change<T>) => Act }) => ({ type, ...more }) as FieldData,
   part: <const C extends string = K>(more: Omit<PartData, "add" | "move"> & {
-    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act };
+    readonly add?: { readonly name: Name; readonly typed?: (item: Seen<Key<K>>, words: string, rank: string) => Act; readonly chosen?: (item: Seen<Key<K>>, all: readonly Seen<Key<C>>[], rank: string) => Act; readonly notes?: (item: Seen<Key<K>>, paths: readonly string[]) => Act };
     readonly move?: (item: Seen<Key<K>>, moved: Seen<Key<C>>, to: Moved) => Act;
   }) => more as PartData,
   item: (data: Omit<ItemData, "kind">) => sound({ kind, ...data }),
@@ -173,7 +174,7 @@ interface Shown {
   readonly lines: readonly Line[];
 }
 export type ItemNow =
-  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
+  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly whyNot?: Readonly<Record<string, Name>>; readonly open: readonly Open[] }
   | Shown & { readonly fate: "damaged" }
   | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };
@@ -183,6 +184,7 @@ export interface Row {
   readonly title: string;
   readonly item?: Seen;
   readonly to?: Key;
+  readonly path?: string;
   readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;
@@ -195,9 +197,13 @@ export interface PartCode {
   readonly draw?: Draw;
   /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
   readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
+  /** Live per-item counts for list badges (e.g. comments on a task or decision row), without coupling list modules to the part's module. */
+  readonly counts?: (stay: Stay, show: (counts: ReadonlyMap<Key, number>) => void) => Stop;
+  /** Supplies the already-linked paths and archive predicate when a part adds notes via the shared notes picker. */
+  readonly notes?: (item: Key, stay: Stay) => { readonly linked: () => readonly string[]; readonly archived?: (path: string) => boolean; readonly most?: number };
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
-export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
+export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly face?: Face; readonly refused?: Name }
 export interface ItemCode {
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;

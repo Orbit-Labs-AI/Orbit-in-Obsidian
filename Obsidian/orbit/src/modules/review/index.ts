@@ -9,6 +9,9 @@ import { askDialogDraw, openAskOperation, type MemberRoster } from "./ask-dialog
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
+import { handingIn } from "./hand-in.ts";
+import { reviewTies } from "./ties.ts";
+import { listingSteps } from "./timeline.ts";
 import { Names } from "./names.ts";
 import { page } from "./page.ts";
 import { createPaneController, openWaitingOperation } from "./panes.ts";
@@ -35,6 +38,8 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
       ...asking(context, reads),
       ...deciding(context, reads),
       ...listing(context, reads),
+      ...handingIn(context, reads),
+      ...listingSteps(context, reads),
       ...openAskOperation(context, reads),
       ...openWaitingOperation(context, reads, names, panes),
     },
@@ -43,7 +48,8 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
       "review.reference": reviewReferences(reads),
-      "review.waiting": waitingReviews(context, reads),
+      "review.ties": reviewTies(context, reads),
+      "review.waiting": waitingReviews(context, reads, names),
     },
   };
 });
