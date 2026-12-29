@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { installObsidianStub } from "../../ui/rich-field/obsidian-stub.ts";
 import { BUILT_IN, type Handoff } from "../../../src/contracts/agent.ts";
 import type { PickedItem } from "../../../src/contracts/editor.ts";
-import { asking, asks, mentionModule, noWish, recipients, TRIGGER, type Asker, type Instruction, type Known, type Offer, type Outcome, type Requests, type Send, type Stopped, type Wish } from "../../../src/contracts/mention.ts";
+import { asking, asks, mentionModule, sendings, noWish, recipients, TRIGGER, type Asker, type Instruction, type Known, type Offer, type Outcome, type Requests, type Send, type Stopped, type Wish } from "../../../src/contracts/mention.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import type { Around } from "../../../src/modules/mention/ask.ts";
 import { createMentionModule } from "../../../src/modules/mention/module.ts";
@@ -47,7 +47,7 @@ class Joint extends Bench {
     await this.pass();
     return this;
   }
-  stored(): number { return [...this.orbit.me.all(mentionModule.collections[0])].length; }
+  stored(): number { return [...this.orbit.me.all(sendings)].length; }
   box(change: Partial<Instruction> = {}, over: Partial<Send> = {}): Send {
     return { ...instruction, ...change, dropped: [], source: COMMENT, at: AT, leave: async () => { this.committed = true; }, ...over };
   }
