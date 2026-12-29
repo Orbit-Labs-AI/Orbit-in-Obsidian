@@ -33,6 +33,7 @@ const termEntry = shape({
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
   pinned: maybe(list(text(32, { zh: "交接时已接受的团队记录摘要", en: "Digest of a team record accepted before the handover" }), 1_000)),
+  acts: maybe(named(whole(1, 1e9), 5_000, text(64), { zh: "交接时名单中变动的人的各台设备已到达这里的最后一次操作", en: "The last act that had arrived from each device run of the people who came or left" })),
   erased: maybe(list(acceptedErase, 10_000)),
 });
 

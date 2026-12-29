@@ -366,6 +366,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         if (!team || over()) return ids;
         return [...new Set([...ids, ...roster.list().filter(member => member.me).flatMap(({ key }) => roster.of(baseOf(key))?.key === key ? [key, baseOf(key)] : [key])])];
       },
+      devicesOf: person => rules.devicesOf(now(), me, claims, person),
       places: () => rules.places(now(), me),
       verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
       isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,

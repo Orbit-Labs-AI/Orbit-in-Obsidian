@@ -615,6 +615,11 @@ export function signedFor(list: List, me: Me, found: Found, key: KeyText, device
   });
 }
 
+export const devicesOf = (list: List, me: Me, found: Found, person: PersonId): readonly DeviceId[] => {
+  const hers = [...list.values()].filter(row => row.answer === "yes" && row.card?.person === person), endorsed = new Set(hers.flatMap(row => [...row.card!.knows, ...row.card!.gone]));
+  return [...new Set([...person === me.person ? [me.device] : [], ...hers.map(row => row.card!.device), ...[...found.values()].flatMap(({ card }) => card.person === person && endorsed.has(card.key) ? [card.device] : [])])];
+};
+
 export function wasVouched(list: List, me: Me, key: KeyText, device: DeviceId, person: PersonId): boolean {
   const row = list.get(key);
   return row?.card?.device === device && row.card.person === person

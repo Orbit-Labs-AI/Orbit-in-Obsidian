@@ -89,7 +89,7 @@ class Write implements TeamWrite {
 
 type Proof = Pick<TeamWrite, "local" | "signedBy"> & { readonly here: boolean };
 export interface TeamStore {
-  /** Without a key this device can't check any signature. It takes team settings at their word, like every other record; rosters and rules stay closed to it. */
+  /** Without a key this device can't check any signature. It takes what the team wrote at its word, like every other record. */
   readonly canCheck: boolean;
   order(): Order;
   proof(act: Act): Proof;
@@ -183,7 +183,7 @@ export class TeamRights {
     const role = of.teamRight!, proof = this.#store.proof(act), changes = act.do.filter(change => change.in === of.id), added: string[] = [];
     for (const id of new Set(changes.map(change => change.id))) {
       const [change, second] = changes.filter(one => one.id === id), write = new Write(role, act, change!, proof);
-      const own = mine || role === "setting" && !this.#store.canCheck || personalRow(write) && proof.here && ownRow(id, act.by.person);
+      const own = mine || !this.#store.canCheck || personalRow(write) && proof.here && ownRow(id, act.by.person);
       const same = slot(slot(records, id, (): History => new Map()), act.act, (): Node[] => []);
       const copy = same.findIndex(one => one.own === own && (one.write.signedBy === write.signedBy || !one.write.signedBy || !write.signedBy) && one.write.sum === write.sum);
       if (copy >= 0 && (same[copy]!.write.signedBy || !write.signedBy)) continue;

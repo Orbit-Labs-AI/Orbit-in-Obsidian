@@ -30,8 +30,8 @@ export interface MaintainersPart {
   readonly begin: ReturnType<typeof looking<Of<typeof beginTeam.input>, void, never, boolean>>;
 }
 
-type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[]; erased?: { act: string; sum: string }[] };
-const MAX_PINNED = 1_000;
+type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[]; acts?: Record<string, number>; erased?: { act: string; sum: string }[] };
+const MAX_PINNED = 1_000, MAX_RUNS = 5_000;
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
@@ -58,6 +58,7 @@ function judgeStoreTerms(
   disputed: ReadonlySet<string>,
   person: string,
   sums: readonly string[],
+  act: string,
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -70,7 +71,8 @@ function judgeStoreTerms(
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
   if (!moves.length || moves.some(t => !t.pinned)) return null;
-  const covered = moves.map(t => sums.some(sum => t.pinned!.has(sum)));
+  const dot = act.lastIndexOf("."), run = act.slice(0, dot), number = Number(act.slice(dot + 1));
+  const covered = moves.map(t => sums.length ? sums.some(sum => t.pinned!.has(sum)) : !!t.acts && Object.hasOwn(t.acts, run) && number <= t.acts[run]!);
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
   return covered.slice(first).every(Boolean) ? moves[first]!.before.includes(person) : null;
@@ -303,7 +305,7 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? []);
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? [], wrote.act);
   };
 
   const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
@@ -447,7 +449,8 @@ export function createMaintainersPart(
         const author = resolveCanonical(write.wrote.by?.person ?? "");
         return added.includes(author) || accepted && removed.includes(author);
       }) ?? [];
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(-MAX_PINNED), ...(erased.length ? { erased } : {}) };
+      const acts = Object.assign({}, ...[...added, ...removed].flatMap(person => identity?.devicesOf?.(person) ?? []).map(device => context.heldFrom(device))) as Record<string, number>;
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(-MAX_PINNED), ...(Object.keys(acts).length ? { acts: Object.fromEntries(Object.entries(acts).slice(-MAX_RUNS)) } : {}), ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 

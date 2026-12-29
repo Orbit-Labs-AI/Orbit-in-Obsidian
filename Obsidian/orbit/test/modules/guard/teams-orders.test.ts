@@ -893,3 +893,28 @@ test("what a removed device wrote before its removal but sent too late counts on
     assert.deepEqual(observe(seat).builds, [], seat.name + " takes nothing written since");
   }
 });
+
+test("what a maintainer wrote in any record while in charge keeps her authority after she leaves, on every device; what she writes then has none", async t => {
+  const net = new Net(4903, ["admin"]);
+  const admin1 = await net.open(t, "admin", "Admin-1"), bob1 = await net.open(t, "bob", "Bob-1"), carol1 = await net.open(t, "carol", "Carol-1"), all = [admin1, bob1, carol1];
+  await net.syncAll(...all);
+  await net.trustAll(all);
+  await net.syncAll(...all);
+  await bob1.comment("before he maintains", "comment:early");
+  await net.syncAll(...all);
+  await admin1.handOver({ add: ["bob"] });
+  await net.syncAll(...all);
+  await bob1.comment("while he maintains", "comment:while");
+  await net.syncAll(...all);
+  await admin1.handOver({ remove: ["bob"] });
+  await net.syncAll(...all);
+  await bob1.comment("after he left", "comment:after");
+  await net.syncAll(...all);
+  const read = (seat: Seat) => ["early", "while", "after"].map(name => seat.maint!.maintained(seat.orbit.me.get(comments, ("comment:" + name) as never)!.$.last) === true);
+  for (const seat of all) {
+    assert.deepEqual(read(seat), [false, true, false], seat.name);
+    await seat.restart();
+    await seat.orbit.store.load(comments);
+    assert.deepEqual(read(seat), [false, true, false], seat.name + " after a restart");
+  }
+});

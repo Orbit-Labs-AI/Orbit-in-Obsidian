@@ -439,6 +439,8 @@ export interface IdentityReads {
   who(id: PersonId, written: Omit<Wrote, "by">): PersonId | null;
   author(wrote: Wrote): PersonId | null;
   mine(): readonly PersonId[];
+  /** Every device that has ever counted as this person's here, removed ones too. */
+  devicesOf?(person: PersonId): readonly DeviceId[];
   places(): readonly Place[];
   verify(purpose: string, signed: Signed): Promise<Verdict>;
   isHere(to: { readonly device: DeviceId; readonly key: KeyText }): boolean;
