@@ -25,8 +25,8 @@ const switchToChinese = async (pane: Hand) => {
   await pane.until("the language control", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select")?.innerText === "Same as Obsidian");
   await pane.until("General stops moving", () => !document.querySelector(".setting-page.is-sliding"));
   await pane.reach("the language control", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select"));
-  await pane.until("the choices", () => document.querySelector('[data-words="Simplified Chinese"]'));
-  await pane.reach("Simplified Chinese", () => document.querySelector<HTMLElement>('[data-words="Simplified Chinese"]'));
+  await pane.until("the choices", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu .orbit-menu-line")].some(one => one.innerText.trim() === "Simplified Chinese"));
+  await pane.reach("Simplified Chinese", () => [...document.querySelectorAll<HTMLElement>(".orbit-menu .orbit-menu-line")].find(one => one.innerText.trim() === "Simplified Chinese"));
   await pane.until("the chosen language", () => document.querySelector<HTMLElement>(".setting-page-content .orbit-setting-select")?.innerText === "简体中文");
 };
 const snapshot = () => hand.run(() => {
@@ -34,7 +34,7 @@ const snapshot = () => hand.run(() => {
   const said = (css: string) => document.querySelector<HTMLElement>(css)?.innerText;
   return {
     dialog: said(".orbit-dialog"), menu: said(".orbit-menu"), board: said('[data-type="orbit-board.main"] .orbit-page'), tabs: [...document.querySelectorAll<HTMLElement>(".workspace-tab-header-inner-title")].map(one => one.innerText),
-    command: app.commands.commands["orbit:task.new"].name, badge: said(".orbit-text-width-badge"),
+    command: app.commands.commands["orbit:task.new"].name, badge: (() => { const one = document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="layout.text-width-status"]'); return one ? one.innerText || one.getAttribute("aria-label") || "" : undefined; })(),
     kernel: app.plugins.plugins.orbit.running.orbit.me.say({ en: "English", zh: "中文" }),
     ribbon: [...document.querySelectorAll(".side-dock-ribbon-action")].map(el => el.getAttribute("aria-label")),
     hint: [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-placeholder")].map(one => one.textContent).join(" "),
