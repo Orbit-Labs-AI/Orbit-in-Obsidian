@@ -249,7 +249,7 @@ export function createObsidianPages(options: {
       try {
         changeEditor(cm, next, opts);
         bring(next);
-        return cm.state.doc.toString() === next;
+        return cm.state.doc.toString() === next && text() === next;
       } catch {
         return false;
       }
@@ -274,8 +274,8 @@ export function createObsidianPages(options: {
   const viewPane = (view: InternalMarkdownView, cm: Editor) => managedPane(view, cm, () => shownIn(view), next => {
     const isPreview = view.getMode?.() === "preview";
     if (!isPreview && (typeof view.data !== "string" || plain(view.data) === next)) return;
-    view.data = next;
     if (isPreview) view.setViewData?.(next, false);
+    view.data = next;
     view.loadFrontmatter?.(next);
   });
   const cardPane = (card: Card, cm: Editor) => managedPane(card, cm, () => cm.state.doc.toString(), next => {
