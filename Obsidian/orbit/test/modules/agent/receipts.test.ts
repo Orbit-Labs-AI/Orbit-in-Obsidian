@@ -58,7 +58,7 @@ test("the open and close events each recheck a doubtful receipt, elapsed time do
   let reads = 0;
   desk.notes.turn = async (_path, _origin, work) => {
     reads++;
-    const { write, then } = work({ raw: pane.text, panes: [pane] });
+    const { write, then } = work({ path: _path, raw: pane.text, panes: [pane] });
     return then(write === null);
   };
   await desk.go();
