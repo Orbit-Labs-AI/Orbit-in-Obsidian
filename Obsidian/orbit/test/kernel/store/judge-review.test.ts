@@ -70,7 +70,23 @@ test("what arrives while records are being read from the log is in the records",
   assert.deepEqual([titles(c), titles(restarted)], [titles(fresh), titles(fresh)]);
 });
 
-test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", async () => {
+test("an unlisted local log stays named while unreadable and clears on recovery", { tags: ["store.late-files"] }, async () => {
+  const a = await open(1);
+  await a.create("one");
+  const two = await a.create("two");
+  await a.save();
+  const disk = a.disk.fork(), list = disk.list.bind(disk), path = a.file(two.act!)[0]!;
+  disk.list = async folder => (await list(folder)).filter(name => name !== path);
+  disk.hook = (kind, file) => { if (kind === "read" && file === path) throw new Error("EACCES"); };
+  const b = await open(3, { disk, local: a.local.fork() });
+  assert.deepEqual(titles(b), ["one", "two"]);
+  assert.ok(b.store.log.unread.has(path));
+  delete disk.hook;
+  await b.status();
+  assert.ok(!b.store.log.unread.has(path));
+});
+
+test("a file that cannot be read for a moment while records are rebuilt is named, and its acts come back", { tags: ["store.busy-retry"] }, async () => {
   const a = await open(1);
   await a.create("one");
   await a.create("two");

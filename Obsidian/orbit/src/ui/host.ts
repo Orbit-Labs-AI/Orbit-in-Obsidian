@@ -1,8 +1,12 @@
+import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
+import type { Frame } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
+import type { Room } from "./parts/margin/layout.ts";
+import type { MarginContent } from "./parts/margin/margin.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { From } from "./press.ts";
 import type { Language, Words } from "./words.ts";
@@ -26,13 +30,14 @@ export type ModKey = "⌘" | "Ctrl";
 
 export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
 
-export interface Host {
+export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
   readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
@@ -151,28 +156,6 @@ export interface Pasting {
   /** What else could be made of it. Answers at once and asks nobody. */
   offers(pasted: Pasted): readonly PasteOffer[];
 }
-/** One card beside the text of a note. */
-export interface MarginCard {
-  readonly id: string;
-  /** Where its words begin in the text as it stands when the content is given, counted as in `Picked`; the strip takes it along while somebody types. null: it speaks of the whole note and stands at the top. */
-  readonly at: number | null;
-  /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
-  readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" };
-  readonly draw: () => Child;
-}
-/** All that stands beside one open note. */
-export interface MarginContent {
-  readonly cards: readonly MarginCard[];
-  /** The line above the cards. */
-  readonly head: () => Child;
-  /** Below the cards, such as those whose words are nowhere in the text. */
-  readonly foot?: () => Child;
-  /** This card stands exactly at its words, and the others make room. */
-  readonly first: string | null;
-  readonly width: number;
-  /** Only marks stand there. The text never moves unless this turns false, and that takes a press of the person. */
-  readonly collapsed: boolean;
-}
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
 export interface NoteMargin {
   readonly path: Live<string>;
@@ -180,17 +163,18 @@ export interface NoteMargin {
    * `free`: cards stand beside the text as it is. `moves`: the text has to make room for them, so only the person opens them.
    * `none`: a narrow pane or a phone, where nothing but marks fits.
    */
-  readonly room: Live<"free" | "moves" | "none">;
+  readonly room: Live<Room>;
   readonly ground: Ground;
   readonly life: Life;
   /** Somebody points at the strip or works in it. */
   readonly inUse: Live<boolean>;
+  /** Brings the words of this card into the window. */
   scrollTo(card: string): void;
 }
 export interface MarginOwner {
   readonly content: Live<MarginContent | null>;
-  /** A press on a mark, with the place where a slip may open. */
-  onMark(card: string, at: HTMLElement): void;
+  /** A press on a card or a mark, with the place where a slip may open; null when the person turns back to the text. */
+  onOpen(card: string | null, from: From): void;
   onWidth(width: number): void;
 }
 
@@ -210,6 +194,7 @@ export interface Screens {
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
+  visible?(view: Given<Draw, "view">): boolean;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
   /** Mounts a hairline strip at the top of every open note view. */
@@ -224,7 +209,7 @@ export interface Screens {
    * The words go in as they are; the offers of all modules stand below them in one quiet strip until somebody types on. Its coming and going is no step of undo.
    */
   pasting?(given: Pasting): End;
-  /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. */
+  /** Keeps a strip beside the text of every open note, for as long as `content` isn't null. One module has it at a time. */
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }
 declare module "../kernel/declare.ts" {

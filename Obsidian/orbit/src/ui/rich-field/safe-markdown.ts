@@ -1,5 +1,8 @@
 import type { App, Component } from "obsidian";
 import { beforeCleaning } from "../stand-ins.ts";
+import { scan } from "../../shared/markdown/blocks.ts";
+import { destination, spansIn } from "../../shared/markdown/inline.ts";
+import type { Entry } from "../../shared/markdown/source.ts";
 import { MarkdownPreviewRenderer, MarkdownRenderer } from "./internals.ts";
 
 export const BLOCKED_TAGS = new Set([
@@ -117,13 +120,6 @@ const MATH_LT = "\\lt ";
 export const SAFE_BREAK = "\u2060";
 const TAG_OR_IMAGE = /<(?=[a-z/!?])|!(?=\[)/gi;
 const BREAK_IN_LINK = /(?<=!)(?:\u2060|%E2%81%A0)(?=\[|%5B)/gi;
-const EMBED = /!\[\[(?:(?!\[\[|\]\]|!\[)[^<\n\r\u2028\u2029])+\]\]/y;
-const CONTAINERS =
-  /^(?:[ \t>]|(?:[-*+]|\d+[.)])(?=[ \t])|\[[^\]\n]\](?=[ \t])|\[[\^!][^\]\n]*\][:+-]?)*/;
-const REFERENCE = /\[((?:\\[^]|[^\[\]\\])+)\]:\s*(?:<([^>\[\]]*)>|([^\s\[\]]+))/g;
-const ITEM_OR_HEADING = /^[ \t>]*(?:[-*+]|\d+[.)]|#{1,6})(?:[ \t]|$)/;
-const HEADING = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*#{1,6}(?:[ \t]|$)/;
-
 const NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
   colon: ":",
   sol: "/",
@@ -135,27 +131,6 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = Object.freeze({
   tab: "\t",
   newline: "\n",
 });
-
-const ITEM_PREFIX =
-  /^( {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )|[ \t]))(?:\[[^\]]\][ \t]+)?/;
-const QUOTE = /^ {0,3}> ?/;
-const TAB = 4;
-const OWN_START =
-  /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)|#{1,6}(?:[ \t]|$)|`{3}|~{3}|(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
-const OWN_BLOCK = /^ {0,3}(?:>|%%(?!.*%%)|<!--(?!.*-->))/;
-const LIST_START = /^([ \t]*)(?:(?:[-*+]|\d+[.)])(?:[ \t]|$)|\[\^[^\]\s]+\]:)/;
-const INTERRUPTING_ITEM = /^ {0,3}(?:[-*+]|1[.)])[ \t]/;
-const ITEM_INDENT = /^ *(?:[-*+]|\d+[.)])(?: {1,4}(?! )| |$)/;
-const INDENTED = /^(?: {4}|\t)/;
-const HALF_INDENTED = /^ {1,3}\t/;
-const MATH_START = /^ {0,3}\$\$ *[^$]*$/;
-const MATH_END = /^[^$]*\$\$ *$/;
-const COMMENT_START = /^ {0,3}%%[^%]*$/;
-const COMMENT_END = /^[^%]*%%[ \t]*$/;
-const DEFINITION = /^[ \t]*\[(?!\^)(?:\\.|[^\]\\])+\]:/;
-const TITLE = /^\s*["'((]/;
-const OPEN_DEFINITION =
-  /^[ \t]*\[(?!\^)(?:\\.|[^\]\\])*(?:\\?$|\]:[ \t]*(?:$|(?:<[^>]*>|\S+)[ \t]+(?:"[^"]*|'[^']*|\([^)]*)$))/;
 
 export interface EscapePolicy {
   readonly math: (text: string) => string;
@@ -173,295 +148,15 @@ export interface SafeRenderOptions extends SanitizeOptions {
   readonly plainTextFastPath?: boolean;
 }
 
-interface FenceOpen {
-  readonly char: string;
-  readonly length: number;
-  readonly info: string;
-}
-
-interface OpenCodeBlock extends FenceOpen {
-  readonly kind: "code";
-  readonly marker: string;
-  readonly scope: readonly (">" | number)[];
-  readonly indent: number;
-  readonly itemStart: boolean;
-}
-
-interface CodeTrackerResult {
-  readonly open: OpenCodeBlock;
-  readonly fenceOpen: boolean;
-  readonly fenceClose: boolean;
-}
-
-type LineKind = "text" | "code" | "kept" | "math";
-
 const DEFAULT_ESCAPE_POLICY: EscapePolicy = {
   math: text => text.replaceAll("<", MATH_LT),
 };
 
-const indentOf = (text: string): number => (/^[ \t]*/.exec(text)?.[0].length ?? 0);
-const leadOf = (line: string): string => (/^ */.exec(line)?.[0] ?? "");
-const columnAfter = (column: number, char: string): number =>
-  column + (char === "\t" ? TAB - (column % TAB) : 1);
-const columnsOf = (text: string): number => Array.from(text).reduce(columnAfter, 0);
-const hasText = (line: string): boolean => /[^\s>]/.test(line);
 const referenceKey = (label: string): string =>
   label.replace(/\s+/g, " ").trim().toLowerCase().toUpperCase();
-const startsTagOrImage = (last: string, next: string): boolean =>
-  last === "!" ? next === "[" : last === "<" && TAG_START.test(next);
-const keptApart = (text: string): string => text.replace(TAG_OR_IMAGE, found => found + SAFE_BREAK);
+const keptApart = (text: string): string => text.replace(TAG_OR_IMAGE, "$&" + SAFE_BREAK);
 const codePoint = (n: number): string =>
   n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "";
-
-function parseFenceOpen(line: string): FenceOpen | null {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-  if (!m) return null;
-  const marker = m[1]!;
-  const info = m[2] ?? "";
-  if (marker[0] === "`" && info.includes("`")) return null;
-  return { char: marker[0]!, length: marker.length, info };
-}
-
-function isFenceClose(line: string, open: FenceOpen | null): boolean {
-  if (!open) return false;
-  const m = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return Boolean(m && m[1]![0] === open.char && m[1]!.length >= open.length);
-}
-
-function mathClose(text: string, from = 0, end = text.length): number {
-  for (let i = text.indexOf("$$", from); i >= 0 && i < end; i = text.indexOf("$$", i + 1)) {
-    let slashes = 0;
-    for (let j = i - 1; j >= 0 && text[j] === "\\"; j--) slashes++;
-    if (slashes % 2 === 0) return i;
-  }
-  return -1;
-}
-
-const closesMathBlock = (line: string): boolean => mathClose(line) >= 0;
-
-function opensMathBlock(line: string): boolean {
-  const opener = /^ {0,3}\$\$/.exec(line);
-  return Boolean(opener) && !closesMathBlock(line.slice(opener![0].length));
-}
-
-export function codeSpanEnd(text: string, start: number): number {
-  let open = start;
-  while (open < text.length && text[open] === "`") open++;
-  const run = open - start;
-  for (let at = text.indexOf("`", open); at >= 0; at = text.indexOf("`", at)) {
-    let close = at;
-    while (close < text.length && text[close] === "`") close++;
-    if (close - at === run) return close;
-    at = close;
-  }
-  return open;
-}
-
-function takeColumns(text: string, width: number): { readonly columns: number; readonly rest: string } {
-  let at = 0;
-  let columns = 0;
-  while (columns < width && (text[at] === " " || text[at] === "\t")) {
-    columns = columnAfter(columns, text[at++]!);
-  }
-  return { columns, rest: text.slice(at) };
-}
-
-function inContainers(
-  line: string,
-  scope: readonly (">" | number)[],
-): { readonly rest: string; readonly levels: (">" | number)[] } {
-  const levels: (">" | number)[] = [];
-  let rest = line;
-  for (const level of scope) {
-    if (level === ">") {
-      const quote = QUOTE.exec(rest);
-      if (!quote) break;
-      rest = rest.slice(quote[0].length);
-      levels.push(level);
-    } else {
-      const inner = takeColumns(rest, level);
-      const least = Math.min(level, TAB);
-      if (
-        inner.columns < least
-        && inner.rest
-        && !(inner.columns && scope[levels.length + 1] === ">" && inner.rest[0] === ">")
-      ) {
-        break;
-      }
-      rest = inner.rest;
-      levels.push(rest ? Math.min(level, Math.max(least, inner.columns)) : level);
-    }
-  }
-  return { rest, levels };
-}
-
-function leaves(
-  inside: { readonly rest: string; readonly levels: readonly (">" | number)[] },
-  scope: readonly (">" | number)[],
-  above: string,
-  open: OpenCodeBlock | null,
-): boolean {
-  if (inside.levels.length === scope.length) return false;
-  return (
-    scope.includes(">", inside.levels.length)
-    || !hasText(above)
-    || !inside.rest.trim()
-    || OWN_START.test(inside.rest)
-    || (!open && OWN_BLOCK.test(inside.rest))
-  );
-}
-
-function fenceTracker(): (line: string) => CodeTrackerResult | null {
-  let scope: (">" | number)[] = [];
-  let open: OpenCodeBlock | null = null;
-  let above = "";
-  return (line: string): CodeTrackerResult | null => {
-    const inside = inContainers(line, scope);
-    const left = leaves(inside, scope, above, open);
-    above = line;
-    if (left) open = null;
-    if (left || inside.levels.length === scope.length) scope = inside.levels;
-    const outer = scope.length;
-    let { rest } = inside;
-    if (open) {
-      const current = open;
-      const fenceClose = isFenceClose(rest, open);
-      if (fenceClose) open = null;
-      return { open: current, fenceOpen: false, fenceClose };
-    }
-    for (;;) {
-      const quote = QUOTE.exec(rest);
-      const marker = quote ?? ITEM_PREFIX.exec(rest);
-      if (!marker) break;
-      scope.push(quote ? ">" : columnsOf(marker[1]!));
-      rest = rest.slice(marker[0].length);
-    }
-    const code = parseFenceOpen(rest);
-    if (!code) return null;
-    open = {
-      ...code,
-      kind: "code",
-      marker: code.char.repeat(code.length),
-      info: code.info.trim(),
-      scope: scope.slice(),
-      indent: indentOf(rest),
-      itemStart: scope.slice(outer).some(level => level !== ">"),
-    };
-    return { open, fenceOpen: true, fenceClose: false };
-  };
-}
-
-export function codeLines(lines: readonly string[]): LineKind[] {
-  const track = fenceTracker();
-  let sure = lines[0]?.replace(/^\uFEFF/, "") !== "---";
-  let block:
-    | {
-        readonly kind: LineKind;
-        readonly lead: string | null;
-        readonly closes?: (text: string) => boolean;
-        readonly end?: RegExp;
-      }
-    | null = null;
-  let afterBlank = true;
-  let inList = false;
-  let listOpen = false;
-  let inFootnote = false;
-  let itemIndent = 0;
-  let indented = false;
-  let defined = false;
-
-  function openFence(line: string, open: OpenCodeBlock): { readonly kind: LineKind; readonly lead: string | null } {
-    const own = !open.scope.length && !open.indent;
-    const lead = open.itemStart
-      ? " ".repeat(open.scope.reduce<number>((sum, level) => sum + (typeof level === "number" ? level : 0), 0))
-      : leadOf(line);
-    const mayBeRow = !afterBlank && line.includes("|");
-    const mayBeText = open.itemStart && !afterBlank && !INTERRUPTING_ITEM.test(line);
-    if (mayBeRow || mayBeText || (open.itemStart && line.includes("\t")) || (inFootnote && !afterBlank)) {
-      sure = false;
-    }
-    return {
-      kind: own && sure ? "kept" : "code",
-      lead: own || open.scope.includes(">") || lead.length > 3 ? null : lead,
-    };
-  }
-
-  function insideFence(line: string, blank: boolean, closes: boolean): void {
-    const lead = block?.lead ?? null;
-    if (lead !== null && !blank && (closes ? leadOf(line) !== lead : !line.startsWith(lead))) {
-      sure = false;
-    }
-  }
-
-  function insideBlock(line: string, blank: boolean): LineKind {
-    const current = block!;
-    const closed = current.closes!(line);
-    if (!blank && current.lead !== null && (!line.startsWith(current.lead) || closed !== current.end!.test(line))) {
-      sure = false;
-    }
-    if (closed) block = null;
-    return current.kind;
-  }
-
-  function noteList(line: string): void {
-    const start = LIST_START.exec(line);
-    inList = Boolean(start && /^ {0,3}$/.test(start[1]!)) || (inList && /^\s/.test(line));
-    if (start) itemIndent = ITEM_INDENT.exec(line)?.[0].length ?? Infinity;
-    listOpen = Boolean(start) || (listOpen && !(afterBlank && /^\S/.test(line)));
-    inFootnote = Boolean(start?.[0].endsWith("]:")) || (inFootnote && listOpen);
-  }
-
-  function outsideBlock(line: string): LineKind {
-    if (
-      OPEN_DEFINITION.test(line)
-      || (defined && TITLE.test(line))
-      || (HALF_INDENTED.test(line) && parseFenceOpen(line.trimStart()))
-    ) {
-      sure = false;
-    }
-    defined = DEFINITION.test(line);
-    indented = INDENTED.test(line) && !inList && (afterBlank || indented);
-    if (indented) return listOpen ? "code" : "kept";
-    if (opensMathBlock(line)) {
-      const lead = leadOf(line);
-      if (!MATH_START.test(line) || (listOpen && !afterBlank && lead.length < itemIndent)) sure = false;
-      block = { kind: "math", lead, closes: closesMathBlock, end: MATH_END };
-      return "math";
-    }
-    if (COMMENT_START.test(line)) {
-      if (inFootnote && !afterBlank) sure = false;
-      block = { kind: "text", lead: leadOf(line), closes: text => text.includes("%%"), end: COMMENT_END };
-    }
-    return "text";
-  }
-
-  return lines.map((raw, index) => {
-    const line = index ? raw : raw.replace(/^\uFEFF/, "");
-    const blank = /^[ \t]*$/.test(line);
-    let kind: LineKind = "text";
-    if (block?.closes) {
-      kind = insideBlock(line, blank);
-    } else {
-      const code = track(line);
-      if (block && (!code || code.fenceOpen)) {
-        sure = false;
-        block = null;
-      }
-      if (code?.fenceOpen) block = openFence(line, code.open);
-      else if (code) insideFence(line, blank, code.fenceClose);
-      if (!blank && (!code || code.fenceOpen)) noteList(line);
-      if (code) {
-        kind = block!.kind;
-        indented = defined = false;
-      } else if (!blank) {
-        kind = outsideBlock(line);
-      }
-      if (code?.fenceClose) block = null;
-    }
-    afterBlank = /^ {0,3}$/.test(line);
-    return kind;
-  });
-}
 
 function decodeEntities(text: string): string {
   if (!text.includes("&")) return text;
@@ -506,6 +201,7 @@ export function safeUrl(
   if (options.vaultMedia && upperTag === "IMG" && lowerAttr === "src" && VAULT_MEDIA_SCHEME.test(decoded)) {
     return true;
   }
+  if (upperTag === "A" && STRICT_LINK_ATTRS.has(lowerAttr) && decoded === value && /^obsidian:\/\/orbit\?/.test(value)) return true;
   if (decoded.startsWith("//") || decoded.startsWith("\\\\")) return false;
   const m = /^([a-z][a-z0-9+.-]*):/i.exec(decoded);
   if (!m) return true;
@@ -523,231 +219,66 @@ function leavesVault(url: string, policy: EscapePolicy): boolean {
   return Boolean((/:|^[\\/]{2}/.test(address) && !SAFE_DATA_IMAGE.test(address)) || policy.blockImage?.(address));
 }
 
-function inlineMathEnd(text: string, start: number): number {
-  if (text.startsWith("$$", start)) {
-    const close = text.indexOf("$$", start + 2);
-    return close > start + 2 && text[close - 1] !== "\\" ? close + 2 : -1;
-  }
-  const first = text[start + 1];
-  if (!first || /\s|\$/.test(first)) return -1;
-  for (let at = start + 1; at < text.length && text[at] !== "\n"; at++) {
-    if (text[at] === "\\") {
-      at++;
-      continue;
-    }
-    if (text[at] === "$") {
-      return /\s/.test(text[at - 1] ?? "") || /\d/.test(text[at + 1] ?? "") ? -1 : at + 1;
-    }
-  }
-  return -1;
-}
+const escapeTags = (text: string): string => text.replace(TAG_OR_IMAGE, "&lt;");
+type References = ReadonlyMap<string, boolean>;
 
-function imageBrackets(text: string): Map<number, number> {
-  const stack: number[] = [];
-  const ends = new Map<number, number>();
-  for (let at = 0; at < text.length; at++) {
-    if (text[at] === "\\") {
-      at++;
-      continue;
-    }
-    if (text[at] === "[") stack.push(at);
-    else if (text[at] === "]" && stack.length) ends.set(stack.pop()!, at);
-  }
-  return ends;
-}
-
-function destinationAt(
-  text: string,
-  startAt: number,
-  unclosed: Set<string>,
-): { readonly url: string; readonly end: number } {
-  let at = startAt;
-  while (/\s/.test(text[at] ?? "")) at++;
-  const angle = text[at] === "<";
-  if (angle) at++;
-  const from = at;
-  let depth = 0;
-  for (; at < text.length; at++) {
-    const c = text[at]!;
-    if (c === "\\") {
-      at++;
-      continue;
-    }
-    if (angle) {
-      if (c === ">") break;
-      continue;
-    }
-    if (/\s/.test(c) || (c === ")" && !depth)) break;
-    if (c === "(") depth++;
-    if (c === ")") depth--;
-  }
-  const url = text.slice(from, at);
-  if (angle) at++;
-  while (/\s/.test(text[at] ?? "")) at++;
-  if (text[at] === '"' || text[at] === "'" || text[at] === "(") {
-    const close = text[at] === "(" ? ")" : text[at]!;
-    if (unclosed.has(close)) return { url, end: -1 };
-    for (at++; at < text.length && text[at] !== close; at++) {
-      if (text[at] === "\\") at++;
-    }
-    if (at >= text.length) unclosed.add(close);
-    at++;
-    while (/\s/.test(text[at] ?? "")) at++;
-  }
-  return { url, end: text[at] === ")" ? at + 1 : -1 };
-}
-
-function readImage(
-  text: string,
-  start: number,
-  ends: Map<number, number>,
-  references: Map<string, boolean>,
-  policy: EscapePolicy,
-  unclosed: Set<string>,
-): { readonly altEnd?: number; readonly end?: number; readonly local?: boolean } {
-  const altEnd = ends.get(start + 1);
-  const key = (from: number, to: number): string => referenceKey(text.slice(from, to));
-  if (altEnd !== undefined) {
-    const alt = key(start + 2, altEnd);
-    const { url, end } =
-      text[altEnd + 1] === "(" ? destinationAt(text, altEnd + 2, unclosed) : { url: "", end: -1 };
-    if (end > 0 && leavesVault(url, policy)) return { altEnd, end };
-    const labelEnd = text[altEnd + 1] === "[" ? ends.get(altEnd + 1) : undefined;
-    const name = (end < 0 && labelEnd !== undefined ? key(altEnd + 2, labelEnd) : "") || alt;
-    if (end < 0 && references.get(name)) return { altEnd, end: (labelEnd ?? altEnd) + 1 };
-    if (!references.get(alt) && (end > 0 || references.has(name))) return { local: true };
-  }
-  EMBED.lastIndex = start;
-  return { local: EMBED.test(text) };
-}
-
-function escapeInlineParagraph(
-  text: string,
-  references: Map<string, boolean>,
-  policy: EscapePolicy,
-): string {
+function cleanInline(text: string, references: References, policy: EscapePolicy): string {
   if (!text.includes("<") && !text.includes("![")) return text;
-  const ends = text.includes("![") ? imageBrackets(text) : null;
-  const skip = new Map<number, number>();
-  const unclosed = new Set<string>();
-  let out = "";
-  let last = "";
-  let i = 0;
-  const add = (piece: string): void => {
-    if (!piece) return;
-    out += (startsTagOrImage(last, piece[0]!) ? SAFE_BREAK : "") + piece;
-    last = piece.at(-1)!;
+  if (!policy.tag && !/[\\$`]|!\[/.test(text)) return escapeTags(text);
+  const spans = spansIn(text);
+  let omit: Map<number, number> | undefined;
+  let output = "", start = 0;
+  const put = (from: number, to: number, insert: string) => {
+    output += text.slice(start, from) + insert;
+    start = to;
   };
-  while (i < text.length) {
-    const skipTo = skip.get(i);
-    if (skipTo !== undefined) {
-      add(SAFE_BREAK);
-      i = skipTo;
-      continue;
-    }
-    const ch = text[i]!;
-    if (ch === "\\") {
-      add(text.slice(i, i + 2));
-      i += 2;
-      continue;
-    }
-    if (ch === "`") {
-      const end = codeSpanEnd(text, i);
-      add(keptApart(text.slice(i, end)));
-      i = end;
-      continue;
-    }
-    if (ch === "$") {
-      const end = inlineMathEnd(text, i);
-      if (end > 0) {
-        add(keptApart(policy.math(text.slice(i, end))));
-        i = end;
-        continue;
+  for (let at = 0; at < text.length; at = Math.max(at + 1, start)) {
+    const c = text[at]!;
+    if (c === "]") {
+      const end = omit?.get(at);
+      if (end) put(at, end, SAFE_BREAK);
+    } else if (c === "\\") {
+      const escaped = text[++at];
+      if (escaped === "!" && text[at + 1] === "[" || escaped === "<" && TAG_START.test(text[at + 1] ?? "")) {
+        put(at + 1, at + 1, SAFE_BREAK);
       }
-    }
-    if (ch === "!" && text[i + 1] === "[" && ends) {
-      const { altEnd, end, local } = readImage(text, i, ends, references, policy, unclosed);
-      if (end !== undefined && altEnd !== undefined) skip.set(altEnd, end);
-      add(end !== undefined ? SAFE_BREAK : local ? "![" : "!");
-      i += end !== undefined || local ? 2 : 1;
-      continue;
-    }
-    if (ch === "<" && TAG_START.test(text[i + 1] ?? "")) {
-      const tag = policy.tag ? /^<[^<>]*>/.exec(text.slice(i))?.[0] : undefined;
-      if (tag && policy.tag && !tag.includes("![")) {
-        add(policy.tag(tag));
-        i += tag.length;
-        continue;
+    } else if (c === "`" || c === "$") {
+      const end = (c === "$" ? spans.formulas : spans.code).get(at);
+      if (!end) continue;
+      const literal = text.slice(at, end);
+      put(at, end, keptApart(c === "$" ? policy.math(literal) : literal));
+    } else if (c === "<" && TAG_START.test(text[at + 1] ?? "")) {
+      const end = spans.htmlTags.get(at);
+      if (policy.tag && end && !text.slice(at, end).includes("![")) put(at, end, policy.tag(text.slice(at, end)));
+      else put(at, at + 1, "&lt;");
+    } else if (c === "!" && text[at + 1] === "[") {
+      const open = at + 1;
+      const after = spans.brackets.get(open);
+      if (after) {
+        const tail = spans.linkAfter(after);
+        const alt = references.size && after - open <= 1001 ? referenceKey(text.slice(open + 1, after - 1)) : "";
+        let remote: boolean | undefined;
+        if (tail.kind === "link") {
+          const link = tail.value ?? destination(text.slice(after + 1, tail.end - 1).replace(/\r\n?|\n/g, " "));
+          if (link) remote = leavesVault(link.address, policy);
+        } else {
+          remote = references.get(tail.reference === null ? alt : referenceKey(tail.reference));
+        }
+        if (remote) {
+          put(at, open + 1, SAFE_BREAK);
+          (omit ??= new Map()).set(after - 1, tail.end);
+          continue;
+        }
+        if (remote === false && !references.get(alt)) continue;
+        if (tail.end === after && text[open + 1] === "[" && spans.wikiEnd(open) === after && !/[<\u2028\u2029]|!\[/.test(text.slice(open + 2, after - 2))) {
+          at = after - 1;
+          continue;
+        }
       }
-      add("&lt;");
-    } else {
-      add(ch);
+      put(at, open, "!" + SAFE_BREAK);
     }
-    i++;
   }
-  return out;
-}
-
-function referencesOf(
-  lines: readonly string[],
-  kinds: readonly LineKind[],
-  policy: EscapePolicy,
-): Map<string, boolean> {
-  const references = new Map<string, boolean>();
-  const text = lines
-    .map((line, i) => (kinds[i] === "kept" ? "" : line.replace(CONTAINERS, "")))
-    .join("\n");
-  for (const match of text.matchAll(REFERENCE)) {
-    const key = referenceKey(match[1]!);
-    references.set(key, Boolean(references.get(key)) || leavesVault(match[2] ?? match[3] ?? "", policy));
-  }
-  return references;
-}
-
-function readLines(text: string): {
-  readonly parts: string[];
-  readonly lines: string[];
-  readonly kinds: LineKind[];
-  readonly kept: string;
-} {
-  const parts = text.split(/(\r\n|\n|\r)/);
-  const lines = parts.filter((_, index) => index % 2 === 0);
-  const kinds = codeLines(lines);
-  return { parts, lines, kinds, kept: lines.filter((_, index) => kinds[index] === "kept").join("\n") };
-}
-
-function escapeLines(
-  source: { readonly parts: readonly string[]; readonly lines: readonly string[]; readonly kinds: readonly LineKind[] },
-  policy: EscapePolicy,
-): string {
-  const { parts, lines, kinds } = source;
-  const references = referencesOf(lines, kinds, policy);
-  const out: string[] = [];
-  let chunk: string[] = [];
-  let quoted = 0;
-  const flush = (): void => {
-    if (chunk.length) {
-      out.push(escapeInlineParagraph(chunk.join(""), references, policy));
-      chunk = [];
-    }
-  };
-  lines.forEach((line, index) => {
-    const eol = parts[2 * index + 1] ?? "";
-    const kind = kinds[index]!;
-    if (kind !== "text") {
-      flush();
-      out.push(kind === "kept" ? line : keptApart(kind === "math" ? policy.math(line) : line), eol);
-      return;
-    }
-    const lead = /^[ \t>]*/.exec(line)?.[0] ?? "";
-    const depth = (lead.match(/>/g) ?? []).length;
-    if (depth !== quoted || ITEM_OR_HEADING.test(line)) flush();
-    quoted = depth;
-    chunk.push(line, eol);
-    if (/^[ \t]*$/.test(line) || HEADING.test(line)) flush();
-  });
-  flush();
-  return out.join("");
+  return output + text.slice(start);
 }
 
 export function escapeHtmlOutsideCode(
@@ -755,13 +286,35 @@ export function escapeHtmlOutsideCode(
   policy: EscapePolicy = DEFAULT_ESCAPE_POLICY,
 ): string {
   if (!markdown.includes("<") && !markdown.includes("![")) return markdown;
-  const source = readLines(markdown);
-  const escaped = escapeLines(source, policy);
-  if (!source.kept || readLines(escaped).kept === source.kept) return escaped;
-  return escapeLines(
-    { ...source, kinds: source.kinds.map(kind => (kind === "kept" ? "code" : kind)) },
-    policy,
-  );
+  if (!policy.tag && !/[\\$`\t]|!\[|~~~| {4}/.test(markdown)) return escapeTags(markdown);
+  const blocks = scan(markdown, 0, 0, { characters: 0, blocks: 0, steps: 0 }).reverse();
+  const parts: Entry[] = [], references = new Map<string, boolean>();
+  while (blocks.length) {
+    const entry = blocks.pop()!;
+    const { block, children } = entry;
+    if (children.length && block.kind !== "row") {
+      for (let i = children.length - 1; i >= 0; i--) blocks.push(children[i]!);
+      continue;
+    }
+    if (block.kind === "linkDefinition") {
+      const key = referenceKey(block.label);
+      references.set(key, !!references.get(key) || leavesVault(block.address, policy));
+    }
+    parts.push(entry);
+  }
+  let at = 0, output = "";
+  for (const { block, from, to } of parts) {
+    if (from > at) {
+      const before = markdown.slice(at, from);
+      output += before.length < 2 ? before : cleanInline(before, references, policy);
+    }
+    const text = markdown.slice(from, to);
+    if (block.kind === "code") output += keptApart(text);
+    else if (block.kind === "formula") output += keptApart(policy.math(text));
+    else output += cleanInline(text, references, policy);
+    at = to;
+  }
+  return output + cleanInline(markdown.slice(at), references, policy);
 }
 
 function urlScheme(value: string | null): string {
@@ -788,7 +341,7 @@ function sanitizeStrictNode(node: Element, tag: string, vaultMedia: boolean): bo
       node.removeAttribute(attr.name);
     } else if (STRICT_LINK_ATTRS.has(name)) {
       const scheme = urlScheme(attr.value);
-      if (scheme && !ALLOWED_PROTOCOLS.has(scheme)) {
+      if (scheme && !safeUrl(attr.value, name, tag)) {
         node.removeAttribute(attr.name);
         if (tag === "A") {
           for (const k of ["href", "data-href", "target"]) node.removeAttribute(k);

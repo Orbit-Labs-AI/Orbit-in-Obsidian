@@ -365,6 +365,11 @@ export const checkCards = operation({
   output: shape({ findings: list(shape({ id: text(80), fine: flag(), says: said, fix: maybe(shape({ operation: text(100), input: json(), name: said })) }), 50) }),
   refuses: { "no-note": noNote },
   example: { input: { note: "Reading/Links.md" } },
+  says: ({ note }, language, nameOf) => {
+    if (!note) return language === "zh" ? "检查链接卡片设置和网络状态" : "Check link card settings and network";
+    const name = note.startsWith("file:") ? nameOf(note) : note;
+    return language === "zh" ? `检查“${name}”的链接卡片` : `Check link cards of "${name}"`;
+  },
 });
 export const copyLink = operation({
   id: "card.copy-link", feature: "card.menu", does: "read", agent: "never", uses: [clipboard],

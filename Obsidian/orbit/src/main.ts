@@ -1,10 +1,11 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
-import { filesHeld } from "./contracts/guard.ts";
+import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { handback, listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
+import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { exportHost } from "./contracts/export.ts";
@@ -111,7 +112,10 @@ export default class OrbitPlugin extends Plugin {
     const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, back, device.details);
+    }), gate, sleeping, back, device.details, async () => {
+      const orbit = this.running?.orbit;
+      return orbit ? (await orbit.me.call(listDevices, {})).out : null;
+    });
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -165,14 +169,16 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
+      active.register(trackNoteCommands(this.app));
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
+        pages: () => this.#pages?.service,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -181,7 +187,9 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       const pages = createObsidianPages({
+        mobile: services.surroundings.service.form !== "computer",
         app: this.app,
+        clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
@@ -201,6 +209,7 @@ export default class OrbitPlugin extends Plugin {
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         pasting: shell.pastingExtension,
+        registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
@@ -211,7 +220,17 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      const allModules = [...services.modules, pages.module, ...modules];
+      const legacyPaths: readonly string[] = ["Collaboration", "Agent/collaboration", "Orbit/data", "Orbit/store.json"];
+      const storeService = offer(storeInspection, inspectOrbitStore(
+        () => this.#home,
+        allModules,
+        async () => {
+          const checks = await Promise.all(legacyPaths.map(async p => (await this.app.vault.adapter.exists(p)) ? p : null));
+          return checks.filter((p): p is string => p !== null);
+        },
+      ));
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -233,12 +252,40 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
+        if (modules.some(({ of }) => of.id === guardModule.id)) {
+          const guard = running.orbit.part(guardModule.id);
+          if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
+        }
+        if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
+        if (this.#closing || this.ready !== opening) return;
+        const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          if (recovered.length) shell.sayNote(recovered[0]!, recovered.length === 1
+            ? ["已恢复笔记。", "Note recovered."]
+            : [`已恢复 ${recovered.length} 篇笔记。`, `Recovered ${recovered.length} notes.`]);
+          const offerCopy = (index: number) => {
+            const copy = kept[index], more = kept.length - index - 1;
+            if (!copy || running.orbit.me.signal.aborted) return;
+            const shown = shell.sayNote(copy.path, [
+              "笔记可能被截断，已保留较完整的版本。" + (more ? `另有 ${more} 篇。` : ""),
+              "This note may be cut short. A fuller version is kept." + (more ? ` ${more} more.` : ""),
+            ], {
+              label: ["恢复此版本", "Bring it back"],
+              onPress: async ({ event }) => {
+                const press = shell.pressed(event);
+                if (!press || this.running !== running) throw new Error("Restoring a version requires a press in this window");
+                await running.orbit.me.call(restoreKept, { id: copy.id }, { press });
+                offerCopy(index + 1);
+              },
+            });
+            if (shown) void copy.told().catch(error => running.orbit.report("pages.recovery", error));
+          };
+          offerCopy(0);
           running.orbit.me.on(filesHeld, items => {
             for (const group of Map.groupBy(items, item => item.why).values()) {
               const { path, says } = group[0]!, extra = group.length - 1;

@@ -1,6 +1,14 @@
 @layer orbit.parts {
+  .orbit-item-link-pair {
+    display: inline-flex;
+    align-items: center;
+    max-inline-size: 100%;
+    vertical-align: middle;
+  }
+
   .orbit-item-link {
-    padding-block: 4px;
+    /* 24 px high at every size of type, so that links in lines below each other don't meet. */
+    padding-block: max(0px, calc((24.5px - 1.2em) / 2));
     color: var(--orbit-link);
     overflow-wrap: anywhere;
     cursor: pointer;

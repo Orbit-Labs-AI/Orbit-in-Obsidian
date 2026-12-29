@@ -27,7 +27,7 @@ test("undo a split on a shared task without needing the original step text", { t
   assert.equal(alice.get(out.tasks[0]), undefined);
 });
 
-test("A1: an agent brings no task to done: not by create, split, update, import of a file, undo or the choice in a conflict", async () => {
+test("A1: an agent brings no task to done: not by create, split, update, import of a file, undo or the choice in a conflict", { tags: ["task.status", "task.acceptance"] }, async () => {
   const { alice, key } = await two();
   await assert.rejects(alice.agent(createTask, { title: "Mine", status: "done" }), only("person-only"));
   await assert.rejects(alice.agent(createTask, { title: "Mine", subtasks: [{ title: "Part", status: "done" }] }), only("person-only"));
@@ -57,7 +57,7 @@ test("a person takes back each step: submit, cancel, reopen, archive", async () 
     assert.deepEqual([alice.get(key).status, alice.get(key).archived], [before, false], operation.id);
   }
 });
-test("A8 amended #1949: acceptance covers exact values, even when the acceptor changed them", async () => {
+test("A8 amended #1949: acceptance covers exact values, even when the acceptor changed them", { tags: ["task.acceptance"] }, async () => {
   const { alice, key } = await two();
   await alice.me(submitTask, { tasks: [key] });
   await alice.finish([key]);
@@ -73,7 +73,7 @@ test("A8: an agent's tag isn't refused because somebody else changed the priorit
   assert.deepEqual([bob.get(key).priority, bob.get(key).tags], ["high", ["print"]]);
 });
 
-test("A1: a person accepts a parent and what lies in review below it in one act, with one step to undo", async () => {
+test("A1: a person accepts a parent and what lies in review below it in one act, with one step to undo", { tags: ["task.acceptance"] }, async () => {
   const { alice, key } = await two({ subtasks: [{ title: "Pages" }, { title: "Cover" }] });
   const parts = [...alice.orbit.me.all(tasks)].filter((row: any) => row.parent === key).map((row: any) => row.key);
   await alice.agent(submitTask, { tasks: [key, ...parts], report: "All printed" }, { expect: [key, ...parts].map(id => alice.get(id).$.revision) });
@@ -94,14 +94,47 @@ test("A1: what comes below while the person reads the plan is not accepted with 
   await assert.rejects(alice.finish([key], { plan: plan.seal }), only("open-below"));
 });
 
-test("N1: canceling, archiving, reopening, and deleting ask the person first, and his yes is for this plan", async () => {
+test("an agent can reopen a canceled task without asking, and undo only its own change", async () => {
   const { alice, key } = await two();
-  for (const operation of [cancelTask, archiveTask, deleteTask])
-    await assert.rejects(alice.agent(operation, { tasks: [key] }, { key: operation.id, expect: alice.get(key).$.revision }), only("ask-first"));
+  await alice.me(cancelTask, { tasks: [key] });
+  const current = () => ({ expect: alice.get(key).$.revision });
+  const { act } = await alice.agent(reopenTask, { tasks: [key] }, current());
   assert.equal(alice.get(key).status, "todo");
-  await alice.yes(cancelTask, { tasks: [key], reason: "Not this year" }, "cancel-1", { expect: alice.get(key).$.revision });
-  await assert.rejects(alice.agent(reopenTask, { tasks: [key] }, { expect: alice.get(key).$.revision }), only("ask-first"));
+  await alice.agent(undo, { act }, current());
   assert.equal(alice.get(key).status, "canceled");
+});
+
+test("an agent can reopen a direct tick but cannot withdraw a person's acceptance, even after a later edit", async () => {
+  const { alice, key } = await two();
+  const current = () => ({ expect: alice.get(key).$.revision });
+  await alice.finish([key]);
+  assert.equal(alice.get(key).accepted, null);
+  await alice.agent(reopenTask, { tasks: [key] }, current());
+  assert.equal(alice.get(key).status, "todo");
+  await alice.agent(submitTask, { tasks: [key] }, current());
+  await alice.finish([key]);
+  assert.equal(alice.get(key).accepted, true);
+  await assert.rejects(alice.yes(reopenTask, { tasks: [key] }, "accepted", current()), only("person-only"));
+  await alice.me(updateTask, { tasks: [key], set: { title: "Changed" } });
+  await assert.rejects(alice.agent(reopenTask, { tasks: [key] }, current()), only("person-only"));
+  assert.equal(alice.get(key).status, "done");
+});
+
+test("agents can cancel, archive, restore, and delete directly with Undo", async () => {
+  const { alice, key } = await two();
+  const { act: cancelAct } = await alice.agent(cancelTask, { tasks: [key], reason: "Not this year" }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).status, "canceled");
+  await alice.agent(undo, { act: cancelAct }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).status, "todo");
+  await alice.agent(archiveTask, { tasks: [key] }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).archived, true);
+  await alice.agent(restoreTask, { tasks: [key] }, { expect: alice.get(key).$.revision });
+  assert.equal(alice.get(key).archived, false);
+  const delRev = alice.get(key).$.revision;
+  await alice.agent(deleteTask, { tasks: [key] }, { expect: delRev });
+  assert.equal(alice.get(key), undefined);
+  await alice.agent(restoreTask, { tasks: [key] }, { expect: alice.orbit.store.table(tasks).revision(key) });
+  assert.equal(alice.get(key).status, "todo");
 });
 
 test("N1: of a person and an agent who didn't know of each other the person counts, whichever is further along", async () => {
@@ -224,7 +257,7 @@ test("N3: both additions stay in tags and editors; a task has one note in which 
   }
 });
 
-test("A8: two versions of a description: neither is lost; until the kernel joins them one is shown and the other offered", async () => {
+test("A8: two versions of a description: neither is lost; until the kernel joins them one is shown and the other offered", { tags: ["task.description"] }, async () => {
   const { alice, bob, key, meet } = await two({ description: "one\n\ntwo\n\nthree" });
   await alice.me(updateTask, { tasks: [key], set: { description: "ONE\n\ntwo\n\nthree" } });
   await bob.me(updateTask, { tasks: [key], set: { description: "one\n\ntwo\n\nTHREE" } });
@@ -247,7 +280,7 @@ test("A11: the same tick told twice is one act; ticked, reopened and ticked agai
   assert.equal(alice.get(key).status, "in-review");
 });
 
-test("A11: one task is archived or its whole branch, whichever is named, and comes back", async () => {
+test("A11: one task is archived or its whole branch, whichever is named, and comes back", { tags: ["task.archive", "task.delete"] }, async () => {
   const { alice, key } = await two({ subtasks: [{ title: "Pages" }] });
   const part = [...alice.orbit.me.all(tasks)].find((row: any) => row.parent === key)!.key;
   await alice.me(archiveTask, { tasks: [key] });
@@ -301,7 +334,7 @@ test("of several that were chosen, those that would be refused stay out with the
   assert.equal(alice.get(key).status, "done");
 });
 
-test("task.default-due: createTask defaults to 7 days ahead and names the day; null, explicit day, setting 0/14, subtasks and checkbox lines follow the rule", { tags: ["task.default-due"] }, async () => {
+test("task.default-due: createTask defaults to 7 days ahead and names the day; null, explicit day, setting 0/14, subtasks and checkbox lines follow the rule", { tags: ["task.create", "task.default-due"] }, async () => {
   const { alice, key, world } = await two(), today = localDay(world.now), week = addDays(today, 7);
   const plain = (await alice.me(createTask, { title: "Default week", subtasks: [{ title: "Sub default" }] })).out;
   assert.equal(plain.due, week);

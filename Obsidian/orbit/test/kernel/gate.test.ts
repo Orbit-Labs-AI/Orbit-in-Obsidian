@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { collection, contract, implement, key, operation, Refusal, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
@@ -139,7 +139,7 @@ test("a change names what the person saw; only that is compared", { tags: ["stor
   strictEqual(orbit.store.table(tasks).get(id)?.status, "doing");
 });
 
-test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", async () => {
+test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", { tags: ["ops.undo", "store.deletion-receipts"] }, async () => {
   const { world, orbit } = await start(6), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
   const { out: { id } } = await say(me.call(postComment, { on: "page:x", text: "Fix it" }));
   const { act, out: { task } } = await say(me.call(commentToTask, { id }));
@@ -185,6 +185,43 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
     }
     strictEqual(orbit.store.log.files.size, files + 1, "only the switch itself was written");
   }
+});
+
+for (const place of ["device", "space"] as const) test(`saved callbacks for ${place} run once in order after a real commit and before immediate readers`, { tags: ["ops.request-errors"] }, async t => {
+  const rows = collection({ id: "marks", feature: "marks.add", place, key: { id: text(40) }, fields: { name: text(20) } });
+  const add = operation({ name: "marks.add", does: "write", words: { en: "Add", zh: "添加" }, input: shape({ name: text(20) }) });
+  const part = contract({ id: "marks", words: { en: "Marks", zh: "记号" }, collections: [rows], operations: { add } });
+  const seen: string[] = [], broken = new Error("listener failed");
+  const marks: Module = { of: part, load: async () => ({ default: implement(part, () => ({ operations: {
+    add: { do(tx, { name }) {
+      tx.onSaved(() => { seen.push(name); });
+      tx.onSaved(() => { throw broken; });
+      tx.onSaved(() => { seen.push("last"); });
+      if (name === "refuse") throw new Refusal("invalid", "not a mark");
+      if (name !== "nothing") tx.create(rows, { name });
+    } },
+  } })) }) };
+  const world = new World(23), mac = new Device(world, [...modules, marks], "ada"), host = mac.host.bind(mac);
+  mac.host = () => ({ ...host(), clock: { ...mac.clock, frame: async () => {} } });
+  const orbit = await mac.open();
+  t.after(() => mac.close());
+  const stop = orbit.me.live(rows, {}, values => { if (values.length) seen.push("live"); });
+  const input = { name: "chosen" };
+  await world.finish(orbit.me.call(add, input, { dry: true }));
+  await world.finish(orbit.me.call(add, { name: "nothing" }));
+  await rejects(world.finish(orbit.me.call(add, { name: "refuse" })), reason("invalid"));
+  (place === "device" ? mac.local : mac.disk).fails = 1;
+  await rejects(world.finish(orbit.me.call(add, { name: "no space" })));
+  await world.run();
+  deepStrictEqual(seen, []);
+  const options = { key: "once" };
+  await world.finish(orbit.me.call(add, input, options));
+  await world.run();
+  await world.finish(orbit.me.call(add, input, options));
+  await world.run();
+  stop();
+  deepStrictEqual(seen, ["chosen", "last", "live"]);
+  strictEqual(orbit.problems.filter(({ error }) => error === broken).length, 1);
 });
 
 test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {
@@ -243,4 +280,107 @@ test("a setting is checked by its declaration, travels as a record and has a nor
   deepStrictEqual(rows, [1]);
   end.abort();
   deepStrictEqual((await world.finish(orbit.me.call(findTasks, { words: "FIN" }))).out, { found: [id] });
+});
+
+test("undo of a 10,000-change update act completes in one act, reports kept records, and can be undone again in one step", { tags: ["ops.undo"] }, async () => {
+  const rows = collection({ id: "bulk.rows", feature: "bulk.edit", key: { key: key("row") }, fields: { title: text(100) } });
+  const name = { en: "Bulk", zh: "批量" };
+  const bulkCreate = operation({ id: "bulk.create", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ count: whole(1, 20_000) }), writes: [writes(rows, { create: true })], says: () => "create" });
+  const bulkUpdate = operation({ id: "bulk.update", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ count: whole(1, 20_000), title: text(100) }), writes: [writes(rows, { fields: ["title"] })], says: () => "update" });
+  const editOne = operation({ id: "bulk.one", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ id: key("row"), title: text(100) }), writes: [writes(rows, { fields: ["title"] })], says: () => "one" });
+  const bulkContract = contract({ id: "bulk", name, collections: [rows], operations: { bulkCreate, bulkUpdate, editOne } });
+  const bulkMod: Module = {
+    of: bulkContract,
+    load: async () => ({
+      default: implement(bulkContract, () => ({
+        operations: {
+          bulkCreate(tx, { count }) { for (let i = 0; i < count; i++) tx.create(rows, { title: "v0" }, { key: `row:${i}` }); },
+          bulkUpdate(tx, { count, title }) { for (let i = 0; i < count; i++) tx.change(rows, `row:${i}`, { title }); },
+          editOne(tx, { id, title }) { tx.change(rows, id, { title }); },
+        },
+      })),
+    }),
+  };
+  const { world, mac, orbit } = await start(74, [bulkMod]);
+  mac.disk.slow = mac.local.slow = 0;
+  await world.finish(orbit.me.call(bulkCreate, { count: 10_000 }));
+  const updated = await world.finish(orbit.me.call(bulkUpdate, { count: 10_000, title: "v1" }));
+  await world.finish(orbit.me.call(editOne, { id: "row:5000", title: "v2" }));
+  const undone = await world.finish(orbit.me.call(undo, { act: updated.act! }));
+  strictEqual(undone.out.undone, 9_999);
+  deepStrictEqual(undone.out.kept, ["bulk.rows/row:5000/title"]);
+  strictEqual(orbit.me.get(rows, "row:0")?.title, "v0");
+  strictEqual(orbit.me.get(rows, "row:5000")?.title, "v2");
+  strictEqual(orbit.me.get(rows, "row:9999")?.title, "v0");
+  const history = await world.finish(collect(orbit));
+  const undoActs = history.filter(a => a.undoes === updated.act);
+  strictEqual(undoActs.length, 1);
+  strictEqual(undoActs[0]!.do.length, 9_999);
+  const redone = await world.finish(orbit.me.call(undo, { act: undone.act! }));
+  strictEqual(redone.out.undone, 9_999);
+  deepStrictEqual(redone.out.kept, []);
+  strictEqual(orbit.me.get(rows, "row:0")?.title, "v1");
+  strictEqual(orbit.me.get(rows, "row:5000")?.title, "v2");
+  strictEqual(orbit.me.get(rows, "row:9999")?.title, "v1");
+});
+
+test("undo pressed twice walks back through prior undo acts on fields and restored creations, while keeping rivals intact", { tags: ["ops.undo"] }, async () => {
+  const { world, orbit } = await start(111), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
+  const { out: { id } } = await say(me.call(createTask, { title: "One." }));
+  const second = await say(me.call(changeTask, { id, title: "Two." }));
+  const third = await say(me.call(changeTask, { id, title: "Three." }));
+  const fourth = await say(me.call(changeTask, { id, title: "Four." }));
+
+  const u4 = await say(me.call(undo, { act: fourth.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u4.out], ["Three.", { undone: 1, kept: [] }]);
+  const u3 = await say(me.call(undo, { act: third.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u3.out], ["Two.", { undone: 1, kept: [] }]);
+  const u2 = await say(me.call(undo, { act: second.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, u2.out], ["One.", { undone: 1, kept: [] }]);
+
+  const redo2 = await say(me.call(undo, { act: u2.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, redo2.out], ["Two.", { undone: 1, kept: [] }]);
+  const backAgain = await say(me.call(undo, { act: second.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(id)?.title, backAgain.out], ["One.", { undone: 1, kept: [] }]);
+
+  const created1 = await say(me.call(createTask, { title: "Fresh" }));
+  const del1 = await say(me.call(deleteTask, { id: created1.out.id }));
+  await say(me.call(undo, { act: del1.act! }));
+  strictEqual(orbit.store.table(tasks).get(created1.out.id)?.title, "Fresh");
+  const undoCreateAfterDel = await say(me.call(undo, { act: created1.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(created1.out.id), undoCreateAfterDel.out], [undefined, { undone: 1, kept: [] }]);
+
+  const created2 = await say(me.call(createTask, { title: "Draft" }));
+  const edit2 = await say(me.call(changeTask, { id: created2.out.id, title: "Edited", due: "2027-06-01" }));
+  await say(me.call(undo, { act: edit2.act! }));
+  const undoCreateAfterEdit = await say(me.call(undo, { act: created2.act! }));
+  deepStrictEqual([orbit.store.table(tasks).get(created2.out.id), undoCreateAfterEdit.out], [undefined, { undone: 1, kept: [] }]);
+
+  const created3 = await say(me.call(createTask, { title: "Safe", body: "Keep" }));
+  const editTitle = await say(me.call(changeTask, { id: created3.out.id, title: "Tmp" }));
+  await say(me.call(changeTask, { id: created3.out.id, body: "Changed" }));
+  await say(me.call(undo, { act: editTitle.act! }));
+  const keptCreate = await say(me.call(undo, { act: created3.act! }));
+  strictEqual(keptCreate.out.undone, 0);
+  strictEqual((await say(orbit.store.archive.text(tasks, created3.out.id, "body"))).text, "Changed");
+
+  const world2 = new World(112), hub = new Hub(world2);
+  const a = new Device(world2, modules, "ada"), b = new Device(world2, modules, "ben");
+  const syncAll = async () => {
+    for (const dev of [a, b, a, b]) {
+      await world2.finish(hub.meet(dev, "sync"));
+      await world2.finish(dev.orbit.still());
+    }
+  };
+  const oa = await a.open(), ob = await b.open();
+  const base = await world2.finish(oa.me.call(createTask, { title: "Start" }));
+  await syncAll();
+  const stepA = await world2.finish(oa.me.call(changeTask, { id: base.out.id, title: "Ada-1" }));
+  const stepA2 = await world2.finish(oa.me.call(changeTask, { id: base.out.id, title: "Ada-2" }));
+  await world2.finish(oa.me.call(undo, { act: stepA2.act! }));
+  await world2.finish(ob.me.call(changeTask, { id: base.out.id, title: "Ben-rival" }));
+  await syncAll();
+  const rivalResult = await world2.finish(oa.me.call(undo, { act: stepA.act! }));
+  deepStrictEqual(rivalResult.out, { undone: 0, kept: [`tasks/${base.out.id}/title`] });
+  await a.close(); await b.close();
 });

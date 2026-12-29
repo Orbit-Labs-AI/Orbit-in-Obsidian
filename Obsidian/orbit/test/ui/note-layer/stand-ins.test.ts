@@ -72,6 +72,8 @@ function makeFakeHost() {
   const life = new Life({ win: signal(win), clock, report: err => { throw err; } });
   const host: Host = {
     language: signal("en"),
+    hands: signal({ form: "computer" as const, keyboard: "keys" as const }),
+    back: () => () => {},
     clock,
     keep: { read: () => null, write: () => true },
     icon: () => null,

@@ -427,7 +427,7 @@ export function resolveLinkPath(rawLink: string, fromPath: string, app: LinksApp
   const normalizedFrom = normalizeVaultPath(fromPath);
   const existing = (candidate: string): string | null => {
     const clean = normalizeVaultPath(candidate);
-    if (!clean) return null;
+    if (!clean || typeof app.vault?.getAbstractFileByPath !== "function") return null;
     const hit = app.vault.getAbstractFileByPath(clean);
     if (isFileLike(hit)) return hit.path;
     if (!/\.[^/.]+$/.test(clean)) {
@@ -458,7 +458,9 @@ export function resolveLinkPath(rawLink: string, fromPath: string, app: LinksApp
       if (hit) return hit;
       continue;
     }
-    const viaMeta = app.metadataCache.getFirstLinkpathDest(candidate, normalizedFrom);
+    const viaMeta = typeof app.metadataCache?.getFirstLinkpathDest === "function"
+      ? app.metadataCache.getFirstLinkpathDest(candidate, normalizedFrom)
+      : null;
     if (viaMeta) return viaMeta.path;
     const direct = existing(candidate);
     if (direct) return direct;
@@ -475,6 +477,8 @@ export function createObsidianLinks(options: {
   readonly app: LinksAppLike;
   readonly clock?: Clock;
   readonly signal: AbortSignal;
+  hasPlace?(path: string, subpath: string): boolean;
+  linkText?(path: string, from: string): string;
 }): ObsidianLinksController {
   const { app, signal } = options;
   const listeners = new Set<() => void>();
@@ -483,6 +487,8 @@ export function createObsidianLinks(options: {
   const dirtyFiles = new Set<string>();
   const fileGen = new Map<string, number>();
 
+  let started = false;
+  let available = false;
   let obsidianReady = false;
   let initialScanDone = false;
   let disposed = false;
@@ -490,7 +496,11 @@ export function createObsidianLinks(options: {
   let forward = new Map<string, readonly string[]>();
   let reverse = new Map<string, readonly string[]>();
   let drainPromise: Promise<void> | null = null;
+  let drainTimer: ReturnType<typeof setTimeout> | null = null;
+  let drainWake: (() => void) | null = null;
   let notifyScheduled = false;
+  const vaultRefs: EventRef[] = [];
+  const metaRefs: EventRef[] = [];
 
   const isComplete = (): boolean =>
     obsidianReady && initialScanDone && dirtyFiles.size === 0 && unreadable.size === 0;
@@ -572,7 +582,14 @@ export function createObsidianLinks(options: {
             await scanFile(next, gen);
             processed++;
             if (processed >= 30 || performance.now() - turnStart >= 8) {
-              await new Promise<void>(resolve => setTimeout(resolve, 0));
+              await new Promise<void>(resolve => {
+                drainWake = resolve;
+                drainTimer = setTimeout(() => {
+                  drainTimer = null;
+                  drainWake = null;
+                  resolve();
+                }, 0);
+              });
               break;
             }
           }
@@ -632,49 +649,6 @@ export function createObsidianLinks(options: {
     reverse = new Map([...rev].map(([k, v]) => [k, [...v].sort()]));
   };
 
-  const vaultRefs: EventRef[] = [
-    app.vault.on("create", file => {
-      if (TRACKED_EXT.test(file.path)) queuePath(file.path);
-      else markGraphDirty();
-    }),
-    app.vault.on("modify", file => {
-      if (TRACKED_EXT.test(file.path)) queuePath(file.path);
-    }),
-    app.vault.on("delete", file => {
-      fileGen.set(file.path, (fileGen.get(file.path) ?? 0) + 1);
-      dirtyFiles.delete(file.path);
-      rawExtras.delete(file.path);
-      unreadable.delete(file.path);
-      markGraphDirty();
-    }),
-    app.vault.on("rename", (file, oldPath) => {
-      fileGen.set(oldPath, (fileGen.get(oldPath) ?? 0) + 1);
-      dirtyFiles.delete(oldPath);
-      const prev = rawExtras.get(oldPath);
-      rawExtras.delete(oldPath);
-      if (prev) rawExtras.set(file.path, prev);
-      if (unreadable.delete(oldPath)) unreadable.add(file.path);
-      if (TRACKED_EXT.test(file.path) && !prev) queuePath(file.path);
-      markGraphDirty();
-    }),
-  ];
-
-  const metaRefs: EventRef[] = [
-    app.metadataCache.on("resolved", () => {
-      obsidianReady = true;
-      markGraphDirty();
-    }),
-    app.metadataCache.on("resolve", () => {
-      markGraphDirty();
-    }),
-    app.metadataCache.on("changed", () => {
-      markGraphDirty();
-    }),
-    app.metadataCache.on("deleted", () => {
-      markGraphDirty();
-    }),
-  ];
-
   const beginInitialScan = (): void => {
     if (disposed || signal.aborted) return;
     for (const file of app.vault.getFiles()) {
@@ -684,19 +658,84 @@ export function createObsidianLinks(options: {
     void scheduleDrain();
   };
 
-  if (app.workspace?.onLayoutReady) {
-    app.workspace.onLayoutReady(() => {
+  const ensureStarted = (): boolean => {
+    if (disposed || signal.aborted) return false;
+    if (started) return available;
+    started = true;
+    const vault = app.vault;
+    const meta = app.metadataCache;
+    if (
+      !vault || typeof vault.on !== "function" || typeof vault.getFiles !== "function"
+      || !meta || typeof meta.on !== "function" || !meta.resolvedLinks
+    ) {
+      return false;
+    }
+    available = true;
+    vaultRefs.push(
+      vault.on("create", file => {
+        if (TRACKED_EXT.test(file.path)) queuePath(file.path);
+        else markGraphDirty();
+      }),
+      vault.on("modify", file => {
+        if (TRACKED_EXT.test(file.path)) queuePath(file.path);
+      }),
+      vault.on("delete", file => {
+        fileGen.set(file.path, (fileGen.get(file.path) ?? 0) + 1);
+        dirtyFiles.delete(file.path);
+        rawExtras.delete(file.path);
+        unreadable.delete(file.path);
+        markGraphDirty();
+      }),
+      vault.on("rename", (file, oldPath) => {
+        fileGen.set(oldPath, (fileGen.get(oldPath) ?? 0) + 1);
+        dirtyFiles.delete(oldPath);
+        const prev = rawExtras.get(oldPath);
+        rawExtras.delete(oldPath);
+        if (prev) rawExtras.set(file.path, prev);
+        if (unreadable.delete(oldPath)) unreadable.add(file.path);
+        if (TRACKED_EXT.test(file.path) && !prev) queuePath(file.path);
+        markGraphDirty();
+      }),
+    );
+    metaRefs.push(
+      meta.on("resolved", () => {
+        obsidianReady = true;
+        markGraphDirty();
+      }),
+      meta.on("resolve", () => {
+        markGraphDirty();
+      }),
+      meta.on("changed", () => {
+        markGraphDirty();
+      }),
+      meta.on("deleted", () => {
+        markGraphDirty();
+      }),
+    );
+    if (app.workspace?.onLayoutReady) {
+      app.workspace.onLayoutReady(() => {
+        beginInitialScan();
+      });
+    } else {
       beginInitialScan();
-    });
-  } else {
-    beginInitialScan();
-  }
+    }
+    return true;
+  };
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
-    for (const ref of vaultRefs) app.vault.offref(ref);
-    for (const ref of metaRefs) app.metadataCache.offref(ref);
+    if (drainTimer !== null) {
+      clearTimeout(drainTimer);
+      drainTimer = null;
+    }
+    if (drainWake) {
+      const wake = drainWake;
+      drainWake = null;
+      wake();
+    }
+    for (const ref of vaultRefs.splice(0)) app.vault?.offref?.(ref);
+    for (const ref of metaRefs.splice(0)) app.metadataCache?.offref?.(ref);
     listeners.clear();
     dirtyFiles.clear();
   };
@@ -705,21 +744,34 @@ export function createObsidianLinks(options: {
 
   const service: NoteLinks = {
     get complete() {
-      return isComplete();
+      return ensureStarted() && isComplete();
     },
     usedBy(path: string): readonly string[] {
+      if (!ensureStarted()) return [];
       ensureGraph();
       return reverse.get(normalizeVaultPath(path)) ?? [];
     },
     uses(path: string): readonly string[] {
+      if (!ensureStarted()) return [];
       ensureGraph();
       return forward.get(normalizeVaultPath(path)) ?? [];
     },
     leads(link: string, from: string): string | null {
-      return resolveLinkPath(link, from, app);
+      return ensureStarted() ? resolveLinkPath(link, from, app) : null;
+    },
+    follow(link, from, mayRead) {
+      if (disposed || signal.aborted) return null;
+      const target = link.split("|", 1)[0]!.replace(/\\$/, "").trim(), hash = target.indexOf("#");
+      const path = hash === 0 ? normalizeVaultPath(from) : resolveLinkPath(target, from, app);
+      if (!path || !mayRead(path)) return null;
+      const subpath = hash < 0 ? "" : safeDecode(target.slice(hash));
+      return { path, found: !subpath || options.hasPlace?.(path, subpath) === true };
+    },
+    write(path, from) {
+      return disposed || signal.aborted ? path : options.linkText?.(path, from) ?? path;
     },
     watch(changed: () => void): Stop {
-      if (disposed || signal.aborted) return () => {};
+      if (!ensureStarted()) return () => {};
       listeners.add(changed);
       return () => {
         listeners.delete(changed);
@@ -730,6 +782,7 @@ export function createObsidianLinks(options: {
   return {
     service,
     async ready(): Promise<void> {
+      if (!ensureStarted()) return;
       while (drainPromise) await drainPromise;
       await new Promise<void>(resolve => queueMicrotask(resolve));
     },

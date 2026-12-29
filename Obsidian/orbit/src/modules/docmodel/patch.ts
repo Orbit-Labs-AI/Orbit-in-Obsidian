@@ -1,3 +1,4 @@
+import { conflictsIn } from "../../shared/markdown/conflict.ts"
 import { Edits } from "../../shared/markdown/edits.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { between, climbQuotes, limitOf, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
@@ -6,10 +7,12 @@ import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
+import { blockId } from "./pin.ts"
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
-export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
+interface FileWrite { readonly raw: string; readonly undo?: readonly Change[]; readonly rawBack?: readonly Change[] }
+export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly file?: FileWrite }
 
 class Refused extends Error { readonly refusal: Refusal; constructor(refusal: Refusal) { super(refusal.why); this.refusal = refusal } }
 
@@ -19,6 +22,7 @@ interface Step {
   readonly changes: readonly Change[]
   readonly named: readonly Span[]
   readonly inside: Span | null
+  readonly holds?: (after: MarkdownTree, moves: Edits) => boolean
   readonly cellCheck?: { readonly row: Span; readonly col: string; readonly beforeCells: readonly string[] }
   readonly fresh: readonly { readonly of: Change; readonly alone: MarkdownTree; readonly path: string; readonly ownIds?: ReadonlySet<string> }[]
   back(after: MarkdownTree, moves: Edits, landed: Landed): readonly Edit[]
@@ -106,14 +110,15 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
     if (last && tree.locate(block).from < tree.locate(last).to) continue
     if (run && last && tree.locate(last).parent === tree.locate(block).parent) run.push(block); else runs.push([block])
   }
-  if (!runs[0]) throw new Error("No block fills this range.")
-  return runs.map(run => spotOf(run)) as unknown as [Spot, ...Spot[]]
+  const [first, ...rest] = runs
+  if (!first) throw new Error("No block fills this range.")
+  return [spotOf(first), ...rest.map(run => spotOf(run))]
 }
 
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
   const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
   const limit = limitOf(edit.at)
-  if (limit && (edit.do === "replace" || edit.do === "remove")) throw new Refused({ edit: index, why: "cut" })
+  if (limit && (edit.do === "replace" || edit.do === "remove" || edit.do === "pin" || edit.do === "unpin")) throw new Refused({ edit: index, why: "cut" })
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -207,6 +212,11 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
   }
   const spot = target(edit.at, true)
   if (!spot) throw new Refused({ edit: index, why: "gone" })
+  if (edit.do === "pin" || edit.do === "unpin") {
+    const result = blockId(tree, spot, edit.text, edit.do)
+    if ("why" in result) throw new Refused({ edit: index, why: result.why })
+    return { ...result, inside: null, fresh: [] }
+  }
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
     if (edit.do !== "replace") throw new Refused({ edit: index, why: "spills" })
     if (!edit.text.isWellFormed()) throw new Refused({ edit: index, why: "broken" })
@@ -237,10 +247,14 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
     const block = spot.blocks[0], text = spot.words ? edit.text : bare(edit.text)
     if (!(spot.words ? text : text.trim())) throw new Refused({ edit: index, why: "broken" })
     const lead = loose && !spot.words && span.from > 0 ? `\n${prefix}` : ""
-    const tail = loose && !spot.words ? `\n${prefix.trimEnd()}` : ""
-    const change = { ...span, insert: `${lead}${dress(text, prefix)}${tail}` }, own = tree.locate(block).own
+    const alone = spot.words ? null : parse(text)
+    const atEnd = !loose && alone && tree.text.endsWith("\n")
+    const ending = atEnd && span.to === tree.text.length ? /\n+$/.exec(source)?.[0] ?? "" : ""
+    const outside = atEnd && alone.issues.some(issue => issue.kind.startsWith("unclosed")) && /^\n+$/.test(tree.text.slice(span.to)) ? tree.text.slice(span.to) : ""
+    const tail = loose && !spot.words ? `\n${prefix.trimEnd()}` : ending + outside
+    const change = { from: span.from, to: span.to + outside.length, insert: `${lead}${dress(text, prefix)}${tail}` }, own = tree.locate(block).own
     return {
-      changes: [change], named: [spot.words ? own : span], inside: spot.words ? own : null, fresh: spot.words ? [] : [{ of: change, alone: parse(text), path: block.kind === "row" && isRows(text) ? pathOf(tree, block) : parentPath(tree, block), ownIds: idsInSpan(tree, span) }],
+      changes: [change], named: [spot.words ? own : change], inside: spot.words ? own : null, fresh: !alone ? [] : [{ of: change, alone, path: block.kind === "row" && isRows(text) ? pathOf(tree, block) : parentPath(tree, block), ownIds: idsInSpan(tree, span) }],
       back(after, moves, landed) {
         const words = landed(change), [now, ...more] = spot.words ? [{ ...fillings(after, moves.mapPos(own.from, -1), moves.mapPos(own.to, 1))[0], words }] : fillings(after, words.from, words.to)
         return [{ do: "replace", at: placeOf(after, HERE, now!), text: source }, ...more.map(spot => ({ do: "remove" as const, at: placeOf(after, HERE, spot) }))]
@@ -326,7 +340,7 @@ function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boole
   })
 }
 
-export type PrepareRaw = (changes: readonly Change[], afterText: string) => string | null
+export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | "changed" | null
 
 interface VerifyExtra {
   readonly named?: readonly Span[]
@@ -334,6 +348,7 @@ interface VerifyExtra {
   readonly prepareRaw?: PrepareRaw
   readonly editOf?: readonly number[]
   readonly skipBackCheck?: boolean
+  readonly original?: string | undefined
   /** No region of anybody else may come into being. */
   readonly isSealed?: boolean
 }
@@ -357,10 +372,17 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
 
   const moves = Edits.of(sorted), after = reparse(tree, sorted)
+  const conflicts = extra.skipBackCheck ? 0 : conflictsIn(tree.text, tree).length
+  if (conflicts && conflictsIn(after.text, after).length >= conflicts) return { refused: [{ edit: 0, why: "in-conflict" }] }
+  const original = extra.original === after.text
+  if (!original && extra.steps) {
+    extra.steps.forEach(({ fresh }, edit) => { if (fresh.some(({ alone, ownIds }) => isBroken(tree, alone, ownIds))) refused.push({ edit, why: "broken" }) })
+    if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
+  }
   const beforeIssues = new Map<string, number>(), afterIssues = new Map<string, number>()
   for (const { kind } of tree.issues) beforeIssues.set(kind, (beforeIssues.get(kind) ?? 0) + 1)
   for (const { kind } of after.issues) afterIssues.set(kind, (afterIssues.get(kind) ?? 0) + 1)
-  if ([...afterIssues].some(([kind, count]) => count > (beforeIssues.get(kind) ?? 0))) return { refused: [{ edit: 0, why: "broken" }] }
+  if (!original && [...afterIssues].some(([kind, count]) => count > (beforeIssues.get(kind) ?? 0))) return { refused: [{ edit: 0, why: "broken" }] }
 
   /** Every other module's region must still be recognised as the exact same region with its bytes and context. */
   for (const { guard, before } of guarded) {
@@ -381,6 +403,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   const landed: Landed = change => seats.get(change)!
   if (spills(tree, after, moves, named)) return { refused: [{ edit: 0, why: "spills" }] }
   if (extra.steps) {
+    if (extra.steps.some(step => step.holds && !step.holds(after, moves))) return { refused: [{ edit: 0, why: "no-id-place" }] }
     const isSpilt = ({ inside, changes: own, cellCheck }: Step) => {
       if (!inside) return false
       const now = seatOf(inside, own, sorted, moves)
@@ -390,18 +413,19 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
       return { refused: [{ edit: 0, why: "spills" }] }
   }
 
-  let raw: string | undefined
+  let file: FileWrite | undefined
   if (extra.prepareRaw) {
     const built = extra.prepareRaw(sorted, after.text)
-    if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
-    raw = built
+    if (built === null || built === "changed") return { refused: [{ edit: 0, why: built ?? "broken" }] }
+    file = built
   }
   const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
   if (extra.steps && !extra.skipBackCheck && back.length) {
-    const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true)
-    if ("refused" in check) return { refused: [{ edit: 0, why: "spills" }] }
+    const repair = tree.issues.length > after.issues.length
+    const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true, repair ? tree.text : undefined)
+    if ("refused" in check || (repair && check.after.text !== tree.text)) return { refused: [{ edit: 0, why: "spills" }] }
   }
-  return { changes: sorted, moves, after, back, ...(raw !== undefined && { raw }) }
+  return { changes: sorted, moves, after, back, ...(file && { file }) }
 }
 
 function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
@@ -422,24 +446,23 @@ function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
   return spans
 }
 
-function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, skipBackCheck = false): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
+function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, skipBackCheck = false, original?: string): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
   let failure: Refusal = { edit: 0, why: "spills" }
   for (const loose of [false, true]) {
     const refused: Refusal[] = [], steps: Step[] = []
     edits.forEach((edit, i) => { try { steps.push(step(tree, resolve, edit, i, loose)) } catch (error) { if (!(error instanceof Refused)) throw error; refused.push(error.refusal) } })
-    steps.forEach(({ fresh }, edit) => { if (fresh.some(({ alone, ownIds }) => isBroken(tree, alone, ownIds))) refused.push({ edit, why: "broken" }) })
     if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
     const changes = steps.flatMap(s => s.changes), editOf = steps.flatMap((s, edit) => s.changes.map(() => edit))
-    const verified = verify(tree, changes, guards, { named: steps.flatMap(s => s.named), steps, editOf, ...(prepareRaw && { prepareRaw }), ...(skipBackCheck && { skipBackCheck }) })
+    const verified = verify(tree, changes, guards, { named: steps.flatMap(s => s.named), steps, editOf, original, ...(prepareRaw && { prepareRaw }), ...(skipBackCheck && { skipBackCheck }) })
     if (!("refused" in verified)) return verified
-    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed")) return verified
+    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed" || r.why === "in-conflict")) return verified
     failure = verified.refused[0]!
   }
   return { refused: [failure] }
 }
 
-export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
-  return planInternal(tree, edits, resolve, guards, prepareRaw, false)
+export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place: Place) => Proven, guards: readonly Guard[] = [], prepareRaw?: PrepareRaw, original?: string): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } {
+  return planInternal(tree, edits, resolve, guards, prepareRaw, false, original)
 }
 
 /** Module raw writes pass through the exact same pre-commit verification as `patch`. */

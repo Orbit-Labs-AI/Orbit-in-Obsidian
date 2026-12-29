@@ -1,5 +1,5 @@
-import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
+import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, signal, text, whole, writes } from "../kernel/index.ts";
+import type { Caller, Of, Operation, Origin, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -14,6 +14,8 @@ const version = (says: Words = { en: "Which text of the note this answer was mad
 
 export const noteEdit = shape({
   do: one({
+    pin: { en: "Only when requested: give this block the unique ID in text, without the caret", zh: "仅按要求为这个块写入唯一 ID，text 填 ID，不带脱字符" },
+    unpin: { en: "Remove only the matching block ID in text", zh: "只移除和 text 一致的块 ID" },
     replace: { en: "Put `text` in place of the whole block", zh: "用 text 换掉整个块" },
     remove: { en: "Take the block out", zh: "删去这个块" },
     words: { en: "Change only the words `find` inside the block into `text`; an empty `text` deletes them", zh: "只把块中的 find 改成 text；text 为空就是删去这些字" },
@@ -60,6 +62,39 @@ export const getOutline = operation({
   }),
   refuses: { "no-note": absentNote },
   example: { input: { file: "Projects/Delta.md" } },
+});
+
+const lineNumber = whole(0, 100_000_000, { en: "Line number, counting from zero", zh: "行号，从零开始" });
+export const getExcerpt = operation({
+  id: "docmodel.excerpt",
+  feature: "docmodel.excerpt",
+  does: "read",
+  agent: "may",
+  uses: [pages],
+  name: { en: "Quote a passage of a note", zh: "摘录笔记片段" },
+  what: {
+    en: "Quote the whole blocks touching the requested lines. A shortened quotation closes its code and formulas. Read with docmodel.get before editing.",
+    zh: "摘录指定行涉及的完整块。缩短摘录时会闭合代码和公式。要修改原文，请先用 docmodel.get 读取。",
+  },
+  input: shape({
+    file: noteAt,
+    line: lineNumber,
+    endLine: maybe(lineNumber),
+    budget: maybe(whole(32, 200_000, { en: "Characters in the quotation, normally 4,000", zh: "摘录字数上限，默认为 4000" })),
+  }),
+  output: shape({
+    path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
+    version: version(),
+    passage: orNull(shape({
+      line: lineNumber, endLine: lineNumber,
+      from: whole(0, 100_000_000, { en: "Start in the editor text", zh: "在编辑器原文中的起点" }),
+      to: whole(0, 100_000_000, { en: "End in the editor text, exclusive", zh: "在编辑器原文中的终点，不含该处" }),
+      markdown: text(200_000, { en: "The passage without Orbit markers", zh: "去掉 Orbit 标记的摘录" }),
+      cut: flag({ en: "Only part fits", zh: "只显示了部分原文" }),
+    })),
+  }),
+  refuses: { "no-note": absentNote },
+  example: { input: { file: "Projects/Delta.md", line: 2, endLine: 4 } },
 });
 
 export const getBlocks = operation({
@@ -118,6 +153,17 @@ export const incompleteRead = {
   zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
 };
 
+export const inConflict = {
+  en: "this note contains a merge conflict. Choose which version to keep before making other edits.",
+  zh: "这篇笔记有合并冲突。请先选择要保留的版本，再做其他修改。",
+};
+
+export const idRefusals = {
+  "bad-id": { en: "use 1 to 128 English letters, digits or hyphens for a block ID, without ^.", zh: "块 ID 请用 1 到 128 个英文字母、数字或连字符，不带 ^。" },
+  "duplicate-id": { en: "this ID occurs more than once, already belongs to another block, or the block already has a different ID. Check the existing IDs before choosing a new one.", zh: "这个 ID 重复、已属于另一个块，或该块已有其他 ID。请先核对现有 ID 再选择。" },
+  "no-id-place": { en: "the ID cannot be added or removed here without changing the Markdown. Read one complete block and check its existing ID.", zh: "在这里增删 ID 会改变 Markdown 结构。请读取单个完整块并核对已有的 ID。" },
+};
+
 export const patchNote = operation({
   id: "docmodel.patch",
   feature: "docmodel.patch",
@@ -152,6 +198,7 @@ export const patchNote = operation({
   refuses: {
     invalid: { en: "An edit lacks something or says too much.", zh: "有一处修改缺少内容或写错。" },
     cut: incompleteRead,
+    ...idRefusals,
     changed: { en: "The block was changed after it was read.", zh: "读取之后这个块已有修改。" },
     unsure: { en: "It is not certain which block is meant.", zh: "无法确定是哪个块。" },
     gone: { en: "The block is no longer in the note.", zh: "笔记中已没有这个块。" },
@@ -160,6 +207,7 @@ export const patchNote = operation({
     spills: { en: "The change would alter blocks that were not named.", zh: "这样修改会影响没有指定的块。" },
     broken: { en: "The text would break the note.", zh: "这段文字会破坏笔记的结构。" },
     managed: { en: "Orbit keeps this part of the note by itself.", zh: "这一部分由 Orbit 自行维护。" },
+    "in-conflict": inConflict,
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
     reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
@@ -168,6 +216,12 @@ export const patchNote = operation({
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
+
+export const rawBackLimit = 1_000_000;
+const originalChanges = maybe(text(rawBackLimit, {
+  en: "Original line endings for undo, omitted if the inverse exceeds 1,000,000 JSON characters.",
+  zh: "撤销时使用的原始换行符；逆向修改的 JSON 超过 1,000,000 个字符时省略。",
+}));
 
 export const intents = collection({
   id: "docmodel.intents",
@@ -184,6 +238,7 @@ export const intents = collection({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    rawBack: originalChanges,
     state: receipt,
   },
 });
@@ -204,9 +259,10 @@ export const keepIntent = operation({
     was: text(40, { en: "Version before", zh: "写入前的版本" }),
     version: text(40, { en: "Version after", zh: "写入后的版本" }),
     back: text(5_000_000, { en: "What takes it back", zh: "撤回所需的修改" }),
+    rawBack: originalChanges,
     state: receipt,
   }),
-  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "state"] })],
+  writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "rawBack", "state"] })],
 });
 
 export const dropIntent = operation({
@@ -222,8 +278,8 @@ export const dropIntent = operation({
 });
 
 export type NoteWhy =
-  | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
-  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
+  | keyof typeof idRefusals | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
+  | "in-conflict" | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {
   readonly edit: number;
@@ -284,12 +340,14 @@ export interface NoteText {
 }
 export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
 /** For what a module writes: its own operation that is running, what it was asked for, and the caller that it got. */
-export interface ManagedWork<Input = any> {
-  readonly operation: Operation<Input, any, any>;
+export interface ManagedWork<Input = unknown> {
+  readonly operation: Operation<Input, unknown, unknown>;
   readonly input: Input;
   readonly turn: Caller;
 }
+export type ManagedReceipt = NoteWritten & { readonly rawBack?: readonly NoteChange[] | undefined };
 export interface ManagedWrite {
+  readonly rawBack?: ManagedReceipt["rawBack"];
   /** Path of the note or its lasting key. */
   readonly file: string;
   /** As in docmodel.patch: written once under one key. The same key with another operation, input or note is refused as `reused`. A call that writes several times needs a key for each. */
@@ -314,7 +372,7 @@ export interface ManagedCreate {
  */
 export interface ManagedNotes {
   read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
-  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<NoteWritten>;
+  write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<ManagedReceipt>;
   /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
   create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
 }
@@ -346,6 +404,22 @@ export const noteMoments = point<Record<never, never>, NoteMoments>({
   id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
 });
 
+export interface BlockAt { readonly index: number; readonly kind: string; readonly from: number; readonly to: number }
+export type BlockChange =
+  | { readonly is: "added"; readonly now: BlockAt }
+  | { readonly is: "removed"; readonly was: BlockAt }
+  | { readonly is: "changed" | "moved"; readonly was: BlockAt; readonly now: BlockAt; readonly moved: boolean };
+export interface BlocksChanged {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly saved: boolean;
+  readonly changes: readonly BlockChange[];
+}
+export const blocksChanged = signal<BlocksChanged>({
+  id: "docmodel.blocks-changed", feature: "docmodel.told-once",
+  name: { en: "Blocks changed in a note", zh: "笔记中的块已变化" },
+});
+
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
@@ -353,7 +427,8 @@ export const docmodelModule = contract({
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
-  operations: { dropIntent, getBlocks, getOutline, patchNote, keepIntent },
+  signals: [blocksChanged],
+  operations: { dropIntent, getExcerpt, getBlocks, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),

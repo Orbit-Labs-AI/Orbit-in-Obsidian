@@ -23,6 +23,18 @@
     cursor: pointer;
   }
 
+  /* As flat as the word of a Picker, with the ground a little wider than the date. */
+  .orbit-date-field-trigger {
+    flex: 0 1 auto;
+    margin-inline-start: -10px;
+    padding-inline: 10px;
+    border-radius: var(--orbit-round);
+  }
+
+  .orbit-date-field-trigger:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+    background: var(--orbit-touched);
+  }
+
   .orbit-date-field-trigger[data-empty],
   .orbit-date-field-trigger[aria-disabled="true"] {
     color: var(--orbit-soft);
@@ -69,7 +81,8 @@
   .orbit-date-field-slip-phrase:focus-visible {
     outline: none;
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    border-radius: 0;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-date-field-slip-phrase::placeholder {
@@ -107,23 +120,20 @@
     min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding: 2px 8px;
-    border-radius: var(--radius-s);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+    border-radius: var(--orbit-round);
+    color: var(--orbit-here);
+    font-size: var(--orbit-text);
     cursor: pointer;
   }
 
   .orbit-date-field-slip-quick-btn:hover,
   .orbit-date-field-slip-rep-btn:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
+    background: var(--orbit-touched);
   }
 
   .orbit-date-field-slip-quick-btn[data-on],
   .orbit-date-field-slip-rep-btn[data-on] {
-    background: var(--orbit-near);
-    color: var(--orbit-here);
-    font-weight: 600;
+    background: var(--orbit-chosen);
   }
 
   .orbit-date-field-slip-cal {

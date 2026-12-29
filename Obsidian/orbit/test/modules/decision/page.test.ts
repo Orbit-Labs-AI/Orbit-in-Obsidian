@@ -14,7 +14,7 @@ let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof 
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]); });
 after(() => { chrome?.close(); files?.close(); });
 
-const PAPER = { question: "Which paper for the cover?", options: [{ words: "120 g lightweight paper", for: ["A fifth cheaper"] }, { words: "140 g matte coated paper" }, { words: "128 g coated paper for the plates only" }], voters: ["p-lin", "p-shen", "p-marta", "p-jonas"] };
+import { PAPER } from "./page/paper.ts";
 const text = () => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText;
 /** Every answer as it can be read: its state, words, count and names. */
 const answers = () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-answers-answer")].map(one => {
@@ -151,6 +151,60 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await press("Undo");
     await until((key: DecisionKey, start: TaskKey, stop: TaskKey) => !votes.row(key).outcome && votes.status(start) === "todo" && votes.status(stop) === "todo", key, start, stop);
     await shows("Tie: you choose among the answers that are tied.");
+  }));
+
+  test("a changed task stops the whole decision, keeps the edited reason and can be reviewed in place", { tags: ["decision.apply"] }, t => use(t, async ({ screen, open, press, shows, until }) => {
+    const [key, stop] = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), stop = await votes.task({ title: "Compare quotes", prerequisites: [key] });
+      await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      await votes.prepare(key, 1, "Keep it", { cancel: [stop] });
+      return [key, stop] as const;
+    }, PAPER);
+    await open(key);
+    await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value === "Keep it");
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.key("End");
+    await screen.type(" for later.");
+    await screen.run((key: TaskKey) => votes.rename(key, "Order paper"), stop);
+    await press("Decide");
+    await shows("Order paper");
+    await until((key: DecisionKey, stop: TaskKey) => !votes.row(key).outcome && votes.status(stop) === "todo" && document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value === "Keep it for later.", key, stop);
+    await press("Decide");
+    await until((stop: TaskKey) => votes.status(stop) === "canceled", stop);
+    strictEqual((await screen.run((key: DecisionKey) => votes.get(key), key)).reason, "Keep it for later.");
+  }));
+
+  test("the person breaking a tie gets an editable answer and reason with the proposed changes; Decide carries them out and Undo restores both", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, read, picture, until }) => {
+    const [key, start, stop] = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), start = await votes.task({ title: "Order the paper", prerequisites: [key] }), stop = await votes.task({ title: "Compare quotes", prerequisites: [key] });
+      await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      await votes.prepare(key, 1, "A better finish", { start: [start], cancel: [stop] });
+      return [key, start, stop] as const;
+    }, PAPER);
+    await open(key);
+    await shows("Tie: you choose among the answers that are tied.");
+    deepStrictEqual((await read()).map(one => one.split("|", 1)[0]), ["off", "on", "out"]);
+    await shows("Starts 1 task, cancels 1");
+    await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value === "A better finish");
+    await picture("prepared-tie");
+    await answer(0);
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.key("End");
+    await screen.type(" for the cover.");
+    await screen.run((key: DecisionKey) => votes.prepare(key, 1, "A later draft"), key);
+    await shows("Starts 1 task, cancels 1");
+    await press("Decide");
+    await until((a: TaskKey, b: TaskKey) => votes.status(a) === "in-progress" && votes.status(b) === "canceled", start, stop);
+    await shows("prepared by you");
+    await shows("2 dependent tasks");
+    const result = await screen.run((key: DecisionKey) => votes.get(key), key);
+    strictEqual(result.reason, "A better finish for the cover.");
+    deepStrictEqual(result.outcome?.options, [result.options[0]!.id]);
+    strictEqual(result.proposal, undefined);
+    await press("Undo");
+    await until((key: DecisionKey, a: TaskKey, b: TaskKey) => !votes.row(key).outcome && votes.status(a) === "todo" && votes.status(b) === "todo", key, start, stop);
   }));
 
   test("whoever is named breaks a tie, also where a vote asks for more than half; the others read who it is and choose nothing", { tags: ["decision.tie-breaker"] }, t => use(t, async ({ screen, open, shows, read }) => {

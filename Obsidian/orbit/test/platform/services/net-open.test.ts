@@ -37,7 +37,7 @@ async function controller(desktop: boolean, signal: AbortSignal, maxConcurrent: 
 const refused = async (work: Promise<unknown>) => {
   const error = await work.then(() => assert.fail("it was answered"), (reason: unknown) => reason);
   assert.ok(error instanceof Refusal, String(error));
-  return { code: error.code, sent: (error as { sent?: unknown }).sent, says: error.says };
+  return { code: error.code, detail: error.detail, sent: (error as { sent?: unknown }).sent, says: error.says };
 };
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
@@ -91,16 +91,17 @@ for (const desktop of [true, false]) {
       const url = await serve(t, (_, res) => { res.writeHead(status, { location: other }); res.end(); });
       const { made, open } = await service(desktop);
       for (const headers of [{ "x-api-key": "SECRET" }, { accept: "text/plain" }]) {
-        const { code, sent, says } = await refused(open(url, never, { method: "POST", body: "question", headers }));
+        const { code, sent, says, detail } = await refused(open(url, never, { method: "POST", body: "question", headers }));
         assert.deepEqual([code, sent], ["failed", undefined]);
         assert.match(says.en, /leads to another address/);
+        assert.deepEqual(detail, { redirect: true });
       }
       assert.equal(made.stats.active, 0);
     }
     assert.equal(reached, 0);
   });
 
-  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, async t => {
+  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, { tags: ["host.unknown-outcome"] }, async t => {
     const url = await serve(t, (req, res) => { if (req.url === "/mute") return void req.socket.destroy(); res.write("half"); setTimeout(() => res.destroy(), 20); });
     const { made, open } = await service(desktop);
     assert.partialDeepStrictEqual(await refused(open(url + "mute")), { code: "failed", sent: undefined });
@@ -243,6 +244,35 @@ for (const desktop of [true, false]) test(`a body that is a function is asked on
   assert.deepEqual([asked, arrived.at(-1)], [2, "asked again"], "the same request made again asks again");
 });
 
+for (const desktop of [true, false]) test(`a GET rechecks the account when a slot opens and never sends a body (${desktop ? "desktop" : "phone"})`, async t => {
+  const arrivals: string[] = [], held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
+  const url = await serve(t, async (req, res) => {
+    arrivals.push(req.method + ":" + await rest(req));
+    entered.resolve();
+    await held.promise;
+    res.end("ok");
+  });
+  const { open, made } = await service(desktop, 1);
+  const first = open(url).then(({ out }) => rest(out));
+  await entered.promise;
+  let same = true, checks = 0;
+  const body = () => {
+    checks++;
+    if (!same) throw new Refusal("account", "The account changed");
+    return undefined;
+  };
+  const second = refused(open(url, never, { method: "GET", body }));
+  assert.equal(checks, 0);
+  same = false;
+  held.resolve();
+  await first;
+  assert.partialDeepStrictEqual(await second, { code: "account", sent: false });
+  assert.deepEqual([made.stats.starts, checks, arrivals], [1, 1, ["GET:"]]);
+  same = true;
+  assert.equal(await rest((await open(url, never, { method: "GET", body })).out), "ok");
+  assert.deepEqual([made.stats.active, checks, arrivals], [0, 2, ["GET:", "GET:"]]);
+});
+
 test("a function is asked neither for an address that is refused nor after a stop", async () => {
   const { open } = await service(true), stop = new AbortController(), body = (): string => assert.fail("it was asked");
   assert.partialDeepStrictEqual(await refused(open("file:///etc/hosts", never, { method: "POST", body })), { code: "invalid", sent: false });
@@ -250,7 +280,7 @@ test("a function is asked neither for an address that is refused nor after a sto
   assert.partialDeepStrictEqual(await refused(open(NOWHERE, stop.signal, { method: "POST", body })), { code: "stopped", sent: false });
 });
 
-test("only a request that found no connection says that nothing was sent", async t => {
+test("only a request that found no connection says that nothing was sent", { tags: ["host.unknown-outcome"] }, async t => {
   const { made, open } = await service(true);
   const closed = tcp.createServer().listen(0, "127.0.0.1");
   await once(closed, "listening");
@@ -268,7 +298,7 @@ test("only a request that found no connection says that nothing was sent", async
   assert.equal(made.stats.active, 0);
 });
 
-test("a second request on a connection that is already open counts as sent when it breaks", async t => {
+test("a second request on a connection that is already open counts as sent when it breaks", { tags: ["host.unknown-outcome"] }, async t => {
   let asked = 0;
   const url = await serve(t, (req, res) => { if (++asked === 1) res.end("first"); else req.socket.destroy(); });
   const { open } = await service(true);
@@ -277,7 +307,7 @@ test("a second request on a connection that is already open counts as sent when 
   assert.equal(asked, 2);
 });
 
-test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", async () => {
+test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", { tags: ["host.unknown-outcome"] }, async () => {
   const { open } = await service(false);
   assert.partialDeepStrictEqual(await refused(open(NOWHERE)), { code: "failed", sent: undefined });
 });

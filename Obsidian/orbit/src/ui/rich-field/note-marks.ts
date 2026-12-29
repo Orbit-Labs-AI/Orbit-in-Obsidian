@@ -1,4 +1,4 @@
-import { EditorSelection, StateEffect, StateField, type Extension, type Range, type Text as CMText } from "@codemirror/state";
+import { EditorSelection, StateEffect, StateField, Transaction, type Extension, type Range, type Text as CMText } from "@codemirror/state";
 import { BlockType, Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type {
   ContributedNoteMarks,
@@ -14,7 +14,6 @@ import type {
 import type { Life } from "../life.ts";
 import { standInMarks, type StandInMark } from "../note-layer/stand-ins.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
-import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
 import { fieldLife } from "./ports.ts";
@@ -42,7 +41,7 @@ interface Watcher {
   stop?: () => void;
 }
 
-class MarkWatchers {
+export class MarkWatchers {
   readonly #owners = new Map<string, Watcher>();
   readonly #calls: EditorCalls;
   readonly #remove: (owner: string) => void;
@@ -71,7 +70,11 @@ class MarkWatchers {
     for (const id of this.#owners.keys()) this.#drop(id);
   }
 
-  sync(items: readonly ContributedNoteMarks[], create: (owner: ContributedNoteMarks) => MarkSurface): void {
+  sync(
+    items: readonly ContributedNoteMarks[],
+    create: (owner: ContributedNoteMarks) => MarkSurface,
+    checkSource?: () => boolean,
+  ): void {
     for (const id of this.#owners.keys()) {
       if (!items.some(item => item.id === id)) this.#drop(id);
     }
@@ -89,7 +92,7 @@ class MarkWatchers {
         get version() { return version(); },
         set: (marks, source) => {
           if (!active()) return false;
-          if (source !== this.#version) {
+          if (checkSource?.() === false || source !== this.#version) {
             this.#calls.fault(id, "set", new Error("Note marks require the current source version"));
             return false;
           }
@@ -113,7 +116,7 @@ class MarkWatchers {
     }
   }
 
-  changed(spans: readonly NoteSpan[], step: NoteEditStep): void {
+  changed(spans: readonly NoteSpan[], step?: NoteEditStep): void {
     this.#version = Symbol();
     for (const [id, watcher] of this.#owners) {
       for (const notify of [...watcher.change]) this.#calls.run(id, "onChange", () => notify(spans, step));
@@ -144,7 +147,7 @@ const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly m
 const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
-const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
+export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
 function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -159,7 +162,7 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-class MarkBadgeWidget extends WidgetType {
+export class MarkBadgeWidget extends WidgetType {
   readonly #ownerId: string;
   readonly #markId: string;
   readonly #badge: NoteMarkBadge;
@@ -184,7 +187,10 @@ class MarkBadgeWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
+    return this.render(view.dom.ownerDocument);
+  }
+
+  render(doc: Document): HTMLElement {
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "orbit-note-mark-badge";
@@ -199,14 +205,8 @@ class MarkBadgeWidget extends WidgetType {
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }
-    if (this.#badge.text) {
-      const span = doc.createElement("span");
-      span.textContent = this.#badge.text;
-      button.appendChild(span);
-    }
-    if (this.#badge.label) {
-      setAccessibleLabel(button, this.#badge.label, button);
-    }
+    if (this.#badge.text) button.setAttribute("data-orbit-text", this.#badge.text);
+    if (this.#badge.label) button.setAttribute("data-orbit-label", this.#badge.label);
     return button;
   }
 
@@ -215,7 +215,7 @@ class MarkBadgeWidget extends WidgetType {
   }
 }
 
-function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
+export function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
   return {
     ...sanitizeAttrs(mark.attrs),
     "data-orbit-mark-owner": ownerId,
@@ -507,7 +507,7 @@ function textNodesOf(root: HTMLElement): Text[] {
   return out;
 }
 
-function overWords(el: HTMLElement, event: MouseEvent): boolean {
+export function overWords(el: HTMLElement, event: MouseEvent): boolean {
   const contains = (rects: DOMRectList) => {
     for (const r of rects) {
       if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;
@@ -692,12 +692,17 @@ export function createNoteMarksExtension(runtime: NoteMarksRuntime): Extension {
         if (!this.#watchers.size) return;
         if (update.docChanged) {
           this.#effects.map(update.changes);
-          const fromDisk = update.transactions.length > 0 && update.transactions.every(tr => tr.isUserEvent("orbit.sync"));
-          if (!fromDisk) {
-            const changed: NoteSpan[] = [];
-            update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
-            this.#watchers.changed(changed, update.changes.desc);
-          }
+          const changed: NoteSpan[] = [];
+          update.changes.iterChangedRanges((_fromA, _toA, from, to) => changed.push({ from, to }));
+          const desc = update.changes.desc;
+          const written = update.transactions.filter(tr => tr.docChanged);
+          const disk = written.some(tr => tr.isUserEvent("orbit.sync") || tr.annotation(Transaction.remote));
+          const editor = written.length > 0 && written.every(tr => ["input", "delete", "move", "undo", "redo"].some(kind => tr.isUserEvent(kind)));
+          this.#watchers.changed(changed, disk || editor ? {
+            origin: disk ? "disk" : "editor",
+            mapPos: (at, side) => desc.mapPos(at, side),
+            get invertedDesc() { return desc.invertedDesc; },
+          } : desc);
         }
         if (update.viewportChanged || update.geometryChanged) this.#watchers.viewport();
       }

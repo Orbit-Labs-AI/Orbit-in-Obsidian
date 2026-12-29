@@ -11,7 +11,8 @@ import {
 import { explain } from "../answers.ts";
 import { faultOf, goneTitles, sayIssue } from "../says.ts";
 import type { Read } from "../seat.ts";
-import { holds, untied } from "../ties.ts";
+import { holds } from "../ties.ts";
+import { prepare } from "./prepare.ts";
 
 export interface NamedRef {
   readonly key: string;
@@ -85,6 +86,12 @@ const WORDS = {
 
 const pair = (name: Name): Words => [name.zh, name.en];
 
+const CUT_COPY: Readonly<Record<Tie["kind"], { readonly button: (from: string) => Words; readonly says: Name }>> = {
+  blocks: { button: from => fill(WORDS.cutBlocks, { from }), says: { zh: WORDS.cutDoneBlocks[0], en: WORDS.cutDoneBlocks[1] } },
+  parent: { button: from => fill(WORDS.cutParent, { from }), says: { zh: WORDS.cutDoneParent[0], en: WORDS.cutDoneParent[1] } },
+  related: { button: () => WORDS.cutRelated, says: { zh: WORDS.cutDoneRelated[0], en: WORDS.cutDoneRelated[1] } },
+};
+
 export function impactWords(direct: number, frees: number, affects: number): Words | null {
   const zh: string[] = [];
   const en: string[] = [];
@@ -104,54 +111,31 @@ export function impactWords(direct: number, frees: number, affects: number): Wor
   return [`${zh.join("，")}。`, `${en.join(", ")}.`];
 }
 
-function collectSubtree(read: Read, root: TaskKey): { readonly subtree: Set<string>; readonly hasChild: Uint8Array } {
-  const { tasks, index, parents } = read.graph.relations;
-  const n = tasks.length;
-  const hasChild = new Uint8Array(n);
-  const rootIdx = index.get(root);
-  if (rootIdx === undefined) return { subtree: new Set([root]), hasChild };
-  const children: number[][] = Array.from({ length: n }, () => []);
-  for (let i = 0; i < n; i += 1) {
-    const p = parents[i]!;
-    if (p >= 0) {
-      children[p]!.push(i);
-      hasChild[p] = 1;
-    }
-  }
-  const subtree = new Set<string>([root]);
-  const queue = [rootIdx];
-  for (let head = 0; head < queue.length; head += 1) {
-    for (const c of children[queue[head]!]!) {
-      subtree.add(tasks[c]!.id);
-      queue.push(c);
-    }
-  }
-  return { subtree, hasChild };
-}
-
 export function describeTask(read: Read, task: TaskKey): TaskDescription | null {
   const row = read.rows.get(task);
   const info = read.graph.task(task);
   const explained = explain(read, task);
   if (!row || !info || !explained) return null;
 
-  const { tasks, index } = read.graph.relations;
+  const { tasks, index, children } = prepare(read.graph);
   const selfIdx = index.get(task);
   let partsDone = 0, partsAll = 0;
   let isParent = false;
-  const { subtree, hasChild } = collectSubtree(read, task);
+  const subtree = new Set<string>([task]);
   if (selfIdx !== undefined) {
-    for (const id of subtree) {
-      if (id === task) continue;
-      const idx = index.get(id);
-      if (idx === undefined) continue;
-      const t = tasks[idx]!;
-      if (!hasChild[idx] && t.state !== "dropped") {
-        partsAll += 1;
-        if (t.state === "done") partsDone += 1;
+    const queue = [selfIdx];
+    for (let head = 0; head < queue.length; head += 1) {
+      for (const c of children[queue[head]!]!) {
+        const t = tasks[c]!;
+        subtree.add(t.id);
+        queue.push(c);
+        if (!children[c]!.length && t.state !== "dropped") {
+          partsAll += 1;
+          if (t.state === "done") partsDone += 1;
+        }
+        const r = read.rows.get(t.id as TaskKey);
+        if (r && !r.archived && !closed(r)) isParent = true;
       }
-      const r = read.rows.get(id as TaskKey);
-      if (r && !r.archived && !closed(r)) isParent = true;
     }
   }
 
@@ -259,25 +243,15 @@ export const TaskExplanation = component({
         ? h(StateMark, { key: `fault-mark-${idx}`, state: "failed", label: entry.text })
         : sentence(entry.text, {}, "side");
       if (cut && holds(cut, read) && mayCut(cut)) {
-        const fromTitle = read.title(cut.from) ?? cut.from;
-        const label = cut.kind === "blocks"
-          ? fill(WORDS.cutBlocks, { from: fromTitle })
-          : cut.kind === "parent"
-            ? fill(WORDS.cutParent, { from: fromTitle })
-            : WORDS.cutRelated;
-        const says: Name = cut.kind === "blocks"
-          ? { zh: WORDS.cutDoneBlocks[0], en: WORDS.cutDoneBlocks[1] }
-          : cut.kind === "parent"
-            ? { zh: WORDS.cutDoneParent[0], en: WORDS.cutDoneParent[1] }
-            : { zh: WORDS.cutDoneRelated[0], en: WORDS.cutDoneRelated[1] };
+        const copy = CUT_COPY[cut.kind];
         parts.push(h(ActionRow, { key: `fault-${idx}`, label: pair(faultLabels[entry.fault.is]) }, [
           line,
           h(Button, {
             key: "cut",
             icon: "x",
             tone: "quiet",
-            label,
-            onPress: ({ event }) => onCut(cut, says, event),
+            label: copy.button(read.title(cut.from) ?? cut.from),
+            onPress: ({ event }) => onCut(cut, copy.says, event),
           }),
         ]));
       } else {
@@ -302,19 +276,14 @@ export const TaskExplanation = component({
     }
   }
 
-  if (desc.dependents.length) {
-    parts.push(sentence(WORDS.waitsForIt, {}, "side"));
-    for (const dep of desc.dependents) {
-      parts.push(sentence(["{item}", "{item}"], { item: linkOf(dep) }));
-    }
-  }
+  const pushLinks = (into: Child[], heading: Words, refs: readonly NamedRef[]) => {
+    if (!refs.length) return;
+    into.push(sentence(heading, {}, "side"));
+    for (const ref of refs) into.push(sentence(["{item}", "{item}"], { item: linkOf(ref) }));
+  };
 
-  if (desc.partDependents.length) {
-    parts.push(sentence(WORDS.partDirect, {}, "side"));
-    for (const dep of desc.partDependents) {
-      parts.push(sentence(["{item}", "{item}"], { item: linkOf(dep) }));
-    }
-  }
+  pushLinks(parts, WORDS.waitsForIt, desc.dependents);
+  pushLinks(parts, WORDS.partDirect, desc.partDependents);
 
   if (desc.chain) {
     parts.push(sentence(WORDS.deciding, {}, "side"));
@@ -355,12 +324,7 @@ export const TaskExplanation = component({
 
   const directWaitKeys = new Set(desc.waits.map(w => w.key));
   const distinctRoots = desc.roots.filter(r => r.key !== desc.key && !(desc.waits.length === 1 && directWaitKeys.has(r.key)));
-  if (distinctRoots.length) {
-    folded.push(sentence(WORDS.roots, {}, "side"));
-    for (const root of distinctRoots) {
-      folded.push(sentence(["{item}", "{item}"], { item: linkOf(root) }));
-    }
-  }
+  pushLinks(folded, WORDS.roots, distinctRoots);
 
   if (desc.parent) {
     if (desc.parent.due && desc.parent.due !== desc.ownDue) {
@@ -407,7 +371,3 @@ export const TaskExplanation = component({
 
   return parts;
 });
-
-export function cutAction(tie: Tie, read: Read, may: (what: ReturnType<typeof untied>) => boolean) {
-  return untied(tie, read, may);
-}

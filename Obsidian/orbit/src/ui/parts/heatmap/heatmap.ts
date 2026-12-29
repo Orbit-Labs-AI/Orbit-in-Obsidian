@@ -1,14 +1,13 @@
-import { createElement, createRef } from "preact";
+import { createElement } from "preact";
+import { buildCalendar, MONTHS, type HeatDay, type HeatInstead } from "../../chart-dates.ts";
+import { chartFrame } from "../../chart-frame.ts";
 import {
-  buildCalendar,
   clamp,
-  createTextMeasurer,
   formatValue,
   heatScale,
-  readChartFont,
   round1,
   truncateText,
-  type ChartFont,
+  type HeatScale,
   type ValueFormat,
 } from "../../charts.ts";
 import { component, state } from "../../component.ts";
@@ -16,10 +15,9 @@ import { composing } from "../../layers.ts";
 import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
-import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export type HeatInstead = { readonly value: number; readonly unit: Words };
-export type HeatDay = { readonly date: string; readonly value: number | null; readonly instead?: HeatInstead };
+export type { HeatDay, HeatInstead } from "../../chart-dates.ts";
+
 export type HeatAxis = { readonly id: string; readonly label: Words; readonly short?: Words };
 export type HeatCell = { readonly row: number; readonly col: number; readonly value: number | null };
 export type HeatPicked = { readonly row: number; readonly col: number; readonly key: string; readonly label: Words; readonly value: number | null; readonly instead?: HeatInstead };
@@ -27,10 +25,6 @@ export type HeatSelected = string | { readonly row: number; readonly col: number
 
 const WEEKDAYS: readonly Words[] = [
   ["一", "Mon"], ["二", "Tue"], ["三", "Wed"], ["四", "Thu"], ["五", "Fri"], ["六", "Sat"], ["日", "Sun"],
-];
-const MONTHS: readonly Words[] = [
-  ["1月", "Jan"], ["2月", "Feb"], ["3月", "Mar"], ["4月", "Apr"], ["5月", "May"], ["6月", "Jun"],
-  ["7月", "Jul"], ["8月", "Aug"], ["9月", "Sep"], ["10月", "Oct"], ["11月", "Nov"], ["12月", "Dec"],
 ];
 const WORDS = {
   less: ["少", "Less"],
@@ -87,46 +81,23 @@ export const Heatmap = component({
     frozen: ["静态导出", "Frozen export"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>();
-  const width = state(540);
-  const font = state<ChartFont>({ px: 13, family: "sans-serif" });
+  const frame = chartFrame(ui, 540);
   const focus = state<{ row: number; col: number } | null>(null);
   const offset = state(0);
-  const tableMode = state(false);
-  let watching: Element | null = null;
-  let stopSize: (() => void) | null = null;
-
-  const syncFont = (el: Element) => {
-    const next = readChartFont(el);
-    const cur = font.peek();
-    if (Math.abs(next.px - cur.px) > 0.05 || next.family !== cur.family) font.value = next;
-  };
-
-  ui.drawn(() => {
-    const el = root.current;
-    if (!el) return;
-    syncFont(el);
-    if (el === watching) return;
-    stopSize?.();
-    watching = el;
-    const measured = Math.round(el.getBoundingClientRect().width);
-    if (measured > 0) width.value = measured;
-    stopSize = ui.life.size(el, size => {
-      syncFont(el);
-      const next = Math.round(size.width);
-      if (next > 0 && Math.abs(next - width.peek()) > 2) width.value = next;
-    });
-  });
 
   return ({ title, unit, format, mode, days = [], rows = [], columns = [], cells = [], selected, tone, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
-    const curFont = font.value;
-    const fontPx = curFont.px;
-    const measure = createTextMeasurer(root.current, curFont);
-    const boxW = Math.max(160, Math.min(width.value, 960));
-    const compact = boxW < 440;
+    const { boxW, compact, fontPx, measure } = frame.metrics();
     const fmtOpts = format ? { format } : {};
     const fmtVal = (v: number | null | undefined) => formatValue(v, lang, fmtOpts);
+    const scaleKey = (scale: HeatScale, anyActive: boolean) => createElement("div", ui.at("scale"),
+      createElement("span", ui.at("scale-label"), ui.say("less")),
+      ...[0, ...scale.stops].map((stop, lv) => createElement("span", {
+        key: `s-${lv}`,
+        ...ui.at("swatch", { level: lv, tone }),
+        title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
+      })),
+      createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""));
 
     if (mode === "calendar") {
       const cal = buildCalendar(days);
@@ -216,51 +187,33 @@ export const Heatmap = component({
         }
       }
 
-      const swatchStops = [0, scale.stops[0], scale.stops[1], scale.stops[2], scale.stops[3]];
       const inputDays = cal.cells.filter(c => c.inInput).reverse();
 
       return createElement("section", {
         ...ui.at(undefined, { mode: "calendar", tone, loading, empty: !loading && !badDatesOnly && !anyActive, frozen }),
-        ref: root,
+        ref: frame.root,
         role: "group",
         "aria-labelledby": ui.id("title"),
       },
-        createElement("header", ui.at("head"),
-          createElement("div", ui.at("titles"),
-            createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-            !badDatesOnly && createElement("div", ui.at("scale"),
-              createElement("span", ui.at("scale-label"), ui.say("less")),
-              ...swatchStops.map((stop, lv) => createElement("span", {
-                key: `s-${lv}`,
-                ...ui.at("swatch", { level: lv, tone }),
-                title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
-              })),
-              createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
-          !frozen && !loading && totalWeeks > 0 && createElement("div", ui.at("tools"),
-            maxOff > 0 && !tableMode.value && createElement("span", ui.at("nav"),
-              createElement("button", {
-                type: "button",
-                ...ui.at("nav-btn"),
-                disabled: back >= maxOff,
-                onClick: () => { offset.value = clamp(back + Math.max(4, Math.floor(shownWeeks / 2)), 0, maxOff); },
-              }, ui.say("earlier")),
-              createElement("button", {
-                type: "button",
-                ...ui.at("nav-btn"),
-                disabled: back <= 0,
-                onClick: () => { offset.value = clamp(back - Math.max(4, Math.floor(shownWeeks / 2)), 0, maxOff); },
-              }, ui.say("later"))),
-            createElement(UnfoldingAction, {
-              icon: "table-2",
-              label: tableMode.value ? WORDS.asChart : WORDS.asTable,
-              pressed: tableMode.value,
-              onPress: () => { tableMode.value = !tableMode.value; },
-            }))),
+        frame.header(title, !badDatesOnly && scaleKey(scale, anyActive), !frozen && !loading && totalWeeks > 0,
+          maxOff > 0 && !frame.table && createElement("span", ui.at("nav"),
+            createElement("button", {
+              type: "button",
+              ...ui.at("nav-btn"),
+              disabled: back >= maxOff,
+              onClick: () => { offset.value = clamp(back + Math.max(4, Math.floor(shownWeeks / 2)), 0, maxOff); },
+            }, ui.say("earlier")),
+            createElement("button", {
+              type: "button",
+              ...ui.at("nav-btn"),
+              disabled: back <= 0,
+              onClick: () => { offset.value = clamp(back - Math.max(4, Math.floor(shownWeeks / 2)), 0, maxOff); },
+            }, ui.say("later")))),
         loading
           ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
           : badDatesOnly
             ? createElement("p", { ...ui.at("error"), role: "alert" }, ui.say("badDates"))
-            : tableMode.value && !frozen
+            : frame.table && !frozen
               ? createElement("div", ui.at("table-wrap"),
                   createElement("table", ui.at("table"),
                     createElement("thead", null,
@@ -437,37 +390,18 @@ export const Heatmap = component({
       if (focus.peek() === null) focus.value = startMatrixFocus();
     };
 
-    const swatchStops = [0, scale.stops[0], scale.stops[1], scale.stops[2], scale.stops[3]];
-
     return createElement("section", {
       ...ui.at(undefined, { mode: "matrix", tone, loading, empty: !loading && !missingAxes && !anyActive, frozen }),
-      ref: root,
+      ref: frame.root,
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      createElement("header", ui.at("head"),
-        createElement("div", ui.at("titles"),
-          createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-          !missingAxes && createElement("div", ui.at("scale"),
-            createElement("span", ui.at("scale-label"), ui.say("less")),
-            ...swatchStops.map((stop, lv) => createElement("span", {
-              key: `s-${lv}`,
-              ...ui.at("swatch", { level: lv, tone }),
-              title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
-            })),
-            createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
-        !frozen && !loading && nRows > 0 && nCols > 0 && createElement("div", ui.at("tools"),
-          createElement(UnfoldingAction, {
-            icon: "table-2",
-            label: tableMode.value ? WORDS.asChart : WORDS.asTable,
-            pressed: tableMode.value,
-            onPress: () => { tableMode.value = !tableMode.value; },
-          }))),
+      frame.header(title, !missingAxes && scaleKey(scale, anyActive), !frozen && !loading && nRows > 0 && nCols > 0),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : missingAxes
           ? createElement("p", { ...ui.at("error"), role: "alert" }, ui.say("missingAxes"))
-          : tableMode.value && !frozen
+          : frame.table && !frozen
             ? createElement("div", ui.at("table-wrap"),
                 createElement("table", ui.at("table"),
                   createElement("thead", null,

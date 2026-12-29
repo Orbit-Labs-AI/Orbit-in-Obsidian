@@ -1,0 +1,45 @@
+import { openItem, type Act } from "../../contracts/detail.ts";
+import { openInbox } from "../../contracts/inbox.ts";
+import { words, type Matter } from "../../contracts/notify.ts";
+import type { Banners } from "../../contracts/services.ts";
+import { digest, type Context } from "../../kernel/index.ts";
+import { toast, type Screens } from "../../ui/index.ts";
+import { help } from "./check.ts";
+
+type Toast = ReturnType<typeof toast>;
+
+export function messages(context: Context) {
+  const active = new Set<Toast>();
+  context.defer(() => { for (const note of active) note.close(); });
+  return (note: Toast) => {
+    for (const old of active) if (!old.open) active.delete(old);
+    active.add(note);
+  };
+}
+
+export function tell(track: (note: Toast) => void, context: Context, ui: Screens | undefined, system: Banners | undefined, preview: boolean, group: readonly Matter[], opens: () => Promise<Act | undefined>) {
+  const first = group[0]!, single = group.length === 1;
+  const sentence = first.private ? context.say(words.private) : first.says;
+  const body = !single ? context.say(words.more, { first: sentence, n: group.length - 1 })
+    : !first.private && preview && first.words ? sentence + "\n" + first.words : sentence;
+  const tag = digest(context.device + first.matter);
+  const pressed = () => {
+    if (!context.signal.aborted) context.work.once("open:" + tag, "now", async caller => {
+      const act = single && await opens();
+      if (act) await caller.call(act.by, act.input);
+      else if (single && first.item) await caller.call(openItem, { item: first.item });
+      else await caller.call(openInbox, {});
+    });
+  };
+  if (system) return system.show({ title: "Orbit", body, tag, pressed }, context.signal);
+  if (!ui) return false;
+  const note = toast(ui.here, { key: tag, text: [body, body], action: { label: [words.open.zh, words.open.en], onPress: pressed } });
+  track(note);
+  return true;
+}
+
+export function refusal(track: (note: Toast) => void, ui: Screens | undefined, system?: Banners) {
+  if (!ui?.here || !system) return;
+  const steps = help(system);
+  track(toast(ui.here, { key: "notify.refused", text: [words.refused.zh, words.refused.en], detail: [steps.zh, steps.en], tone: "warn" }));
+}

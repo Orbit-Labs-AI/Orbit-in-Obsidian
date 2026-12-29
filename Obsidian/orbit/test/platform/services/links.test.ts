@@ -214,6 +214,28 @@ test("extractCanvasLinks reads file nodes and markdown/reference/HTML links insi
   assert.throws(() => extractCanvasLinks("{ not json"));
 });
 
+test("a link checks headings and block IDs only in notes the reader may know, without scanning the vault", { tags: ["lint.links", "lifecycle.link-marks"] }, () => {
+  const fake = makeFakeApp(), stop = new AbortController(), asked: string[] = [];
+  fake.put("Coast/Harbour.md", "# High tide");
+  fake.put("Private/Log.md", "One ^secret");
+  const ctrl = createObsidianLinks({
+    app: fake.app, signal: stop.signal,
+    hasPlace(path, part) { asked.push(path + part); return part === "#High tide" || part === "#^marker"; },
+    linkText: (path, from) => from.startsWith("Coast/") ? "Harbour" : path,
+  });
+  const may = (path: string) => !path.startsWith("Private/");
+  const check = (name: string) => ctrl.service.follow(name, "Coast/Here.md", may);
+  assert.equal(check("Private/Log#^secret"), null);
+  assert.equal(check("Gone#^secret"), null);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(check("Harbour#High%20tide"), { path: "Coast/Harbour.md", found: true });
+  assert.deepEqual(check("Harbour#^marker"), { path: "Coast/Harbour.md", found: true });
+  assert.deepEqual(check("Harbour#Gone"), { path: "Coast/Harbour.md", found: false });
+  assert.equal(ctrl.service.write("Coast/Harbour.md", "Coast/Here.md"), "Harbour");
+  stop.abort();
+  assert.equal(check("Harbour"), null);
+});
+
 test("vault.links merges Obsidian resolvedLinks with reference, HTML and canvas links and stays incomplete until ready", { tags: ["lifecycle.link-marks"] }, async () => {
   const world = new World(1);
   const device = new Device(world, []);
@@ -337,4 +359,57 @@ test("dynamic file creation, edits, renames and deletions update extra links and
   assert.deepEqual(ctrl.service.usedBy("future.png"), []);
 
   ctrl.dispose();
+});
+
+test("createObsidianLinks starts lazily with zero reads or listeners before asked, and stays fail-closed when metadataCache is absent", { tags: ["lifecycle.link-marks"] }, async () => {
+  const world = new World(4);
+  const device = new Device(world, []);
+  const stop = new AbortController();
+  let getFilesCalls = 0;
+  let readCalls = 0;
+  let layoutWaiters = 0;
+  const fake = makeFakeApp();
+  fake.put("A.md", '<img src="pic.png">');
+  fake.put("pic.png", "png");
+  fake.resolvedLinks["A.md"] = {};
+  fake.fireLayoutReady();
+  const wrappedApp: LinksAppLike = {
+    vault: {
+      ...fake.app.vault,
+      getFiles: () => { getFilesCalls++; return fake.app.vault.getFiles(); },
+      cachedRead: f => { readCalls++; return fake.app.vault.cachedRead!(f); },
+    },
+    metadataCache: fake.app.metadataCache,
+    workspace: {
+      layoutReady: true,
+      onLayoutReady: cb => { layoutWaiters++; cb(); },
+    },
+  };
+
+  const ctrl = createObsidianLinks({ app: wrappedApp, clock: device.clock, signal: stop.signal });
+  assert.deepEqual(fake.listenerCounts(), { vault: 0, meta: 0 });
+  assert.equal(getFilesCalls, 0);
+  assert.equal(readCalls, 0);
+  assert.equal(layoutWaiters, 0);
+
+  await ctrl.ready();
+  assert.equal(ctrl.service.complete, true);
+  assert.equal(layoutWaiters, 1);
+  assert.ok(getFilesCalls >= 1);
+  assert.equal(readCalls, 1);
+  assert.deepEqual(ctrl.service.usedBy("pic.png"), ["A.md"]);
+  ctrl.dispose();
+  assert.deepEqual(fake.listenerCounts(), { vault: 0, meta: 0 });
+
+  const bare = createObsidianLinks({
+    app: { vault: { on() {}, offref() {} } } as unknown as LinksAppLike,
+    clock: device.clock,
+    signal: new AbortController().signal,
+  });
+  assert.equal(bare.service.complete, false);
+  assert.deepEqual(bare.service.usedBy("pic.png"), []);
+  assert.deepEqual(bare.service.uses("A.md"), []);
+  assert.equal(bare.service.leads("pic.png", "A.md"), null);
+  await bare.ready();
+  bare.dispose();
 });

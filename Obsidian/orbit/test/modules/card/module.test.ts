@@ -427,7 +427,10 @@ test("card requests follow live Orbit language changes via surroundingsChanged a
 
   const snap = (language: "zh" | "en"): Surroundings => ({
     language,
+    platform: "mac",
+    system: "mac",
     form: "computer",
+    macKeys: true,
     dark: false,
     fontSize: 16,
     timeZone: "UTC",

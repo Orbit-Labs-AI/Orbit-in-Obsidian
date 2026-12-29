@@ -71,34 +71,61 @@ const shut = async (screen: Screen) => { for (let turn = 0; turn < 3 && await sc
 const tap = async (screen: Screen, point: { x: number; y: number }) => { await screen.touch("touchStart", point); await screen.touch("touchEnd"); await screen.rest(60); };
 
 export const toasts: readonly Proof[] = [
-  { name: "a finger on the count or card never presses the button underneath its edge", async run({ screen }) {
+  { name: "only a person dismissing a toast fires closed, once for the cross or Escape", async run({ screen }) {
+    await screen.size(360, 740);
+    await screen.run(stand);
+    await screen.run(() => {
+      const w = window as unknown as Did & { say(name: string, more: object): { close(): void } };
+      const say = (name: string) => w.say(name, { key: "one", closed: () => w.did.push(name) });
+      say("withdrawn").close();
+      say("replaced");
+      say("expired");
+    });
+    await wait(screen, 60);
+    assert.deepEqual(await texts(screen), []);
+    assert.deepEqual(await did(screen), []);
+    for (const name of ["action", "escape", "cross"]) {
+      await screen.run((name: string) => {
+        const w = window as unknown as Did & { say(name: string, more: object): void };
+        w.say(name, { closed: () => w.did.push("closed:" + name) });
+      }, name);
+      await screen.rest(60);
+      if (name === "action") await press(screen, 1);
+      else if (name === "escape") {
+        await screen.run(() => { document.querySelector<HTMLElement>(".orbit-toast .orbit-button")!.focus(); });
+        await screen.key("Escape");
+      } else await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.rest(60);
+      assert.deepEqual(await texts(screen), []);
+      assert.deepEqual(await did(screen), [name === "action" ? name : "closed:" + name]);
+    }
+  } },
+  { name: "a finger on the card never presses the button underneath its edge", async run({ screen }) {
     await screen.size(360, 740);
     await screen.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await screen.run(stand);
     await say(screen, "一", "二");
     await screen.rest(160);
     const hits: string[][] = [];
-    for (const selector of [".orbit-toast-waiting", ".orbit-toast-card"]) {
-      const point = await screen.run((selector: string) => {
-        const { left, top, width } = document.querySelector(selector)!.getBoundingClientRect(), x = left + width / 2;
-        const under = document.createElement("button");
-        under.id = "under";
-        under.textContent = "Archive";
-        under.onclick = () => { (window as unknown as Did).did.push("view"); };
-        document.body.append(under);
-        under.style.cssText = `position:fixed;left:${x - 40}px;top:${top - 39}px;width:80px;height:35px;z-index:10`;
-        return { x, y: top + 2 };
-      }, selector);
-      await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
-      await screen.touch("touchEnd");
-      await screen.rest(100);
-      hits.push(await did(screen));
-      await tap(screen, { x: point.x, y: point.y - 25 });
-      hits.push(await did(screen));
-      await screen.run(() => document.querySelector("#under")!.remove());
-      await tap(screen, await screen.at(".orbit-toast-card .orbit-unfolding-action"));
-    }
-    assert.deepEqual(hits, [[], ["view"], [], ["view"]]);
+    const point = await screen.run(() => {
+      const { left, top, width } = document.querySelector(".orbit-toast-card")!.getBoundingClientRect(), x = left + width / 2;
+      const under = document.createElement("button");
+      under.id = "under";
+      under.textContent = "Archive";
+      under.onclick = () => { (window as unknown as Did).did.push("view"); };
+      document.body.append(under);
+      under.style.cssText = `position:fixed;left:${x - 40}px;top:${top - 39}px;width:80px;height:35px;z-index:10`;
+      return { x, y: top + 2 };
+    });
+    await screen.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...point, radiusX: 10, radiusY: 10 }] });
+    await screen.touch("touchEnd");
+    await screen.rest(100);
+    hits.push(await did(screen));
+    await tap(screen, { x: point.x, y: point.y - 25 });
+    hits.push(await did(screen));
+    await screen.run(() => document.querySelector("#under")!.remove());
+    await tap(screen, await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    assert.deepEqual(hits, [[], ["view"]]);
   } },
   { name: "a finger just inside a message presses nothing beside or below it, also where the message has its own buttons near the edge", async run({ screen }) {
     await screen.size(360, 740);
@@ -134,8 +161,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await did(screen), []);
     await tap(screen, await screen.at(".orbit-toast-card:last-child .orbit-button"));
     assert.deepEqual(await did(screen), ["二"]);
-    await tap(screen, await screen.at(".orbit-toast-card .orbit-button"));
-    assert.deepEqual(await did(screen), ["一"]);
+    assert.deepEqual(await texts(screen), []);
   } })),
   { name: "a click on the button of a dialog that has just opened does that alone, although a message with an Undo stood in this corner", async run({ screen }) {
     await screen.run(stand);
@@ -165,7 +191,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual([await standing(screen), await line(screen)], [[], null]);
     await back(screen);
     await screen.rest(40);
-    assert.deepEqual(await standing(screen), ["已归档一 bottom right", "已归档二 bottom right"]);
+    assert.deepEqual(await standing(screen), ["已归档二 bottom right"]);
     await wait(screen, 7);
     assert.deepEqual(await standing(screen), ["已归档二 bottom right"]);
     for (const [spots, corner] of [[CORNERS.slice(0, 1), "bottom left"], [CORNERS.slice(0, 2), "top left"], [CORNERS.slice(0, 3), "top right"], [[], "bottom right"]] as const) {
@@ -178,20 +204,26 @@ export const toasts: readonly Proof[] = [
     }
     await wait(screen, 11);
   } },
-  { name: "of several messages as many stand in a corner as fit there, the newest first, and the others wait", async run({ screen }) {
+  { name: "one notice avoids both a dialog title and its actions and waits when no corner is free", async run({ screen }) {
     await screen.run(stand);
     await screen.run(front);
-    await cover(screen, "right:30px;bottom:100px", LEFT, "left:30px;top:100px", "right:30px;top:30px");
+    await cover(screen, RIGHT, LEFT, "right:30px;top:30px");
+    await screen.run(() => {
+      const title = document.createElement("h2");
+      title.className = "modal-title";
+      title.textContent = "Export the autumn count";
+      title.style.cssText = "position:absolute;left:20px;top:10px;width:350px;height:80px;margin:0";
+      document.querySelector(".modal")!.append(title);
+    });
     await say(screen, "一", "二", "三");
-    await screen.rest(40);
-    assert.deepEqual([await standing(screen), await line(screen)], [["已归档三 bottom right"], null]);
-    await screen.click(await screen.at(".orbit-toast-card:last-child .orbit-unfolding-action"));
-    await screen.rest(40);
-    assert.deepEqual(await standing(screen), ["已归档二 bottom right"]);
+    await screen.rest(70);
+    assert.deepEqual([await standing(screen), await line(screen)], [[], null]);
     await back(screen);
+    await screen.rest(70);
+    assert.deepEqual(await standing(screen), ["已归档三 bottom right"]);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
     await screen.rest(40);
-    assert.deepEqual(await standing(screen), ["已归档一 bottom right", "已归档二 bottom right"]);
-    await wait(screen, 11);
+    assert.deepEqual(await texts(screen), []);
   } },
   { name: "it is asked again when the window or what stands in it changes: a button that comes, a dialog that is moved, a list that scrolls", async run({ screen }) {
     await screen.run(stand);
@@ -250,7 +282,10 @@ export const toasts: readonly Proof[] = [
     await screen.run(stand);
     await screen.run(front);
     await screen.run(asking);
-    await screen.run(() => { const own = window as unknown as { say(name: string, more?: object): void }; own.say("一"); own.say("二", { action: undefined }); });
+    await screen.run(() => { (window as unknown as { say(name: string, more: object): void }).say("二", { action: undefined }); });
+    await wait(screen, 5);
+    assert.deepEqual(await standing(screen), []);
+    await say(screen, "一");
     const focus = () => screen.run(() => document.activeElement!.closest(".orbit-toast, .orbit-dialog")?.classList[1] ?? null);
     for (const [open, close] of [[() => screen.run(() => { document.querySelectorAll<HTMLElement>("#ask button")[1]!.click(); }), () => shut(screen)], [() => cover(screen, LEFT), () => back(screen)]] as const) {
       await wait(screen, 3);
@@ -277,11 +312,12 @@ export const toasts: readonly Proof[] = [
     await screen.run(listen);
     for (const name of ["一", "二", "三"]) { await say(screen, name); await screen.rest(60); }
     assert.deepEqual(await heard(screen), ["已归档一", "已归档二", "已归档三"]);
-    for (let left = 3; left; left -= 1) { await screen.click(await screen.at(".orbit-toast-card:last-child .orbit-unfolding-action")); await screen.rest(60); }
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    await screen.rest(60);
     assert.deepEqual(await heard(screen), []);
     await say(screen, "四", "五");
     await screen.rest(60);
-    assert.deepEqual(await heard(screen), ["已归档四 已归档五"], "two at once are both told");
+    assert.deepEqual(await heard(screen), ["已归档五"], "two at once tell only the newest");
     await wait(screen, 11);
     await cover(screen, ...CORNERS);
     await say(screen, "六");
@@ -290,8 +326,11 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await heard(screen), [], "where no corner is free, nothing is told");
     await back(screen);
     await screen.rest(60);
-    assert.deepEqual(await heard(screen), ["已归档六 / 没有发出去"]);
-    await wait(screen, 11);
+    assert.deepEqual(await heard(screen), ["没有发出去"]);
+    await wait(screen, 60);
+    assert.deepEqual(await texts(screen), ["没有发出去"]);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    await screen.rest(60);
     await screen.run(() => { document.querySelectorAll<HTMLElement>("#ask button")[1]!.click(); });
     await screen.rest(300);
     await say(screen, "七");
@@ -300,22 +339,25 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await heard(screen), ["已复制"], "below a dialog the Undo cannot be used yet");
     await screen.key("Escape");
     await screen.rest(300);
-    assert.deepEqual(await heard(screen), ["已归档七"]);
+    assert.deepEqual(await heard(screen), []);
+    await say(screen, "八");
+    await screen.rest(60);
+    assert.deepEqual(await heard(screen), ["已归档八"]);
     await screen.run(() => { (window as unknown as Did).works = false; });
     await screen.click(await screen.at(".orbit-toast-card .orbit-button"));
     await screen.rest(60);
     assert.deepEqual([await heard(screen), await screen.run(() => orbit.errors.splice(0))], [["“撤销”没有完成，可以再试一次。"], ["the disk is full"]]);
     await wait(screen, 11);
   } },
-  { name: "nothing it paints lets a tap through: in front of a question there is no line that counts, and over a plain view the line takes the tap itself", async run({ screen }) {
+  { name: "there is no count over a view or over a question, and the visible notice never passes a tap through", async run({ screen }) {
     await screen.size(360, 740, true);
     await screen.run(stand);
     await screen.run(asking);
     await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.style.cssText = "position:fixed;inset:0;height:auto"; });
     await say(screen, "一", "二", "三");
     await screen.rest(60);
-    assert.equal(await line(screen), "还有 2 条，等这几条消失后出现");
-    await tap(screen, await screen.at(".orbit-toast-waiting"));
+    assert.equal(await line(screen), null);
+    await tap(screen, await screen.at(".orbit-toast-text"));
     assert.deepEqual([await did(screen), await standing(screen)], [[], ["已归档三 bottom right"]]);
     await screen.run(() => { document.querySelector<HTMLElement>("#ask button")!.click(); });
     for (let height = 810; height >= 450; height -= 15) {
@@ -329,7 +371,7 @@ export const toasts: readonly Proof[] = [
     }
     await screen.key("Escape");
     await screen.rest(300);
-    assert.equal(await line(screen), "还有 2 条，等这几条消失后出现");
+    assert.equal(await line(screen), null);
   } },
   { name: "in a second window a message makes room for what stands there", async run({ screen, popout }) {
     const other = await popout();
@@ -346,20 +388,24 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await standing(other), ["没有保存 bottom right"]);
     await other.click(await other.at(".orbit-toast-actions > :last-child"));
   } },
-  { name: "of many at once none is lost: three stand there, the older ones wait without losing time, and each is undone for itself", async run({ screen }) {
+  { name: "one notice replaces a burst without a backlog and only its own Undo can be pressed", async run({ screen }) {
     await screen.run(stand);
-    await say(screen, "一", "二", "三", "四");
+    await say(screen, "一", "二", "三", "四", "五");
     await screen.rest(60);
-    assert.deepEqual([await texts(screen), await line(screen)], [["已归档二", "已归档三", "已归档四"], "还有 1 条，等这几条消失后出现"]);
-    await wait(screen, 4);
-    await press(screen, 2);
-    await screen.move({ x: 5, y: 5 });
+    assert.deepEqual([await texts(screen), await line(screen)], [["已归档五"], null]);
+    await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual([await did(screen), await texts(screen)], [["三"], ["已归档一", "已归档二", "已归档四"]]);
-    await wait(screen, 7);
-    assert.deepEqual(await texts(screen), ["已归档一"], "while it waited, its time waited too");
-    await wait(screen, 4);
-    assert.deepEqual(await texts(screen), []);
+    assert.deepEqual([await did(screen), await texts(screen)], [["五"], []]);
+  } },
+  { name: "one notice keeps a failure until it is read and remembers only the latest ordinary message", async run({ screen }) {
+    await screen.run(stand);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["没有保存", "Not saved"], tone: "crit" }); });
+    await say(screen, "一", "二");
+    await wait(screen, 60);
+    assert.deepEqual([await texts(screen), await line(screen)], [["没有保存"], null]);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    await screen.rest(80);
+    assert.deepEqual(await texts(screen), ["已归档二"]);
   } },
   { name: "a plain one goes sooner than one with an undo; pointer and focus hold the time; what would be lost stays", async run({ screen }) {
     await screen.run(stand);
@@ -406,13 +452,15 @@ export const toasts: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await did(screen), await texts(screen)], [["一"], []]);
   } },
-  { name: "the same sentence twice is one with a count, a newer one about the same matter takes its place, and two that can be undone never merge", async run({ screen }) {
+  { name: "the same sentence keeps its count, replacement by key discards stale text, and undoable changes never share a count", async run({ screen }) {
     await screen.run(stand);
-    await screen.run(() => { const at = orbit.grounds.get("view")!; for (let turn = 0; turn < 3; turn += 1) orbit.toast(at, { text: ["已复制", "Copied"] }); orbit.toast(at, { key: "sync", text: ["正在同步", "Syncing"] }); orbit.toast(at, { key: "sync", text: ["已同步", "Synced"] }); });
-    assert.deepEqual(await texts(screen), ["已复制 ×3", "已同步"]);
+    await screen.run(() => { const at = orbit.grounds.get("view")!; for (let turn = 0; turn < 3; turn += 1) orbit.toast(at, { text: ["已复制", "Copied"] }); });
+    assert.deepEqual(await texts(screen), ["已复制 ×3"]);
+    await screen.run(() => { const at = orbit.grounds.get("view")!; orbit.toast(at, { key: "sync", text: ["正在同步", "Syncing"] }); orbit.toast(at, { key: "sync", text: ["已同步", "Synced"] }); });
+    assert.deepEqual(await texts(screen), ["已同步"]);
     await wait(screen, 6);
     await say(screen, "一", "一");
-    assert.deepEqual(await texts(screen), ["已归档一", "已归档一"]);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
     await wait(screen, 14);
   } },
   { name: "it is said once aloud, takes no focus, and Escape in it closes only this one and goes back", async run({ screen }) {
@@ -421,13 +469,13 @@ export const toasts: readonly Proof[] = [
     await screen.run(() => { for (const name of ["一", "二"]) (window as unknown as { say(name: string, more: object): void }).say(name, { lasting: true }); });
     await screen.rest(40);
     const aloud = () => screen.run(() => document.querySelector(".orbit-toast [role=status]")!.textContent), focused = () => screen.run(() => document.activeElement!.textContent);
-    assert.deepEqual([await aloud(), await focused()], ["已归档一 已归档二", "视图里的按钮"]);
+    assert.deepEqual([await aloud(), await focused()], ["已归档二", "视图里的按钮"]);
     await wait(screen, 4);
     assert.equal(await aloud(), "");
     await screen.run(() => { document.querySelector<HTMLElement>(".orbit-toast .orbit-button")!.focus(); });
     await screen.key("Escape");
     await screen.rest(40);
-    assert.deepEqual([await texts(screen), await focused()], [["已归档二"], "视图里的按钮"]);
+    assert.deepEqual([await texts(screen), await focused()], [["已归档一"], "视图里的按钮"]);
   } },
   { name: "a view with a foot line says it there, one at a time and without covering a row; a dialog or the end of the view sends it to the corner", async run({ screen }) {
     await screen.run(stand);
@@ -446,10 +494,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual([await line(), await height()], [["已归档二", 0], before], "nothing moves");
     await screen.click(await screen.at(".orbit-foot-line .orbit-button"));
     await screen.rest(60);
-    assert.deepEqual([await did(screen), await line()], [["二"], ["已归档一", 0]]);
-    await screen.click(await screen.at(".orbit-foot-line .orbit-unfolding-action"));
-    await screen.rest(60);
-    assert.deepEqual(await line(), ["200 项任务。", 0]);
+    assert.deepEqual([await did(screen), await line()], [["二"], ["200 项任务。", 0]]);
     await screen.move({ x: 5, y: 5 });
     await tell("零");
     await screen.rest(60);
@@ -520,7 +565,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), [], "whoever said it takes it back wherever it stands");
     await end(true);
   } },
-  { name: "in a narrow window one message stands there and the others wait, so that a question behind them can be answered", async run({ screen }) {
+  { name: "in a narrow window one message stands there so that a question behind it can be answered", async run({ screen }) {
     await screen.size(360, 690, true);
     await screen.run(stand);
     await screen.run(() => { orbit.stand("ask", () => orbit.createElement(orbit.Button, { label: ["删除", "Delete"], onPress: orbit.confirm({ title: ["永久删除 3 条评论？", "Delete 3 comments for good?"], says: ["删除后找不回来。", "They cannot be brought back."], act: { label: ["删除评论", "Delete them"], onPress: () => {} } }) })); });
@@ -541,7 +586,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), ["没有保存"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
   } },
-  { name: "its action reads as a button beside the sentence, clearly separated and readable in light and dark", async run({ screen }) {
+  { name: "its action is a flat word beside the sentence, set apart by room and weight and readable in light and dark", async run({ screen }) {
     await screen.run(stand);
     await say(screen, "一");
     await screen.rest(60);
@@ -552,14 +597,18 @@ export const toasts: readonly Proof[] = [
       const btn = document.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
       const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
       const problems: string[] = [];
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const light = (color: string) => { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => { const part = value / 255; return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: string, b: string) => { const [high, low] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (high + 0.05) / (low + 0.05); };
       for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"] as const) {
         document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
         document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
         const gap = Math.round(btn.getBoundingClientRect().left - text.getBoundingClientRect().right);
         const s = getComputedStyle(btn), cs = getComputedStyle(card);
         if (gap < 8) problems.push(`${theme}: gap ${gap} < 8`);
-        if (parseFloat(s.borderTopWidth) < 1) problems.push(`${theme}: no border (${s.borderTopWidth})`);
-        if (s.backgroundColor === "rgba(0, 0, 0, 0)" || s.backgroundColor === cs.backgroundColor) problems.push(`${theme}: no button fill (${s.backgroundColor})`);
+        if (parseFloat(s.borderTopWidth) > 0) problems.push(`${theme}: a frame (${s.borderTopWidth})`);
+        if (s.backgroundColor !== "rgba(0, 0, 0, 0)") problems.push(`${theme}: a ground at rest (${s.backgroundColor})`);
+        if (contrast(s.color, cs.backgroundColor) < 4.5) problems.push(`${theme}: ${s.color} on ${cs.backgroundColor}`);
         if (Number(s.fontWeight) < 600) problems.push(`${theme}: weight ${s.fontWeight} < 600`);
       }
       [document.body.className, document.body.style.cssText] = before as [string, string];
@@ -609,12 +658,10 @@ export const toasts: readonly Proof[] = [
       });
       return { corner: cornerCards.length, foot: footCards.length, hits };
     });
-    assert.deepEqual(stacked, { corner: 2, foot: 0, hits: [{ text: "接着写", hit: true }, { text: "撤销", hit: true }] });
-    await press(screen, 2);
+    assert.deepEqual(stacked, { corner: 1, foot: 0, hits: [{ text: "撤销", hit: true }] });
+    await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual(await did(screen), ["board-undo"]);
-    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
-    await screen.rest(60);
+    assert.deepEqual([await did(screen), await texts(screen)], [["board-undo"], []]);
 
     await screen.run(() => {
       const own = window as unknown as Did;
@@ -631,10 +678,9 @@ export const toasts: readonly Proof[] = [
       corner: document.querySelectorAll('.orbit-toast[data-place="corner"] .orbit-toast-card').length,
       foot: document.querySelectorAll('.orbit-toast[data-place="foot"] .orbit-toast-card').length,
     }));
-    assert.deepEqual(reverse, { corner: 2, foot: 0 });
+    assert.deepEqual(reverse, { corner: 1, foot: 0 });
     await press(screen, 1);
     await screen.rest(60);
-    assert.deepEqual(await did(screen), ["foot-first"]);
-    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);
   } },
 ];

@@ -3,7 +3,6 @@ import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, ty
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
-import { controlOf } from "./rules.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
@@ -18,7 +17,7 @@ export interface Ports {
 export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
 type Undoing = (event: unknown) => Promise<unknown>;
-export interface Writing { readonly field?: unknown; settle(): Promise<unknown> }
+export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
 export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
 export interface Version { readonly value: unknown; readonly text?: string; readonly wrote: Stamp | null }
 export interface Rival { readonly path: string; readonly field: string; readonly name: Name; readonly long: boolean; readonly here: Version; readonly other: Version & { readonly wrote: Stamp }; readonly revision: Revision }
@@ -287,6 +286,15 @@ export class Page {
 
   writes(text: Writing): () => void { this.#texts.add(text); return () => { this.#texts.delete(text); }; }
   get writing(): boolean { return [...this.#texts].some(({ field }) => field); }
+  unsavedText(): string {
+    const parts: string[] = [];
+    for (const one of this.#texts) {
+      if (!one.field) continue;
+      const value = one.text?.() ?? (typeof one.field === "object" && "text" in one.field && typeof (one.field as { text?: unknown }).text === "string" ? (one.field as { text: string }).text : "");
+      if (value.trim()) parts.push(value.trim());
+    }
+    return parts.join("\n\n");
+  }
   async keeps(): Promise<boolean> { return (await Promise.allSettled([...this.#texts].map(text => text.settle()))).every(one => one.status === "fulfilled" && one.value !== "only here"); }
   async leave(): Promise<void> {
     if (this.#left) return;
@@ -421,5 +429,3 @@ export class Page {
     else this.troubles.value = new Map(this.troubles.peek()).set(spot, { says, ...(wanted && error instanceof Refusal && error.code === "changed" && { wanted }) });
   }
 }
-
-export const listOf = (data: ItemData, name: string): boolean => ["many", "words"].includes(controlOf(data.fields[name]!.type));

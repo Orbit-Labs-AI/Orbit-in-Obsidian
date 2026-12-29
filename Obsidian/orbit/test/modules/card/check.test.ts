@@ -29,7 +29,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { judge } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
-import type { ModuleState, Setting } from "../../../src/contracts/config.ts";
+import type { Finding, ModuleState, Setting } from "../../../src/contracts/config.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import * as fixtures from "./fixtures.ts";
@@ -66,7 +66,7 @@ async function openCheckWorld(
     refuseHosts?: ReadonlySet<string>;
     workspace?: { kind: "solo"; name: "" } | { kind: "team"; name: string };
     extraModules?: readonly Module[];
-    webHandler?: Parameters<typeof fixtures.createFakeWeb>[0]["handler"];
+    webHandler?: NonNullable<Parameters<typeof fixtures.createFakeWeb>[0]>["handler"];
   } = {},
 ) {
   const world = new World();
@@ -128,7 +128,7 @@ test("Link cards don't appear names the right reason for module off, shown nowhe
     check: async (id: string) => {
       if (id !== checkCards.id) return undefined;
       const res = await world.finish(orbit.me.call(checkCards, openNote ? { note: openNote } : {}));
-      return res.out.findings;
+      return res.out.findings as readonly Finding[];
     },
   });
 

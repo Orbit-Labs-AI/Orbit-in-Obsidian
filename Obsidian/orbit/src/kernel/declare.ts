@@ -160,7 +160,11 @@ export interface Screen {
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
-export interface ViewData extends Surface { readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string }
+export interface ViewData extends Surface {
+  readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
+  /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
+  readonly picture?: true;
+}
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation; readonly expect?: Revision | readonly Revision[] } | { readonly opens: Given });
@@ -238,14 +242,16 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed" }
-  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 
+export interface PageWork<T> { readonly write: string | null; check?(): void; then(saved: boolean): T }
 export interface Pages {
-  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
 export interface NetMove {
@@ -273,7 +279,7 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string): Promise<boolean>;
+  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
   trash(path: string): Promise<void>;
 }
 
