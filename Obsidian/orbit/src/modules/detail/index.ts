@@ -5,6 +5,7 @@ import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
 import { changes } from "./changes.ts";
 import { drawHistory } from "./history.ts";
+import { copyItemLink } from "./link.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
 
@@ -28,6 +29,7 @@ export default implement(detailModule, context => {
   return {
     gives: { [history.id]: { draw: drawHistory } },
     operations: {
+      copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
       listChanges: changes(context),
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
