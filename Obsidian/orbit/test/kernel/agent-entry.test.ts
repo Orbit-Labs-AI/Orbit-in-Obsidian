@@ -185,7 +185,7 @@ function receipts(wait?: Promise<void>) {
   const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
   const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
   const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
-  const states = kernel.collection({ id: "mail.states", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
+  const states = kernel.collection({ id: "mail.states", feature: "mail.receipts", place: "device", personOnly: true, key: { id }, fields: { note: id } });
   const keep = operation({ ...base("keep"), id: "mail.keep", does: "write", silent: true, agent: "never", input: given, writes: [kernel.writes(states, { create: true, fields: ["note"] })] });
   const saved = kernel.signal<string>("mail.saved");
   const peek = operation({ ...base("peek"), id: "mail.peek", does: "read", agent: "may", input: given, output: kernel.text(300) });
@@ -257,6 +257,21 @@ test("a module can create and update its own hidden receipt without a person's p
   await world.finish(own.call(mail.keep, { id: "pending" }));
   await world.finish(work.run({ from: own }, by => by.call(mail.keep, { id: "done" })));
   assert.equal(own.get(mail.states, "state")?.note, "done");
+});
+
+test("a person-only device collection is invisible to an agent even in the owner's chat", { tags: ["ops.check-access"] }, async () => {
+  const mail = receipts(), { world, orbit, me, run, entry, context, stop } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  await world.finish(mail.context.own.call(mail.keep, { id: "pending" }));
+  await world.finish(mail.context.own.call(mail.save, { id: "receipt" }));
+  assert.equal(me.get(mail.states, "state")?.note, "pending");
+  const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: stop.signal });
+  for (const caller of [run, own]) {
+    assert.equal(entry.get(caller, mail.states, "state"), undefined);
+    assert.deepEqual([...context.look(caller).all(mail.states)], []);
+    assert.equal(entry.get(caller, mail.rows, "receipt")?.note, "receipt");
+  }
+  stop.abort();
 });
 
 test("hidden receipts are not tools and neither an agent nor another module can write them", { tags: ["ops.check-access"] }, async () => {
