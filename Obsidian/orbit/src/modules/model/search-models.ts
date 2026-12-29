@@ -4,13 +4,13 @@ import { searchRoutes } from "../../shared/model/own-routes.ts";
 import { searchModel, type Server } from "./own.ts";
 import { blockedBy, onlyOnComputer, payerAtProvider, type Facts, type Plan, type Wanted } from "./selection.ts";
 
-type SearchWork = Exclude<Work, "answers">;
+export type SearchWork = Exclude<Work, "answers">;
 const none: Readonly<Record<SearchWork, Blocked>> = {
   vectors: blockedBy("no-choice", "还没有为按意思查找选择模型。", "No model has been chosen for finding by meaning yet."),
   ranking: blockedBy("no-choice", "还没有为排列搜索结果选择模型。", "No model has been chosen for ordering what was found yet."),
 };
 const zero = { read: 0, written: 0 };
-const apiFor = (work: SearchWork, model: string): SearchModelApi => work === "vectors" ? "openai-embeddings" : /(?:^|\/)jev\b/i.test(model) ? "typesafe-system-one" : "rerank";
+export const apiFor = (work: SearchWork, model: string): SearchModelApi => work === "vectors" ? "openai-embeddings" : /(?:^|\/)jev\b/i.test(model) ? "typesafe-system-one" : "rerank";
 
 /** The models that search may ask: only those of the person's own servers, because nobody has tried a provider's own with Orbit. */
 export function searchModels(facts: Facts, work: SearchWork) {

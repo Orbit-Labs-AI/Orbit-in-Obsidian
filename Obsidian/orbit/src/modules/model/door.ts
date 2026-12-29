@@ -33,7 +33,7 @@ const reasons: Readonly<Record<string, HostRefusalReason>> = {
   "account-missing": "no-key", "account-unchecked": "not-checked", "account-refused": "key-refused",
   "model-gone": "gone", "no-level": "level", "unsupported-thinking-level": "level",
   "not-on-phone": "not-on-phone", "image-attachment-unsupported": "pictures", "too-many-images-per-message": "pictures", "too-many-images-per-request": "pictures",
-  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest",
+  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest", "output-token-limit-exceeded": "longest",
   "usage-off": "month-limit", off: "net-off",
 };
 const reasonOf = (code: string): HostRefusalReason => isHostRefusalReason(code) ? code : reasons[code] ?? "broken";

@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -795,6 +796,7 @@ export const taskModule = contract({
   gives: [
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
+    give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name: taskItem.name, icon: taskItem.icon } }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),

@@ -1,8 +1,8 @@
-import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Keymap, type App, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type { Live } from "../component.ts";
 import type { Line } from "../parts/menu/lines.ts";
 import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
-import type { Json, ViewData } from "../../kernel/index.ts";
+import { Refusal, views, type Json, type Stay, type ViewData } from "../../kernel/index.ts";
 import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
@@ -55,7 +55,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     override async setState(state: unknown, result: ViewStateResult) {
       await super.setState(state, result);
       const { kept, input, lost, look } = restored(data.input, state);
-      this.#kept = kept;
+      this.#kept = data.localInput ? {} : kept;
       if (!this.#shown || this.#lost !== lost || !same(this.#input, input) || this.#look?.key !== look) this.#show(input, lost, look);
     }
 
@@ -153,6 +153,46 @@ export function besideNow({ workspace }: App, declared: Declared) {
   return null;
 }
 
+export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void) {
+  const instead = dataOf(declared).instead;
+  if (!instead) return;
+  const { workspace } = app, type = typeOf(declared);
+  const left = (name: string) => workspace.getLeavesOfType(name).find(leaf => leaf.getRoot() === workspace.leftSplit);
+  let original: ViewState | undefined, ready = false, present = false;
+  let pending = Promise.resolve();
+  const set = async (on: boolean) => {
+    const ours = left(type);
+    if (on) {
+      if (ours || stay.signal.aborted) return;
+      const native = left(instead.type);
+      if (!native) return;
+      original = native.getViewState();
+      await native.setViewState({ type, active: false, state: {} });
+    } else if (ours) {
+      if (left(instead.type)) ours.detach();
+      else await ours.setViewState({ ...original, type: instead.type, active: false });
+      original = undefined;
+    }
+  };
+  const move = () => {
+    if (!ready) return;
+    const on = present && stay.setting(instead.when);
+    pending = pending.then(() => set(on)).catch(report);
+  };
+  stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
+  stay.settings([instead.when], move);
+  workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
+  stay.leaving(() => pending.then(() => set(false)));
+}
+
+export async function searchVault({ workspace }: App, query: string) {
+  const leaf = workspace.getLeavesOfType("search")[0] ?? workspace.getLeftLeaf(false);
+  if (!leaf) throw new Refusal("off", { zh: "无法打开 Obsidian 搜索。", en: "Obsidian Search is not available." });
+  const state = leaf.getViewState();
+  await leaf.setViewState({ type: "search", active: true, state: { ...state.type === "search" && state.state, query } });
+  await bringForward(workspace, leaf);
+}
+
 async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared, input?: unknown) {
   await leaf.setViewState({ type: typeOf(declared), active: true, state: input === undefined ? {} : { input } });
   await bringForward(workspace, leaf);
@@ -160,17 +200,20 @@ async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared,
 async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
   await workspace.revealLeaf(leaf);
   workspace.setActiveLeaf(leaf, { focus: true });
+  if (splitOf(leaf, workspace)) leaf.view.containerEl.querySelector<HTMLElement>("[data-first]")?.focus();
 }
 
 /** For a command, a sign and a link. What is open with this input comes forward: in the window one is in, else the one used last. Else a view beside the notes takes its place there and one for the middle a tab. */
 const revealing = new WeakMap<App, Map<string, Promise<void>>>();
 
 async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
-  const { workspace } = app, side = dataOf(declared).place === "side", open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
+  const { workspace } = app, side = dataOf(declared).place, open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
-  const [known] = open.filter(leaf => same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
+  const resume = dataOf(declared).localInput && same(input, {});
+  const [known] = open.filter(leaf => resume || same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
   if (known) return bringForward(workspace, known);
-  const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty", leaf = side ? open[0] ?? workspace.getRightLeaf(false) : workspace.getLeaf(empty ? false : "tab");
+  const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty", leaf = side === "main" ? workspace.getLeaf(empty ? false : "tab")
+    : open[0] ?? (side === "left" ? workspace.getLeftLeaf(false) : workspace.getRightLeaf(false));
   if (leaf) await show(app, leaf, declared, input);
 }
 

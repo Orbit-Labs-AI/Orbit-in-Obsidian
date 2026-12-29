@@ -219,6 +219,7 @@ test("vault reads must go through the checked reader, even via aliases", t => {
     "src/platform/services/files.ts": "app.vault.read(file);",
     "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
     "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
+    "src/modules/search/keep.ts": "class Reader { #readSharedNote() { this.vault.read(file); this.vault.readBinary(file); } #other() { this.vault.read(file); } }",
     "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
     "src/platform/services/link-guard.ts": "async function references() { return app.vault.read(file); } app.vault.read(file);",
   });
@@ -228,5 +229,6 @@ test("vault reads must go through the checked reader, even via aliases", t => {
   assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
-  assert.equal(errors.length, 12);
+  assert.deepEqual(errors.filter(error => error.startsWith("src/modules/search/keep.ts:")).map(error => error.split(": ")[1]).sort(), ["vault.read", "vault.readBinary"]);
+  assert.equal(errors.length, 14);
 });

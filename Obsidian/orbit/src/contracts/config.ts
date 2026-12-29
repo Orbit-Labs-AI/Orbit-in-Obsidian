@@ -132,7 +132,7 @@ export const places = {
   general: ["basics", "window"],
   features: [],
   sync: ["method", "git"],
-  files: ["file-list", "file-list-more", "folders", "into-notes"],
+  files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
   writing: ["everyday", "comments", "card-look", "card-load", "diagrams", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "runs"],

@@ -161,7 +161,10 @@ export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
 export interface ViewData extends Surface {
-  readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
+  readonly place: "main" | "side" | "left";
+  readonly localInput?: true;
+  readonly instead?: { readonly type: string; readonly when: Setting<boolean> };
+  readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
   /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
   readonly picture?: true;
 }
@@ -270,6 +273,7 @@ export interface FileInfo {
   readonly path: string;
   readonly bytes: number;
   readonly changed: number;
+  readonly created?: number;
   readonly folder: boolean;
 }
 

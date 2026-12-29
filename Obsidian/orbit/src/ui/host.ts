@@ -90,7 +90,7 @@ export interface Notes {
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */
-  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
+  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean, target?: { readonly beside?: "here" | "tab" | "split" | "window"; readonly page?: number }): Promise<void>;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
@@ -127,6 +127,7 @@ export interface Screens {
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
   readonly notes: Notes;
+  searchVault?(query: string): Promise<void>;
   /** Lets a module that could not start try it again, together with what it stands on: the act behind "Try again" beside such a failure. */
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */

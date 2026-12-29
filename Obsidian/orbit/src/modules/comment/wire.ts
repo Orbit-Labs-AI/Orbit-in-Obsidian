@@ -253,7 +253,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, registerReady: register.ready, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

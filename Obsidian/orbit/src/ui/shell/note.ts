@@ -1,4 +1,4 @@
-import { FileView, MarkdownView, TFile, type App, type WorkspaceLeaf } from "obsidian";
+import { FileView, MarkdownView, Platform, TFile, type App, type WorkspaceLeaf } from "obsidian";
 import { FileText } from "../../shared/markdown/text.ts";
 import { state, type Child, type Ground, type Live, type State } from "../component.ts";
 import type { Cursor, Host, Notes, OpenNote, Picked } from "../host.ts";
@@ -115,12 +115,15 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
     },
-    async show(path, span, current) {
+    async show(path, span, current, target) {
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return;
       const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty";
-      const place = showing(path) ?? workspace.getLeaf(empty ? false : "tab");
-      if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file);
+      const beside = target?.beside;
+      const place = beside && beside !== "here" ? workspace.getLeaf(beside === "window" && Platform.isMobile ? "tab" : beside)
+        : showing(path) ?? workspace.getLeaf(target || empty ? false : "tab");
+      if (target?.page) await place.openFile(file, { eState: { subpath: `#page=${target.page}` } });
+      else if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file);
       await workspace.revealLeaf(place);
       workspace.setActiveLeaf(place, { focus: true });
       const { view } = place;
@@ -129,7 +132,11 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
         const from = view.editor.offsetToPos(span.from), to = view.editor.offsetToPos(span.to);
         view.editor.setSelection(from, to);
         view.editor.scrollIntoView({ from, to }, true);
-      } else view.setEphemeralState({ line: new FileText(view.getViewData()).text.slice(0, span.from).split("\n").length - 1 });
+      } else {
+        const text = new FileText(view.getViewData()).text;
+        view.setEphemeralState({ line: text.slice(0, span.from).split("\n").length - 1 });
+        if (target) sections.select(view.contentEl, path, text, span, life);
+      }
     },
   };
   return { now: () => { come(active()); return now; }, notes };
