@@ -1,0 +1,48 @@
+# Decide together
+
+English | [简体中文](vote.zh-CN.md)
+
+In a team workspace, a decision can run as a vote before settling on an outcome. This page covers only what a team adds; for creating questions, options, reasons, review dates, waiting tasks, archiving, and deleting, see [Settle a question](decide.md).
+
+## Start a vote
+
+An agent can create only a **Draft**. As the owner, review the question and its options, then press **Start the vote**. A vote requires at least two options, and any deadline you set must lie in the future.
+
+Before starting, edit the rule sentences inside **The vote**:
+
+- **Voters** defaults to **Everyone**, or picks specific members.
+- **Minimum voters** sets the quorum in voters (at least 1 person, never more than the chosen voters).
+- **How to answer** chooses **with one answer each** or **with several answers each**.
+- **What it takes** picks **the most votes win** or **it takes more than half of the votes** (single-choice only).
+- **Answers in one’s own words** toggles whether voters may write another answer, and **Tie-breaker** defaults to the owner.
+
+While **Voting**, the owner can move or clear the deadline; closing early with **End the vote** works only after quorum is met and at least one ballot is cast. Press **Decide again** on a concluded, tied, or unanswered vote to reopen it for three days.
+
+## Vote, change it, take it back
+
+While the decision is **Voting**, eligible voters press an option to cast their own ballot right away; agents cannot vote. If **Answers in one’s own words** is allowed, choose **Something else**, write 1 to 200 characters, and press **Vote**. Where several answers are allowed, each press adds or removes that answer immediately.
+
+Press your chosen option again, or choose **Withdraw the vote**, to take your ballot back. A notice offers **Undo**, which casts what stood before because ballots stay in history. Single-choice votes also appear in the Inbox with direct option buttons (see [See what waits for you](waiting.md)).
+
+Only a ballot written by the voter counts. Different voters never overwrite one another, and a ballot cast before the deadline counts whenever it arrives. After the deadline passes, Orbit keeps a two-minute **Counting** window for ballots in flight; changing a ballot after the deadline leaves the earlier vote in force and notes the late change. While any record cannot be read on this device, the state shows **Waiting for complete records** and no result appears.
+
+## How a vote ends
+
+Once the two-minute **Counting** window closes, Orbit tallies every valid ballot on each device to reach the same result:
+
+- If nobody votes or too few people meet **Minimum voters**, the vote extends by three days automatically, up to three times. After that, the state becomes **No answer has won** for the owner to decide.
+- If a single-choice vote wins with enough ballots (and more than half when required), the decision settles. The owner can press **Add the reason** or **Carry it out** to start, cancel, assign, or create related tasks together; one **Undo** takes both back.
+- If top options end with the same count, the state becomes **Tie**. The **Tie-breaker** picks among the tied options, and may choose even without more than half. A timely ballot arriving later can replace that tie-break until the decision is carried out.
+
+## When the question is changed
+
+While **Voting**, the owner can open **Change the question or options** inside **The vote**. When votes already exist, Orbit asks you to pick one option before **Save** is enabled and shows how many voters each choice affects:
+
+- **Only a correction** keeps existing votes valid; it is disabled if you add or remove options.
+- **A new question** asks every voter to vote again and keeps earlier votes in history. Affected voters see a warning naming their previous answer, and any click on outdated wording is refused until they read the new text.
+
+## Know who may change it
+
+The owner manages the decision, starts or ends the vote, reopens it, corrects wording, and carries out the outcome. Each voter alone writes their own ballot and their own **Objections**. After an outcome exists, members can press **Raise an objection** or **Change my objection**, and leaving the text empty or pressing **Take it back** removes it; changing the outcome leaves earlier objections in history.
+
+Only a person can vote, end a vote, decide, correct wording, ask anew, reopen, raise an objection, or carry out an outcome. Undo and choosing between two versions follow the same rules: a ballot is only ever appended, and a decided result returns only when its owner decides again. While people vote, an agent may only add points, background, priority, and relations.

@@ -1,6 +1,6 @@
 import { canonical, namedAuthor, type Act, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
-import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type Service, type Signal, type Stamp } from "./declare.ts";
+import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
@@ -63,7 +63,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
-  look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
+  look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
@@ -115,7 +115,20 @@ interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, for
 export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
-export type Provider<T> = T | { readonly for: (who: { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean }) => T };
+function requestOf(who: Caller, person: string): RequestVia | undefined {
+  if (who.own || who.importing || who.external || who.cause || who.by.person !== person || who.signal.aborted) return;
+  if (who.by.agent) return who.via === "agent" && who.run && !who.run.shared && !who.run.signal.aborted ? "agent" : undefined;
+  return who.via === "window" || who.via === "note" ? who.via : undefined;
+}
+
+export type Provider<T> = T | { readonly for: (who: {
+  readonly module: string;
+  readonly by: By;
+  readonly signal: AbortSignal;
+  readonly readPrivate?: () => boolean;
+  readonly via?: RequestVia;
+  readonly localOperation?: string;
+}) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -212,7 +225,7 @@ export class Orbit {
       return value === null ? null : setting.type.check(value, name);
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", this.work);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -671,7 +684,7 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true)),
+      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
       me: by.person, workspace: this.#workspace, signal,
       role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
@@ -773,6 +786,7 @@ export class Orbit {
       };
       return {
         by, readPrivate, nameOf, deleted, deletedOf, fate, wrote,
+        requested: requestOf(turn, this.person),
         sharedAnswer: turn.run ? turn.run.shared : turn.by.agent !== undefined, confine: readers => this.#gate.confine(turn, readers),
         get: (of, id) => known(of) ? get(of, id) : undefined,
         all: (of, scope) => known(of) ? all(of, scope) : [],
@@ -834,7 +848,13 @@ export class Orbit {
           const live = from ? undefined : this.#turns.get(signal);
           const who = from ? turn : this.#handling.get(signal) ?? (live?.size === 1 ? live.values().next().value! : turn);
           const readPrivate = this.#gate.look(who.by, life, from ? this.#gate.moduleReads(() => [who]).observe : reads.observe).readPrivate;
-          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate }));
+          const via = from && requestOf(who, this.person);
+          const cause = from && who.cause;
+          const localOperation = cause && cause.device === this.store.device && cause.by.person === this.person
+            && !cause.by.agent && (cause.via === "window" || cause.via === "note") && !cause.cause ? cause.op : undefined;
+          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate,
+            ...(via && { via }), ...(localOperation && { localOperation }),
+          }));
         };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {

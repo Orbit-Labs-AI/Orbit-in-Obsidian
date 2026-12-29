@@ -193,6 +193,22 @@ export function read(place: Place): Written | null {
 
 type Hit = { state: "same" | "changed"; block: Block; by: How } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
 
+const nearUnits = new WeakMap<Units, Map<string, Unit[]>>()
+
+function landmarks(units: Units, prefix: string): readonly Unit[] {
+  let byPrefix = nearUnits.get(units)
+  if (!byPrefix) {
+    byPrefix = new Map()
+    for (const unit of units.all) {
+      const key = unit.key.slice(0, NEAR), group = byPrefix.get(key)
+      if (group) group.push(unit)
+      else byPrefix.set(key, [unit])
+    }
+    nearUnits.set(units, byPrefix)
+  }
+  return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
+}
+
 function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | null = null): Hit {
   if (point.id !== undefined) {
     const named = tree.named(point.id)
@@ -204,7 +220,7 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
 
   const seat = (at: Side, step: 1 | -1): number => {
     if (at.key === EDGE) return step > 0 ? at.steps - 1 : all.length - at.steps
-    const marks = at.key === NOBODY ? [] : all.filter(unit => unit.key.startsWith(at.key) && isLandmark(units, unit))
+    const marks = at.key === NOBODY ? [] : landmarks(units, at.key)
     return marks.length === 1 ? marks[0]!.index + step * at.steps : -1
   }
   const left = seat(proof.before, 1), right = seat(proof.after, -1), seated = left === right ? all[left] : undefined

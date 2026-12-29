@@ -1,3 +1,4 @@
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { createSurroundingsController, type SurroundingsController } from "../../../src/platform/services/index.ts";
 import { surroundingsChanged, type Surroundings } from "../../../src/contracts/services.ts";
 
@@ -11,7 +12,7 @@ export function createFakeSurroundings(options: {
   readonly signal: AbortSignal;
 }): FakeSurroundings {
   let state: Surroundings = {
-    form: "computer",
+    ...hostDevice({ isTablet: options.initial?.form === "tablet", isPhone: options.initial?.form === "phone" }),
     language: "zh",
     dark: false,
     fontSize: 16,
@@ -29,7 +30,8 @@ export function createFakeSurroundings(options: {
   return {
     ...controller,
     update(patch) {
-      state = { ...state, ...patch };
+      const device = patch.form && patch.form !== state.form ? hostDevice({ isTablet: patch.form === "tablet", isPhone: patch.form === "phone" }) : {};
+      state = { ...state, ...device, ...patch };
       return controller.refresh();
     },
   };
