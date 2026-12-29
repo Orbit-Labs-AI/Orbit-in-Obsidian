@@ -399,10 +399,10 @@ export const TaskExplanation = component({
   if (folded.length) {
     parts.push(h(Disclosure, {
       key: "details",
-      title: WORDS.moreDetails,
-      ...stepLabel && { summary: stepLabel },
+      label: WORDS.moreDetails,
       place: "graph/explain/details",
-    }, folded));
+      folds: [{ id: "details", says: stepLabel ?? WORDS.moreDetails, draw: () => folded }],
+    }));
   }
 
   return parts;

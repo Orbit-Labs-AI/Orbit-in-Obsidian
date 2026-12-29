@@ -201,6 +201,13 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
       await until(screen, "explanation beside at 1440", () => Boolean(document.querySelector(".orbit-dependency-graph[data-beside] .orbit-dependency-graph-explains")));
       await screen.rest(140);
       assert.deepEqual(await layoutFaults(screen), [], "1440 zh light with explanation");
+      const details = ".orbit-dependency-graph-explains button[data-fold='details']";
+      const step = await screen.run((selector: string) => document.querySelector(selector)?.textContent?.trim(), details);
+      assert.ok(step?.includes("步"), "the folded explanation names the step");
+      await screen.click(await screen.at(details));
+      await until(screen, "the expanded explanation shows the step", (label: string) =>
+        Boolean(document.querySelector(".orbit-dependency-graph-explains [role='region']")?.textContent?.includes(label)), step!);
+      await screen.click(await screen.at(details));
 
       await screen.run(() => { graphPage.wear("orbit-dark", "16"); });
       await screen.size(1100, 820);

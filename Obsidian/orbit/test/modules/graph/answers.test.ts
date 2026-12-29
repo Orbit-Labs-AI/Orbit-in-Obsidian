@@ -426,7 +426,7 @@ test("an agent of somebody else gets nothing private: no key, no title, no delet
       })),
     }),
   };
-  const device = new TeamDevice(world, [...allModules, guard], "alice");
+  const device = new TeamDevice(world, [...allModules.filter(module => module.of.id !== of.id), guard], "alice");
   const orbit = await device.open();
   await world.finish(orbit.part("task").start());
   await world.finish(orbit.part("graph").start());
