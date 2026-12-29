@@ -134,6 +134,7 @@ export interface PasteOffer {
   readonly label: Words;
   readonly icon: string;
   readonly order?: number;
+  readonly current?: boolean;
   onPress(at: PastedAt, from: From): unknown;
 }
 export interface Pasting {
