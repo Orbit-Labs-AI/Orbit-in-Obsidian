@@ -547,9 +547,7 @@ test("an in-flight async live render on a view does not turn a person's click in
   const items = collection({ id: "lv.items", feature: "lv.x", key: { id: key("lv") }, fields: { title: text(100), approved: flag() } });
   const add = operation({ id: "lv.add", feature: "lv.x", does: "write", agent: "may", name: label, what: label, input: shape({ title: text(100) }), output: shape({ id: key("lv") }), writes: [writes(items, { create: true })], says: () => "a" });
   const approve = operation({ id: "lv.approve", feature: "lv.x", does: "write", agent: "never", name: label, what: label, input: shape({ id: key("lv") }), writes: [writes(items, { only: { approved: [true] } })], says: () => "ok" });
-  const v = view({ id: "lv.view", feature: "lv.x", name: label, icon: "list", place: "main" });
-  const of = contract({ id: "lv", name: label, what: label, collections: [items], operations: { add, approve }, gives: [v] });
-  let viewStay!: Stay;
+  const of = contract({ id: "lv", name: label, what: label, collections: [items], operations: { add, approve } });
   const mod: Module = {
     of,
     load: async () => ({
@@ -558,23 +556,19 @@ test("an in-flight async live render on a view does not turn a person's click in
           add(tx, { title }) { return { id: tx.create(items, { title, approved: false }) }; },
           approve(tx, { id }) { tx.change(items, id, { approved: true }); },
         },
-        gives: {
-          "lv.view": (_screen, stay) => {
-            viewStay = stay;
-            stay.live(items, {}, async () => { await world.pause(500); });
-          },
-        },
       })),
     }),
   };
   const d = new Device(world, [mod], "ann");
   const orbit = await d.open();
   const stop = new AbortController();
-  await world.finish(orbit.show(v, { el: {} as HTMLElement, signal: stop.signal, input: undefined, title() {}, close() {}, pressed: () => orbit.press() }));
+  const page = orbit.stay(orbit.me, stop.signal);
+  page.live(items, {}, async () => { await world.pause(500); });
+  await world.finish(orbit.still());
   const addCall = orbit.me.call(add, { title: "hello" });
   await world.run(world.now + 20);
   const { out: { id } } = await addCall;
-  const click = viewStay.call(approve, { id }, { press: orbit.press() });
+  const click = page.call(approve, { id }, { press: orbit.press() });
   await world.run(world.now + 20);
   await click;
   assert.equal(orbit.me.get(items, id)?.approved, true);
@@ -666,28 +660,23 @@ test("a view leaving callback can save its draft before its stay caller expires"
   const world = new World();
   const drafts = collection({ id: "lvg.drafts", feature: "lvg.x", place: "device", key: { id: key("dr") }, fields: { body: text(1000) } });
   const saveDraft = operation({ id: "lvg.save", feature: "lvg.x", does: "write", agent: "may", name: label, what: label, input: shape({ body: text(1000) }), writes: [writes(drafts, { create: true })], says: () => "s" });
-  const v = view({ id: "lvg.view", feature: "lvg.x", name: label, icon: "edit", place: "main" });
-  const of = contract({ id: "lvg", name: label, what: label, collections: [drafts], operations: { saveDraft }, gives: [v] });
+  const of = contract({ id: "lvg", name: label, what: label, collections: [drafts], operations: { saveDraft } });
   let leavingError: unknown;
   const mod: Module = {
     of,
     load: async () => ({
       default: implement(of, () => ({
         operations: { saveDraft(tx, { body }) { tx.create(drafts, { body }, { key: "dr:1" }); } },
-        gives: {
-          "lvg.view": (_screen, stay) => {
-            stay.leaving(async () => {
-              try { await stay.call(saveDraft, { body: "draft" }); } catch (error) { leavingError = error; }
-            });
-          },
-        },
       })),
     }),
   };
   const d = new Device(world, [mod], "ann");
   const orbit = await d.open();
   const stop = new AbortController();
-  await world.finish(orbit.show(v, { el: {} as HTMLElement, signal: stop.signal, input: undefined, title() {}, close() {}, pressed: () => orbit.press() }));
+  const page = orbit.stay(orbit.me, stop.signal);
+  page.leaving(async () => {
+    try { await page.call(saveDraft, { body: "draft" }); } catch (error) { leavingError = error; }
+  });
   stop.abort();
   await world.run(world.now + 100);
   assert.equal(leavingError, undefined);
