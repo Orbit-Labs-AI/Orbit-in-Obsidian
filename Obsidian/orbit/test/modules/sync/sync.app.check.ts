@@ -27,12 +27,15 @@ const bar = () => hand.run(() => {
 });
 const barSays = (words: string) => hand.until("the status bar says " + words, words => document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')?.innerText.includes(words), words);
 const pageSays = (words: string) => hand.until("the page says " + words, words => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes(words), words);
+const failed = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('.orbit-page [role="alert"]')].map(el => el.innerText));
 const size = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: width < 500 ? 780 : 860, deviceScaleFactor: 1, mobile: false });
 async function alone() {
   assert.equal(await bar(), null, "nothing stands in the status bar of somebody who keeps his notes on one device");
   await open();
   await pageSays(say("这台设备上的修改不会同步到其他设备", "Changes stay on this device"));
   await pictures("none");
+  assert.deepEqual(await failed(), [], "the clean page shows no error banner");
+  assert.ok(!(await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText)).includes("the callback is over"), "the clean page never says that a callback is over");
   await hand.press("switch Git on", say("用 Git 同步这个仓库", "Sync this vault through Git"));
   await pageSays(say("先要有人把这个文件夹连到", "Somebody has to connect this folder"));
   await barSays(say("同步未就绪", "Sync isn't ready"));

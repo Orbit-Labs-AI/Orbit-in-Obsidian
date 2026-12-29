@@ -4,12 +4,14 @@ import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
+import { listCrossings } from "../../../src/contracts/access.ts";
+import { backupStatus, gitModule } from "../../../src/contracts/git.ts";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
   chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
-import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
+import { offer, operationEnded, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData, type Stay } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { backupLine } from "../../../src/modules/sync/backup.ts";
 import { page } from "../../../src/modules/sync/page.ts";
@@ -60,8 +62,8 @@ class Road implements Transport {
   async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
+async function open(t: TestContext, { phone = false, team = false, git = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || git && of.id === gitModule.id || !!previous && of.id === "transfer"), "me");
   device.setup = () => ({
     person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
@@ -183,6 +185,51 @@ test("the sync panel gives an apart branch one warning and releases its rights l
   strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
   screen.close();
   strictEqual(listeners, 0);
+});
+
+test("the sync panel reads the backup state as it opens, and a failed call is never shown", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { git: true });
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  strictEqual(base.isOn(gitModule), true, "the backup section of the panel is there to read");
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const asked: string[] = [];
+  const call: Stay["call"] = (operation, input, options) => { asked.push(operation.id); return base.call(operation, input, options); };
+  await page(screen, { ...base, call });
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  ok(asked.includes(backupStatus.id), "the panel asked for the backup state");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+});
+
+test("a rights change on the sync panel of a maintainer lists the crossings without a failed call", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { team: true, carrier: "git" });
+  orbit.setRole("maintainer");
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const ended: string[] = [];
+  base.on(operationEnded, ({ op, result }) => { if (op === listCrossings.id) ended.push(result); });
+  await page(screen, base);
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  orbit.rightsChanged();
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  deepStrictEqual(ended, ["done"], "the change of rights was read through the speaker of the drawing");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
 });
 
 test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {
