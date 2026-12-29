@@ -502,7 +502,7 @@ test("openMessages opens for a person and offers for an agent", async () => {
   assert.equal(opened.length, 1);
 });
 
-test("messageItem arranges the message body part in main so detail renders full text", () => {
+test("messageItem keeps the full text and its links together in the detail centre", () => {
   const arranged = arrange(
     messageItem,
     messageItem.parts,
@@ -511,6 +511,5 @@ test("messageItem arranges the message body part in main so detail renders full 
     () => false,
     "solo",
   );
-  assert.ok(arranged.main.includes("said"), `expected said in main parts, got: ${arranged.main.join(", ")}`);
-  assert.ok(arranged.main.includes("about"), `expected about in main parts, got: ${arranged.main.join(", ")}`);
+  assert.deepEqual(arranged.centre, ["said", "about"]);
 });

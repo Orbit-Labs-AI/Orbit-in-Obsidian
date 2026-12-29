@@ -76,9 +76,9 @@ function checkItem(
     const row = tx.get(registeredFiles, fileKey);
     if (row?.$?.private) throw new Refusal("private", messageRefusals.private);
     if (register) {
-      const info = register.about(fileKey);
+      const info = register.about(fileKey, tx.visible);
       if (info.is === "here") {
-        if (info.private || classifyTarget(context.workspace, register, fileKey, undefined, pagePrivacy) !== "shared") {
+        if (info.private || classifyTarget(context.workspace, register, fileKey, undefined, tx.visible) !== "shared") {
           throw new Refusal("private", messageRefusals.private);
         }
         return;

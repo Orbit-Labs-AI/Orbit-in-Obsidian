@@ -85,7 +85,7 @@ function aboutDraw({ context, register, identity }: ItemDeps): Draw {
         const lines = keys.map(key => {
           if (key.startsWith("file:")) {
             const fileKey = key as FileKey;
-            const info = reg?.about(fileKey);
+            const info = reg?.about(fileKey, stay);
             if (info?.is === "here") {
               return sentence(["{link}", "{link}"], {
                 link: h(ItemLink, { key, to: "note", title: noteTitle(info.path), hang: true, onOpen: () => { void ui?.notes.show(info.path); } }),
