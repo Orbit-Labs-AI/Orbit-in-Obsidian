@@ -946,3 +946,32 @@ test("work-24: Delete in All actions opens a confirm dialog", async () => {
   const del = view.rare().find(line => line.id === "detail.delete");
   ok(del && "opens" in del.onPress && del.onPress.opens === "dialog");
 });
+
+test("W1: a new task saves typed title and description immediately without a 250ms timer and survives a kill before the first tick", async () => {
+  const world = new World(7), device = new Device(world, modules, "ada"), here = await begin(device);
+  await world.finish(here.desk.openNew("task.create", {}));
+  const first = here.blank();
+  first.change("title", "Count");
+  first.change("title", "Count the rings");
+  first.change("description", "Two columns");
+  const at = world.now;
+  await world.run(at + 50);
+  strictEqual(world.now - at < 250, true, "must not wait 250ms to persist a new item");
+  const kept = here.me.get(blanks, first.key);
+  ok(kept, "blank must already be stored before 250ms");
+  deepStrictEqual(kept.values, { title: "Count the rings", description: "Two columns" });
+
+  device.cut("killed");
+  const again = await begin(device);
+  await world.run();
+  const [waiting] = again.desk.waiting.peek();
+  ok(waiting && waiting.title === "Count the rings");
+  strictEqual(await world.finish(again.desk.resume(waiting.key)), true);
+  deepStrictEqual(again.blank().values.peek(), { title: "Count the rings", description: "Two columns" });
+
+  again.blank().change("title", "");
+  again.blank().change("description", "");
+  await world.run(world.now + 50);
+  strictEqual(again.me.get(blanks, waiting.key), undefined, "emptying the blank removes it from device storage immediately");
+  await device.close();
+});
