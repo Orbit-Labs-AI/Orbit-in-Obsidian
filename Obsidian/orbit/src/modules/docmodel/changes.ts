@@ -1,5 +1,5 @@
 import type { BlockAt, BlockChange, BlocksChanged } from "../../contracts/docmodel.ts"
-import type { PageChange } from "../../kernel/index.ts"
+import type { PageChange } from "../../contracts/services.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { idOf, rising } from "../../shared/markdown/place.ts"
 import { minimalChange, type MarkdownTree } from "../../shared/markdown/tree.ts"

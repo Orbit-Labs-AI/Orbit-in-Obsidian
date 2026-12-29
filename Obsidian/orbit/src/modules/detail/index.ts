@@ -3,6 +3,7 @@ import { fields } from "../../contracts/editor.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
+import { copyItemLink } from "./link.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
 
@@ -25,6 +26,7 @@ export default implement(detailModule, context => {
   };
   return {
     operations: {
+      copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
         else tx.create(blanks, { by, workspace, values, sent }, { key: blank });

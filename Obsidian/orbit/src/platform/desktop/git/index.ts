@@ -124,6 +124,7 @@ class Repository extends Recorder {
     return oid(stored, this.objectFormat) !== blobId(this.objectFormat, input);
   }
 
+  get root() { return this.#git.root; }
   get folder() { return this.#gitDir; }
   get common() { return this.#commonDir; }
 
@@ -206,6 +207,25 @@ class Repository extends Recorder {
 
   history(head: string, options?: HistoryOptions) {
     return history(this.#git, oid(head, this.objectFormat), options);
+  }
+
+  async summaries(heads: readonly string[], limit: number, signal: AbortSignal) {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new GitError("invalid-input");
+    if (!heads.length) return [];
+    const input = heads.map(head => oid(head, this.objectFormat) + "\n").join("");
+    const output = await this.#git.read([
+      "log", "--no-patch", "--no-decorate", "--no-notes", "--no-show-signature", "--author-date-order",
+      "--first-parent", "--encoding=UTF-8", "-z", "--format=%H%n%P%n%at%n%s", "-n" + limit, "--stdin", "--",
+    ], { input, signal });
+    return output.toString().split("\0").filter(Boolean).map(record => {
+      const [id, parents, seconds, title] = record.split("\n");
+      const at = Number(seconds) * 1000;
+      if (!id || parents === undefined || title === undefined || !Number.isFinite(new Date(at).valueOf())) throw new GitError("damaged");
+      return {
+        commit: oid(id, this.objectFormat), parent: parents ? oid(parents.split(" ")[0]!, this.objectFormat) : null,
+        at: new Date(at).toISOString(), title,
+      };
+    });
   }
 
   lineAuthors(head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {

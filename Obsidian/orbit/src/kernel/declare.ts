@@ -241,16 +241,6 @@ export interface Pane {
   readonly composing: boolean;
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
-export interface PageChange {
-  readonly path: string;
-  readonly origin: Origin;
-  readonly before: string | null;
-  readonly after: string;
-  readonly saved: boolean;
-}
-
-export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
-
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
 export type Origin =
   | { readonly is: "typed" }
