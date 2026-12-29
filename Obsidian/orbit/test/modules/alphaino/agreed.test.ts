@@ -424,6 +424,18 @@ test("Stop while the sources are read sends nothing", { tags: ["agent.stop"] }, 
   strictEqual(lab.door.sent.length, 0);
 });
 
+test("a question that is posted into a private discussion after the terms were shown is read with what stood there, and none of it counts as newer", { tags: ["agent.offer", "context.privacy"] }, async () => {
+  const lab = await harbour();
+  lab.notes.files.set(PRIVATE, "Offer: 41 boats.");
+  const { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: PRIVATE }))).out, { thread, first } = await discussed(lab, file);
+  strictEqual(lab.orbit.me.get(comments, first)!.$.private, true);
+  const request = asked(lab, about(thread), here({ to: "file", file })), seal = await lab.sealed(request);
+  await reply(lab, thread, WORDS, asking);
+  strictEqual(await create(lab, request, seal), null);
+  await lab.ends(request, 9_000);
+  match(sent(lab), /old paint[^]*41 boats/);
+  deepStrictEqual([lab.door.sent.length, unread(lab, request), lab.kept(request)?.why], [1, 0, "private"]);
+});
 test("where the person may send a question to a model and his agent may not, nothing is offered and nothing goes out", { tags: ["agent.offer", "agent.request"] }, async () => {
   const rules = new Rules(), lab = await harbour([rules.part]), task = await taskIn(lab), request = lab.request({ key: asking, about: [about(task)] });
   rules.denies = forbids(sendQuestion, "agent");
