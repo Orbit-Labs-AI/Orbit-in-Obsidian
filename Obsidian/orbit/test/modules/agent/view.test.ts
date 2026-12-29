@@ -64,6 +64,37 @@ test("the line at a request says what became of the answer, apart from how the r
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
 });
 
+for (const language of ["en", "zh"] as const) test(`the partial preview shows and writes the closing line; Copy preserves the model text (${language})`, { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), raw = "The fees:\n\n```js\nconst pay = ", preview = raw + "\n```";
+  desk.program.work = async handoff => { desk.begin(handoff).say(raw); return "cut"; };
+  const sent = await desk.askNote(), { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  (host.language as { value: string }).value = language;
+  let copied = "";
+  Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
+  const press = async (label: string) => {
+    const button = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+    assert.ok(button, el.textContent!);
+    button.click();
+    await desk.pass();
+    flushFrames();
+  };
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.equal(el.querySelector(".orbit-agent-text")?.textContent, preview);
+    await press(language === "en" ? "Copy the answer" : "复制回答");
+    assert.equal(copied, raw);
+    await press(language === "en" ? "Insert partial answer below the paragraph" : "把未完成的回答插入段落下方");
+    assert.ok(desk.text.includes(preview));
+    await press(language === "en" ? "Undo the answer" : "撤销回答");
+    assert.ok(!desk.text.includes(raw));
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
+});
+
 test("the person reads the current note before confirming; copying never places the answer", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
   desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };

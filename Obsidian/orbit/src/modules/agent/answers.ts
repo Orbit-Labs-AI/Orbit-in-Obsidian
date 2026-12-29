@@ -361,7 +361,7 @@ export class Answers implements Answering {
     const target = this.#gone(to) ? null : isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
     const place = isNote(target) ? await this.#context.work.run({ lane: "now" }, caller => previewNote(caller, target, text)) : target;
     const suffix = isNote(place) ? place.closing ?? "" : "";
-    const removed = this.#removed(row.sources);
+    const removed = this.#removed(row.sources ?? undefined);
     const lost = this.#gone(to) ? "gone" : typeof found === "string" ? found : !place ? "unsafe" : removed ? "removed" : suffix ? "close" : isNote(to) && now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
       text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: lost === "unsafe" || lost === "close" ? keptWhys[lost] : null, drew }) : row.says ?? null, how: to?.how ?? null,
