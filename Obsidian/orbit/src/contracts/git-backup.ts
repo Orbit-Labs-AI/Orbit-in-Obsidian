@@ -251,25 +251,37 @@ export const reviewGit = operation({
   input: shape({}), output: checks, example: { input: {} },
 });
 
-function approve<const ID extends string, const F extends `git.${string}`>(id: ID, feature: F, name: Name, what: Name, when: When = computer) {
-  return operation({
-    id, feature, name, what, does: "reach", agent: "never", when, uses: [gitDesk],
-    input: confirmation, output: accepted, says: (_, language) => name[language],
-  });
+function approval(name: Name) {
+  return {
+    name, does: "reach" as const, when: computer, uses: [gitDesk],
+    input: confirmation, output: accepted, says: (_: unknown, language: keyof Name) => name[language],
+  };
 }
 
-export const confirmBackup = approve("git.confirm-backup", "git.live-backup",
-  { en: "Use this destination for backup", zh: "在这里保存备份" },
-  { en: "Approves only the reviewed repository and branch policy on this computer.", zh: "只授权这台电脑使用刚核对的仓库和分支规则。" });
-export const clearGitLock = approve("git.clear-lock", "git.stale-lock",
-  { en: "Remove stale Git lock", zh: "移除残留的 Git 锁" },
-  { en: "Removes the same lock only after ten minutes with no Git process running.", zh: "锁已存在十分钟且没有 Git 进程运行时，复核后移除同一个锁。" });
-export const restoreGitTimers = approve("git.restore-timers", "git.obsidian-git-handover",
-  { en: "Restore Obsidian Git timers", zh: "恢复 Obsidian Git 定时设置" },
-  { en: "Hands Git back to Obsidian Git using the settings kept on this computer.", zh: "按这台电脑保留的原设置交回 Obsidian Git。" });
-export const updateIgnoreBlock = approve("git.update-ignore", "git.gitignore-block",
-  { en: "Update the Orbit rules in .gitignore", zh: "更新 .gitignore 中的 Orbit 规则" },
-  { en: "After review, update only the rules that Orbit manages.", zh: "核对文件后，只更新 Orbit 管理的规则。" }, { ...computer, role: "maintainer" });
+export const confirmBackup = operation({
+  id: "git.confirm-backup", feature: "git.live-backup", agent: "never",
+  ...approval({ en: "Use this destination for backup", zh: "在这里保存备份" }),
+  what: { en: "Approves only the reviewed repository and branch policy on this computer.", zh: "只授权这台电脑使用刚核对的仓库和分支规则。" },
+});
+
+export const clearGitLock = operation({
+  id: "git.clear-lock", feature: "git.stale-lock", agent: "never",
+  ...approval({ en: "Remove stale Git lock", zh: "移除残留的 Git 锁" }),
+  what: { en: "Removes the same lock only after ten minutes with no Git process running.", zh: "锁已存在十分钟且没有 Git 进程运行时，复核后移除同一个锁。" },
+});
+
+export const restoreGitTimers = operation({
+  id: "git.restore-timers", feature: "git.obsidian-git-handover", agent: "never",
+  ...approval({ en: "Restore Obsidian Git timers", zh: "恢复 Obsidian Git 定时设置" }),
+  what: { en: "Hands Git back to Obsidian Git using the settings kept on this computer.", zh: "按这台电脑保留的原设置交回 Obsidian Git。" },
+});
+
+export const updateIgnoreBlock = operation({
+  id: "git.update-ignore", feature: "git.gitignore-block", agent: "never",
+  ...approval({ en: "Update the Orbit rules in .gitignore", zh: "更新 .gitignore 中的 Orbit 规则" }),
+  when: { ...computer, role: "maintainer" },
+  what: { en: "After review, update only the rules that Orbit manages.", zh: "核对文件后，只更新 Orbit 管理的规则。" },
+});
 
 export const recordReceipt = operation({
   id: "git.record-receipt", feature: "git.live-backup", does: "write", agent: "may", when: computer, uses: [gitDesk],
