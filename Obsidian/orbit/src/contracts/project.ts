@@ -1,7 +1,7 @@
-import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, shape, text, way, writes } from "../kernel/index.ts";
+import { collection, command, contract, each, event, files, flag, give, key, list, long, maybe, named, one, operation, orNull, patch, point, shape, text, way, writes } from "../kernel/index.ts";
 import { reference } from "./reference.ts";
-import type { FieldOf, Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
-import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import type { FieldOf, Json, Key, Language, Look, Name, Of, Rec, Revision, Watch } from "../kernel/index.ts";
+import { act, detailModule, itemKind, items, openNew, parts } from "./detail.ts";
 import { ensureFile } from "./document.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 
@@ -211,14 +211,16 @@ export const moveFolder = operation({
 
 const shown = shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) });
 export const openProject = operation({
-  id: "project.open", feature: "project.open-from-folder", does: "read", agent: "may",
+  id: "project.open", feature: "project.open-from-folder", does: "reach", agent: "may",
+  says: ({ path }, language) => language === "zh" ? `打开“${path}”所属的项目` : `Open the project for ${path}`,
   name: { zh: "打开项目", en: "Open project" }, what: { zh: "打开一个文件夹或一篇笔记所属的项目。", en: "Opens the project that a folder or a note belongs to." },
   input: shape({ path: at }), output: shown, refuses: { "no-project": { zh: "它不属于任何项目", en: "It belongs to no project" } },
 });
 export const makeProject = operation({
-  id: "project.open-new", feature: "project.open-from-folder", does: "read", agent: "may",
+  id: "project.open-new", feature: "project.open-from-folder", does: "reach", agent: "may",
+  says: ({ path }, language) => language === "zh" ? `用“${path}”填写新项目草稿` : `Start a project draft for ${path}`,
   name: { zh: "把文件夹设为项目", en: "Make this folder a project" }, what: { zh: "打开新项目的空白页，已填好文件夹和它的名称；按下新建之前不写入任何内容。", en: "Opens the empty page of a new project with the folder and its name filled in. Nothing is written before the person creates it." },
-  input: shape({ path: at }), output: shown, refuses: noFolder,
+  input: shape({ path: at }), output: shown, refuses: folderRefusals,
 });
 export const listSuggestions = operation({
   id: "project.list-suggestions", feature: "project.suggest", does: "read", agent: "may", uses: [files],
@@ -275,23 +277,39 @@ export const projectItem = on.item({
     act: (values: Of<typeof createProject.input>) => act(createProject, values, []), made: ({ project }: Of<typeof written>) => project,
   },
 });
-export const toBuild = {
-  menu: {
-    operations: { listSuggestions, makeProject, openProject },
-    gives: [way("menu", openProject, { id: "project.open-here", at: "file", group: "open", icon: "folder" }), way("menu", makeProject, { id: "project.make-here", at: "file", group: "change", icon: "folder-plus" })],
-  },
-} as const;
+export type FolderOffer = (path: string, action: "open" | "make", look: Look) => boolean;
+export const folderOffers = point<Record<string, never>, FolderOffer>({
+  id: "project.folder-offers", feature: "project.open-from-folder", eager: true,
+  name: { zh: "文件夹可用的项目操作", en: "Project actions for a folder" },
+});
+export const fitsProject = (action: "open" | "make") => (about: Json | undefined, look: Look) => {
+  if (!about || typeof about !== "object" || !("path" in about) || typeof about.path !== "string" || !("items" in look)) return false;
+  let fits = false;
+  const path = about.path;
+  const stop = (look as Watch).items(folderOffers, ([offer]) => { fits = offer?.code?.(path, action, look) ?? false; });
+  stop();
+  return fits;
+};
 
 export const projectModule = contract({
   id: "project", name: { zh: "项目", en: "Projects" }, what: { zh: "同一目标的任务和笔记。", en: "Tasks and notes of one goal." },
   needs: [detailModule], collections: [projects],
   operations: {
     archiveProject, connectProject, createProject, deleteProject, getProject, getHome, getDestination, importTeamProjects: oldProjectWriter.team, importSoloProjects: oldProjectWriter.solo,
-    listProjects, moveFolder, restoreProject, setPeople, updateProject,
+    listProjects, listSuggestions, makeProject, moveFolder, openProject, restoreProject, setPeople, updateProject,
   },
   events: [created, deleted, restored, updated],
   gives: [
+    give(folderOffers, { id: "project.menu", feature: "project.open-from-folder", data: {} }),
+    way("menu", openProject, { id: "project.open-here", at: "file", only: ["folder", "note"], group: "open", icon: "folder", fits: fitsProject("open") }),
+    way("menu", makeProject, { id: "project.make-here", at: "file", only: ["folder"], group: "change", icon: "folder-plus", fits: fitsProject("make") }),
     command(openNew, { id: "project.create", name: { zh: "新建项目", en: "New project" }, input: { by: createProject.id }, icon: "folder-plus" }),
+    give(parts, { id: "project.repositories", feature: "project.binding", data: {
+      on: ["project"], name: projectFields.repositories, place: "folded", order: 310, as: "own",
+    } }),
+    give(parts, { id: "project.suggestions", feature: "project.suggest", data: {
+      on: ["project"], name: { zh: "推荐文件夹", en: "Suggested folders" }, place: "centre", order: 120, as: "own",
+    } }),
     give(items, { id: "project.item", feature: "project.page", data: projectItem }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
     give(reference, { id: "project.reference", feature: "lifecycle.reference-registry", data: {} }),

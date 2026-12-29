@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { connectProject, createProject, getDestination, projects, sameDestination, updateProject } from "../../../src/contracts/project.ts";
 import type { OldSource } from "../../../src/contracts/old-records.ts";
 import { oldProjects } from "../../../src/modules/project/old/import.ts";
-import { open } from "./fixture.ts";
+import { World } from "../../kit/world/world.ts";
+import { meet, open } from "./fixture.ts";
 
 test("only a project's own repositories accept destinations; removing one keeps its notes and every other destination", { tags: ["project.binding"] }, async t => {
   const path = "Book/Intro.md", at = await open({ notes: { "Book/": 0, [path]: 1 } });
@@ -46,6 +47,31 @@ test("the deepest project wins, a personal root supplies defaults, and an agent 
   const agent = at.orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
   await assert.rejects(at.world.finish(agent.call(connectProject, { project, branches: { "lab/two": null } })), { code: "ask-first" });
   assert.equal((await find(path, "lab/two")).branch, "next");
+  at.vault.moveFolder("Book/Chapter", "New");
+  await at.world.run();
+  assert.ok(!sameDestination(shown, await find(path)));
+});
+
+test("both devices recheck the current rights of the deciding writers, including a branch cleared offline", { tags: ["project.binding"] }, async t => {
+  const world = new World(42), path = "Notes/Start.md", notes = { "Notes/": 0, [path]: 1 };
+  const verified = new Set(["ada", "bob"]);
+  const a = await open({ team: true, world, notes, verified }), b = await open({ team: true, world, notes, verified, person: "bob" });
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  for (const at of [a, b]) at.orbit.setRole("maintainer");
+  const { project } = (await a.call(createProject, { name: "Guide", folders: ["Notes"], repositories: ["lab/docs", "lab/other"] })).out;
+  await a.call(connectProject, { project, branches: { "lab/docs": "v1" } });
+  await meet(a, b);
+  assert.equal((await b.call(getDestination, { path })).out.branch, "v1");
+  await b.call(connectProject, { project, branches: { "lab/docs": null } });
+  verified.delete("bob");
+  await meet(a, b);
+  await assert.rejects(a.call(getDestination, { path }), { code: "unconfirmed" });
+  assert.equal((await a.call(getDestination, { path, repository: "lab/other" })).out.branch, null);
+  verified.add("bob");
+  assert.equal((await a.call(getDestination, { path })).out.branch, null);
+  verified.delete("ada");
+  await assert.rejects(b.call(getDestination, { path }), { code: "unconfirmed" });
+  await assert.rejects(a.call(getDestination, { path: "Notes/Private/Secret.md" }), { code: "private" });
 });
 
 test("a GitHub destination migrates once, while a different server stays in the import remarks", { tags: ["project.legacy-records", "project.binding"] }, async t => {

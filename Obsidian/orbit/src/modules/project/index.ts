@@ -3,6 +3,9 @@ import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
 import { changeDestinations, destinations, removedDestinations } from "./destination.ts";
 import { bindings } from "./folders.ts";
+import { folderMenu } from "./menu.ts";
+import { repositoriesPart } from "./repositories.ts";
+import { suggestions, suggestionsPart } from "./suggest.ts";
 import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
@@ -43,7 +46,7 @@ function checkName(tx: Tx, name: string, own?: ProjectKey, again = false) {
 const missing = () => new Refusal("missing", noProject);
 
 export default implement(projectModule, context => {
-  const solo = context.workspace.kind === "solo", folders = bindings(context);
+  const solo = context.workspace.kind === "solo", folders = bindings(context), menu = folderMenu(context, folders);
   const who = identities(context.workspace.kind, context.me, context.device), asked = { solo, who };
   const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
 
@@ -56,7 +59,11 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { gives: { "project.item": page(context, asked), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
+  return { gives: {
+    "project.menu": menu.fits, "project.item": page(context, asked),
+    "project.repositories": repositoriesPart, "project.suggestions": suggestionsPart,
+    "project.reference": projectReferences(context), "project.old": oldProjects(context),
+  }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     connectProject(tx, { project, folders: patch, branches, targets }) {
       const row = check(tx, project, "connect");
@@ -66,6 +73,8 @@ export default implement(projectModule, context => {
     },
     getHome: ({ path }, eye) => folders.home(path, eye),
     getDestination: destinations(context, folders),
+    openProject: menu.openProject, makeProject: menu.makeProject,
+    listSuggestions: suggestions(context, folders),
     moveFolder: folders.move,
     createProject(tx, { name, again, about, note, files, repositories, folders: paths }) {
       checkRepositories(repositories);

@@ -160,6 +160,7 @@ export const stays = [
   { kind: "operation", id: "obsidian-sync.enable-other-types", gate: "never", zone: "core", rule: "irreversible", why: "Turns on uploading non-Markdown vault files to Obsidian Sync remote storage." },
   { kind: "operation", id: "ops.agree", gate: "never", zone: "core", rule: "rights", why: "Kernel approval primitive for allowed gated plans; an agent never approves its own ask." },
   { kind: "operation", id: "ops.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses between competing concurrent versions when automatic merge cannot reconcile them." },
+  { kind: "operation", id: "project.connect", gate: "asks", zone: "work", rule: "rights", why: "Changing a project repository, branch, or target controls where published notes leave the vault." },
   { kind: "operation", id: "project.import-projects", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
   { kind: "operation", id: "project.import-projects-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
   { kind: "operation", id: "property.hand-over", gate: "asks", zone: "content", rule: "rights", why: "Grants the recipient ownership and the right to hand the note on." },
