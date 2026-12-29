@@ -9,7 +9,7 @@ Connects model providers and keeps the keys in the keychain.
 | Module | `auth` |
 | Needs | `host`, [`identity`](identity.md) |
 | Availability | Can be switched off |
-| Platforms | 4 all |
+| Platforms | 11 all, 2 different ([details](platforms.md)) |
 
 ## Operations
 
