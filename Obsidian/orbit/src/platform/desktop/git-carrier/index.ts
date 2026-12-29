@@ -150,12 +150,14 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   touched(path: string, { folder = false, byOrbit = false } = {}): void {
-    if (!this.#run || neverMoves(path) === "excluded") return;
+    if (!this.#run) return;
+    const reason = neverMoves(path);
+    if (reason === "excluded") return;
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(recordDelay, { all: true });
     }
-    if (neverMoves(path) === "hidden") return;
+    if (reason === "hidden") return;
     if (folder) {
       this.#opened?.exchange.invalidate(path);
       this.#tell();
@@ -168,7 +170,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   attended(front = false, writing = false): void {
-    if (!this.#run || !this.#opened) return;
+    if (!this.#run || !this.#guard || !this.#opened) return;
     if (writing) this.#opened.checks.edited();
     if (this.#look || this.#holds || this.#edits.editing || this.#failures || this.#state.phase === "working") return;
     if (!this.#opened.checks.due(front)) return;
@@ -240,7 +242,7 @@ export class GitCarrier implements Carrier, Transport {
           const either = AbortSignal.any([signal, this.#bell.signal]);
           if (this.#look && !this.#holds && this.#opened) {
             const { checks, exchange } = this.#opened;
-            if (!this.#edits.editing && !this.#is.obsidianSync?.() && await checks.fetch(exchange.tip, either)) this.#arm(0);
+            if (!this.#edits.editing && !this.#is.obsidianSync?.() && await checks.fetch(exchange.tip, either) && !either.aborted) this.#arm(0);
             this.#look = false;
             continue;
           }

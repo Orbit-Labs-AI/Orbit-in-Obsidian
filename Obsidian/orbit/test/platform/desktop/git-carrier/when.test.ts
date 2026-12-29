@@ -43,6 +43,9 @@ test("a quiet hour starts no program; activity checks at the selected interval",
   const ann = await add("Ann", { clock });
   await ann.now();
   const quiet = ann.carrier.processes;
+  ann.carrier.touched("Collaboration/log/staging/event.json.tmp");
+  ann.carrier.touched("Collaboration/state/accounts/me/read.json");
+  ann.carrier.touched("Orbit/log/me/.part.tmp");
   await pass(3_600_000);
   assert.equal(ann.carrier.processes, quiet);
   const attend = async (ms: number) => {
@@ -133,7 +136,7 @@ test("internal state takes the first applicable deadline and can ride with a not
   await ann.now();
   for (const [name, ms] of [
     ["Orbit/state/devices/me.json", 60_000],
-    ["Collaboration/state/accounts/me/read.json", 600_000],
+    ["Orbit/state/accounts/me/read.json", 600_000],
     ["Orbit/log/diagnostics/2026-11/example.jsonl", 14_400_000],
   ] as const) {
     const first = ann.carrier.processes;
@@ -280,10 +283,12 @@ test("a slow, refused or cancelled hint cannot park the carrier or wake it after
   await pass(3_000);
   assert.ok(await timed);
   assert.equal(cancelled, 1);
-  const refused = new RemoteChecks(clock, remote, { interval: 10, probe: async () => { throw new Error("offline"); } });
-  refused.checked(false);
-  await pass(2_000);
-  assert.ok(await refused.fetch(tip, life.signal));
+  for (const probe of [() => { throw new Error("unavailable"); }, () => Promise.reject(new Error("offline"))]) {
+    const refused = new RemoteChecks(clock, remote, { interval: 10, probe });
+    refused.checked(false);
+    await pass(2_000);
+    assert.ok(await refused.fetch(tip, life.signal));
+  }
   const stopped = stuck.fetch(tip, life.signal);
   life.abort();
   assert.ok(!await stopped);

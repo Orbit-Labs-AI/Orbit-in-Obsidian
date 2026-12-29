@@ -6,7 +6,7 @@ const quiet = 3_000, longest = 15_000, hint = 2_000;
 export const recordDelay = 400;
 
 function waitFor(path: string) {
-  const part = /^(Orbit|Collaboration|Agent\/collaboration)\/(.*)$/i.exec(path);
+  const part = /^(Orbit|Agent\/collaboration)\/(.*)$/i.exec(path);
   if (!part) return quiet;
   const name = part[2]!;
   if (/^(?:log\/)?diagnostics\//.test(name)) return 240 * minute;
@@ -42,13 +42,17 @@ export class EditWindow {
 
   take(now: number) {
     if (this.#fast && this.#edit <= now) this.#sent.push(now);
-    this.#edit = this.#state = Infinity;
-    this.#fast = false;
+    this.#clear();
   }
 
   reset() {
     this.#sent = [];
-    this.take(-Infinity);
+    this.#clear();
+  }
+
+  #clear() {
+    this.#edit = this.#state = Infinity;
+    this.#fast = false;
   }
 }
 
@@ -97,13 +101,16 @@ export class RemoteChecks {
     const stop = new AbortController(), either = AbortSignal.any([signal, stop.signal]);
     try {
       const answer = await Promise.race([
-        this.#ask(either).catch(() => null),
+        this.#ask(either),
         this.#clock.wait(3_000, either).then(() => null),
       ]);
       if (signal.aborted) return false;
       this.#asked = this.#clock.now();
       this.#live = !!answer && /^[a-f0-9]{40}$/i.test(answer);
       return !this.#live || answer?.toLowerCase() !== tip || this.#asked - this.#last >= this.#intervalNow(this.#asked);
+    } catch {
+      this.#live = false;
+      return !signal.aborted;
     } finally {
       stop.abort();
     }
