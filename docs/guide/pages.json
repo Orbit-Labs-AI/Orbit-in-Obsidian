@@ -4658,7 +4658,8 @@
           "owns": [
             "system.clean-shared",
             "lifecycle.notice-digest"
-          ]
+          ],
+          "says": "In Maintenance > Advanced, review old index snapshots and silent device markers after migration. One confirmation removes the unchanged set in one Git commit. Account files and notes stay."
         },
         {
           "id": "back",
