@@ -17,11 +17,15 @@ class FakeElement {
   children: FakeElement[] = [];
   parent: FakeElement | null = null;
   dataset: Record<string, string> = {};
-  style: Record<string, string> = {};
+  style: Record<string, string | ((name: string, value: string) => void)> = { setProperty: (name: string, value: string) => { this.style[name] = value; } };
+  listeners = new Map<string, ((event: unknown) => void)[]>();
   classes = new Set<string>();
   attributes = new Map<string, string>();
   clientWidth = 0;
   scrollTop = 0;
+  scrollLeft = 0;
+  scrollWidth = 1000;
+  tabIndex = -1;
   width = 0;
   height = 0;
   textContent = "";
@@ -62,7 +66,10 @@ class FakeElement {
   }
   setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
   toggleAttribute(name: string, on: boolean) { if (on) this.attributes.set(name, ""); else this.attributes.delete(name); }
-  addEventListener() {}
+  hasAttribute(name: string) { return this.attributes.has(name); }
+  scrollIntoView() {}
+  addEventListener(type: string, run: (event: unknown) => void) { this.listeners.set(type, [...this.listeners.get(type) ?? [], run]); }
+  fire(type: string, event: object = {}) { for (const run of this.listeners.get(type) ?? []) run({ target: this, preventDefault() {}, ...event }); }
   removeEventListener() {}
   getContext() { return {}; }
   descendants(): FakeElement[] {
@@ -134,10 +141,11 @@ function previewEnvironment(opts: { slotWidth?: number; points?: { width: number
   });
   const container = new FakeElement("div", doc);
   const life = new Life({ win: state(doc.defaultView as never), clock: { now: () => 0, after: () => () => {} }, report: error => { throw error; } });
-  const preview = new PdfPreview(container as unknown as HTMLElement, life, loadPdfJs, () => {});
+  const pressed: [page: number, through: boolean][] = [];
+  const preview = new PdfPreview(container as unknown as HTMLElement, life, loadPdfJs, (page, through) => { pressed.push([page, through]); });
   /** The view has come to these pages, or has left them. */
   const see = (pages: readonly number[], isIntersecting = true) => { for (const page of pages) observers[page]!.callback([{ target: observers[page]!.targets[0]!, isIntersecting }]); };
-  return { container, observers, preview, life, see, createdTags };
+  return { container, observers, preview, life, see, createdTags, pressed };
 }
 
 const heldPixels = (container: FakeElement) =>
@@ -176,6 +184,28 @@ describe("the PDF preview", () => {
     see(Array.from({ length: CARDS_IN_VIEW }, (_, index) => index));
     for (let turn = 0; turn < 5; turn++) await settle();
     assert.equal(observers.slice(0, CARDS_IN_VIEW).filter(({ targets }) => targets[0]!.querySelector("canvas")).length, CARDS_IN_VIEW);
+  });
+
+  it("a press on a page brings it to reading size and back, sharper; one on its number only tells which page is meant", { tags: ["export.pdf-dialog"] }, async () => {
+    const { container, preview, pressed, observers } = previewEnvironment({ slotWidth: 300 });
+    await preview.show(new Uint8Array(1));
+    observers[2]!.callback([{ target: observers[2]!.targets[0]!, isIntersecting: true }]);
+    await settle();
+    const slot = container.querySelectorAll(".orbit-export-page")[2]!, number = slot.querySelector(".orbit-export-number")!, width = () => slot.querySelector("canvas")!.width;
+    const small = width();
+    slot.clientWidth = 900;
+    slot.fire("click");
+    await settle();
+    assert.deepEqual([container.hasAttribute("data-close"), pressed], [true, []]);
+    assert.ok(width() > small * 2, `${small} to ${width()}`);
+    assert.equal(slot.querySelectorAll("canvas").length, 1);
+    slot.fire("click");
+    slot.fire("click", { target: number, shiftKey: true });
+    assert.deepEqual([container.hasAttribute("data-close"), pressed], [false, [[3, true]]]);
+    preview.choose(page => page !== 3);
+    assert.deepEqual([container.hasAttribute("data-some"), slot.hasAttribute("data-left-out"), number.attributes.get("aria-checked")], [true, true, "false"]);
+    preview.choose(null);
+    assert.deepEqual([container.hasAttribute("data-some"), slot.hasAttribute("data-left-out"), number.attributes.get("aria-checked")], [false, false, "true"]);
   });
 
   it("draws with the window it stands in, numbers every page, and leaves no observer and no page behind", async () => {
