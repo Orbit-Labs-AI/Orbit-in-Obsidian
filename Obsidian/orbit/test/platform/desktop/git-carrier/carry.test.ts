@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -101,6 +101,35 @@ test("an open page waits and says so, and comes in when it is closed", { tags: [
   await ben.now();
   assert.equal(await ben.read("Plan.md"), "two\n");
   assert.equal(await ben.git("show", "HEAD:Plan.md"), "two");
+});
+
+test("the host moves an incoming note before the other texts and installs through the staged writer", async t => {
+  const { add } = await shared(t), order: string[] = [];
+  const ann = await add("Ann"), ben: Side = await add("Ben", {
+    async carriedMoves(pairs, verify) {
+      await verify();
+      const moved = new Map<string, null>();
+      for (const { from, to } of pairs) {
+        order.push(from + ":" + to);
+        await rename(join(ben.root, from), join(ben.root, to));
+        moved.set(from, null);
+      }
+      return moved;
+    },
+    async note(path, _seen, _bytes, install) {
+      order.push(path);
+      await install();
+      return true;
+    },
+  });
+  await Promise.all([ann.now(), ben.now()]);
+  await ann.write("Next.md", "one\n");
+  await ann.remove("Plan.md");
+  await ann.write("New.canvas", "{}");
+  await ann.now();
+  await ben.now();
+  assert.deepEqual(order, ["Plan.md:Next.md", "New.canvas"]);
+  assert.deepEqual([await ben.read("Plan.md"), await ben.read("Next.md"), await ben.read("New.canvas")], [null, "one\n", "{}"]);
 });
 
 test("a note goes only through the door of the host, and waits when the door says no", async t => {
