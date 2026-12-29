@@ -6,10 +6,10 @@ import type { Screens } from "../../../src/ui/host.ts";
 import { createProject, listProjects } from "../../../src/contracts/project.ts";
 import { changed, connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import { checkRequests, getHead, rememberCheck, news, requests, pulls, newsKinds, tellNews, watchByItself } from "../../../src/contracts/forge-act.ts";
-import { inboxModule, listWaiting, waiting } from "../../../src/contracts/inbox.ts";
-import { happened } from "../../../src/contracts/activity.ts";
+import { inboxModule, listWaiting, waiting, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
+import { happened, type HappenedSource } from "../../../src/contracts/activity.ts";
 import { openItem } from "../../../src/contracts/detail.ts";
-import { offer, updateSettings, type Gesture, type Module } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Gesture, type Item, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
@@ -35,7 +35,7 @@ interface Harness {
   settle<T>(work: PromiseLike<T>): Promise<T>;
   run(ms: number): Promise<void>;
   connect(token?: string): Promise<string>;
-  inboxEntries(): Promise<readonly { entry: string; kind: string; item: string; title: string; from: unknown; private: boolean }[]>;
+  inboxEntries(): Promise<readonly Listed[]>;
 }
 
 async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; form?: "computer" | "phone" | "tablet"; front?: boolean; reposInProject?: boolean } = {}): Promise<Harness> {
@@ -49,7 +49,6 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   const front = { value: opts.front ?? false };
   const fakeWin = {
     document: { get visibilityState() { return front.value ? "visible" : "hidden"; }, hasFocus: () => front.value },
-    hasFocus: () => front.value,
   };
   const screenService = { here: { win: { peek: () => fakeWin } } } as unknown as Screens;
   const surroundingsService: Surroundings = {
@@ -164,18 +163,18 @@ test("check-requests groups six repositories per search, throttles five minutes 
   const entries = await h.inboxEntries();
   assert.equal(entries.length, 14);
   assert.ok(entries.every(e => e.kind === "review" && e.from === null && e.private === true && e.item.startsWith("github:owner/r")));
-  assert.ok(entries.every(e => !("person" in (e.from ?? {}))));
 
-  let sources: { id: string; code?: { opens?: (one: unknown) => { by: unknown; input: { item: string } } } }[] = [];
-  const stop = h.orbit.me.items(waiting, items => { sources = items as unknown as typeof sources; });
+
+  let sources: readonly Item<Record<never, never>, WaitingSource>[] = [];
+  const stop = h.orbit.me.items(waiting, items => { sources = items; });
   await h.run(20);
   const mine = sources.find(s => s.id === "forge.waiting");
   assert.ok(mine);
-  const src = mine.code ?? await h.settle((mine as unknown as { load(): Promise<NonNullable<typeof mine.code>> }).load());
-  const opened = src.opens!(entries[0])!;
+  const src = mine.code ?? await h.settle(mine.load());
+  const opened = src.opens!(entries[0]!)!;
   assert.equal(opened.by, openItem);
   assert.equal((opened.by as { id: string }).id, "detail.open");
-  assert.equal(opened.input.item, entries[0]!.item);
+  assert.equal((opened.input as { item: string }).item, entries[0]!.item);
   stop();
 
   let latest = entries.length;
@@ -223,20 +222,20 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   const kinds = [...h.orbit.me.all(news)].map(r => r.kind).sort();
   assert.deepEqual(kinds, ["approved", "changes", "merged"]);
 
-  let gifts: { id: string; data: { tells?: unknown }; code?: { read: (l: unknown, a: unknown) => { lines: never[]; end: boolean } }; load(): Promise<{ read: (l: unknown, a: unknown) => { lines: Record<string, unknown>[]; end: boolean } }> }[] = [];
-  const stop = h.orbit.me.items(happened, items => { gifts = items as unknown as typeof gifts; });
+  let gifts: readonly Item<{ readonly tells?: Setting<boolean> }, HappenedSource>[] = [];
+  const stop = h.orbit.me.items(happened, items => { gifts = items; });
   await h.run(20);
-  const gift = gifts.find(g => g.id === "forge.happened")!;
+  const gift = gifts.find(g => g.id === "forge.happened");
+  assert.ok(gift);
   assert.equal(gift.data.tells, tellNews);
-  const source = gift.code ?? await gift.load();
+  const source = gift.code ?? await h.settle(gift.load());
   const ask = { before: null, until: null, record: null, visit: null, most: 50 };
-  const page = source.read(h.orbit.me, ask);
-  assert.deepEqual(page.lines.map((l: { event: string }) => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
-  assert.ok(page.lines.every((l: { concerns: boolean; by: unknown; from: string }) => l.concerns === true && l.by === null && l.from === "outside"));
+  const page = source.read(h.orbit.me, ask) as { lines: import("../../../src/contracts/activity.ts").Happened[]; end: boolean };
+  assert.deepEqual(page.lines.map(l => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
+  assert.ok(page.lines.every(l => l.concerns === true && l.by === null && l.from === "outside"));
 
-  const listed = (l: Record<string, unknown>) => ({ ...l, source: "forge.happened" });
-  assert.ok(notifyNews(h.orbit.me, listed(page.lines[0]!) as never, tellNews), "notify tells news of my pull requests in solo");
-  assert.deepEqual(page.lines[0].says, { zh: newsKinds.merged.zh, en: newsKinds.merged.en });
+  assert.ok(notifyNews(h.orbit.me, { ...page.lines[0]!, source: "forge.happened" }, tellNews), "notify tells news of my pull requests in solo");
+  assert.deepEqual(page.lines[0]!.says, { zh: newsKinds.merged.zh, en: newsKinds.merged.en });
 
   const now = h.world.now;
   const seed = Array.from({ length: 50 }, (_, i) => ({

@@ -40,6 +40,7 @@ interface PullFields { readonly repository: string; readonly number: number; rea
 interface Candidate { readonly repository: string; readonly number: number; readonly title: string; readonly state: string; readonly decision?: string; readonly checks?: string; readonly head: string }
 
 type RememberInput = Of<typeof rememberCheck.input>;
+type FullRemember = { connection: number; requests: NonNullable<RememberInput["requests"]>; news: NonNullable<RememberInput["news"]>; pulls: NonNullable<RememberInput["pulls"]> };
 type PassState = { key: string; nextGroup: number; found: Map<string, RequestFields>; mine: Map<string, Candidate>; limitedUntil: number };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -206,9 +207,10 @@ function planPulls(existingPulls: readonly Rec<typeof pulls>[], existingNews: re
 
 function rememberDo(tx: Tx, input: RememberInput) {
   let changedAny = false;
-  if (input.requests) {
-    const want = new Map<Key<"request">, NonNullable<RememberInput["requests"]>[number]>();
-    for (const row of input.requests!) want.set(requestId(input.connection, row.repository, row.number), row);
+  const reqList = input.requests, newsList = input.news, pullList = input.pulls;
+  if (reqList) {
+    const want = new Map<Key<"request">, (typeof reqList)[number]>();
+    for (const row of reqList) want.set(requestId(input.connection, row.repository, row.number), row);
     for (const row of [...tx.all(requests)]) if (row.connection !== input.connection || !want.has(row.request)) { tx.delete(requests, row.request); changedAny = true; }
     for (const [id, row] of want) {
       const cur = tx.get(requests, id);
@@ -216,15 +218,15 @@ function rememberDo(tx: Tx, input: RememberInput) {
       else if (cur.title !== row.title || cur.author !== row.author || cur.at !== row.at) { tx.change(requests, id, { title: row.title, author: row.author, at: row.at }); changedAny = true; }
     }
   }
-  if (input.news) {
-    const want = new Map<Key<"news">, NonNullable<RememberInput["news"]>[number]>();
-    for (const row of input.news) want.set(newsId(input.connection, row.repository, row.number, row.kind, row.at), row);
+  if (newsList) {
+    const want = new Map<Key<"news">, (typeof newsList)[number]>();
+    for (const row of newsList) want.set(newsId(input.connection, row.repository, row.number, row.kind, row.at), row);
     for (const row of [...tx.all(news)]) if (row.connection !== input.connection || !want.has(row.news)) { tx.delete(news, row.news); changedAny = true; }
     for (const [id, row] of want) if (!tx.get(news, id)) { tx.create(news, { ...row, connection: input.connection }, { key: id }); changedAny = true; }
   }
-  if (input.pulls) {
-    const want = new Map<Key<"pull">, NonNullable<RememberInput["pulls"]>[number]>();
-    for (const row of input.pulls) want.set(pullId(input.connection, row.repository, row.number), row);
+  if (pullList) {
+    const want = new Map<Key<"pull">, (typeof pullList)[number]>();
+    for (const row of pullList) want.set(pullId(input.connection, row.repository, row.number), row);
     for (const row of [...tx.all(pulls)]) if (row.connection !== input.connection || !want.has(row.pull)) { tx.delete(pulls, row.pull); changedAny = true; }
     for (const [id, row] of want) {
       const cur = tx.get(pulls, id);
@@ -273,7 +275,7 @@ export function others(context: Context, session: Session) {
     }
   };
 
-  const persist = async (input: RememberInput, signal: AbortSignal) => {
+  const persist = async (input: FullRemember, signal: AbortSignal) => {
     await persistOne({ connection: input.connection, news: input.news }, signal);
     await persistOne({ connection: input.connection, pulls: input.pulls }, signal);
     await persistOne({ connection: input.connection, requests: input.requests }, signal);
@@ -379,7 +381,7 @@ export function others(context: Context, session: Session) {
     if (!context.has(screens)) return false;
     const ground = context.use(screens).here, win = ground?.win.peek();
     if (!win) return false;
-    return win.document.visibilityState !== "hidden" && (typeof win.hasFocus !== "function" || win.hasFocus());
+    return win.document.visibilityState !== "hidden" && win.document.hasFocus();
   };
 
   const canRing = () => {

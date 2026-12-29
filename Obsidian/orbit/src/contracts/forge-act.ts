@@ -240,10 +240,11 @@ export const tellNews = setting({
   words: [{ zh: "GitHub 拉取请求 合并 通过 检查失败 通知", en: "github pull request merged approved checks failed notice" }],
 });
 export const checkRequests = operation({
-  id: "forge.check-requests", feature: "forge.alerts", does: "reach", silent: true, agent: "may", uses: [net, secrets],
+  id: "forge.check-requests", feature: "forge.alerts", does: "reach", agent: "may", uses: [net, secrets],
   name: { zh: "查看 GitHub 上待处理的事", en: "See what waits on GitHub" },
   what: { zh: "查询哪些拉取请求在请你审阅，以及你自己的拉取请求有什么变化，结果保存在这台设备上。五分钟内再次调用不会重新查询。", en: "Asks which pull requests want your review and what changed on your own, and keeps it on this device. Within five minutes it doesn’t ask again." },
   input: shape({}), output: shape({ asked: flag({ zh: "这次是否询问了 GitHub", en: "Whether GitHub was asked this time" }), problem: maybe(problem) }),
+  says: (_input, language) => language === "zh" ? "查看 GitHub 上待处理的事" : "See what waits on GitHub",
 });
 export const rememberCheck = operation({
   id: "forge.remember-check", feature: "forge.alerts", does: "write", silent: true, agent: "never",

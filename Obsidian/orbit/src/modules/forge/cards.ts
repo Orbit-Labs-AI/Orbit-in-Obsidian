@@ -94,7 +94,7 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
     const item = session.find(at.repo, at.number);
     if (!item) return null;
     const repo = at.repo.toLowerCase();
-    const copy = session.copies.find(s => s.key === `${repo}#${at.number}` || (s.key === `${repo}#0` && s.answer.items.some(one => one.number === at.number)));
+    const copy = (session.copies ?? []).find(s => s.key === `${repo}#${at.number}` || (s.key === `${repo}#0` && s.answer.items.some(one => one.number === at.number)));
     const checked = copy?.answer.checked ?? 0, pull = item.kind === "pull";
     const text = item.body ?? "";
     return {
@@ -148,14 +148,14 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
           memo.set(key, hit);
           while (memo.size > MOST_MEMO) memo.delete(memo.keys().next().value!);
           gone.delete(key);
-          context.emit(changed, { repository: hit.repo || at.repo, ...(at.kind !== "repo" ? { number: at.number } : {}), reset: false });
+          context.emit(changed, { repository: hit.repo || at.repo, ...("number" in at ? { number: at.number } : {}), reset: false });
           return hit;
         }
         if (reply.is === "refused" && (reply.why === "missing" || reply.why === "gone")) {
           const status = reply.why === "missing" ? 404 : 410;
           memo.delete(key);
           gone.set(key, { at: context.now(), status });
-          context.emit(changed, { repository: at.repo, ...(at.kind !== "repo" ? { number: at.number } : {}), reset: false });
+          context.emit(changed, { repository: at.repo, ...("number" in at ? { number: at.number } : {}), reset: false });
           return { state: "gone", status };
         }
         return null;
