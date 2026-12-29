@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-export const PACKAGE_TEST_PATTERN = "test/**/*.test.{ts,mts,cts,js,mjs,cjs}";
+export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
 export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui", "rest"];
 const namedPackageTestGroups = new Set(["kernel", "modules", "ui"]);
 const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);

@@ -11,11 +11,9 @@ permissions:
 concurrency:
   group: >-
     verify-${{ github.event.pull_request.number }}-${{
-      github.event.action == 'labeled'
-        && (github.event.label.name == 'ci: cross-platform' && 'cross-platform' || format('noop-{0}', github.run_id))
-      || (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
-        && format('noop-{0}', github.run_id)
-      || 'pr'
+      ((github.event.action == 'labeled' && github.event.label.name != 'ci: cross-platform')
+        || (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
+      && format('noop-{0}', github.run_id) || 'pr'
     }}
   cancel-in-progress: true
 
@@ -23,7 +21,7 @@ jobs:
   fast:
     name: Fast checks
     if: >-
-      github.event.action != 'labeled'
+      (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
       && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
     runs-on: ubuntu-latest
     timeout-minutes: 6
@@ -70,41 +68,6 @@ jobs:
           CI_TEST_GROUP: ${{ matrix.group }}
         run: node scripts/ci.mjs --phase group
 
-  verify:
-    name: Verify
-    needs: [fast, package-tests]
-    if: >-
-      always() && !cancelled()
-      && github.event.action != 'labeled'
-      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Confirm required checks
-        env:
-          FAST_RESULT: ${{ needs.fast.result }}
-          TESTS_RESULT: ${{ needs.package-tests.result }}
-          FULL_TESTS: ${{ needs.fast.outputs.full_tests }}
-        run: |
-          if [ "$FAST_RESULT" != "success" ]; then
-            echo "Fast checks did not succeed: $FAST_RESULT" >&2
-            exit 1
-          fi
-          if [ "$FULL_TESTS" = "true" ]; then
-            if [ "$TESTS_RESULT" != "success" ]; then
-              echo "Parallel package test groups did not succeed: $TESTS_RESULT" >&2
-              exit 1
-            fi
-          elif [ "$FULL_TESTS" = "false" ]; then
-            if [ "$TESTS_RESULT" != "skipped" ]; then
-              echo "Unexpected package test state: $TESTS_RESULT" >&2
-              exit 1
-            fi
-          else
-            echo "Missing full_tests output from fast checks" >&2
-            exit 1
-          fi
-
   cross-platform:
     name: ${{ matrix.os }}
     if: >-
@@ -133,3 +96,60 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs
+
+  verify:
+    name: Verify
+    needs: [fast, package-tests, cross-platform]
+    if: >-
+      always() && !cancelled()
+      && (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
+      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm required checks
+        env:
+          FAST_RESULT: ${{ needs.fast.result }}
+          TESTS_RESULT: ${{ needs.package-tests.result }}
+          FULL_TESTS: ${{ needs.fast.outputs.full_tests }}
+          CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
+          CROSS_PLATFORM_REQUESTED: >-
+            ${{
+              ((github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
+                || (github.event.action != 'labeled'
+                  && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')))
+              && 'true' || 'false'
+            }}
+        run: |
+          if [ "$FAST_RESULT" != "success" ]; then
+            echo "Fast checks did not succeed: $FAST_RESULT" >&2
+            exit 1
+          fi
+          if [ "$FULL_TESTS" = "true" ]; then
+            if [ "$TESTS_RESULT" != "success" ]; then
+              echo "Parallel package test groups did not succeed: $TESTS_RESULT" >&2
+              exit 1
+            fi
+          elif [ "$FULL_TESTS" = "false" ]; then
+            if [ "$TESTS_RESULT" != "skipped" ]; then
+              echo "Unexpected package test state: $TESTS_RESULT" >&2
+              exit 1
+            fi
+          else
+            echo "Missing full_tests output from fast checks" >&2
+            exit 1
+          fi
+          if [ "$CROSS_PLATFORM_REQUESTED" = "true" ]; then
+            if [ "$CROSS_PLATFORM_RESULT" != "success" ]; then
+              echo "Cross-platform checks did not succeed: $CROSS_PLATFORM_RESULT" >&2
+              exit 1
+            fi
+          elif [ "$CROSS_PLATFORM_REQUESTED" = "false" ]; then
+            if [ "$CROSS_PLATFORM_RESULT" != "skipped" ]; then
+              echo "Unexpected cross-platform state: $CROSS_PLATFORM_RESULT" >&2
+              exit 1
+            fi
+          else
+            echo "Missing cross-platform request state" >&2
+            exit 1
+          fi

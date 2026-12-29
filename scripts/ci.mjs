@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { appendFileSync, globSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
-import { checkLicenses, PACKAGE_TEST_GROUPS, PACKAGE_TEST_PATTERN, partitionPackageTests, plan } from "./ci-plan.mjs";
+import { checkLicenses, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
@@ -51,7 +52,7 @@ export function reproduce(build) {
 }
 
 export function discoverPackageTests(dir = "Obsidian/orbit") {
-  return globSync(PACKAGE_TEST_PATTERN, { cwd: dir }).map(file => file.split(sep).join("/")).sort();
+  return discoverTestFiles(dir);
 }
 
 export function packageTestArgs(job, base) {
