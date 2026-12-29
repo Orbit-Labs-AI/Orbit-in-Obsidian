@@ -126,9 +126,9 @@ function countDay(rows: Entry[], day: Day, last: Map<string, Day>, imported: Map
         continue;
       }
       const { outside: added, outsideCut, ...own } = note;
-      const external: NoteDay = { outside: added, outsideCut, is: note.is };
+      const external: NoteDay = { ...added !== undefined && { outside: added }, ...outsideCut !== undefined && { outsideCut }, ...note.is && { is: note.is } };
       if (larger(outside.get(key)?.note, external) === external) outside.set(key, { owner: author, note: external });
-      if (categories.some(([kind]) => own[kind] !== undefined || own[`${kind}Cut`] !== undefined)) notes.set(key, combine(notes.get(key), own));
+      if (categories.some(([kind]) => kind !== "outside" && (own[kind] !== undefined || own[`${kind}Cut`] !== undefined))) notes.set(key, combine(notes.get(key), own));
     }
   }
   for (const [owner, notes] of git) for (const [key, note] of notes) owner.notes.set(key, larger(owner.notes.get(key), note));
@@ -153,8 +153,8 @@ export function writingOf(records: Iterable<DayCount>, scope: Scope) {
   let from: Day | null = null, previous: Day | null = null;
   for (const [day, rows] of Map.groupBy(entries(records, scope), row => row.day)) {
     const authors = countDay(rows, day, last, imported);
-    if (scope.who !== "everyone" && !authors.has(scope.who)) continue;
     days.set(day, authors);
+    if (scope.who !== "everyone" && !authors.has(scope.who)) continue;
     const ours = scope.who === "everyone" ? rows : rows.filter(row => row.person === scope.who);
     from ??= day;
     if (ours.some(row => row.estimated)) estimated.add(day);

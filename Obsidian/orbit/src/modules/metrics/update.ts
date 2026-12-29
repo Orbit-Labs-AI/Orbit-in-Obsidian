@@ -8,7 +8,7 @@ export function addWords(to: Partial<Record<typeof fields[number], number>>, not
   for (const key of fields) if (note[key] !== undefined) to[key] = (to[key] ?? 0) + note[key]!;
 }
 
-function keepLargest(notes: Record<string, NoteDay>, rest: DayCount["rest"]) {
+function keepLargest(notes: Record<string, NoteDay>, rest: DayCount["rest"] | undefined) {
   const all = Object.keys(notes);
   if (all.length <= limits.notes) return;
   all.sort((a, b) => sizeOf(notes[b]!) - sizeOf(notes[a]!) || (a < b ? -1 : a > b ? 1 : 0));
@@ -30,7 +30,12 @@ export function writeDays(tx: Tx, input: Of<typeof updateDays.input>, device: st
     const batch = rest ? digest(JSON.stringify(next)) : undefined;
     if (batch && batch === row?.batch) continue;
     const data = { ...next, notes, ...rest && { rest, batch } };
-    if (row) tx.change(days, key, { ...data, ...!batch && row.batch && { batch: null } });
-    else tx.create(days, data, { key, ...input.private && { private: true } });
+    if (!row) {
+      tx.create(days, data, { key, ...input.private && { private: true } });
+      continue;
+    }
+    const patch: Record<string, NoteDay | null> = { ...notes };
+    for (const id of Object.keys(row.notes)) if (!Object.hasOwn(notes, id)) patch[id] = null;
+    tx.change(days, key, { ...data, notes: patch, ...!batch && row.batch && { batch: null } });
   }
 }

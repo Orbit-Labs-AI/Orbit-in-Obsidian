@@ -2,16 +2,19 @@ import { metricsModule, statisticsMain } from "../../contracts/metrics.ts";
 import { release } from "../../contracts/services.ts";
 import { implement, type Json } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { answer } from "./answer.ts";
+import type { Here } from "./here.ts";
 import { alone } from "./alone.ts";
 import { page } from "./page.ts";
 import { writeDays } from "./update.ts";
 import { Sources } from "./sources.ts";
 
-export default implement(metricsModule, context => {
+export const createMetricsModule = (here?: Here) => implement(metricsModule, context => {
   const sources = new Sources(context), version = context.has(release) ? context.use(release).version : null;
   return {
     operations: {
       updateDays: (tx, input) => writeDays(tx, input, context.device),
+      listMetrics: (input, look) => answer(context, sources, input, look, here),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {
         const ui = context.use(screens), open = () => ui.open(statisticsMain, input as unknown as Json);
@@ -23,3 +26,5 @@ export default implement(metricsModule, context => {
     gives: { "metrics.main": page({ place: "metrics", widgets: alone(version), own: true, ...context.workspace.kind === "team" && { who: "me" } }) },
   };
 });
+
+export default createMetricsModule();
