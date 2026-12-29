@@ -112,7 +112,8 @@ export function migration(context: Context) {
         try {
           const result = await recordMigrator(host, caller, readers)({ edition: store, missingFields: [], dryRun: trial });
           clean = result.pendingFields.length === 0 && result.warnings.length === 0 && !reports.some(one =>
-            openCounts(one.counts) || openCounts(one.private?.counts) || one.private?.remarks.some(row => row.is !== "decided"));
+            openCounts(one.counts) || openCounts(one.private?.counts) || (one.private?.later.size ?? 0) > 0
+            || one.private?.remarks.some(row => row.is !== "decided"));
           completed = !trial && !signal.aborted && result.status === "done" && clean;
           whole = !signal.aborted && result.status !== "skipped" && (trial ? clean : completed);
         } finally {

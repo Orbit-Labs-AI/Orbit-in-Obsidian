@@ -155,7 +155,7 @@ test("AU-13: every declared Setting.replaces key across modules transfers its le
       modulesWithCoverage.add(option.id);
       const files = legacyFilesFor(plugin, field, sample);
       const ids = [plugin];
-      const teamFlag = line === "team";
+      const teamFlag = option.for === "team" || option.when?.workspace === "team" ? true : line === "team";
       const d = setup(ids);
       for (const [path, text] of files) d.files.set(path, text);
       const person = teamFlag ? "gh-ada" : "me";

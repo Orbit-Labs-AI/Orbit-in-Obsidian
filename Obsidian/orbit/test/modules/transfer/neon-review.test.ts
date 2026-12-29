@@ -34,12 +34,12 @@ function makeTransferDevice(ids: readonly string[], initFiles: Record<string, un
   return { map, storage, machine, getSaved: () => local };
 }
 
-async function openFull(kind: "team" | "solo", person: string, role?: "maintainer", extraServices: import("../../../src/kernel/index.ts").Service<unknown>[] = []) {
+async function openFull(kind: "team" | "solo", person: string, role?: "maintainer", extraServices: readonly unknown[] = []) {
   const world = new World(17), dev = new TestDevice(world, modules, person);
   const orbit = await world.finish(Orbit.open(dev.host(), modules, {
     ...dev.setup(), workspace: { kind, name: "Test" }, person, language: "en",
     environment: { device: "computer", ...(role ? { role } : {}) },
-    services: [...(dev.setup().services ?? []), ...extraServices as never[]],
+    services: [...(dev.setup().services ?? []), ...extraServices] as never,
   }));
   await world.finish(orbit.still());
   return { world, orbit, close: () => world.finish(orbit.close()) };
@@ -163,7 +163,7 @@ test("B4: unverified protection.json never sets guard.private-folder and solo ne
   const d = makeTransferDevice(["orbit-identity", "orbit-split-explorer"], {
     "Tools/obsidian/protection.json": { schema: 1, privateFolder: "" },
     ".obsidian/plugins/orbit-identity/data.json": { memberRoot: "LeftoverTeamMembers", weeklyFolder: "Leftover/{name}" },
-    ".obsidian/plugins/orbit-split-explorer/data.json": { archive: "LeftoverArchive" },
+    ".obsidian/plugins/orbit-split-explorer/data.json": { archive: "LeftoverArchive", property: "leftover_prop" },
   });
   const k = await openFull("solo", "me", undefined);
   t.after(() => k.close());
@@ -172,6 +172,7 @@ test("B4: unverified protection.json never sets guard.private-folder and solo ne
   assert.equal(k.orbit.me.explain(findSetting("guard.private-folder")).from, "normal");
   assert.equal(k.orbit.me.explain(findSetting("identity.member-folder")).from, "normal");
   assert.equal(k.orbit.me.explain(findSetting("lifecycle.archive-folder")).from, "normal");
+  assert.equal(k.orbit.me.explain(findSetting("split.section-property")).from, "normal");
 
   const team = makeTransferDevice(TEAM_LEGACY_PLUGINS, { "Tools/obsidian/protection.json": { schema: 1, privateFolder: "EvilUnverified" } });
   const kt = await openFull("team", "gh-ada", "maintainer");

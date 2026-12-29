@@ -209,8 +209,10 @@ export function openSwitch(
       status.waits && h(AlertBar, { tone: "warn", text: [status.waits.zh, status.waits.en] }),
       !working && !status.waits && (status.is === "stopped" || report && !report.whole) && h(AlertBar, {
         tone: "warn",
-        text: ["本次接管未全部完成（中断或有记录待核对）。旧文件保持不变，处理下方需要核对的内容后可重新导入。",
-          "This takeover did not finish completely (interrupted or records left to review). Old files are unchanged; resolve the items below and import again."],
+        text: report && !report.run
+          ? ["检查发现有记录需要核对，尚未导入。旧文件保持不变，核对后可选择导入。", "The check found records to review before importing. Old files are unchanged; review them, then import."]
+          : ["本次接管未全部完成（中断或有记录待核对）。旧文件保持不变，处理下方需要核对的内容后可重新导入。",
+            "This takeover did not finish completely (interrupted or records left to review). Old files are unchanged; resolve the items below and import again."],
       }),
       !status.waits && h(ActionRow, { label: ["导入旧记录", "Import previous records"] },
         working ? h(Button, { label: ["停止导入", "Stop import"], onPress: invoke(async () => {

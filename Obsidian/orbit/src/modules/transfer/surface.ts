@@ -24,6 +24,8 @@ const TRACKED_STORAGE_EXACT = [
   "orbit-sync-workspace-applied",
   "orbit-projects-last-login",
   "orbit-projects-publications",
+  "orbit-projects:apiBase",
+  "orbit-identity-text-width",
   "orbit-comments-show-resolved",
   "orbit-personal-comments-show-resolved",
   "orbit-comments-drafts",
@@ -42,6 +44,8 @@ const TRACKED_STORAGE_EXACT = [
 ] as const;
 
 const TRACKED_STORAGE_PREFIXES = [
+  "orbit-projects:device:",
+  "orbit-comments-show-resolved:",
   "orbit-decisions-drafts:",
   "orbit-comments-drafts:",
   "orbit-ui-draft:",
@@ -50,12 +54,15 @@ const TRACKED_STORAGE_PREFIXES = [
   "account-state:",
 ] as const;
 
-async function take(stay: Stay, option: Setting, value: Json | undefined) {
-  if (value === undefined) return;
+type Layer = "team" | "person" | "device";
+
+function layerOf(option: Setting, solo: boolean): Layer {
+  return option.for !== "device" && !solo && option.when?.role === "maintainer" ? "team" : option.for;
+}
+
+async function take(stay: Stay, option: Setting, value: Json, layer: Layer) {
   const module = option.id.split(".")[0]!;
-  const solo = stay.workspace.kind === "solo";
-  const mine = personSettings(module, solo, stay.me);
-  const layer = option.for !== "device" && !solo && option.when?.role === "maintainer" ? "team" : option.for;
+  const mine = personSettings(module, stay.workspace.kind === "solo", stay.me);
   const untouched = () => stay.explain(option).from === "normal"
     && !stay.wrote(deviceSettings, module, "values", option.id)
     && (layer === "device" || (!mine || !stay.wrote(settings, mine, "values", option.id))
@@ -77,7 +84,7 @@ export async function readSources(host: Device, ids: readonly string[]) {
   const strictPaths = new Set([
     ...ids.map(id => plugins + id + "/data.json"),
     syncName("device"), syncName("local"), syncName("config-state"),
-    "Tools/obsidian/access.json", "Tools/obsidian/protection.json", ...LEGACY_SCOPE_FILES,
+    "Tools/obsidian/access.json", ...LEGACY_SCOPE_FILES,
   ]);
   const parsed = new Map<string, Record<string, Json>>();
   const found = new Set<string>();
@@ -108,9 +115,8 @@ export async function readSources(host: Device, ids: readonly string[]) {
       const team = stay.workspace.kind === "team", source = edition(ids, team);
       const line = source === "personal" || source === "mixed" && !team ? "personal" : "team";
       const plan = planLegacySettings({
-        data, sync, local, ids, team, line,
+        data, sync, local, ids, team, line, login: stay.me.replace(/^gh-/, ""),
         ...(parsed.get("Tools/obsidian/access.json") && { access: parsed.get("Tools/obsidian/access.json")! }),
-        ...(parsed.get("Tools/obsidian/protection.json") && { protection: parsed.get("Tools/obsidian/protection.json")! }),
         ...(parsed.get("Collaboration/team/scope.json") && { teamScope: parsed.get("Collaboration/team/scope.json")! }),
         ...(parsed.get("Orbit/data/scope.json") && { personalScope: parsed.get("Orbit/data/scope.json")! }),
         ...(parsed.get("Collaboration/team/team.json") && { teamInfo: parsed.get("Collaboration/team/team.json")! }),
@@ -118,8 +124,16 @@ export async function readSources(host: Device, ids: readonly string[]) {
       let loaded: ReadonlySet<string> | undefined;
       const stop = stay.modules(parts => { loaded ??= new Set(parts.flatMap(part => part.of.settings ?? []).map(one => one.id)); });
       stop();
-      for (const item of plan.settings) if (!loaded || loaded.has(item.option.id)) await take(stay, item.option, item.value);
-      return plan.localGuide !== undefined ? { person: stay.me, path: plan.localGuide } : undefined;
+      const ready: { option: Setting; value: Json; layer: Layer }[] = [];
+      for (const item of plan.settings) {
+        if (loaded && !loaded.has(item.option.id)) continue;
+        if (!team && (item.option.for === "team" || item.option.when?.workspace === "team")) continue;
+        if (team && stay.role() !== "maintainer" && layerOf(item.option, false) === "team") continue;
+        const layer = layerOf(item.option, !team), input = { for: layer, set: { [item.option.id]: item.value } };
+        if (stay.may(updateSettings, input).yes) ready.push({ ...item, layer });
+      }
+      for (const item of ready) await take(stay, item.option, item.value, item.layer);
+      return plan.localGuide ? { person: stay.me, path: plan.localGuide } : undefined;
     },
   };
 }

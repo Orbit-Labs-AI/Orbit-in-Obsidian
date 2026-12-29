@@ -25,7 +25,7 @@ import {
 } from "../../contracts/split.ts";
 import { guideNote } from "../../contracts/system-guide.ts";
 import { uiLanguage } from "../../contracts/ui.ts";
-import { Refusal, type Json, type Setting } from "../../kernel/index.ts";
+import { hasBlockedSharedValue, Refusal, type Json, type Setting } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
 
 export const LEGACY_SETTINGS: readonly Setting[] = [
@@ -56,7 +56,7 @@ export interface LegacySettingsInput {
   readonly data: ReadonlyMap<string, Record<string, Json>>;
   readonly sync: ReadonlyMap<string, Record<string, Json>>;
   readonly access?: Record<string, Json>;
-  readonly protection?: Record<string, Json>;
+  readonly login?: string;
   readonly teamScope?: Record<string, Json>;
   readonly personalScope?: Record<string, Json>;
   readonly teamInfo?: Record<string, Json>;
@@ -71,11 +71,11 @@ export interface LegacySettingsPlan { readonly settings: readonly PlannedSetting
 
 const SPECIAL_ONLY = new Set([
   "system.guide-note", "split.layout", "notify.system-banners", "card.show-in", "card.fetch-online",
-  "document.excluded-folders", "decision.tie-breaker",
+  "document.excluded-folders", "decision.tie-breaker", "guard.private-folder", "detail.open-notes",
 ]);
 
-const own = (obj: Record<string, unknown> | undefined, key: string): unknown =>
-  obj && Object.hasOwn(obj, key) ? obj[key] : undefined;
+const own = (obj: Record<string, unknown> | undefined, key: string): Json | undefined =>
+  obj && Object.hasOwn(obj, key) ? (obj[key] as Json) : undefined;
 
 function fieldValue(data: Record<string, Json> | undefined, field: string): Json | undefined {
   if (!data) return undefined;
@@ -134,22 +134,36 @@ function fallbackRead(option: Setting, raw: Json): Json | undefined {
       return typeof raw === "string" ? raw.trim() : undefined;
     case "identity.weekly-folder":
       return typeof raw === "string" ? raw : undefined;
-    case "lifecycle.archive-folder": {
-      if (typeof raw !== "string") return undefined;
-      try { return archiveOf(raw); } catch { return "Archive"; }
-    }
+    case "lifecycle.archive-folder":
+      return typeof raw === "string" ? archiveOf(raw) : undefined;
     default:
       return undefined;
   }
 }
 
+function storageObject(raw: string | null | undefined): Record<string, Json> | undefined {
+  if (raw == null) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return plain(value) ? (value as Record<string, Json>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPlan {
   const overrides = new Map<string, PlannedSetting>();
-  const put = (option: Setting, value: Json) => overrides.set(option.id, { option, value: checked(option, value) });
+  const solo = !input.team;
+  const checkedForLayer = (option: Setting, value: Json): Json => {
+    const result = checked(option, value);
+    const layer = option.for !== "device" && !solo && option.when?.role === "maintainer" ? "team" : option.for;
+    if (layer !== "device" && hasBlockedSharedValue(option.id, result)) throw damaged();
+    return result;
+  };
+  const put = (option: Setting, value: Json) => overrides.set(option.id, { option, value: checkedForLayer(option, value) });
   const rawField = (plugin: string, field: string): Json | undefined => {
     const data = input.data.get(plugin);
     if (field === "access.enforce") return (own(input.access, "enforce") as Json | undefined) ?? fieldValue(data, field);
-    if (field === "protection.privateFolder") return (own(input.protection, "privateFolder") as Json | undefined) ?? fieldValue(data, field);
     if (field === "team.tieBreaker") return (own(input.teamInfo, "tieBreaker") as Json | undefined) ?? fieldValue(data, field);
     if (field === "rosterSource") {
       return (own(input.teamScope, "rosterSource") as Json | undefined) ?? fieldValue(data, "scope.rosterSource") ?? fieldValue(data, field);
@@ -173,7 +187,7 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
   if (input.team && guideRaw !== undefined) {
     const guide = readerOf(guideNote, input.line, "guidePage")(guideRaw);
     if (typeof guide !== "string") throw damaged();
-    localGuide = guide;
+    localGuide = guide || undefined;
   }
 
   const splitData = input.data.get("orbit-split-explorer");
@@ -237,11 +251,35 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
     put(keepOwnAppearance, readAppearance(appearanceRaw as Json));
   }
 
-  const textWidthLocal = input.local["orbit-text-width"];
+  const textWidthLocal = input.local["orbit-identity-text-width"] ?? input.local["orbit-text-width"];
   if (textWidthLocal != null) {
     const step = parseNoteWidth(unquoteStorage(textWidthLocal));
-    if (step !== null) put(settingTextWidthDefault, readerOf(settingTextWidthDefault, input.line, "textWidthDefault")(step));
+    if (step === null) throw damaged();
+    put(settingTextWidthDefault, readerOf(settingTextWidthDefault, input.line, "textWidthDefault")(step));
   }
+
+  const lastLoginRaw = input.local["orbit-projects-last-login"];
+  const lastLogin = lastLoginRaw ? String(unquoteStorage(lastLoginRaw)) : "";
+  const activeLogin = (lastLogin || input.login || "").toLowerCase();
+  const accountKey = (prefix: string): string | undefined => {
+    const keys = Object.keys(input.local).filter(key => key.startsWith(prefix) && input.local[key] != null);
+    return keys.find(key => key.toLowerCase() === prefix + activeLogin) ?? (keys.length === 1 ? keys[0] : undefined);
+  };
+
+  const notifyDevice = storageObject(input.local["orbit-notify-device"]);
+  const openInRaw = own(notifyDevice, "openIn") ?? fieldValue(input.data.get("orbit-notify"), "openIn");
+  if (openInRaw !== undefined) put(openNotes, readerOf(openNotes, input.line, "openIn")(openInRaw));
+
+  const apiBaseLocal = input.local["orbit-projects:apiBase"];
+  if (apiBaseLocal != null) put(hostAddress, readerOf(hostAddress, input.line, "apiBase")(unquoteStorage(apiBaseLocal)));
+
+  const projectDeviceKey = accountKey("orbit-projects:device:");
+  const projectSourceRaw = own(projectDeviceKey ? storageObject(input.local[projectDeviceKey]) : undefined, "source");
+  if (projectSourceRaw !== undefined) put(signInWith, readerOf(signInWith, input.line, "source")(projectSourceRaw));
+
+  const resolvedKey = accountKey("orbit-comments-show-resolved:");
+  const resolvedLocal = resolvedKey ? input.local[resolvedKey] : input.local["orbit-comments-show-resolved"] ?? input.local["orbit-personal-comments-show-resolved"];
+  if (resolvedLocal != null) put(showResolved, readerOf(showResolved, input.line, "showResolved")(unquoteStorage(resolvedLocal)));
 
   const excludedSources: unknown[] = [];
   if (input.data.has("orbit-identity")) excludedSources.push(fieldValue(input.data.get("orbit-identity"), "excludedFolders"));
@@ -262,7 +300,7 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
         if (clean) names.push(clean);
       }
     }
-    put(excludedFolders, [...new Set(names)]);
+    if (names.length) put(excludedFolders, [...new Set(names)]);
   }
 
   const settings: PlannedSetting[] = [];
@@ -287,9 +325,11 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
       let value: Json | undefined;
       try { value = entry.read ? entry.read(raw) : fallbackRead(option, raw); } catch { throw damaged(); }
       if (value === undefined) throw damaged();
-      settings.push({ option, value: checked(option, value) });
+      settings.push({ option, value: checkedForLayer(option, value) });
       break;
     }
   }
-  return { settings, ...(localGuide !== undefined && { localGuide }) };
+  const kept = settings.filter(item => item.option.id !== "guard.private-folder"
+    && !(solo && (item.option.for === "team" || item.option.when?.workspace === "team")));
+  return { settings: kept, ...(localGuide !== undefined && { localGuide }) };
 }
