@@ -323,3 +323,16 @@ test("the shared records have one guard each, seen versions are device-only, and
   a.device.vault.seed(path, original.slice(0, -1) + "r", 1000);
   assert.equal((await a.check()).approved, false);
 });
+
+test("in a solo vault a second person identity cannot submit, approve or send back a review", { tags: ["review.request", "review.approve", "review.send-back"] }, async t => {
+  const { open, world } = desk(t), a = await open(alice, "solo");
+  const bobRun = a.orbit.as({ person: bob }, "window");
+  const { out: submitted } = await a.call(submitReview, { path, note: "original ask" });
+  await assert.rejects(world.finish(bobRun.call(submitReview, { path, note: "bob note" }, { press: a.orbit.press() })), { code: "not-yours" });
+  await assert.rejects(world.finish(bobRun.call(approveReview, { path, version: submitted.version }, { press: a.orbit.press() })), { code: "not-yours" });
+  await assert.rejects(world.finish(bobRun.call(sendBackReview, { path, version: submitted.version, reason: "bob says no" }, { press: a.orbit.press() })), { code: "not-yours" });
+  const now = await a.check();
+  assert.equal(now.note, "original ask");
+  assert.equal(now.state, "waiting");
+  assert.equal(now.approved, false);
+});
