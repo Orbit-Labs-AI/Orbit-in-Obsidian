@@ -71,7 +71,7 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
   }
   await at(seed, "add", "-A");
   await at(seed, "commit", "-qm", "first");
-  await at(seed, "push", "-q", "origin", "main");
+  await at(seed, "push", "-q", "-u", "origin", "main");
 
   async function folder(name: string) {
     const root = join(home, name), device = join(home, name + " device"), road = join(home, name + " road");
