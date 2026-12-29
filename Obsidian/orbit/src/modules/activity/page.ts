@@ -17,11 +17,11 @@ interface Row { readonly id: string; readonly whole: string | null; readonly lin
 /** So long he has to have looked before the marks go by themselves. */
 const LOOKED = 5_000, REST = 1_000, STEP = 100, FULL = 30, FILLS = 4, NEAR = 900;
 const words = {
-  title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
+  title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], filter: ["筛选", "Filter"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
   when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], shut: ["全部收起", "Collapse all"], unfold: ["全部展开", "Expand all"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
   concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
-  many: ["“{title}”及其他 {more} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], on: ["{what} · {where}", "{what} · {where}"], untitled: ["没有标题", "Untitled"],
+  many: ["“{title}”及其他 {more} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], untitled: ["没有标题", "Untitled"],
   at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
   none: ["还没有动态", "Nothing has happened yet"], first: ["修改一篇笔记、新建一项任务或写一条评论，这里就会出现第一行。", "Edit a note, create a task or write a comment, and the first line appears here."],
   noneNew: ["上次查看之后没有新变化", "Nothing new since your last visit"], noFit: ["没有符合的动态", "Nothing fits"], all: ["显示全部动态", "Show everything"],
@@ -124,14 +124,14 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
     const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;
     const placeOf = (place: string | null): Words => { const name = place && (place.includes(":") ? stay.nameOf(place) : place); return name && name !== place || name && !name.includes(":") ? asWritten(name) : words.nowhere; };
     const name = ({ line, parts }: Row): string => { const title = line.title || words.untitled[zh() ? 0 : 1]; return line.item || line.path && !parts || !parts ? title : fill(words.many, { title, more: line.times - 1 })[zh() ? 0 : 1]; };
-    /** As in the Inbox: who did what stands behind the name, and of a comment also where. Alone his own hand goes without saying. */
+    /** Who did what stands behind the name. Alone his own hand goes without saying. */
     const says = ({ line, parts }: Row): Words => {
       const what = parts && line.item && line.first ? fill(words.times, { says: pair(line.says), n: line.times, from: clock(line.first) }) : pair(line.says), by = !team && line.by && !line.by.agent && line.from !== "mine" ? null : who(line);
-      const did = by ? fill(words.did, { who: by, what }) : what, on = line.part && line.under ? fill(words.on, { what: did, where: asWritten(line.under) }) : did;
-      return line.private ? fill(words.hidden, { says: on }) : on;
+      const did = by ? fill(words.did, { who: by, what }) : what;
+      return line.private ? fill(words.hidden, { says: did }) : did;
     };
     const facts: readonly Fact<Row>[] = [
-      { id: "where", name: words.where, width: 200, draw: ({ line }) => !line.part && line.under && asWritten(line.under) },
+      { id: "where", name: words.where, width: 200, draw: ({ line }) => line.under && asWritten(line.under) },
       { id: "at", name: words.at, width: 104, end: true, draw: ({ line }) => group.value === "day" ? clock(line.at) : listed([format(line.at, { month: "short", day: "numeric" }), clock(line.at)]) },
     ];
     const idOf = (row: Row) => row.id, wholeOf = (row: Row) => row.whole, shut = (row: Row) => !row.parts ? false : row.line.item ? true : "press" as const, unread = ({ line }: Row) => line.fresh;
@@ -142,7 +142,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
     type Set = { readonly [K in keyof Filters]?: Filters[K] | null };
     const change = (more: Set) => { filters.value = Object.fromEntries(Object.entries({ ...filters.peek(), ...more }).filter(([, one]) => one !== null)) as Filters; };
     const clear = () => { filters.value = {}; search.value = ""; };
-    const choice = (id: string, label: Words, on: boolean, set: Set): Line => ({ id: `activity.${id}`, label, icon: on ? "check" : undefined, onPress: () => change(set) });
+    const choice = (id: string, label: Words, on: boolean, set: Set): Line => ({ id: `activity.${id}`, label, current: on, onPress: () => change(set) });
     const people = (): readonly { readonly id: string; readonly label: Words }[] => {
       const all: readonly Listed["by"][] = [...reel.lines.map(one => one.by), ...(reel.answer?.who ?? []).flatMap(({ person, agent }) => person ? [{ person, agent }] : [])], met = [...new Map(all.flatMap(by => by ? [[whoOf({ by, from: "here" }), by] as const] : []))], agents = met.filter(([, by]) => by.agent);
       return [
@@ -157,7 +157,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
       id: `activity.${id}`, label, note: now.length ? listed(now.map(one => labelOf(all, one))) : none, section: "change",
       onPress: menu(() => [choice(`${id}.any`, none, !now.length, set(null)), ...all.map(one => choice(`${id}.${one.id}`, one.label, now.includes(one.id), set(now.includes(one.id) ? null : one.id)))]),
     });
-    const more = (): readonly Line[] => {
+    const narrowing = (): readonly Line[] => {
       const { period = "all", who: by = [], what = [], where, concerns, own } = filters.peek();
       return [
         { id: "activity.when", label: words.when, note: pair(periods[period]), section: "change", onPress: menu(() => (Object.keys(periods) as Period[]).map(id => choice(`when.${id}`, pair(periods[id]), id === period, { period: id }))) },
@@ -165,7 +165,14 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
         sub("where", words.where, words.anywhere, where ? [where] : [], places(), id => ({ where: id })),
         { id: "activity.concerns", label: words.concerns, checked: Boolean(concerns), section: "change", onPress: () => change({ concerns: !concerns }) },
         ...team ? [{ id: "activity.own", label: words.own, checked: Boolean(own), section: "change" as const, onPress: () => change({ own: !own }) }] : [],
-        { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), icon: id === group.peek() ? "check" : undefined, onPress: () => { group.value = id; } }))) },
+      ];
+    };
+    /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */
+    const byFinger = () => ground.host.hands.value.form === "phone";
+    const more = (): readonly Line[] => {
+      return [
+        ...byFinger() ? narrowing() : [],
+        { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), current: id === group.peek(), onPress: () => { group.value = id; } }))) },
         ...heads.length > 1 ? [folds()] : [],
         { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
       ];
@@ -224,7 +231,10 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
         : h(EmptyState, { reason: words.none, detail: words.first, icon: "activity" });
       return h(Page, {
         title: words.title,
-        ...fresh && { act: { label: words.seen, icon: "check-check", onPress: markAll } },
+        tools: [
+          ...fresh ? [{ id: "activity.seen", label: words.seen, icon: "check-check", onPress: markAll }] : [],
+          ...!byFinger() && (rows.length || narrow) ? [{ id: "activity.filter", label: words.filter, icon: "list-filter", onPress: menu(narrowing) }] : [],
+        ],
         find: { label: words.search, value: search }, more,
         ...narrow && { counts: h(FilterChip, { label: narrow, onRemove: clear }) },
         news: [

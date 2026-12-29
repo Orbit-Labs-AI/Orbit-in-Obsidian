@@ -6,8 +6,7 @@ import { openGitHub } from "../../../contracts/forge.ts";
 import type { Context, Of, Stay } from "../../../kernel/index.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
 import {
-  ActionRow, AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, SettingSheet, TextField,
-  asWritten, counted, fill, h, openDialog, pair, screens, sentence, state, toast, type Child, type Exit, type Fold, type From, type Opened, type State, type Words,
+  ActionRow, AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, SettingSheet,   asWritten, counted, fill, h, openDialog, pair, screens, sentence, state, toast, WritingField, type Child, type Exit, type Fold, type From, type Opened, type State, type Words,
 } from "../../../ui/index.ts";
 import { destination } from "../display.ts";
 import { keyOf } from "../once.ts";
@@ -303,7 +302,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
           !!plan.pulls.length && h(Picker, { label: words.into, value: intoState, options: [
             { id: "", label: words.newPull }, ...plan.pulls.map(p => ({ id: String(p.number), label: asWritten("#" + p.number + " " + p.title) })),
           ] }),
-          h(TextField, { label: words.prBody, value: messageState }),
+          h(WritingField, { label: words.prBody, value: messageState }),
         ],
         !!folds.length && h(Disclosure, { label: words.staysHere, folds, place: "forge.publish.taken", open: openTaken }),
       ],

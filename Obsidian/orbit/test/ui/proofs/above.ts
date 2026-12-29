@@ -248,6 +248,27 @@ export const above: readonly Proof[] = [
     await screen.rest(40);
     assert.equal(await open(screen, ".orbit-menu"), 0);
   } },
+  { name: "what is chosen keeps its sign and has its check at the end, and the arrows go through the two columns of the other pages by what one sees", async run({ screen }) {
+    await screen.run(() => {
+      const chosen = orbit.state("today"), view = (id: string, icon: string) => ({ id: `v.${id}`, icon, label: [id, id] as const, section: "open" as const, current: chosen.value === id, onPress: () => { chosen.value = id; } });
+      const place = (id: string, icon: string) => ({ id: `p.${id}`, icon, label: [id, id] as const, section: "places" as const, onPress: () => {} });
+      orbit.stand("chosen", () => orbit.createElement(orbit.Button, { label: ["看板", "Board"], onPress: orbit.menu(() => [view("today", "sun"), view("all", "layers"), ...["calendar", "decisions", "messages", "activity", "sync"].map(id => place(id, "calendar"))]) }), "padding:20px");
+    });
+    const look = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].slice(0, 2).map(line => {
+      const { left, right } = line.getBoundingClientRect(), check = line.querySelector(".orbit-menu-check .orbit-icon")?.getBoundingClientRect();
+      return [Boolean(line.querySelector(".orbit-menu-sign .orbit-icon")), line.getAttribute("aria-current"), check ? check.right > right - 12 && check.left > left + 60 : false];
+    }));
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await look(), [[true, "page", true], [true, null, false]]);
+    const walked: unknown[] = [];
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) { await screen.key(key); walked.push((await on(screen))[0]); }
+    assert.deepEqual(walked, ["v.all", "p.calendar", "p.decisions", "p.activity", "p.sync", "p.messages", "p.sync", "v.today", "p.sync", "p.messages", "p.calendar", "v.all", "v.today"]);
+    await screen.key("ArrowLeft");
+    assert.deepEqual(await on(screen), ["v.today"], "one column has nothing at its side");
+    await screen.key("Escape");
+  } },
   { name: "a menu of switches stays open and shows at once what has changed", async run({ screen }) {
     await screen.run(() => { const shown = orbit.state(false); orbit.stand("switches", () => orbit.createElement(orbit.Button, { label: ["列", "Columns"], onPress: orbit.menu(() => [{ id: "due", label: ["截止", "Due"], checked: shown.value, onPress: () => { shown.value = !shown.peek(); } }]) }), "padding:20px"); });
     await screen.click(await screen.at("#switches button"));
