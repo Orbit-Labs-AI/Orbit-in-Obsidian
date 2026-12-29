@@ -592,4 +592,3 @@ export function runSinglePass(
   }
   return { cuts: cleanCuts, files, notes };
 }
-

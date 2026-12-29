@@ -251,10 +251,10 @@ test("cold-start links wait across a startup restart and tell once if Orbit neve
   assert.equal(neverTold.length, 1);
 });
 
-test("old review links go through module review guards without overwriting the active tab, and solo drops team-only board filters", async () => {
+test("old review links go through module review guards without overwriting the active tab, and solo drops team-only board filters", async t => {
   const openedNotes: string[] = [], openedViews: Array<{ id: string; input: Json | undefined }> = [], told: unknown[] = [];
   const fakeScreens = offer(screens, {
-    host: {} as never, here: {} as never, note: {} as never, stay: () => ({}) as never, pressed: () => undefined, lines: () => [],
+    host: { report() {} } as never, here: {} as never, note: {} as never, stay: () => ({}) as never, pressed: () => undefined, lines: () => [],
     notes: { picked: () => null, text: async () => null, async show(path: string) { openedNotes.push(path); } },
     async open(what: { readonly id: string }, input?: Json) { openedViews.push({ id: what.id, input }); },
   } as unknown as Screens);
@@ -266,6 +266,7 @@ test("old review links go through module review guards without overwriting the a
   vault.seed(".obsidian/app.json", "{}", 1000);
   const device = new Device(world, modules);
   const orbit = await world.finish(Orbit.open(device.host(), modules, { ...device.setup(), services: [...device.setup().services ?? [], offer(files, vault.service), fakeScreens], workspace: { kind: "solo", name: book } }));
+  t.after(async () => { await world.finish(orbit.close()); });
   await world.finish(orbit.still());
   const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>();
   registerLinks({ registerObsidianProtocolHandler(action, handler) { handlers.set(action, params => handler({ action, ...params })); } }, modules.map(m => m.of), () => orbit, message => told.push(message));
@@ -293,6 +294,7 @@ test("old review links go through module review guards without overwriting the a
 
   const teamWorld = new World(2), teamVault = new VaultFiles(() => teamWorld.now, () => {}), teamDevice = new Device(teamWorld, modules);
   const teamOrbit = await teamWorld.finish(Orbit.open(teamDevice.host(), modules, { ...teamDevice.setup(), services: [...teamDevice.setup().services ?? [], offer(files, teamVault.service), fakeScreens], workspace: { kind: "team", name: book } }));
+  t.after(async () => { await teamWorld.finish(teamOrbit.close()); });
   await teamWorld.finish(teamOrbit.still());
   const { out: { tasks: [createdTask] } } = await teamWorld.finish(teamOrbit.me.call(createTask, { title: "Alice work" }));
   await teamWorld.finish(teamOrbit.me.call(assignTask, { tasks: [createdTask!], add: [{ to: "person", person: "gh-alice" }] }));

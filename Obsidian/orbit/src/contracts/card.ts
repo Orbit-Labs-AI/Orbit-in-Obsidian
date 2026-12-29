@@ -468,4 +468,8 @@ export const cardModule = contract({
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,
   ],
   points: [cardDiagnostics, githubSources, pathExclusions],
+  skill: {
+    zh: "用 card.list 查看笔记里的链接卡片，用 card.update 切换链接与卡片或调整宽度，用 card.refresh 刷新卡片；切换离线状态用 card.set-online，先经本人同意。",
+    en: "Use card.list to see link cards in a note, card.update to switch between a link and a card or set its width, and card.refresh to renew them; use card.set-online (with the person's yes) to toggle online loading.",
+  },
 });
