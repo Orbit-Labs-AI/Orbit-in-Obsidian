@@ -5,9 +5,9 @@ import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { longest, said, sourceOf } from "./comment.ts";
 import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
-import { documentModule, ensureFile } from "./document.ts";
+import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
-import { marks, waiting } from "./inbox.ts";
+import { inboxModule, marks } from "./inbox.ts";
 import { tasks } from "./task.ts";
 
 export type MessageKey = Key<"message">;
@@ -245,15 +245,12 @@ export const newMessage = dialog({
 export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
   when: { workspace: "solo" },
-  needs: [detailModule, documentModule, editorModule], collections: [drafts, messages], reads: [decisions, marks, tasks],
-  operations: { createMessage, createFromOrbit, getMessage, listMessages, openMessages, setDraft, withdrawMessage },
+  needs: [detailModule, documentModule, editorModule, inboxModule], collections: [messages], reads: [decisions, marks, registeredFiles, tasks],
+  operations: { createMessage, createFromOrbit, openMessages, withdrawMessage },
   gives: [
     messageBoard,
-    command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
-    newMessage,
     command(openMessages, { icon: "messages-square" }),
-    give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
   skill: {
