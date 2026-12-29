@@ -3,7 +3,7 @@ import { getSources } from "../../../contracts/alphaino.ts";
 import { passages, type AnchorKey } from "../../../contracts/anchor.ts";
 import { openItem } from "../../../contracts/detail.ts";
 import { fileRegister, getFile, type FileKey, type FileRegister } from "../../../contracts/document.ts";
-import { filesChanged, type Context, type Draw, type Item, type Key, type Of, type Stay } from "../../../kernel/index.ts";
+import { filesChanged, type Context, type Draw, type Item, type Key, type Of, type Screen, type Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { find, read, spanOf, type Place } from "../../../shared/markdown/place.ts";
 import { FileText } from "../../../shared/markdown/text.ts";
@@ -62,8 +62,8 @@ export function summaryOf(sources: readonly CheckedSource[]): Words | null {
   }
   if (notHere) {
     clauses.push(notHere === 1
-      ? ["1 处未同步到本机", "1 is not on this device yet"]
-      : [`${notHere} 处未同步到本机`, `${notHere} are not on this device yet`]);
+      ? ["1 处未同步到这台设备", "1 is not on this device yet"]
+      : [`${notHere} 处未同步到这台设备`, `${notHere} are not on this device yet`]);
   }
   if (denied) {
     clauses.push(denied === 1
@@ -147,7 +147,7 @@ export function drawSources(context: Context): { readonly draw: Draw } {
 
   const draw: Draw = (screen, stay) => {
     const ui = context.has(screenService) ? context.use(screenService) : null;
-    const setup = (surface: Surface<any, Stay>) => {
+    const setup = (surface: Surface<Screen, Stay>) => {
       const { request } = screen.input as AnswerShown;
       const tick = state(0);
       stay.on(filesChanged, () => { tick.value += 1; });

@@ -89,6 +89,7 @@ export const publishNote = operation({
 });
 
 export const publications = collection({
+  oldRights: { ticked: [] },
   id: "forge.publications", feature: "forge.publish-record", name: { zh: "发布记录", en: "Publications" },
   key: { publication: key("publication") },
   fields: {

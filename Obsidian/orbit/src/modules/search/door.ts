@@ -52,10 +52,12 @@ export const indexState: Lines = (stay, show) => {
   const update = () => {
     void stay.call(searchStatus, {}).then(({ out }) => {
       if (stay.signal.aborted) return;
-      const { notes: { read, all }, state } = out;
+      const { notes: { read, all }, state, meaning } = out;
       show([{
         kind: "item", id: "search.state", name: searchStatus.output.fields.state.options[state],
-        beside: { zh: `已读入 ${read}/${all} 篇笔记`, en: `${read} of ${all} notes read` },
+        beside: meaning
+          ? { zh: `已读入 ${read}/${all} 篇 · 语义 ${meaning.ready}/${meaning.all}`, en: `Indexed ${read}/${all} · Meaning ${meaning.ready}/${meaning.all}` }
+          : { zh: `已读入 ${read}/${all} 篇笔记`, en: all === 1 ? `${read} of 1 note read` : `${read} of ${all} notes read` },
         acts: [{ by: rebuildIndex, input: {}, name: rebuildIndex.name }],
       }]);
     }, error => {

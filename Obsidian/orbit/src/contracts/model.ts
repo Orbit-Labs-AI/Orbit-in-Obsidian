@@ -277,13 +277,22 @@ export const deleteServer = operation({
   input: shape({ server }), writes: [writes(servers, { delete: true })],
   refuses: { gone: goneServer, "has-key": { zh: "请先移除它的密钥，再移除这个服务。", en: "Remove its key first, then the server." } },
 });
+const checkResult = shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) });
 export const checkServer = operation({
-  id: "model.check-server", feature: "model.own-server", does: "write", silent: true, agent: "may", uses: [net],
+  id: "model.check-server", feature: "model.own-server", does: "reach", inNotes: false, agent: "never", uses: [net],
+  says: (_, language) => language === "zh" ? "向选定的服务查询模型列表" : "Ask the selected server for its model list",
   name: { zh: "检查自己的模型服务", en: "Check a model server of my own" },
   what: { zh: "问这个服务有哪些模型并记下来，不发送任何笔记内容，也不产生费用。", en: "Asks the server which models it has and notes them. Nothing of your notes is sent, and it costs nothing." },
-  input: shape({ server }), output: shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) }),
-  writes: [writes(servers, { fields: ["models", "checked", "trouble"] })],
+  input: shape({ server }), output: checkResult,
   refuses: { gone: goneServer, "no-key": { zh: "请先为这个服务填写密钥。", en: "Enter the key of this server first." } },
+});
+export const recordServerCheck = operation({
+  id: "model.record-server-check", feature: "model.own-server", does: "write", silent: true, agent: "never",
+  name: { zh: "保存模型服务检查结果", en: "Save a model server check" },
+  what: { zh: "仅由 Orbit 在这台设备上保存刚刚查询到的模型列表或检查结果。", en: "Only Orbit can save the model list or problem from the check on this device." },
+  input: shape({ server, revision: whole(1, most), models: maybe(list(serverModel, 200)), trouble: maybe(one(serverTroubles)) }), output: checkResult,
+  writes: [writes(servers, { fields: ["models", "checked", "trouble"] })],
+  refuses: { gone: goneServer, "not-allowed": { zh: "只有 Orbit 能保存检查结果。", en: "Only Orbit can save a check result." } },
 });
 
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
@@ -307,7 +316,7 @@ export const modelModule = contract({
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers, servers],
   operations: {
-    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status, updateServer,
+    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, recordServerCheck, reserveRequest, settleRequest, status, updateServer,
   },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],

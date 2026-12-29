@@ -1,6 +1,6 @@
 import { addCitation, citeDialog, referenceDialog, references, updateCitation } from "../../contracts/cite.ts";
 import type { NoteMark, NoteMarksCode, TriggerCode } from "../../contracts/editor.ts";
-import { Refusal, type Context, type Key, type Speaker } from "../../kernel/index.ts";
+import { Refusal, type Context, type Key, type Speaker, type Stay } from "../../kernel/index.ts";
 import type { Screens } from "../../ui/index.ts";
 import { question } from "./ask.ts";
 import { byLabel, find, live, type Ref } from "./records.ts";
@@ -35,14 +35,15 @@ export async function insert(ui:Screens,writing:Writing,by:Speaker,reference:Key
 }
 type Pick={title:string;ref?:Ref;foot?:string};
 export function interact(context:Context,ui:Screens|undefined,writing:Writing) {
-  const owner=ui?.stay(context.signal);
+  let person:Stay|undefined;
+  const owner=(screen:Screens)=>person??=screen.stay(context.signal);
   const report=(e:unknown)=>ui?.host.report(e,ui.here);
   const trigger=(prefix:string):TriggerCode<Pick>=>({
     find({query,note}) {
-      if (!ui || !owner || !note) return [];
+      if (!ui || !note) return [];
       const items:Pick[]=[];
       if(prefix==="[^") {
-        for(const ref of find([...writing.works(note,owner).values()],query,15)) items.push({title:ref.title+" · "+ref.label,ref});
+        for(const ref of find([...writing.works(note,owner(ui)).values()],query,15)) items.push({title:ref.title+" · "+ref.label,ref});
         if (!query) items.push({title:context.say({zh:"新建脚注",en:"New footnote"}),foot:""});
       }
       if(prefix!="/" || /^(cite|reference|文献|引用)?/i.test(query)) items.push({title:context.say(citeDialog.name)});
@@ -55,26 +56,26 @@ export function interact(context:Context,ui:Screens|undefined,writing:Writing) {
     show(item,row){row.textContent=item.title;},
     text(item,{query}) {return item.foot!==undefined?"[^"+item.foot+"]":prefix+query;},
     chosen(item,{asking:{query,note},at}) {
-      if(!ui || !owner || item.foot!==undefined) return;
+      if(!ui || item.foot!==undefined) return;
       const instead=prefix+query;
-      if (item.ref) void insert(ui,writing,owner,item.ref.key,{path:note,from:at,instead}).catch(report);
+      if (item.ref) void insert(ui,writing,owner(ui),item.ref.key,{path:note,from:at,instead}).catch(report);
       else void ui.open(citeDialog,{path:note,instead,text:prefix==="/"? "":query}).catch(report);
     }
   });
   const markers:NoteMarksCode={
     watch(host) {
       const draw=()=>{
-        if(!ui || !owner) return;
+        if(!ui) return;
         const text=host.slice(0,host.length);
-        host.set(text.includes("[^")?signs(text,writing.works(host.note,owner),ui.host.language.peek()):[],host.version);
+        host.set(text.includes("[^")?signs(text,writing.works(host.note,owner(ui)),ui.host.language.peek()):[],host.version);
       };
       const stop=host.onChange(draw),off=context.live(references,{},draw);
       draw();
       return ()=>{stop();off();};
     },
     onClick({mark,note}) {
-      if(owner && ui && typeof mark.data==="string") {
-        const ref=writing.works(note,owner).get(mark.data);
+      if(ui && typeof mark.data==="string") {
+        const ref=writing.works(note,owner(ui)).get(mark.data);
         if(ref) void ui.open(referenceDialog,{reference:ref.key}).catch(report);
       }
     }

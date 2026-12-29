@@ -1,7 +1,5 @@
 @layer orbit.parts {
   .orbit-item-link-pair {
-    display: inline-flex;
-    align-items: center;
     max-inline-size: 100%;
     vertical-align: middle;
   }
@@ -20,11 +18,6 @@
     inline-size: fit-content;
   }
 
-  .orbit-item-link:hover .orbit-item-link-title {
-    text-decoration: underline 1px;
-    text-underline-offset: 0.25em;
-  }
-
   .orbit-item-link-sign {
     display: inline-block;
     margin-inline-end: 0.3em;
@@ -34,18 +27,6 @@
 
   .orbit-item-link[data-hang] > .orbit-item-link-sign {
     margin-block-start: 0.32em;
-  }
-
-  .orbit-item-link-number {
-    color: var(--orbit-soft);
-    font-size: 0.875em;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  .orbit-item-link[data-missing] {
-    color: var(--orbit-soft);
-    cursor: default;
   }
 
   @media (hover: none) {

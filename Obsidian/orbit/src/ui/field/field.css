@@ -1,35 +1,4 @@
 @layer orbit.parts {
-  .orbit-field-frame {
-    display: grid;
-    gap: 3px;
-    min-inline-size: 0;
-  }
-
-  .orbit-field-frame-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 8px;
-  }
-
-  .orbit-field-frame-label {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-    font-weight: 500;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-field-frame-note,
-  .orbit-field-frame-locked {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-field-frame-control {
-    position: relative;
-    min-inline-size: 0;
-  }
-
   .orbit-field-frame[data-framed] > .orbit-field-frame-control {
     border-block-end: 1px solid var(--orbit-edge);
     transition: border-color var(--orbit-quick);
@@ -38,7 +7,7 @@
   .orbit-field-frame[data-framed] > .orbit-field-frame-control:focus-within {
     border-block-end-color: var(--orbit-here);
     /* A shadow would draw a hair at both sides where the field stands on half a pixel. */
-    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
+    background: linear-gradient(var(--orbit-here) 0 0) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-field-frame[data-framed][data-wrong] > .orbit-field-frame-control {
@@ -54,18 +23,6 @@
     background: none;
   }
 
-  .orbit-field-frame-locked > .orbit-icon {
-    align-self: center;
-    font-size: 0.9em;
-    color: var(--orbit-warn);
-  }
-
-  .orbit-field-frame-changed {
-    display: grid;
-    gap: 2px;
-    padding-block-start: 4px;
-  }
-
   .orbit-field-frame-changed-acts {
     display: flex;
     flex-wrap: wrap;
@@ -78,27 +35,9 @@
     align-items: start;
   }
 
-  .orbit-field-frame[data-place="settings"] > .orbit-field-frame-head,
-  .orbit-field-frame[data-place="settings"] > .orbit-field-frame-note {
-    grid-column: 1;
-  }
-
-  .orbit-field-frame[data-place="settings"] .orbit-field-frame-label {
-    color: var(--orbit-ink);
-    font-size: var(--orbit-text);
-  }
-
   .orbit-field-frame[data-place="settings"] > .orbit-field-frame-control {
     grid-column: 2;
     grid-row: 1 / span 2;
-  }
-
-  .orbit-field-frame[data-place="settings"] > :is(.orbit-field-frame-below, .orbit-field-frame-locked, .orbit-field-frame-changed, .orbit-field-frame-trouble) {
-    grid-column: 2;
-  }
-
-  .orbit-field-frame[data-place="slip"] {
-    gap: 4px;
   }
 
   .orbit-field-frame[data-place="slip"] .orbit-field-frame-trouble {
@@ -107,10 +46,6 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px 12px;
-  }
-
-  .orbit-field-frame[data-place="slip"] .orbit-field-frame-problem {
-    min-block-size: 0;
   }
 
   @container orbit (max-width: 520px) {

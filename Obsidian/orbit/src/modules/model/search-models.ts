@@ -12,6 +12,7 @@ const none: Readonly<Record<SearchWork, Blocked>> = {
 };
 interface Option {
   readonly providerName: string;
+  readonly serverRevision?: number;
   readonly model: ChatModel;
   readonly route: ProviderRoute<SearchModelApi>;
 }
@@ -72,17 +73,17 @@ export function searchModels(facts: Facts, work: SearchWork) {
   };
   const all: Option[] = servers.flatMap(server => server.models.filter(one => one.work === work).map(listed => {
     const api = ownApi(work, listed.id);
-    return { providerName: server.name, model: searchModel(server, listed, api), route: searchRoutes[api](server.address) };
+    return { providerName: server.name, serverRevision: server.revision, model: searchModel(server, listed, api), route: searchRoutes[api](server.address) };
   }));
   if (choice?.model === google.provider + "/" + hosted[work].id ||
     accounts && !("why" in accounts) && accounts.some(one => one.provider === google.provider && one.method === "api-key")) {
     all.push(googleOption(work));
   }
-  const planFor = ({ model, route, providerName }: Option): Plan | Blocked => {
+  const planFor = ({ model, route, providerName, serverRevision }: Option): Plan | Blocked => {
     const payer = payerAtProvider(facts, model.provider, providerName);
     if ("why" in payer) return payer;
     if (!route.methods.includes(payer.method)) return blockedBy("no-key", "请先选择 API 密钥。", "Select an API key first.");
-    return { work, model, route, level: null, answer: null, payer, providerName, destination: route.address(model.id), pictures: 0, bytes: 0 };
+    return { work, model, route, level: null, answer: null, payer, providerName, ...(serverRevision !== undefined && { serverRevision }), destination: route.address(model.id), pictures: 0, bytes: 0 };
   };
   return {
     plan({ model: wanted }: Wanted): Plan | Blocked {

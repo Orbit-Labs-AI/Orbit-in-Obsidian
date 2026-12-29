@@ -122,10 +122,12 @@ async function writeWord(
   deps: ExportRunDeps,
   interactive: boolean,
   zh: boolean,
+  checkSources: () => void,
 ): Promise<string | null> {
   const attempt = async (path: string) => {
     checkAborted(deps.signal, zh);
     try {
+      checkSources();
       await desktop.writeFile(path, bytes);
       return true;
     } catch (error) {
@@ -244,9 +246,10 @@ export async function runExportOperation(
     else progress("write", notes.length, notes.at(-1)!.path);
 
     if (folder) target = folder.reserve(name, "docx");
+    inspected.check();
     const saved = desktop && target
-      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh)
-      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination);
+      ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh, inspected.check)
+      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check);
     if (!saved) {
       if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };

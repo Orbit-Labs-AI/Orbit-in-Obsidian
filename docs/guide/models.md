@@ -10,7 +10,7 @@ Use this section when adding a model account for the first time or replacing a k
 
 Press **Connect an account**, choose a **Provider**, enter an **Account name**, paste your **API key**, and press **Connect**. You can add several accounts at one provider and choose which one pays. On this device you can use only the accounts and local model servers you added. Never paste a sign-in code, token or subscription login into a key field.
 
-Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. Replacing a key ends the old key and any earlier permission to send through it.
+Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. When you replace a key, Orbit stops using the old one and asks for permission again before sending content with the new one.
 
 Use a Pi subscription on a computer. Install Pi 1.12 or later. Under Other agent programs, press Check again. Under Add a Pi subscription, choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra. Run the command shown for your profile in a terminal. Sign in with Pi, then press Check sign-in in Orbit. Read the notice, press **Connect**, and choose a model when asking `@Pi`. This does not sign AlphainO in or pass it a token.
 
@@ -20,7 +20,7 @@ Each profile uses its own Pi directory outside the vault, separate from your usu
 
 Set the model this device uses for answers, and how long it thinks before replying.
 
-Press **Choose a model** on **Agents** (or the model name in the summary sentence). Search by name or ID, select a model, and press the Use button (**Use this model** until one is chosen). Models that only lack an account can still be selected; models that cannot be used show the reason beside them. An agent can change the model choice and return the previous value for undo, though only you choose who pays or agree to send.
+Press **Choose a model** on **Agents** (or the model name in the summary sentence). Search by name or ID, select a model, and press the Use button (**Use this model** until one is chosen). Models that only lack an account can still be selected; models that cannot be used show the reason beside them. An agent can change the model choice and return the previous value for undo, but only you can choose the paying account or give permission to send content.
 
 If the model offers more than one **Thinking level**, pick one in that window or directly in the summary sentence on **Agents**. Higher levels think longer and write more tokens, which cost more. A level the model does not offer is never silently replaced.
 
@@ -31,6 +31,8 @@ Search models require a computer. Connect a Google API account or a server of yo
 ## Know what leaves this device
 
 Review what leaves your notes before any question is sent.
+
+On a computer, you can use a configured local server without a cloud subscription or API key if the server accepts requests without a key. Only you can check its model list. That check sends no notes and does not give permission to send content. Choose a model and agree separately for each use, such as answering questions or searching.
 
 Press **Read and decide** on **Agents** to open **Who receives what you ask**. It names the provider, model, address, paying account, price per million tokens (or notes when the price is unknown), and your limits. For Google, it also notes that on the free tier Google may use sent content to improve its products, because Orbit cannot tell which tier your key uses. Press **Agree** to allow sending.
 

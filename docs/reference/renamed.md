@@ -11,7 +11,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-board/command/new-choice` | Command | [`decision.create`](decision.md) | — |
 | `personal/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `personal/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
-| `personal/orbit-board/command/refresh-board` | Command | Retired | The board stays fresh by itself. |
 | `personal/orbit-board/command/refresh-board` | Command | [`board.refresh`](board.md) | — |
 | `personal/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
 | `personal/orbit-board/view/orbit-board` | View | [`board.main`](board.md) | — |
@@ -30,10 +29,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `personal/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
+| `personal/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
 | `personal/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
+| `personal/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `personal/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `personal/orbit-notify/view/orbit-notify-activity` | View | [`activity.main`](activity.md) | — |
 | `personal/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
@@ -150,7 +151,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-split-explorer/command/show-audits` | Command | Retired | At the top of the Agent pane. |
 | `personal/orbit-split-explorer/command/show-history` | Command | Retired | In the menu of split view. |
 | `personal/orbit-split-explorer/command/show-records` | Command | Retired | At the top of the Agent pane. |
-| `personal/orbit-split-explorer/command/show-review` | Command | Retired | At the top of the Agent pane. |
+| `personal/orbit-split-explorer/command/show-review` | Command | [`review.open-list`](review.md) | — |
 | `personal/orbit-split-explorer/command/toggle-section-agent` | Command | Retired | Press the heading of the pane. |
 | `personal/orbit-split-explorer/command/toggle-section-middle` | Command | Retired | Press the heading of the pane. |
 | `personal/orbit-split-explorer/command/toggle-section-upper` | Command | Retired | Press the heading of the pane. |
@@ -174,12 +175,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-tweet-card/setting/offline` | Setting | [`card.fetch-online`](card.md) | — |
 | `team/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `team/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
-| `team/orbit-board/command/refresh-board` | Command | Retired | The board stays fresh by itself. |
 | `team/orbit-board/command/refresh-board` | Command | [`board.refresh`](board.md) | — |
 | `team/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | Record | [`task.tasks`](task.md) | — |
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
+| `team/orbit-board/setting/rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
@@ -323,12 +324,18 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/operation/notify.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.archive` | Operation | [`inbox.update`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.board` | Operation | [`message.list`](message.md) | — |
+| `team/orbit-notify/operation/notify.get` | Operation | [`message.get`](message.md) | — |
 | `team/orbit-notify/operation/notify.identities` | Operation | [`identity.list-agents`](identity.md) | — |
 | `team/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.notice` | Operation | [`message.create`](message.md) | — |
 | `team/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.restore` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
+| `team/orbit-notify/operation/notify.withdraw` | Operation | [`message.withdraw`](message.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json` | Record | [`message.messages`](message.md) | — |
+| `team/orbit-notify/record/Collaboration/records/notices/<uuid>.json` | Record | [`message.messages`](message.md) | — |
 | `team/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
@@ -338,6 +345,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/setting/kinds.mention` | Setting | [`notify.mentions`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `team/orbit-notify/setting/kinds.task` | Setting | [`notify.tasks`](notify.md) | — |
+| `team/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `team/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | View | [`activity.main`](activity.md) | — |
 | `team/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
@@ -362,7 +370,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-split-explorer/command/show-audits` | Command | Retired | At the top of the Agent pane. |
 | `team/orbit-split-explorer/command/show-history` | Command | Retired | In the menu of split view. |
 | `team/orbit-split-explorer/command/show-records` | Command | Retired | At the top of the Agent pane. |
-| `team/orbit-split-explorer/command/show-review` | Command | Retired | At the top of the Agent pane. |
+| `team/orbit-split-explorer/command/show-review` | Command | [`review.open-list`](review.md) | — |
 | `team/orbit-split-explorer/command/toggle-section-agent` | Command | Retired | Press the heading of the pane. |
 | `team/orbit-split-explorer/command/toggle-section-middle` | Command | Retired | Press the heading of the pane. |
 | `team/orbit-split-explorer/command/toggle-section-upper` | Command | Retired | Press the heading of the pane. |
@@ -390,8 +398,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/event/orbit-sync:changed` | Signal | [`sync.changed`](sync.md) | — |
 | `team/orbit-sync/operation/sync.deletions` | Operation | [`guard.deletions`](guard.md) | — |
 | `team/orbit-sync/operation/sync.now` | Operation | [`sync.now`](sync.md) | — |
+| `team/orbit-sync/operation/sync.pause` | Operation | [`sync.pause`](sync.md) | — |
+| `team/orbit-sync/operation/sync.resume` | Operation | [`sync.resume`](sync.md) | — |
 | `team/orbit-sync/operation/sync.signers` | Operation | [`guard.pin-signers`](guard.md) | — |
 | `team/orbit-sync/operation/sync.status` | Operation | [`sync.status`](sync.md) | — |
+| `team/orbit-sync/record/.git/orbit-sync.pause` | Record | [`sync.stops`](sync.md) | — |
+| `team/orbit-sync/record/<config>/plugins/orbit-sync/device.json` | Record | [`sync.decisions`](sync.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | Record | [`layout.team-template`](layout.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
 | `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
@@ -432,7 +444,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Edition | Plugin | Key | Fate |
 | --- | --- | --- | --- |
 | Team and Personal | `orbit-board` | `projectRoot` | Stored as record |
-| Team and Personal | `orbit-notify` | `openIn` | Remembered automatically |
 | Team and Personal | `orbit-notify` | `schema` | Stored as state |
 | Team and Personal | `orbit-split-explorer` | `labels` | Decided by Orbit |
 | Team and Personal | `orbit-split-explorer` | `newestFirst` | Remembered automatically |
@@ -539,11 +550,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/diagram.folders` | [`diagram.folders`](diagram.md) |
 | `content/diagram.full-view` | [`diagram.full-view`](diagram.md) |
 | `content/diagram.heatmap` | [`diagram.heatmap`](diagram.md) |
-| `content/diagram.language` | [`diagram.language`](diagram.md) |
+| `content/diagram.language` | Retired |
 | `content/diagram.lazy` | [`diagram.lazy`](diagram.md) |
 | `content/diagram.mermaid-114` | Retired |
 | `content/diagram.no-trace` | [`diagram.no-trace`](diagram.md) |
-| `content/diagram.old-crop` | [`diagram.old-crop`](diagram.md) |
+| `content/diagram.old-crop` | Retired |
 | `content/diagram.pele` | [`diagram.pele`](diagram.md) |
 | `content/diagram.redraw` | [`diagram.settings`](diagram.md) |
 | `content/diagram.team-settings` | [`diagram.team-settings`](diagram.md) |
@@ -749,7 +760,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.excerpts` | [`inbox.excerpts`](inbox.md) |
 | `discuss/inbox.identity-change` | Retired |
 | `discuss/inbox.integration` | [`inbox.integration`](inbox.md) |
-| `discuss/inbox.local-reminder-status` | Retired |
+| `discuss/inbox.local-reminder-status` | [`calendar.reminders`](calendar.md) |
 | `discuss/inbox.mentions` | [`inbox.mentions-view`](inbox.md) |
 | `discuss/inbox.new-rows` | [`inbox.stability`](inbox.md) |
 | `discuss/inbox.note-lifecycle` | Retired |
@@ -766,10 +777,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.quit-flush` | Retired |
 | `discuss/inbox.read-versions` | [`inbox.read-versions`](inbox.md) |
 | `discuss/inbox.reminder-ack` | [`inbox.account-marks`](inbox.md) |
-| `discuss/inbox.reminder-dialog` | Retired |
+| `discuss/inbox.reminder-dialog` | [`calendar.dialog`](calendar.md) |
 | `discuss/inbox.reminder-import` | [`inbox.reminder-import`](inbox.md) |
 | `discuss/inbox.reply` | [`inbox.reply`](inbox.md) |
-| `discuss/inbox.retired-date-groups` | Retired |
+| `discuss/inbox.retired-date-groups` | [`activity.filters`](activity.md) |
 | `discuss/inbox.retired-mention-todo` | [`inbox.mentions-view`](inbox.md) |
 | `discuss/inbox.review-actions` | [`inbox.review-actions`](inbox.md) |
 | `discuss/inbox.sections` | [`inbox.open`](inbox.md) |
@@ -810,7 +821,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/message.notice-links` | [`message.with-context`](message.md) |
 | `discuss/message.pending` | [`message.outcome`](message.md) |
 | `discuss/message.retention` | [`message.shown-until`](message.md) |
-| `discuss/message.system` | Retired |
+| `discuss/message.system` | [`message.from-orbit`](message.md) |
 | `discuss/message.withdraw-record` | [`message.withdraw`](message.md) |
 | `discuss/metrics.agent-read` | [`metrics.agent-read`](metrics.md) |
 | `discuss/metrics.attribution` | [`metrics.sources`](metrics.md) |
@@ -893,6 +904,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/activity.people` | [`activity.filters`](activity.md) |
 | `identity/activity.solo-provenance` | [`activity.personal-source`](activity.md) |
 | `identity/agent.activity-credit` | [`agent.activity-credit`](agent.md) |
+| `identity/auth.github-consumers` | [`auth.github-consumers`](auth.md) |
+| `identity/auth.github-match` | [`auth.github-match`](auth.md) |
+| `identity/auth.github-options` | [`auth.github-connect`](auth.md) |
+| `identity/auth.github-retry` | [`auth.github-retry`](auth.md) |
+| `identity/auth.personal-github` | [`auth.github-connect`](auth.md) |
 | `identity/board.author-view` | [`board.shared-views`](board.md) |
 | `identity/board.canvas-credit` | [`graph.canvas-export`](graph.md) |
 | `identity/board.filter-people` | [`board.filter`](board.md) |
@@ -1013,6 +1029,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/property.solo-credits` | [`property.model`](property.md) |
 | `identity/review.people` | [`review.flow`](review.md) |
 | `identity/review.solo-verdict` | [`review.approve`](review.md) |
+| `identity/runtime.projects-actor` | [`auth.wait-identity`](auth.md) |
 | `identity/store.profile-state` | [`store.account-state`](store.md) |
 | `identity/sync.account-tabs` | [`layout.account-tabs`](layout.md) |
 | `identity/system.guide-identity` | [`system.getting-started-guide`](system.md) |
@@ -1099,6 +1116,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/runtime.incremental-comments` | [`comment.marks`](comment.md) |
 | `kernel/runtime.local-service` | [`runtime.local-readiness`](runtime.md) |
 | `kernel/runtime.native-sync-start` | [`obsidian-sync.first-start-wait`](obsidian-sync.md) |
+| `kernel/runtime.project-gate` | [`auth.wait-identity`](auth.md) |
 | `kernel/runtime.provider-absence` | [`runtime.missing-provider`](runtime.md) |
 | `kernel/runtime.provider-ownership` | [`runtime.provider-ownership`](runtime.md) |
 | `kernel/runtime.quit-flush` | [`runtime.quit-flush`](runtime.md) |
@@ -1267,6 +1285,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `split/split.section-rules` | [`split.section-rules`](split.md) |
 | `split/split.three-pane-layout` | [`split.three-panes`](split.md) |
 | `split/split.unified-view` | [`split.unified-view`](split.md) |
+| `store/auth.token-store` | [`auth.github-secret`](auth.md) |
 | `store/config.device-sync-choice` | [`config.device-sync-choice`](config.md) |
 | `store/config.per-member` | [`config.per-person-device`](config.md) |
 | `store/config.settings-file` | [`config.corrupt-guard`](config.md) |
@@ -1312,7 +1331,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `store/store.late-files` | [`store.late-files`](store.md) |
 | `store/store.limits` | [`store.capacity-limits`](store.md) |
 | `store/store.log-cache` | [`store.parsed-index`](store.md) |
-| `store/store.move` | Retired |
+| `store/store.move` | [`transfer.import-records`](transfer.md) |
 | `store/store.notes-cache` | [`store.parsed-index`](store.md) |
 | `store/store.packs` | [`store.event-packs`](store.md) |
 | `store/store.page-settings` | [`store.note-metadata-log`](store.md) |
@@ -1447,6 +1466,14 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `work/access.admin-items` | [`access.admin-work`](access.md) |
 | `work/access.folder-rules` | [`access.task-guards`](access.md) |
 | `work/access.page-properties` | [`access.note-policy`](access.md) |
+| `work/auth.auto` | [`auth.github-auto`](auth.md) |
+| `work/auth.connect` | [`auth.github-connect`](auth.md) |
+| `work/auth.disconnect` | [`auth.github-disconnect`](auth.md) |
+| `work/auth.other-account` | [`auth.github-match`](auth.md) |
+| `work/auth.per-member` | [`auth.per-member`](auth.md) |
+| `work/auth.retry` | [`auth.github-retry`](auth.md) |
+| `work/auth.secret` | [`auth.github-secret`](auth.md) |
+| `work/auth.wait-identity` | [`auth.wait-identity`](auth.md) |
 | `work/board.api` | [`board.list`](board.md) |
 | `work/board.bases-view` | Retired |
 | `work/board.choices-tab` | [`board.kinds`](board.md) |

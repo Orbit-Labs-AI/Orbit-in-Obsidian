@@ -42,7 +42,7 @@ export const features = [
     id: "logs.state",
     zh: "查看当前状态",
     en: "See current state",
-    what: "Shows what is running, waiting, syncing or unable to proceed right now, with the reason and the one action to take for each item.",
+    what: "Shows what is running, waiting, syncing or unable to proceed right now, with the reason and the one action to take for each item. If a source fails, its private log entry omits the error text.",
     platforms: "all",
   },
 ] as const satisfies readonly Feature<"logs">[];

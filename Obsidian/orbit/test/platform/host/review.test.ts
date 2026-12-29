@@ -12,6 +12,7 @@ import { kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
+import { conflictFiles, type ConflictFiles } from "../../../src/contracts/conflict.ts";
 import { getIdentity, renewDevice } from "../../../src/contracts/identity.ts";
 import { leaving, Orbit, switchModule, type Name, type Stamp } from "../../../src/kernel/index.ts";
 import { postComment } from "../../kit/world/contracts/comments.ts";
@@ -475,7 +476,14 @@ test("small files stay while another device shares the folder and nothing proves
 
 async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }, manifests: Record<string, { name: string; version: string }> = {}, isMobile = false) {
   const messages: { message: unknown; duration?: number }[] = [];
-  const document = Object.assign(new EventTarget(), { documentElement: { style: {} }, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
+  const style = () => ({ getPropertyValue: () => "", setProperty() {}, removeProperty() {} });
+  const document = Object.assign(new EventTarget(), {
+    body: { style: style(), classList: { contains: () => false, toggle() {}, remove() {} } },
+    documentElement: { style: style() },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createDocumentFragment: () => ({ createDiv: () => ({}) }),
+  });
   Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
     Reflect.deleteProperty(globalThis, "window");
@@ -517,7 +525,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const metadataCache = { resolvedLinks: {}, unresolvedLinks: {}, getFirstLinkpathDest() { return null; }, on() {}, offref() {} };
   const app = { isMobile, registrations, plugins, appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, metadataCache, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on(event: string, fn: (path: string) => void) { if (event === "raw") rawListeners.push(fn); return fn; }, offref(ref: unknown) { const at = rawListeners.indexOf(ref as (path: string) => void); if (at >= 0) rawListeners.splice(at, 1); }, getFiles() { return []; }, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: import("../../../src/platform/host/start.ts").Running; pages?: import("../../../src/platform/pages/obsidian.ts").PagesRuntime })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -721,15 +729,36 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
   const { modules } = await import("../../../src/modules/index.ts");
   const { attachRole } = await import("../../../src/platform/host/role.ts");
+  const { contract, give, implement } = await import("../../../src/kernel/index.ts");
+  const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
-  const guard = modules.filter(m => m.of.id === "guard");
+  const idContract = contract({
+    id: "identity", fixed: true, name: { en: "Identity", zh: "身份" }, what: { en: "Verified test devices", zh: "已验证测试设备" },
+    points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
+  });
+  const verifiedIdentity = {
+    of: idContract,
+    load: async () => ({
+      default: implement(idContract, context => ({
+        gives: {
+          "identity.reads": {
+            here: () => ({ called: context.me }) as never,
+            author: (wrote: Stamp) => (wrote.device === "device-" + wrote.by?.person ? wrote.by!.person : null),
+            mine: () => [context.me],
+          } as never,
+        },
+      })),
+    }),
+  };
+  const guard = [...modules.filter(m => m.of.id === "guard"), verifiedIdentity];
   const world = new World(243), hub = new Hub(world);
   const open = async (person: string) => {
     const dev = new Device(world, guard, person);
     dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
     await dev.open();
     t.after(() => dev.close());
+    await world.finish(dev.orbit.part("identity").start());
     await world.finish(dev.orbit.part("guard").start());
     await world.finish(dev.orbit.still());
     return dev;
@@ -773,13 +802,20 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   for (const [path, text] of hub.files) await disk.write(path, text);
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
-  let restarted = false;
-  const openHost = () => start(app, guard, {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarted = true; } });
+  let restarts = 0;
+  const openHost = () => start(app, guard, {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
   const initialHost = openHost();
   try {
-    await (await initialHost.ready).changePerson({ kind: "signIn", name: "bob" });
-    assert.ok(restarted);
+    const { pendingIdentity } = await initialHost.ready;
+    assert.ok(pendingIdentity);
+    await pendingIdentity.choose("new");
+    assert.equal(restarts, 1);
   } finally { await initialHost.close(); }
+  const signInHost = openHost();
+  try {
+    await (await signInHost.ready).changePerson({ kind: "signIn", name: "bob" });
+    assert.equal(restarts, 2);
+  } finally { await signInHost.close(); }
   const session = openHost();
   try {
     const { orbit: cold } = await session.ready;
@@ -792,6 +828,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
       else await world.finish(orbit.still());
       assert.ok(api);
       assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
+      assert.equal(api.maintained({ ...after, device: "device-stranger" }), null);
       assert.deepEqual(api.people(), ["bob"]);
     }
     assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");
@@ -957,6 +994,41 @@ test("with the old board listed but not loaded, Orbit registers just the status 
   assert.equal(orbit.running, undefined);
   assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
   assert.deepEqual(await adapter.list("Orbit-Ob"), { files: [], folders: [] });
+});
+
+test("conflict files can read the active device before Orbit opens", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  const open = Orbit.open;
+  let result: PromiseSettledResult<readonly string[]> | undefined;
+  t.mock.method(Orbit, "open", async (...args: Parameters<typeof open>) => {
+    const files = args[2].services?.find(([key]) => key === conflictFiles)?.[1] as ConflictFiles | undefined;
+    if (files) [result] = await Promise.allSettled([files.local(t.signal)]);
+    return open(...args);
+  });
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    assert.deepEqual(result, { status: "fulfilled", value: [] });
+    assert.ok(orbit.running);
+  } finally { await orbit.close(); }
+});
+
+test("a late host close cannot detach the next profile's page storage", async t => {
+  profile(t);
+  const { orbit } = await plugin(t, obsidian());
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const { running, pages } = orbit;
+    assert.ok(running && pages);
+    const closing = running.close();
+    const release = pages.bindStorage(projection());
+    await closing;
+    assert.deepEqual(await pages.conflicts.local(t.signal), []);
+    release();
+    await assert.rejects(pages.conflicts.local(t.signal), /storage of this device is not open/);
+  } finally { await orbit.close(); }
 });
 
 test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["transfer.plugin-takeover"] }, async t => {

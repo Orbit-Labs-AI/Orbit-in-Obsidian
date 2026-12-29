@@ -27,19 +27,24 @@ export interface OldSource {
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
   files(accepts?: (path: string, event?: string) => boolean): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
+  retained?(key: string, place: string): boolean;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
   project(text: string): Key<"project"> | null;
   private(path: string): boolean;
   pause(): Promise<void>;
 }
-export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roster"> {
+  person(login: string, edition: OldSource["edition"]): string | null;
+  readonly device?: OldDevice | null;
+  readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;
   paths(): AsyncIterable<string> | Iterable<string>;
   read(path: string): Promise<string | undefined>;
   file(path: string, at: string): Key<"file"> | null;
+  hasMoves?(path: string): boolean;
   moved(path: string, at: string): string | null;
   progress(count: Readonly<ImportCount>): void;
   report(result: ImportReport): void;

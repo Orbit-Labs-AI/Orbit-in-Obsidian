@@ -2,11 +2,12 @@ import { access, lstat, open, readdir, readFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
-import type { ProcessOpenCommand } from "../../contracts/services.ts";
+import type { ProcessCommand } from "../../contracts/services.ts";
+import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
-const agents = /^(?:claude|codex|agy|pi|echo|git|node)(?:\.exe)?$/i;
+const agents = /^(?:claude|codex|agy|pi|echo|git|gh|node)(?:\.exe)?$/i;
 const script = /\.[cm]?js$/i;
 
 function refused(): never {
@@ -23,6 +24,9 @@ export function environment(supplied?: Readonly<Record<string, string>>): NodeJS
   for (const name of system) {
     if (supplied && name !== "LANG" && name !== "LC_ALL") continue;
     if (Object.hasOwn(source, name) && source[name] !== undefined) env[name] = source[name];
+  }
+  if (supplied) for (const [name, value] of Object.entries(forgePrompt)) {
+    if (Object.hasOwn(supplied, name) && supplied[name] === value) env[name] = value;
   }
   return env;
 }
@@ -129,10 +133,19 @@ async function checkPiFolder(name: string, vault?: string, home?: string) {
   }
 }
 
-export async function entry(command: ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string) {
+export async function entry(command: ProcessCommand, vault?: string, mode: "run" | "open" = "run", home?: string) {
   const { program, args } = command;
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const { at, file } = await locate(program, vault);
+  const tool = (path: string) => /^(gh|git)(?:\.exe)?$/i.exec(basename(path))?.[1]?.toLowerCase();
+  const requested = tool(program);
+  if (requested !== tool(file)) refused();
+  const ready = (path: string, args: readonly string[]) => ({ at, path, args, env: environment(command.env) });
+  if (requested) {
+    if (requested === "git" && args.length === 1 && args[0] === "--version") return ready(file, args);
+    if (mode !== "run" || "files" in command || !isForgeCredentialProbe(command)) refused();
+    return { at, path: file, args, env: Object.assign(environment(), environment(command.env)) };
+  }
   let runPath = file, runArgs = args, target = file, cmdArgs = args;
   if (script.test(file)) {
     const node = await locate("node", vault, [dirname(at)]).catch((error: unknown) => {
@@ -149,8 +162,6 @@ export async function entry(command: ProcessOpenCommand, vault?: string, mode: "
     target = own;
     cmdArgs = args.slice(1);
     runArgs = [own, ...cmdArgs];
-  } else if (/^git(?:\.exe)?$/i.test(basename(file)) && (args.length !== 1 || args[0] !== "--version")) {
-    refused();
   }
   if (cmdArgs.some(word => /^(?:--credentials|--api-key|--min-expiry|print-bearer-token|print-api-key)(?:=|$)/i.test(word) || /^--agent-dir=/i.test(word))) refused();
   if (cmdArgs.includes("auth") && !isPiCheck(cmdArgs)) refused();
@@ -169,5 +180,5 @@ export async function entry(command: ProcessOpenCommand, vault?: string, mode: "
       await checkPiFolder(cmdArgs[1]!, vault, home);
     }
   }
-  return { at, path: runPath, args: runArgs };
+  return ready(runPath, runArgs);
 }

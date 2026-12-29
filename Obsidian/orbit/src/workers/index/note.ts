@@ -1,6 +1,6 @@
 import { parse } from "../../shared/markdown/parser.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
+import { readYamlValues } from "../../shared/markdown/yaml-core.ts";
 import type { YamlValue } from "../../shared/markdown/yaml-errors.ts";
 import { blockKinds, type Sheet, type SheetOf } from "../../shared/search/types.ts";
 
@@ -15,7 +15,6 @@ const KIND_CODE = blockKinds.indexOf("code");
 const EMPTY_U32 = new Uint32Array(0);
 const EMPTY_U8 = new Uint8Array(0);
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const FRONTMATTER_WIKILINK = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
 
 function titleOf(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -81,9 +80,9 @@ export const sheetOf: SheetOf = (path, text, pathOf) => {
 
   if (tree.properties) {
     const rawYaml = text.slice(tree.properties.body.from, tree.properties.body.to);
-    const parsed = readYaml(rawYaml);
-    if (parsed.ok && !parsed.empty) {
-      for (const [key, value] of Object.entries(parsed.values)) {
+    const values = readYamlValues(rawYaml);
+    if (values) {
+      for (const [key, value] of Object.entries(values)) {
         const list = toStrings(value);
         properties[key] = list;
         if (!list) continue;
@@ -103,11 +102,8 @@ export const sheetOf: SheetOf = (path, text, pathOf) => {
         }
         for (const item of list) {
           if (!item.includes("[[")) continue;
-          FRONTMATTER_WIKILINK.lastIndex = 0;
-          let match = FRONTMATTER_WIKILINK.exec(item);
-          while (match) {
+          for (const match of item.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) {
             addLink(match[1]!);
-            match = FRONTMATTER_WIKILINK.exec(item);
           }
         }
       }

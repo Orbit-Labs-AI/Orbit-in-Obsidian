@@ -1,3 +1,4 @@
+import { DRAFTS_KEPT } from "./editor.ts";
 import {
   collection, command, contract, dialog, digest, flag, give, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, statusItems, text, whole, writes,
   type Key, type Of, type Operation, type Rec, type Words,
@@ -19,25 +20,10 @@ const stores = {
 } as const satisfies Record<string, Words>;
 export type OldStore = keyof typeof stores;
 
-/**
- * One press of the person that outlives the window it was made in: for the one run after the reload and, with `late`, for what
- * colleagues on the old version still write. The host keeps it on this device and makes a press of it for `transfer.start` on
- * this store, for this person, and for nothing else. It answers no question.
- */
-export interface Yes {
-  readonly person: string;
-  readonly store: OldStore;
-  readonly at: string;
-  readonly late: boolean;
-}
-/** Then the page asks again whether late records shall go on coming over. */
-export const yesLasts = 30 * 86_400_000;
-
 export interface Kept {
   sources?: string[];
   pendingKeys?: string[];
   login?: string;
-  yes?: Yes;
 }
 
 /**
@@ -110,15 +96,10 @@ export interface OldDeviceSeen {
 
 export interface OldVersion {
   /** The old store as its readers see it; null where no old version has been. The module adds what it counts and reports. */
-  records(signal: AbortSignal): Promise<{ readonly store: OldStore; readonly host: Omit<RecordHost, "progress" | "report"> } | null>;
+  records(signal: AbortSignal): Promise<{ readonly store: OldStore; readonly host: Pick<RecordHost, "paths" | "read" | "roster" | "device"> } | null>;
   /** A shared file by its place in the newer layout, such as `Collaboration/team/team.json`, wherever this vault keeps it. */
   read(path: string): Promise<string | null>;
   devices(): Promise<readonly OldDeviceSeen[]>;
-  /** Tells when old files have come and then rested. The vault says so; there is no clock that looks. */
-  watch(rested: (paths: readonly string[]) => void): () => void;
-  yes(): Promise<Yes | null>;
-  /** Null takes it back. */
-  keep(yes: Yes | null): Promise<void>;
 }
 const noOld = { zh: "这台设备上没有旧版 Orbit 的内容。", en: "No old Orbit has left anything on this device." };
 export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["transfer", "inbox"]);
@@ -145,7 +126,7 @@ const run = key("run", { zh: "哪一次接管", en: "Which run" });
 /** One record for each run, written by the device that ran it, so two maintainers who press at once make two and lose none. */
 export const runs = collection({
   id: "transfer.runs", feature: "transfer.import-records", name: { zh: "从旧版接管的记录", en: "Runs that brought old records over" },
-  key: { run },
+  place: "device", key: { run },
   fields: {
     store: one(stores), began: maybe(moment()), ended: maybe(moment()),
     late: flag({ zh: "迁移之后旧版里新写的内容", en: "What an old Orbit wrote after the move" }),
@@ -164,7 +145,7 @@ const remark = key("remark", { zh: "哪一条说明", en: "Which remark" });
 /** What needs somebody’s eyes, with the old words. It stays on the device of the person who ran the import, because his private records may be among them. */
 export const remarks = collection({
   id: "transfer.remarks", feature: "transfer.quarantine-unreadable-note", name: { zh: "接管时需要查看的内容", en: "What the move left to look at" },
-  place: "device", most: 5_000,
+  place: "device",
   key: { remark },
   fields: {
     store: one(["team", "personal"]), kind: text(80), is: text(40), says: words,
@@ -176,6 +157,21 @@ export type Remark = Rec<typeof remarks>;
 /** The same for the same trouble in a later run, so that what somebody has settled stays settled. Other words are another trouble. */
 export const remarkOf = (one: Pick<Remark, "store" | "kind" | "is" | "path" | "line" | "record" | "words">): Key<"remark"> =>
   `remark:${digest(JSON.stringify([one.store, one.kind, one.is, one.path ?? "", one.line ?? 0, one.record ?? "", one.words]))}`;
+
+export const saveRun = operation({
+  id: "transfer.save-run", feature: "transfer.import-records", does: "write", silent: true, agent: "never",
+  name: { zh: "记录本机迁移进度", en: "Save migration progress locally" },
+  what: { zh: "记录开始和完成时间、各类记录的数量，便于中断后核对。", en: "Keeps the start, end and counts so an interrupted import can be checked." },
+  input: shape({ store: one(stores), run: maybe(run), counts: list(counted, 100), complete: flag() }),
+  output: shape({ run }), writes: [writes(runs, { create: true, fields: ["store", "began", "ended", "late", "from", "counts"] })],
+});
+export const saveRemarks = operation({
+  id: "transfer.save-remarks", feature: "transfer.quarantine-unreadable-note", does: "write", silent: true, agent: "never",
+  name: { zh: "保留未能导入的原文", en: "Keep the original text for review" },
+  what: { zh: "在本机保留未能读取或有冲突的原文和位置，不将其同步。", en: "Keeps unreadable or conflicting text and its location on this device without syncing it." },
+  input: shape({ batch: text(80) }),
+  writes: [writes(remarks, { create: true, fields: ["store", "kind", "is", "says", "path", "line", "endLine", "record", "words", "cut", "private", "at"] })],
+});
 
 export const transferChanged = signal<null>({
   id: "transfer.changed", feature: "transfer.import-records", name: { zh: "接管进度已更新", en: "The move has gone on" },
@@ -197,7 +193,6 @@ export const start = operation({
   },
   input: shape({
     trial: maybe(flag({ zh: "只数一遍，什么都不写", en: "Only count, write nothing" })),
-    late: maybe(flag({ zh: "以后团队成员在旧版里新写的内容也自动接管", en: "Go on with what team members on the old version write later" })),
   }),
   progress: shape({ now: text(80), counts: list(counted, 100) }),
   output: shape({ run: orNull(run), whole: flag({ zh: "全部读完，没有中断", en: "Everything was read, without a break" }), counts: list(counted, 100), looks: whole(0, 5_000, { zh: "有几条需要查看", en: "How many need a look" }) }),
@@ -208,7 +203,7 @@ export const start = operation({
 export const stop = operation({
   id: "transfer.stop", feature: "transfer.import-records", does: "reach", agent: "may", uses: [oldVersion],
   name: { zh: "停止接管", en: "Stop bringing things over" },
-  what: { zh: "结束正在进行的接管，以后也不再自动接管旧版里新写的内容。已经接管的都保留。", en: "Ends the run and no longer brings over by itself what the old version still writes. What has come over stays." },
+  what: { zh: "停止本次接管。已导入的记录保留，稍后可以继续。", en: "Stops this import. Records already imported are kept; you can resume later." },
   input: shape({}), output: shape({}),
   says: (_, language) => language === "zh" ? "停止从旧版接管" : "Stop bringing things over from the old version",
 });
@@ -249,7 +244,6 @@ export interface DeviceTaker {
   /** `<module>.take-over`, silent about words: `left` names what stays, it never quotes it. */
   readonly take: Operation<Record<string, never>, Taken>;
 }
-/** Whoever finds something of his on this device gives an operation that takes it. `transfer` calls each once after the switch, and again when the person asks. */
 export const deviceTakers = point<DeviceTaker>({
   id: "transfer.device-takers", feature: "transfer.plugin-takeover", name: { zh: "接管这台设备上的旧内容", en: "Takes over what lies on this device" },
 });
@@ -259,12 +253,19 @@ export const things = collection({
   key: { taker: text(120) }, fields: { at: maybe(moment()), ...taken.fields },
 });
 
+export const rememberDrafts = operation({
+  id: "transfer.remember-drafts", feature: "transfer.plugin-takeover", does: "write", silent: true, agent: "never",
+  name: { zh: "保留草稿导入记录", en: "Remember imported drafts" },
+  what: { zh: "在本机记录已导入的草稿编号，删除后不会再次导入。", en: "Keeps import receipts here so deleted drafts do not reappear." },
+  input: shape({ keys: list(text(120), DRAFTS_KEPT), report: taken }),
+  writes: [writes(things, { create: true, fields: ["at", "taken", "left"] })],
+});
 export const retry = operation({
-  id: "transfer.retry", feature: "transfer.plugin-takeover", does: "reach", agent: "may", uses: [oldVersion, oldDevice],
-  name: { zh: "再次接管这台设备上的内容", en: "Take over what is on this device again" },
-  what: { zh: "草稿、设置、已读和搁置标记、标签页等只在这台设备上的旧内容，再读一遍，只补上还没有的。旧的都保留。", en: "Reads drafts, settings, marks, open tabs and other old things of this device once more and adds only what is missing. The old ones stay." },
+  id: "transfer.retry", feature: "transfer.plugin-takeover", does: "reach", agent: "never", uses: [oldVersion, oldDevice],
+  name: { zh: "导入本机旧草稿", en: "Import old drafts on this device" },
+  what: { zh: "只导入当前账号尚未接管的本机草稿，不发送、不覆盖已有草稿。", en: "Adds only missing drafts for this account, on this device. Nothing is sent or overwritten." },
   input: shape({}), output: shape({ things: list(shape({ taker: text(120), name: words, ...taken.fields }), 50) }),
-  says: (_, language) => language === "zh" ? "再次接管这台设备上的旧内容" : "Take over what the old version left on this device",
+  says: (_, language) => language === "zh" ? "导入本机旧草稿" : "Import old drafts on this device",
 });
 
 // Who has moved
@@ -272,10 +273,10 @@ export const retry = operation({
 const device = text(64, { zh: "哪台设备", en: "Which device" });
 /** Each device writes its own, when it starts with another build. In a team everybody can read it; it says nothing that the old file did not say. */
 const reportFields = {
-  build: text(80), decisionFormat: whole(1, 1_000), came: maybe(moment()),
+  build: text(80), decisionFormat: whole(1, 1_000), came: maybe(moment()), returned: maybe(moment()),
   old: list(text(64), 8, { zh: "旧记录里这台设备的编号", en: "The IDs of this device in old records" }),
 };
-const fields = ["build", "decisionFormat", "came", "old"] as const;
+const fields = ["build", "decisionFormat", "came", "old", "returned"] as const;
 export const orbitDevices = collection({
   id: "transfer.devices", feature: "transfer.announce-build",
   name: { zh: "各设备运行的 Orbit 版本", en: "Orbit versions by device" },
@@ -353,14 +354,13 @@ const told = shape({ run, by: orNull(text(200)), ...runs.fields });
 export const transferStatus = operation({
   id: "transfer.status", feature: "transfer.import-records", does: "read", agent: "may", uses: [oldVersion],
   name: { zh: "查看迁移进度", en: "See how the move goes" },
-  what: { zh: "旧版内容是否已接管、每一类有多少、谁在什么时候做的、有几条需要查看，以及以后新写的内容是否会自动接管。", en: "Whether the old records are here, how many of each kind, who brought them and when, how many need a look, and whether later ones come over by themselves." },
+  what: { zh: "检查导入进度、每类记录的数量和需要核对的问题。旧文件不会被改写。", en: "Shows import progress, counts by kind and issues to check. Old files are never rewritten." },
   input: shape({}),
   output: shape({
     is: one(states), store: orNull(one(stores)),
     waits: orNull(words, { zh: "在等什么", en: "What it waits for" }),
     now: orNull(shape({ kind: text(80), counts: list(counted, 100) })),
-    first: orNull(told), later: list(told, 50, { zh: "之后自动接管的，最近的在前", en: "What came over later by itself, newest first" }),
-    until: orNull(moment(), { zh: "自动接管到什么时候为止，之后会再问一次", en: "Until when later things come over by themselves; then it asks again" }),
+    first: orNull(told), later: list(told, 50, { zh: "后续导入，最近的在前", en: "Later imports, most recent first" }),
     looks: whole(0, 5_000), things: retry.output.fields.things,
     stays: list(shape({ what: words, why: words }), 100, { zh: "留在旧位置、不接管的内容和原因", en: "What stays in its old place, and why" }),
   }),
@@ -388,9 +388,7 @@ export type OldPlace = {
 
 /** Declared here, built by the pieces. Whoever does one moves it into `transferModule`, since a declaration without a handler does not compile. */
 export const transferToBuild = {
-  points: [oldKinds, deviceTakers],
-  collections: [runs, remarks, things],
-  operations: { start, stop, status: transferStatus, listRemarks, updateRemark, keepBoth, retry },
+  operations: { keepBoth },
   gives: [moveDialog, moveLine],
 } as const;
 
@@ -399,8 +397,11 @@ export const transferModule = contract({
   name: { zh: "迁移", en: "Migration" },
   what: { zh: "检查旧版插件并在重新加载后切换到新版。", en: "Check legacy plugins and switch to the new Orbit on reload." },
   alarms: true,
-  collections: [orbitDevices, personalDevices],
-  operations: { checkFormat, inspect, listDevices, open: openTransfer, setDevice },
+  collections: [orbitDevices, personalDevices, remarks, runs, things],
+  points: [oldKinds, deviceTakers], signals: [transferChanged], uses: [oldDevice],
+  operations: {
+    checkFormat, inspect, listDevices, listRemarks, open: openTransfer, rememberDrafts, retry, saveRemarks, saveRun, setDevice, start, status: transferStatus, stop, updateRemark,
+  },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
     zh: "用 transfer.inspect 查看旧版插件，用 transfer.open 打开切换窗口。",

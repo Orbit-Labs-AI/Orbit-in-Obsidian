@@ -30,6 +30,7 @@ export interface Plan {
   readonly answer: number | null;
   readonly payer: AccountFacts;
   readonly providerName: string;
+  readonly serverRevision?: number;
   readonly destination: string;
   readonly pictures: number;
   readonly bytes: number;
@@ -163,7 +164,7 @@ export function selection(facts: Facts) {
           `${thinks ? "With thinking enabled, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
         : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }
-    return { work: "answers", model, route, level, answer, payer, providerName, destination: route.address(model.id), pictures, bytes };
+    return { work: "answers", model, route, level, answer, payer, providerName, ...(own && { serverRevision: own.revision }), destination: route.address(model.id), pictures, bytes };
   };
 
   return {

@@ -8,10 +8,36 @@
 | --- | --- |
 | 模块 | `obsidian-sync` |
 | 依赖 | `host`、[`sync`](sync.zh-CN.md) |
-| 适用范围 | 可开关 |
+| 适用范围 | 可开关；个人空间 |
 | 平台 | 4 未声明 |
 
 ## 操作
+
+### 冲突时另存一份 (`obsidian-sync.enable-conflict-copies`)
+
+将本机 Obsidian Sync 的冲突处理从自动合并改为另存副本。已有笔记和副本不变。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `obsidianSync` |
+| 所属功能 | `obsidian-sync.settings-status` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+无返回值。
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
 
 ### 开启“同步所有其他文件类型” (`obsidian-sync.enable-other-types`)
 
@@ -46,7 +72,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 外部操作 |
-| 权限 | 本人或智能体；依赖服务 `obsidianSync` |
+| 权限 | 本人或 Agent；依赖服务 `obsidianSync` |
 | 所属功能 | `obsidian-sync.settings-status` |
 
 #### 输入

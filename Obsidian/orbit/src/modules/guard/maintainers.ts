@@ -25,6 +25,7 @@ const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
 
 function legacyLoginFromOld(wrote: Stamp): string | null {
+  if (!wrote.old) return null;
   const byPerson = wrote.by?.person;
   if (typeof byPerson === "string" && byPerson.startsWith("old:team:")) {
     return normalizeLogin(byPerson.slice("old:team:".length));
@@ -119,7 +120,7 @@ export function createMaintainersPart(
     : resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY), gitSnapshot);
 
   const fingerprint = (s: ResolvedRoster): string => JSON.stringify([
-    s.verified, s.administrator, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
+    s.verified, s.administrator, s.needsAppointment, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
   ]);
 
   let lastFingerprint = fingerprint(state);
@@ -222,7 +223,8 @@ export function createMaintainersPart(
   };
 
   const maintained = (wrote: Stamp): boolean | null => {
-    const resolvedAuthor = identity?.author(wrote) ?? wrote.by?.person ?? null;
+    const resolvedAuthor = typeof identity?.author === "function" ? identity.author(wrote)
+      : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;
       return state.maintainers.includes(normalizePerson(resolvedAuthor));
@@ -267,6 +269,11 @@ export function createMaintainersPart(
     const current = resolveRoster(existing, gitSnapshot);
     if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
     const plan = applyHandover(current, input, tx.by.person, options.knownPerson);
+    if (existing && current.needsAppointment) {
+      tx.expect(existing.$.revision);
+      tx.change(maintainerRoster, TEAM_ROSTER_KEY, { administrator: plan.administrator });
+      return { maintainers: [...plan.members], diverged: false };
+    }
     const at = new Date(context.now()).toISOString();
     const changedMembers = !samePeople(current.maintainers, plan.members);
 
