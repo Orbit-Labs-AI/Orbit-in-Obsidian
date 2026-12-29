@@ -1,4 +1,5 @@
 import { Annotation, ChangeSet, EditorState, StateField, Transaction, type TransactionSpec } from "@codemirror/state";
+import { pageChanged, type PageChange } from "../../../src/contracts/services.ts";
 import { offer, type Clock, type Module, type Orbit, type Service, type Setup } from "../../../src/kernel/index.ts";
 import { createSignalBridge, normalizeVaultPath, OriginTracker, type SignalBridge } from "../../../src/platform/services/index.ts";
 import {
@@ -6,7 +7,6 @@ import {
   cursorBehindSplit,
   deviceClashes,
   minimalChanges,
-  pageChanged,
   pages,
   PagesEngine,
   pagesModule,
@@ -14,7 +14,6 @@ import {
   type JoinFn,
   type LooseWords,
   type ManagedPane,
-  type PageChange,
   type Pages,
   type Pane,
 } from "../../../src/platform/pages/index.ts";

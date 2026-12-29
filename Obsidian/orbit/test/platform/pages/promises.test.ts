@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import { ChangeSet, Transaction } from "@codemirror/state";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
-import { createObsidianPages, deviceClashes, pageChanged, pages, plain, type Origin, type PageChange, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
+import { pageChanged, type PageChange } from "../../../src/contracts/services.ts";
+import { createObsidianPages, deviceClashes, pages, plain, type Origin, type Pages, type Pane } from "../../../src/platform/pages/index.ts";
 import { isolateHistory, MemoryPages, MemoryPane } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 

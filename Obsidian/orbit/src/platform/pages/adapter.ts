@@ -4,7 +4,8 @@ import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf }
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
-import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
+import { pageChanged, type PageChange } from "../../contracts/services.ts";
+import type { Pages, Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
 import type { JoinFn } from "./join.ts";
 import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
