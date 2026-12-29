@@ -170,6 +170,123 @@ export const sheets: readonly Proof[] = [
     await pull(screen, await screen.at(".orbit-confirm-title"), Math.ceil(box.height / 3));
     assert.equal(await screen.run(() => !!document.querySelector(".orbit-confirm")), false);
   } },
+  { name: "phone sheets clear a visible mobile-navbar, follow its hiding and return, and stay above the keyboard when it moves or disappears", async run({ screen }) {
+    await size(screen, 360, 760, "phone");
+    const clearance = (selector: string) => screen.run(sel => {
+      const sheet = document.querySelector<HTMLElement>(sel), nav = document.querySelector<HTMLElement>(".mobile-navbar");
+      if (!sheet || !sheet.getClientRects().length) return null;
+      return { bottom: Math.round(sheet.getBoundingClientRect().bottom), top: nav && nav.getClientRects().length ? Math.round(nav.getBoundingClientRect().top) : null };
+    }, selector);
+    const inside = (selector: string) => screen.run(sel => {
+      const button = [...document.querySelectorAll<HTMLElement>(sel)].at(-1);
+      if (!button) return false;
+      const r = button.getBoundingClientRect();
+      return Boolean(button.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2)));
+    }, selector);
+    const clear = async (selector: string, where: string, flush = true) => {
+      const at = await clearance(selector);
+      assert.ok(at && at.top !== null && at.bottom <= at.top && (!flush || at.top - at.bottom <= 1), where + ": " + JSON.stringify(at));
+    };
+    const showNavbar = () => screen.run(() => {
+      const nav = document.createElement("div");
+      nav.className = "mobile-navbar";
+      nav.style.cssText = "position:fixed;inset:auto 0 0 0;height:52px;z-index:9999;background:#222;";
+      document.body.append(nav);
+    });
+    await showNavbar();
+    await screen.rest(80);
+    assert.equal(await screen.run(() => Math.round(document.querySelector<HTMLElement>(".mobile-navbar")!.getBoundingClientRect().top)), 708);
+
+    await screen.run(() => {
+      orbit.stand("nav-dialog", () => null);
+      orbit.openDialog(orbit.grounds.get("nav-dialog")!, orbit.lives.get("nav-dialog")!, {
+        key: "nav:sheet", title: ["水鸟普查", "Waterbird census"], start: {},
+        draw: () => Array.from({ length: 60 }, () => orbit.sentence(["核对浅滩上的数量。", "Check the count on the flats."], {})),
+        save: { label: ["保存", "Save"], run: async () => {} },
+      });
+    });
+    await screen.rest(100);
+    await clear(".orbit-dialog", "dialog");
+    assert.equal(await inside(".orbit-dialog-foot button"), true, "dialog action stays tappable");
+
+    await screen.run(() => {
+      const nav = document.querySelector<HTMLElement>(".mobile-navbar")!;
+      Object.assign(window, { nav });
+      nav.style.display = "none";
+    });
+    await screen.rest(80);
+    assert.ok((await clearance(".orbit-dialog"))!.bottom >= 758, "hidden navbar frees the dialog room");
+    await screen.run(() => { (window as unknown as { nav: HTMLElement }).nav.style.display = ""; });
+    await screen.rest(80);
+    await clear(".orbit-dialog", "dialog after return");
+    await screen.run(() => { (window as unknown as { nav: HTMLElement }).nav.remove(); });
+    await screen.rest(80);
+    assert.ok((await clearance(".orbit-dialog"))!.bottom >= 758, "removed navbar frees the dialog room");
+    await showNavbar();
+    await screen.rest(80);
+    await clear(".orbit-dialog", "dialog after remount");
+    await screen.run(() => {
+      document.body.style.setProperty("--safe-area-inset-bottom", "48px");
+      document.querySelector<HTMLElement>(".mobile-navbar")!.style.bottom = "56px";
+    });
+    await screen.rest(80);
+    const floating = await clearance(".orbit-dialog");
+    assert.ok(floating && floating.top !== null && floating.bottom <= floating.top && floating.top - floating.bottom <= 1, "floating navbar: " + JSON.stringify(floating));
+    await screen.run(() => {
+      document.body.style.removeProperty("--safe-area-inset-bottom");
+      document.querySelector<HTMLElement>(".mobile-navbar")!.style.bottom = "0px";
+    });
+    await screen.rest(60);
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.run(() => {
+      orbit.stand("nav-ask", () => orbit.h(orbit.Button, {
+        label: ["删除", "Delete"], onPress: orbit.confirm({ title: ["永久删除？", "Delete for good?"], says: ["不能撤销。", "This cannot be undone."], act: { label: ["删除", "Delete"], onPress: () => {} } }),
+      }));
+    });
+    await screen.click(await screen.at("#nav-ask button"));
+    await screen.rest(90);
+    await clear(".orbit-confirm", "confirm");
+    assert.equal(await inside(".orbit-confirm-foot button"), true, "confirm action stays tappable");
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    const people = Array.from({ length: 8 }, (_, i) => ({ id: String(i), label: ["人 " + i, "Person " + i] as const }));
+    await screen.run(options => {
+      const value = orbit.state("");
+      orbit.stand("nav-pick", () => orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", workspace: "team", options, value, searchable: true }), "padding:20px");
+    }, people);
+    await screen.click(await screen.at("#nav-pick .orbit-picker-trigger"));
+    await screen.rest(90);
+    await clear(".orbit-layer[data-kind=popover]", "picker sheet");
+    await clear(".orbit-layer[data-kind=popover] .orbit-picker-list", "picker list", false);
+    await screen.key("Escape");
+    await screen.rest(80);
+
+    await screen.run(() => {
+      orbit.stand("nav-dialog-keyboard", () => null);
+      orbit.openDialog(orbit.grounds.get("nav-dialog-keyboard")!, orbit.lives.get("nav-dialog-keyboard")!, {
+        key: "nav:keyboard", title: ["水鸟普查", "Waterbird census"], start: {},
+        draw: () => Array.from({ length: 60 }, () => orbit.sentence(["核对浅滩上的数量。", "Check the count on the flats."], {})),
+      });
+      document.documentElement.style.setProperty("--keyboard-height", "300px");
+      const nav = document.querySelector<HTMLElement>(".mobile-navbar")!;
+      nav.style.bottom = "300px";
+    });
+    await screen.rest(100);
+    await clear(".orbit-dialog", "dialog with keyboard and raised navbar");
+    await screen.run(() => { document.querySelector<HTMLElement>(".mobile-navbar")!.style.display = "none"; });
+    await screen.rest(80);
+    const keyboard = await clearance(".orbit-dialog");
+    assert.ok(keyboard && keyboard.top === null && keyboard.bottom >= 458 && keyboard.bottom <= 460, "keyboard alone limits the sheet: " + JSON.stringify(keyboard));
+    await screen.run(() => {
+      document.querySelector(".mobile-navbar")?.remove();
+      document.documentElement.style.removeProperty("--keyboard-height");
+    });
+    await screen.rest(60);
+    await screen.key("Escape");
+  } },
   { name: "tablet sheet: 16 pixels beyond a lower corner resizes; rotation and a phone-sized split preserve the tablet window", async run({ screen }) {
     await size(screen, 820, 1180, "tablet");
     await screen.run(() => {

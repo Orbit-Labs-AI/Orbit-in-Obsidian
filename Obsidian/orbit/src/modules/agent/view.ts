@@ -6,7 +6,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Item, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Contribution, Disclosure, Native, StateMark, TextField, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type KernelScreen, type Life, type Screens, type State, type Surface, type Words,
+  ActionRow, Button, Contribution, Disclosure, Native, StateMark, UnfoldingAction, derived, fill, h, mount, sentence, state, toast, WritingField, type Child, type From, type Host, type KernelScreen, type Life, type Screens, type State, type Surface, type Words,
 } from "../../ui/index.ts";
 import { totalCost } from "./cost.ts";
 import { partRows } from "./swarm-view.ts";
@@ -324,7 +324,7 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
       ...(canResumeNow && reenter.value.has(request) ? (() => {
         const draft = reenter.value.get(request)!;
         return [
-          h(TextField, { key: `reenter-field ${request}`, label: words.resumeQuestionLabel, value: draft, placeholder: words.resumeQuestionPlaceholder }),
+          h(WritingField, { key: `reenter-field ${request}`, label: words.resumeQuestionLabel, value: draft, placeholder: words.resumeQuestionPlaceholder }),
           h(ActionRow, { key: `reenter-act ${request}`, label: words.resumeQuestionLabel },
             h(Button, { key: "resume-submit", tone: "main", label: words.resume, onPress: act(request, async press => {
               await stay.call(resumeRequest, { request, question: draft.peek() }, { press });
@@ -338,7 +338,7 @@ function requestsView({ fields, screens }: Around, answering: Answering, { scree
         const draft = askDraftFor(q);
         return [
           sentence(["{question}", "{question}"], { question: [q.question, q.question] }),
-          h(TextField, { key: `ask-field ${q.askBack}`, label: words.askBackLabel, value: draft, placeholder: [q.defaultAnswer, q.defaultAnswer] }),
+          h(WritingField, { key: `ask-field ${q.askBack}`, label: words.askBackLabel, value: draft, placeholder: [q.defaultAnswer, q.defaultAnswer] }),
           h(ActionRow, { key: `ask-act ${q.askBack}`, label: words.askBackLabel },
             ...q.options.map(option => h(Button, { key: `opt-${option}`, label: [option, option], onPress: () => { draft.value = option; } })),
             h(Button, { key: "answer", tone: "main", label: words.askBackSend, onPress: act(request, press => stay.call(answerAskBack, { askBack: q.askBack, answer: draft.peek() }, { press })) }),

@@ -22,7 +22,7 @@ Reads, writes and tidies the properties at the head of a note after the workspac
 
 ### Auto-record note authors (`property.auto-author`)
 
-Undoing the edit takes this back too.
+Automatically records the author and date in note properties when notes are created or edited. Undoing the edit reverts these property updates as well.
 
 | Property | Value |
 | --- | --- |
@@ -39,7 +39,7 @@ Undoing the edit takes this back too.
 
 ### Properties of notes (`property.own-scheme`)
 
-Without them, everything else in Orbit works on.
+Choose whether Orbit maintains dates, agents, and note kinds in note properties, or writes no properties at all. All other Orbit features keep working if disabled.
 
 | Property | Value |
 | --- | --- |
@@ -56,7 +56,7 @@ Without them, everything else in Orbit works on.
 
 ### Properties of shared notes (`property.team-scheme`)
 
-This setting applies to the whole team without affecting other features.
+Applies to the whole team and controls which properties Orbit maintains in shared notes, or disables writing them. All other features keep working without these properties.
 
 | Property | Value |
 | --- | --- |

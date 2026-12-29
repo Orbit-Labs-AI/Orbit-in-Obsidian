@@ -340,11 +340,11 @@ describe("saved board views in Chrome on the real kernel", () => {
   }))
   test("typing in the search moves nothing in the head, also not in a saved view", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
     const places = () => screen.run(() => {
-      const boxes = [...document.querySelectorAll<HTMLElement>(".orbit-page-field, .orbit-page-find > button, .orbit-page-views, .orbit-page-more")].map(one => {
+      const boxes = [...document.querySelectorAll<HTMLElement>(".orbit-page-title, .orbit-page-field, .orbit-page-find > button, .orbit-page-views, .orbit-page-counts, .orbit-page-more")].map(one => {
         const { left, top, width, height } = one.getBoundingClientRect()
         return [left, top, width, height]
       })
-      const corners = [".orbit-page-title", ".orbit-page-find input"].map(selector => {
+      const corners = [".orbit-page-find input"].map(selector => {
         const { left, top } = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect()
         return [left, top]
       })

@@ -1,5 +1,5 @@
 import { fileKinds, question, type Question } from "../../../contracts/search.ts";
-import { asWritten, Button, Checkbox, fill, FilterChip, h, pair, Picker, PlainField, popover, state, type Child, type Words } from "../../../ui/index.ts";
+import { asWritten, Button, Checkbox, fill, FilterChip, h, pair, Picker, PlainField, popover, state, type Words } from "../../../ui/index.ts";
 
 type Names = Readonly<Record<string, Words>>;
 type Changed = NonNullable<Question["changed"]>;
@@ -42,7 +42,7 @@ export function chips(ask: Question, items: Names) {
   return result;
 }
 
-export function filters(ask: Question, items: Names, apply: (next: Question) => void, actions: (ask: Question, close: () => void) => Child) {
+export function filters(ask: Question, items: Names, apply: (next: Question) => void) {
   const title: Words = ["筛选和排序", "Filter and sort"];
   const options = (names: Names) => Object.entries(names).map(([id, label]) => ({ id, label }));
   const kindOptions = [
@@ -80,7 +80,6 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       h(Picker, { label: ["排序", "Sort"], value: order, options: options(orders) }),
       h(Checkbox, { label: reverse, checked: back }), h(Checkbox, { label: match, checked: exact }),
       h(Button, { label: ["应用", "Apply"], onPress: use, tone: "main" }),
-      actions(ask, close),
     ];
   } });
   const active = chips(ask, items);

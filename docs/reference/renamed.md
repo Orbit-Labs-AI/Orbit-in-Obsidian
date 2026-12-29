@@ -68,6 +68,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/event/orbit-comments:ready` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:unload` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:views` | Event | Retired | — |
+| `personal/orbit-personal/event/orbit-moves:changed` | Signal | [`document.changed`](document.md) | — |
+| `personal/orbit-personal/event/orbit-reviews:changed` | Event | [`review.changed`](review.md) | — |
 | `personal/orbit-personal/fence/orbit-choice` | Code block | [`component.old-choice`](component.md) | — |
 | `personal/orbit-personal/operation/board.layout.get` | Operation | [`graph.list-places`](graph.md) | — |
 | `personal/orbit-personal/operation/board.layout.set` | Operation | [`graph.move-card`](graph.md) | — |
@@ -127,8 +129,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/property/added` | Property | [`added`](property.md) | — |
 | `personal/orbit-personal/property/editor-width` | Property | [`editor-width`](layout.md) | — |
 | `personal/orbit-personal/property/updated` | Property | [`updated`](property.md) | — |
+| `personal/orbit-personal/property/workspace` | Property | [`workspace`](split.md) | — |
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | Record | [`decision.decisions`](decision.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
+| `personal/orbit-personal/record/Orbit/data/history/<YYYY-MM>/<device>.jsonl` | Record | [`activity.task-changes`](activity.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json` | Record | [`lifecycle.outcomes`](lifecycle.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
@@ -140,11 +144,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `personal/orbit-personal/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | Setting | [`calendar.reminders`](calendar.md) | — |
-| `personal/orbit-personal/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
-| `personal/orbit-personal/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `personal/orbit-personal/setting/textWidthDefault` | Setting | [`layout.text-width-default`](layout.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | Setting | [`layout.status-bar-entries`](layout.md) | — |
 | `personal/orbit-personal/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
+| `personal/orbit-personal/view/orbit-changes` | View | [`history.note`](history.md) | — |
 | `personal/orbit-personal/view/orbit-comments-sidebar` | View | [`comment.side`](comment.md) | — |
 | `personal/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
 | `personal/orbit-projects/command/open-projects` | Command | [`forge.open`](forge.md) | — |
@@ -156,19 +159,21 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-projects/record/Orbit/projects.json` | Record | [`project.projects`](project.md) | — |
 | `personal/orbit-projects/view/orbit-projects-view` | View | [`forge.github`](forge.md) | — |
 | `personal/orbit-split-explorer/command/move-to-agent` | Command | [`split.move-to-agent`](split.md) | — |
-| `personal/orbit-split-explorer/command/move-to-folder` | Command | Retired | Obsidian has the same command: Move current file to… |
+| `personal/orbit-split-explorer/command/move-to-folder` | Command | [`split.open-folder-picker`](split.md) | — |
 | `personal/orbit-split-explorer/command/move-to-human` | Command | [`split.move-to-human`](split.md) | — |
-| `personal/orbit-split-explorer/command/save-split` | Command | Retired | In the menu of split view. |
+| `personal/orbit-split-explorer/command/save-split` | Command | [`split.create-snapshot`](split.md) | — |
 | `personal/orbit-split-explorer/command/show-agent-section` | Command | [`split.open-agent`](split.md) | — |
-| `personal/orbit-split-explorer/command/show-audits` | Command | Retired | At the top of the Agent pane. |
-| `personal/orbit-split-explorer/command/show-history` | Command | Retired | In the menu of split view. |
-| `personal/orbit-split-explorer/command/show-records` | Command | Retired | At the top of the Agent pane. |
+| `personal/orbit-split-explorer/command/show-audits` | Command | [`split.toggle-agent-notes`](split.md) | — |
+| `personal/orbit-split-explorer/command/show-history` | Command | [`split.open-history`](split.md) | — |
+| `personal/orbit-split-explorer/command/show-records` | Command | [`split.toggle-logs`](split.md) | — |
 | `personal/orbit-split-explorer/command/show-review` | Command | [`review.open-list`](review.md) | — |
-| `personal/orbit-split-explorer/command/toggle-section-agent` | Command | Retired | Press the heading of the pane. |
-| `personal/orbit-split-explorer/command/toggle-section-middle` | Command | Retired | Press the heading of the pane. |
-| `personal/orbit-split-explorer/command/toggle-section-upper` | Command | Retired | Press the heading of the pane. |
+| `personal/orbit-split-explorer/command/toggle-section-agent` | Command | [`split.toggle-agent`](split.md) | — |
+| `personal/orbit-split-explorer/command/toggle-section-middle` | Command | [`split.toggle-middle`](split.md) | — |
+| `personal/orbit-split-explorer/command/toggle-section-upper` | Command | [`split.toggle-upper`](split.md) | — |
 | `personal/orbit-split-explorer/command/toggle-unified-view` | Command | [`split.toggle-unified`](split.md) | — |
-| `personal/orbit-split-explorer/command/undo-last-change` | Command | [`ops.undo`](ops.md) | — |
+| `personal/orbit-split-explorer/command/undo-last-change` | Command | [`split.undo-last-change`](split.md) | — |
+| `personal/orbit-split-explorer/event/orbit-split-view:changed` | Event | [`split.place-changed`](split.md) | — |
+| `personal/orbit-split-explorer/record/.split-explorer` | Record | [`split.vault-rules`](split.md) | — |
 | `personal/orbit-split-explorer/setting/archive` | Setting | [`lifecycle.archive-folder`](lifecycle.md) | — |
 | `personal/orbit-split-explorer/setting/hidden` | Setting | [`split.hidden-exceptions`](split.md) | — |
 | `personal/orbit-split-explorer/setting/hiddenExtensions` | Setting | [`split.hidden-extensions`](split.md) | — |
@@ -177,10 +182,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-split-explorer/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `personal/orbit-split-explorer/setting/layout` | Setting | [`split.layout`](split.md) | — |
 | `personal/orbit-split-explorer/setting/moves` | Setting | [`split.default-move-scope`](split.md) | — |
+| `personal/orbit-split-explorer/setting/newestFirst` | Setting | [`split.newest-first`](split.md) | — |
 | `personal/orbit-split-explorer/setting/property` | Setting | [`split.section-property`](split.md) | — |
 | `personal/orbit-split-explorer/setting/rules` | Setting | [`split.device-rules`](split.md) | — |
 | `personal/orbit-split-explorer/setting/showHidden` | Setting | [`split.show-hidden`](split.md) | — |
-| `personal/orbit-split-explorer/setting/splitOff` | Setting | [`split.layout`](split.md) | — |
+| `personal/orbit-split-explorer/setting/splitActive` | Setting | [`split.layout`](split.md) | — |
+| `personal/orbit-split-explorer/view/split-explorer-agent` | View | [`split.previous-agent`](split.md) | — |
+| `personal/orbit-split-explorer/view/split-explorer-middle` | View | [`split.previous-middle`](split.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | Command | [`card.toggle`](card.md) | — |
 | `personal/orbit-tweet-card/command/toggle-offline` | Command | [`card.set-online`](card.md) | — |
@@ -198,9 +206,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
-| `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
-| `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
-| `team/orbit-board/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `team/orbit-board/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
 | `team/orbit-board/view/orbit-board` | View | [`board.main`](board.md) | — |
 | `team/orbit-comments/command/comment-document` | Command | [`comment.open-new`](comment.md) | — |
@@ -224,6 +229,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-comments/setting/showResolved` | Setting | [`comment.show-resolved`](comment.md) | — |
 | `team/orbit-comments/view/orbit-comments-sidebar` | View | [`comment.side`](comment.md) | — |
 | `team/orbit-comments/view/settings:orbit-comments` | View | Retired | — |
+| `team/orbit-core/property/orbit_author` | Property | [`Author`](property.md) | — |
+| `team/orbit-core/property/type` | Property | [`Types`](property.md) | — |
 | `team/orbit-decisions/command/insert-decision` | Command | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/command/open-decision` | Command | [`decision.open`](decision.md) | — |
 | `team/orbit-decisions/command/start-vote` | Command | [`decision.create`](decision.md) | — |
@@ -270,6 +277,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/event/orbit-access:changed` | Event | [`access.rule-changed`](access.md) | — |
 | `team/orbit-identity/event/orbit-board-layout:changed` | Event | [`graph.card-moved`](graph.md) | — |
 | `team/orbit-identity/event/orbit-identity:changed` | Signal | [`identity.updated`](identity.md) | — |
+| `team/orbit-identity/event/orbit-moves:changed` | Signal | [`document.changed`](document.md) | — |
 | `team/orbit-identity/event/orbit-reminders:changed` | Signal | [`calendar.reminded`](calendar.md) | — |
 | `team/orbit-identity/event/orbit-reviews:changed` | Event | [`review.changed`](review.md) | — |
 | `team/orbit-identity/fence/orbit-access` | Code block | [`component.old-access`](component.md) | — |
@@ -331,6 +339,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/task.update` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/team.get` | Operation | [`transfer.list-devices`](transfer.md) | — |
+| `team/orbit-identity/operation/team.set` | Operation | [`decision.set-tie-breaker`](decision.md) | — |
 | `team/orbit-identity/operation/workspace.canvas` | Operation | [`graph.create-canvas`](graph.md) | — |
 | `team/orbit-identity/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
 | `team/orbit-identity/property/Agent` | Property | [`Agent`](property.md) | — |
@@ -339,15 +348,24 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/property/Reviewer` | Property | [`Reviewer`](property.md) | — |
 | `team/orbit-identity/property/Types` | Property | [`Types`](property.md) | — |
 | `team/orbit-identity/property/added` | Property | [`added`](property.md) | — |
+| `team/orbit-identity/property/created` | Property | [`added`](property.md) | — |
 | `team/orbit-identity/property/editor-width` | Property | [`editor-width`](layout.md) | — |
 | `team/orbit-identity/property/orbit_notify_rewrites` | Property | [`orbit_notify_rewrites`](mention.md) | — |
 | `team/orbit-identity/property/orbit_notify_round` | Property | [`orbit_notify_round`](mention.md) | — |
 | `team/orbit-identity/property/orbit_notify_senders` | Property | [`orbit_notify_senders`](mention.md) | — |
+| `team/orbit-identity/property/orbit_owner` | Property | [`Owner`](property.md) | — |
+| `team/orbit-identity/property/orbit_reviewers` | Property | [`Reviewer`](property.md) | — |
 | `team/orbit-identity/property/updated` | Property | [`updated`](property.md) | — |
+| `team/orbit-identity/property/workspace` | Property | [`workspace`](split.md) | — |
+| `team/orbit-identity/record/<member folder>/orbit-member-folder.json` | Record | [`identity.earlier-names`](identity.md) | — |
 | `team/orbit-identity/record/Collaboration/log/documents/<id>.json` | Record | [`document.files`](document.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
+| `team/orbit-identity/record/Collaboration/log/flags/<uuid>.json` | Record | [`decision.decisions`](decision.md) | — |
+| `team/orbit-identity/record/Collaboration/log/history/<uuid>.json` | Record | [`activity.task-changes`](activity.md) | — |
 | `team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json` | Record | [`lifecycle.outcomes`](lifecycle.md) | — |
+| `team/orbit-identity/record/Collaboration/log/packs/history/<uuid>.json` | Record | [`activity.task-changes`](activity.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | Record | [`identity.devices`](identity.md) | — |
+| `team/orbit-identity/record/Collaboration/team/folders/<login>.json` | Record | [`identity.earlier-names`](identity.md) | — |
 | `team/orbit-identity/record/Collaboration/team/members.json` | Record | [`identity.earlier-names`](identity.md) | — |
 | `team/orbit-identity/setting/access.enforce` | Setting | [`access.enforce-rules`](access.md) | — |
 | `team/orbit-identity/setting/autoAttributeNewNotes` | Setting | [`property.auto-author`](property.md) | — |
@@ -356,10 +374,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `team/orbit-identity/setting/memberRoot` | Setting | [`identity.member-folder`](identity.md) | — |
 | `team/orbit-identity/setting/remindersEnabled` | Setting | [`calendar.reminders`](calendar.md) | — |
+| `team/orbit-identity/setting/team.tieBreaker` | Setting | [`decision.tie-breaker`](decision.md) | — |
 | `team/orbit-identity/setting/textWidthDefault` | Setting | [`layout.text-width-default`](layout.md) | — |
 | `team/orbit-identity/setting/textWidthSlider` | Setting | [`layout.status-bar-entries`](layout.md) | — |
-| `team/orbit-identity/setting/tieBreaker` | Setting | [`decision.tie-breaker`](decision.md) | — |
 | `team/orbit-identity/setting/weeklyFolder` | Setting | [`identity.weekly-folder`](identity.md) | — |
+| `team/orbit-identity/view/orbit-changes` | View | [`history.note`](history.md) | — |
 | `team/orbit-notify/command/mark-all-read` | Command | [`inbox.mark-read`](inbox.md) | — |
 | `team/orbit-notify/command/mark-all-read` | Command | [`inbox.open`](inbox.md) | — |
 | `team/orbit-notify/command/open-bulletin` | Command | [`activity.open`](activity.md) | — |
@@ -395,6 +414,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/setting/kinds.task` | Setting | [`notify.tasks`](notify.md) | — |
 | `team/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
 | `team/orbit-notify/setting/previews` | Setting | [`notify.system-banners`](notify.md) | — |
+| `team/orbit-notify/view/orbit-changes` | View | [`history.note`](history.md) | — |
 | `team/orbit-notify/view/orbit-notify-bulletin` | View | [`activity.main`](activity.md) | — |
 | `team/orbit-notify/view/orbit-notify-inbox` | View | [`inbox.main`](inbox.md) | — |
 | `team/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
@@ -412,19 +432,20 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-projects/setting/source` | Setting | [`forge.auth-source`](forge.md) | — |
 | `team/orbit-projects/view/orbit-projects` | View | [`forge.github`](forge.md) | — |
 | `team/orbit-split-explorer/command/move-to-agent` | Command | [`split.move-to-agent`](split.md) | — |
-| `team/orbit-split-explorer/command/move-to-folder` | Command | Retired | Obsidian has the same command: Move current file to… |
+| `team/orbit-split-explorer/command/move-to-folder` | Command | [`split.open-folder-picker`](split.md) | — |
 | `team/orbit-split-explorer/command/move-to-human` | Command | [`split.move-to-human`](split.md) | — |
-| `team/orbit-split-explorer/command/save-split` | Command | Retired | In the menu of split view. |
+| `team/orbit-split-explorer/command/save-split` | Command | [`split.create-snapshot`](split.md) | — |
 | `team/orbit-split-explorer/command/show-agent-section` | Command | [`split.open-agent`](split.md) | — |
-| `team/orbit-split-explorer/command/show-audits` | Command | Retired | At the top of the Agent pane. |
-| `team/orbit-split-explorer/command/show-history` | Command | Retired | In the menu of split view. |
-| `team/orbit-split-explorer/command/show-records` | Command | Retired | At the top of the Agent pane. |
+| `team/orbit-split-explorer/command/show-audits` | Command | [`split.toggle-agent-notes`](split.md) | — |
+| `team/orbit-split-explorer/command/show-history` | Command | [`split.open-history`](split.md) | — |
+| `team/orbit-split-explorer/command/show-records` | Command | [`split.toggle-logs`](split.md) | — |
 | `team/orbit-split-explorer/command/show-review` | Command | [`review.open-list`](review.md) | — |
-| `team/orbit-split-explorer/command/toggle-section-agent` | Command | Retired | Press the heading of the pane. |
-| `team/orbit-split-explorer/command/toggle-section-middle` | Command | Retired | Press the heading of the pane. |
-| `team/orbit-split-explorer/command/toggle-section-upper` | Command | Retired | Press the heading of the pane. |
+| `team/orbit-split-explorer/command/toggle-section-agent` | Command | [`split.toggle-agent`](split.md) | — |
+| `team/orbit-split-explorer/command/toggle-section-middle` | Command | [`split.toggle-middle`](split.md) | — |
+| `team/orbit-split-explorer/command/toggle-section-upper` | Command | [`split.toggle-upper`](split.md) | — |
 | `team/orbit-split-explorer/command/toggle-unified-view` | Command | [`split.toggle-unified`](split.md) | — |
-| `team/orbit-split-explorer/command/undo-last-change` | Command | [`ops.undo`](ops.md) | — |
+| `team/orbit-split-explorer/command/undo-last-change` | Command | [`split.undo-last-change`](split.md) | — |
+| `team/orbit-split-explorer/record/.split-explorer` | Record | [`split.vault-rules`](split.md) | — |
 | `team/orbit-split-explorer/setting/archive` | Setting | [`lifecycle.archive-folder`](lifecycle.md) | — |
 | `team/orbit-split-explorer/setting/hidden` | Setting | [`split.hidden-exceptions`](split.md) | — |
 | `team/orbit-split-explorer/setting/hiddenExtensions` | Setting | [`split.hidden-extensions`](split.md) | — |
@@ -434,10 +455,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-split-explorer/setting/layout` | Setting | [`split.layout`](split.md) | — |
 | `team/orbit-split-explorer/setting/memberRoot` | Setting | [`identity.member-folder`](identity.md) | — |
 | `team/orbit-split-explorer/setting/moves` | Setting | [`split.default-move-scope`](split.md) | — |
+| `team/orbit-split-explorer/setting/newestFirst` | Setting | [`split.newest-first`](split.md) | — |
 | `team/orbit-split-explorer/setting/property` | Setting | [`split.section-property`](split.md) | — |
 | `team/orbit-split-explorer/setting/rules` | Setting | [`split.device-rules`](split.md) | — |
 | `team/orbit-split-explorer/setting/showHidden` | Setting | [`split.show-hidden`](split.md) | — |
-| `team/orbit-split-explorer/setting/splitOff` | Setting | [`split.layout`](split.md) | — |
+| `team/orbit-split-explorer/setting/splitActive` | Setting | [`split.layout`](split.md) | — |
+| `team/orbit-split-explorer/view/split-explorer-agent` | View | [`split.previous-agent`](split.md) | — |
+| `team/orbit-split-explorer/view/split-explorer-middle` | View | [`split.previous-middle`](split.md) | — |
 | `team/orbit-sync/command/apply-team-layout` | Command | Retired | Settings, Team, The team's layout. |
 | `team/orbit-sync/command/clean-up` | Command | Retired | Settings, Maintenance, Repair Orbit. |
 | `team/orbit-sync/command/open-status` | Command | [`sync.open`](sync.md) | — |
@@ -505,7 +529,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team and Personal | `orbit-board` | `projectRoot` | Stored as record |
 | Team and Personal | `orbit-notify` | `schema` | Stored as state |
 | Team and Personal | `orbit-split-explorer` | `labels` | Decided by Orbit |
-| Team and Personal | `orbit-split-explorer` | `newestFirst` | Remembered automatically |
 | Team and Personal | `orbit-split-explorer` | `position` | Decided by Orbit |
 | Team and Personal | `orbit-split-explorer` | `switcher` | Stored as record |
 | Personal | `orbit-board` | `view.choiceScope` | Remembered by view |
