@@ -43,7 +43,7 @@ Orbit Test/
 └── Welcome.md
 ```
 
-After you enable Orbit and create data, Orbit writes its own records inside `Orbit Test/Orbit/`. Your notes stay ordinary Markdown files in the vault.
+After you enable Orbit and create data, Orbit writes its own records inside `Orbit Test/Orbit-Ob/`. Your notes stay ordinary Markdown files in the vault.
 
 ## Platform status at a glance
 
@@ -90,7 +90,7 @@ Obsidian Sync is for personal vaults (team spaces require Git on desktop).
 3. On your iPhone or iPad, open Obsidian, create or connect a new local vault named `Orbit Test`, and connect it to the same disposable remote vault.
 4. On both the computer and the mobile device, open Settings → Sync and turn on:
    - Installed community plugins (and Active community plugins) so `.obsidian/plugins/orbit/` arrives, and
-   - Sync all other types so Orbit's records inside `Orbit/` synchronize.
+   - Sync all other types so Orbit's records inside `Orbit-Ob/` synchronize.
 5. Wait for sync to finish. Open Settings → Community plugins, turn off Restricted mode, reload if needed, and turn on Orbit in Obsidian.
 6. If Orbit asks whether to reuse a previous device (Use previous device), stop and do not confirm on a test device.
 
@@ -112,11 +112,11 @@ Run these checks on your desktop test vault:
 2. Run Open the board (“打开看板”), click New task (“新建任务”), enter a title, and click Create (“新建”).
 3. Quit Obsidian completely and reopen `Orbit Test`. Open the board again and confirm the task is still there.
 4. Open Settings → Orbit in Obsidian and verify the settings home page opens with its search box and Features (“功能”) list.
-5. Check the vault folder on disk: your Markdown notes remain untouched, and Orbit has created its own `Orbit/` folder inside the test vault.
+5. Check the vault folder on disk: your Markdown notes remain untouched, and Orbit has created its own `Orbit-Ob/` folder inside the test vault.
 
 ## How to go back or uninstall
 
-- Pause Orbit temporarily: open Settings → Community plugins and turn Orbit in Obsidian off. Your Markdown notes stay untouched, and your tasks, comments, and decisions inside `Orbit/` return when you turn Orbit back on.
+- Pause Orbit temporarily: open Settings → Community plugins and turn Orbit in Obsidian off. Your Markdown notes stay untouched, and your tasks, comments, and decisions inside `Orbit-Ob/` return when you turn Orbit back on.
 - Disconnect model accounts first: if you connected an Anthropic, OpenAI, or Google API key, open Settings → Orbit in Obsidian → Agent and remove the account before deleting the vault. Removing the account deletes the key from this device's keychain; revoke it separately in your provider's dashboard if you no longer need it.
 - Remove the plugin from the test vault: quit Obsidian, then delete `.obsidian/plugins/orbit/`. If you also want to discard the test data, close the test vault and delete the `Orbit Test` folder. Obsidian keeps a small amount of device-local WebView data for that vault; other vaults are never touched.
 

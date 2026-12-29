@@ -176,7 +176,7 @@ export interface Divergence {
   readonly theirs: ConflictVersion;
 }
 export type Landing = { readonly path: string } & (
-  | { readonly hold: HeldWhy }
+  | { readonly hold: HeldWhy; readonly retry?: true }
   | { readonly bytes: Uint8Array | null; readonly records: readonly Key<"conflict">[] }
 );
 export interface JoinTurn {

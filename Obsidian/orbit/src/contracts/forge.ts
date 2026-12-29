@@ -1,4 +1,5 @@
 import { authModule } from "./auth.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { itemKind, items } from "./detail.ts";
 import { documentModule } from "./document.ts";
 import { happened } from "./activity.ts";
@@ -120,6 +121,7 @@ const details = on.item({
     tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
   },
 });
+export const oldPublicationWriter = oldWriter(publications, "forge.published-list");
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
@@ -130,9 +132,10 @@ export const forgeModule = contract({
   settings: [hostAddress, signInWith, tellNews, watchByItself],
   operations: {
     accountMatch, autoConnect, rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, disconnectGitHub,
-    getAccount, getHead, getPull, getRepository, identityGate, keepAttempt, keepCopies, linkItem, listPublished, memberScope, mergePull,
-    openGitHub, openConnect, openPublish, publishNote, react, readGitHub, recordPublication, rememberCheck, resolveThread,
-    retryConnection, reviewPull, settleAttempt, updateItem,
+    getAccount, getHead, getPull, getRepository, identityGate,
+    importTeamPublications: oldPublicationWriter.team, importSoloPublications: oldPublicationWriter.solo,
+    keepAttempt, keepCopies, linkItem, listPublished, memberScope, mergePull, openGitHub, openConnect, openPublish, publishNote,
+    react, readGitHub, recordPublication, rememberCheck, resolveThread, retryConnection, reviewPull, settleAttempt, updateItem,
   },
   points: [gitHubConsumers, gitHubEntry],
   gives: [
@@ -146,6 +149,7 @@ export const forgeModule = contract({
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     clearPart,
+    give(oldKinds, { id: "forge.old", feature: "forge.published-list", data: { feature: "forge.published-list" } }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     command(openConnect, { icon: "github" }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),

@@ -1,4 +1,5 @@
-import { changed, connectGitHub, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { oldPublications } from "./old.ts";
+import { changed, connectGitHub, connection, forgeModule, github, oldPublicationWriter } from "../../contracts/forge.ts";
 import { copiesCleared } from "../../contracts/forge-act.ts";
 import { projects } from "../../contracts/project.ts";
 import { createTask, tasks, updateTask } from "../../contracts/task.ts";
@@ -50,6 +51,7 @@ export default implement(forgeModule, ctx => {
   return {
     alarms: extra.alarms,
     operations: {
+      importTeamPublications: oldPublicationWriter.take, importSoloPublications: oldPublicationWriter.take,
       ...doings,
       ...extra.operations,
       ...wordsActs(lineOf, afterAct),
@@ -188,6 +190,7 @@ export default implement(forgeModule, ctx => {
         nameOf: (_, value) => String(value),
       },
       "forge.maintenance": clearLines,
+      "forge.old": oldPublications,
       "forge.ties": {
         address: key => address(key) ? key.slice(7) : undefined,
         watch(_, refresh) { observers.add(refresh); return () => { observers.delete(refresh); }; },
