@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, cancelTask, createTask, deleteTask, moveTask, reopenTask, restoreTask, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { resolveConflict, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { archiveTask, cancelTask, createTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { Refusal, resolveConflict, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
-import { Page, type Rival } from "../../../src/modules/detail/page.ts";
-import { controlOf } from "../../../src/modules/detail/rules.ts";
+import { Page, reasonOf, type Rival } from "../../../src/modules/detail/page.ts";
+import { arrange, controlOf } from "../../../src/modules/detail/rules.ts";
 import type { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
 import { authorOf } from "../../../src/shared/author.ts";
@@ -208,7 +208,7 @@ test("subtasks are added at the end, moved by hand and taken out; five prerequis
   deepStrictEqual(titles(), ["three", "two"]);
   const [inside] = page.rows["subtasks"]!.peek()!, others = (await Promise.all(["a", "b"].map(title => make({ title })))).flat();
   const seen = (one: TaskKey): Seen => ({ key: one, title: "", revision: me.get(tasks, one)!.$.revision });
-  const all = [page.add("prerequisites", { one: seen(others[0]!) }), page.add("prerequisites", { one: inside!.item! }), page.add("prerequisites", { one: seen(others[1]!) })];
+  const all = [page.add("prerequisites", { all: [seen(others[0]!)] }), page.add("prerequisites", { all: [inside!.item!] }), page.add("prerequisites", { all: [seen(others[1]!)] })];
   const told = await world.finish(Promise.all(all));
   deepStrictEqual([told[0], told[2], page.rows["prerequisites"]!.peek()!.length], [true, true, told[1] ? 3 : 2]);
   strictEqual(await world.finish(page.move("prerequisites", 1, 0)), true);
@@ -530,7 +530,9 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
-  for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  for (const word of ["Title has two versions", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  for (const word of ["我", "尚未识别的人"]) ok(bars.some(bar => bar.text[0]!.includes(word)), word);
+  ok(bars.every(bar => !bar.text[0]!.includes("bob") && !bar.text[1]!.includes("bob")));
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
   deepStrictEqual(page.troubles.peek().get("finish")?.says.en, "It has two versions. Choose one of them first.");
   const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
@@ -677,7 +679,7 @@ test("a kept page belongs to who wrote it and to the workspace: nobody else is o
 test("the column beside the text is there only when something stands in it", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
   strictEqual(view.aside(), undefined);
-  await world.finish(page.add("prerequisites", { one: { key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision } }));
+  await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
   strictEqual((view.aside() as unknown[]).length, 1);
 });
 
@@ -849,4 +851,100 @@ test("#4371: a live imported task without a known author shows Unknown for asked
       ok(now.lines.every(line => !/unknown/i.test(line.words.en)));
     }
   }
+});
+
+test("work-17: a refused field stays open with its specific refusal reason and never falls back to a generic permissions message", async () => {
+  const translated = reasonOf(new Refusal("invalid", "set.estimate: a number from 0 to 1000", { wants: "a number from 0 to 1000" }));
+  ok(translated.zh.includes("0") && translated.zh.includes("1000") && !translated.zh.includes("权限"), translated.zh);
+  ok(translated.en.includes("0 to 1000") && !/permission/i.test(translated.en), translated.en);
+
+  const here = await team(), { world, me, make, open } = here;
+  const [key] = await make({ title: "Estimate", estimate: 90, due: "2027-01-10", assignees: [{ to: "person", person: "bob" }] }) as [TaskKey];
+  const page = await open(key), view = viewOf(here, page);
+
+  let closed = 0;
+  const numHeld = view.hold("estimate");
+  const numProps = given(view.control("estimate", () => { closed += 1; }, numHeld));
+  strictEqual(numProps.min, 0);
+  strictEqual(numProps.max, 1000);
+  deepStrictEqual(numProps.unit, ["个工作日", "working days"]);
+  const badRange = numProps.validate("99999") as [string, string] | undefined;
+  ok(badRange && badRange[0].includes("1000") && badRange[1].includes("0 to 1000"));
+  let thrown: { says?: { zh: string; en: string } } | null = null;
+  try { await world.finish(numProps.onCommit("99999")); } catch (error) { thrown = error as { says?: { zh: string; en: string } }; }
+  strictEqual(closed, 0);
+  strictEqual(me.get(tasks, key)!.estimate, 90);
+  ok(thrown?.says && thrown.says.zh.includes("1000") && !thrown.says.zh.includes("权限"));
+
+  const dayHeld = view.hold("due");
+  const dayProps = given(view.control("due", () => { closed += 1; }, dayHeld));
+  dayProps.onCommit("not-a-day");
+  await world.run();
+  strictEqual(closed, 0);
+  strictEqual(me.get(tasks, key)!.due, "2027-01-10");
+  ok(dayHeld.problem.peek() && !dayHeld.problem.peek()![0].includes("权限"));
+
+  const peopleHeld = view.hold("acceptor");
+  const peopleSpec = given(view.control("acceptor", () => { closed += 1; }, peopleHeld));
+  peopleSpec.onSelect(peopleSpec.options().find((one: { id: string }) => one.id === "bob"), "script" as unknown as Event);
+  await world.run();
+  strictEqual(closed, 0);
+  strictEqual(me.get(tasks, key)!.acceptor, null);
+  ok(peopleHeld.problem.peek() && !peopleHeld.problem.peek()![0].includes("权限"));
+
+  const emptyTitle = await world.finish(page.save("title", "", page.text("title")!));
+  ok("failed" in emptyTitle && !emptyTitle.failed.zh.includes("权限"));
+  const longTitle = await world.finish(page.save("title", "x".repeat(350), page.text("title")!));
+  ok("failed" in longTitle && longTitle.failed.zh.includes("300") && longTitle.failed.en.includes("300"));
+});
+
+test("work-18: estimates name working days in both languages with singular and plural", async () => {
+  const here = await alone(), [key] = await here.make({ title: "Work", estimate: 1 }) as [TaskKey], page = await here.open(key), view = viewOf(here, page);
+  ok(taskFields.estimate.zh.includes("工作日") && /working days/i.test(taskFields.estimate.en));
+  deepStrictEqual(view.said("estimate", 1), ["1 个工作日", "1 working day"]);
+  deepStrictEqual(view.said("estimate", 90), ["90 个工作日", "90 working days"]);
+});
+
+test("a finished or canceled task shows when it ended instead of due or overdue in both dialog and subtask rows", async () => {
+  const here = await alone(), { world, me, make, open } = here;
+  const [parent, child] = await make({ title: "Parent", due: "2026-01-01", subtasks: [{ title: "Child", due: "2026-01-01" }] }) as [TaskKey, TaskKey];
+  await world.finish(me.call(finishTask, { tasks: [child] }, { expect: [me.get(tasks, child)!.$.revision], press: here.orbit.press() }));
+  const childPage = await open(child), childNow = childPage.now.peek()!;
+  if (childNow.fate !== "here") throw new Error(childNow.fate);
+  const childUi = arrange(taskItem, taskItem.parts, childNow.values, new Set(), name => !childNow.mayNot.includes(name), "solo");
+  ok(childUi.sentence.words.zh.includes("{finished}") && !childUi.sentence.words.zh.includes("{due}"));
+  ok(childUi.sentence.words.en.includes("{finished}") && !childUi.sentence.words.en.includes("{due}"));
+  strictEqual(childNow.state.mark, "done");
+  ok(childNow.lines.every(line => !/overdue|逾期/i.test(line.words.en + line.words.zh)));
+
+  const parentPage = await open(parent);
+  const rows = parentPage.rows["subtasks"]!.peek() ?? [];
+  strictEqual(rows.length, 1);
+  ok(rows[0]!.under && rows[0]!.under.words.en.startsWith("finished ") && rows[0]!.under.words.zh.endsWith("完成"));
+
+  await world.finish(me.call(cancelTask, { tasks: [parent], reason: "No longer needed" }, { expect: [me.get(tasks, parent)!.$.revision], press: here.orbit.press() }));
+  await world.run();
+  const canceledNow = parentPage.now.peek()!;
+  if (canceledNow.fate !== "here") throw new Error(canceledNow.fate);
+  const canceledUi = arrange(taskItem, taskItem.parts, canceledNow.values, new Set(), name => !canceledNow.mayNot.includes(name), "solo");
+  ok(canceledUi.sentence.words.zh.includes("{canceled}") && canceledUi.sentence.words.en.includes("{canceled}"));
+  strictEqual(canceledNow.state.mark, "canceled");
+  ok(canceledNow.lines.every(line => !/overdue|逾期/i.test(line.words.en + line.words.zh)));
+});
+
+test("work-15: an unsaved new task offers fresh choices after another task and tag are created while it stays open", async () => {
+  const { world, desk, blank, make } = await alone();
+  await world.finish(desk.openNew("task.create", {}));
+  const openBlank = blank();
+  deepStrictEqual(openBlank.code.choices("tags", null, openBlank.stay), []);
+  deepStrictEqual(openBlank.code.choices("parent", null, openBlank.stay), []);
+  await make({ title: "Fresh parent", tags: ["fresh-tag"] });
+  ok(openBlank.code.choices("tags", null, openBlank.stay).some(one => one.title === "fresh-tag"));
+  ok(openBlank.code.choices("parent", null, openBlank.stay).some(one => one.title === "Fresh parent"));
+});
+
+test("work-24: Delete in All actions opens a confirm dialog", async () => {
+  const one = await alone(), [key] = await one.make({ title: "Delete me" }) as [TaskKey], page = await one.open(key), view = viewOf(one, page);
+  const del = view.rare().find(line => line.id === "detail.delete");
+  ok(del && "opens" in del.onPress && del.onPress.opens === "dialog");
 });

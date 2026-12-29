@@ -157,7 +157,6 @@ function gitFind(rootDir: string, args: readonly string[]): string | null {
 function mappedOriginsIn(
   rootDir: string,
   commit: string,
-  origins: ReadonlySet<string>,
   cache: Map<string, ReadonlySet<string>>,
 ): ReadonlySet<string> {
   const listed = gitText(rootDir, [
@@ -207,7 +206,7 @@ function mappedOriginsIn(
       if (!trimmed) continue;
       try {
         const parsed = JSON.parse(trimmed) as { old?: unknown };
-        if (typeof parsed.old === "string" && origins.has(parsed.old)) seen.add(parsed.old);
+        if (typeof parsed.old === "string") seen.add(parsed.old);
       } catch {
       }
     }
@@ -219,7 +218,6 @@ function mappedOriginsIn(
 function checkOldOriginGrowth(
   rootDir: string,
   mapped: ReadonlySet<string>,
-  origins: ReadonlySet<string>,
   errors: string[],
 ): void {
   if (!existsSync(join(rootDir, ".git"))) return;
@@ -240,7 +238,7 @@ function checkOldOriginGrowth(
 
   const cache = new Map<string, ReadonlySet<string>>();
   for (const [commit, label] of baselines) {
-    const lost = [...mappedOriginsIn(rootDir, commit, origins, cache)].filter(origin => !mapped.has(origin)).sort();
+    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin)).sort();
     if (!lost.length) continue;
     errors.push(`registry/old: ${lost.length} old functions that have a place at ${label} have none here: ${lost.slice(0, 5).join(", ")}${lost.length > 5 ? " ..." : ""}`);
     return;
@@ -502,8 +500,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     partial,
   };
 
-  const mapped = new Set(old.filter(o => origins.has(o.old)).map(o => o.old)), ownedOrigins = mapped.size;
-  checkOldOriginGrowth(rootDir, mapped, origins, errors);
+  const mapped = new Set(old.map(o => o.old)), ownedOrigins = [...mapped].filter(key => origins.has(key)).length;
+  checkOldOriginGrowth(rootDir, mapped, errors);
 
   const result = check(input, Boolean(options.release));
   const allErrors = [...errors, ...result.errors];
@@ -512,6 +510,15 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     tested: result.rows.filter(r => r.state === "tested").length,
     proven: result.rows.filter(r => r.state === "proven").length,
   };
+  const platformsMissingByModule: Record<string, number> = {};
+  let platformsMissing = 0;
+  for (const m of [...modules].sort((a, b) => a.id.localeCompare(b.id))) {
+    const missing = m.features.filter(f => f.platforms === undefined).length;
+    if (missing > 0) {
+      platformsMissingByModule[m.id] = missing;
+      platformsMissing += missing;
+    }
+  }
 
   return {
     input,
@@ -525,6 +532,8 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       contractsLoaded: contractsByModule.size + (orbitByModule.size ? 1 : 0),
       features: result.rows.length,
       ...counts,
+      platformsMissing,
+      platformsMissingByModule,
       originsOwned: ownedOrigins,
       originsUnmapped: origins.size - ownedOrigins,
       originsTotal: origins.size,

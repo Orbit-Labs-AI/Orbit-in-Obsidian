@@ -1,4 +1,4 @@
-import { taskKind, type BoardField, type Layout, type ShownField } from "../../../contracts/board.ts"
+import { taskKind, type BoardField, type ShownField } from "../../../contracts/board.ts"
 import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
 import { asWritten, EditableWord, fill, h, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
@@ -40,15 +40,15 @@ export function about(board: Board, item: Item): Child {
 function cell(board: Board, item: Item, field: BoardField, dense: boolean): Child {
   if (field === "status") return stateWord(board, item)
   if (field === "waits") return about(board, item)
-  const value = field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
+  const value = field === "due" ? dueOf(item, board.today.value, dense).said : field in says ? says[field as keyof typeof says](board, item) : undefined, edits = EDITS[field]
   if (!value && !dense && (field === "priority" || field === "assignees" && board.alone)) return null
-  if (!edits || !board.mayField(item, edits)) return value && sentence(value, {})
+  if (!edits || (field === "due" && closed(item.row)) || !board.mayField(item, edits)) return value && sentence(value, {})
   const tone = field === "due" && item.overdue ? "crit" : field === "priority" && item.row.priority === "urgent" ? "warn" : "ink"
   return h(EditableWord, { name: fieldLabel(board, field), ...value && { value }, missing: noneOf(board, field), tone, change: { slip: slipOf(board, item, edits) } })
 }
 
 /** The fields that a view shows, in its order; a card says who does it and how urgent it is in one place. */
-export function factsOf(board: Board, fields: readonly BoardField[], layout: Layout): readonly Fact<Row>[] {
+export function factsOf(board: Board, fields: readonly BoardField[], layout: string): readonly Fact<Row>[] {
   const facts = fields.map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true } }))
   const who = facts.find(one => one.id === "assignees"), urgent = facts.find(one => one.id === "priority")
   if (layout !== "columns" || !who || !urgent) return facts

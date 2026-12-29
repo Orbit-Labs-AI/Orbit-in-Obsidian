@@ -13,6 +13,7 @@ import {
   service,
   setting as declareSetting,
   shape,
+  way,
   text as line,
   whole as count,
   writes,
@@ -540,6 +541,7 @@ export const config = declare({
   gives: [
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
+    way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     switchOff,
   ],
   skill: {

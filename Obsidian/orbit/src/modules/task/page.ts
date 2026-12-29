@@ -1,14 +1,16 @@
 import type { Choice, ItemCode, ItemNow, Line, Mark, Row, Seen, Step, Told } from "../../contracts/detail.ts";
 import { act } from "../../contracts/detail.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { projects } from "../../contracts/project.ts";
 import {
   archiveTask, assignTask, cancelTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
+import { holidayWarning, previewRepeat } from "../../shared/days/repeat.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights } from "./rights.ts";
@@ -54,7 +56,7 @@ const says = {
   orphan: { zh: "它的上级任务“{name}”已删除，所以它现在在最上层。", en: "Its parent “{name}” was deleted, so it now stands at the top level." }, orphanBelow: { zh: "它的上级任务“{name}”已删除，所以它现在归到“{up}”下面。", en: "Its parent “{name}” was deleted, so it now stands below “{up}”." },
   out: { zh: "移出这个任务", en: "Take it out of this task" }, off: { zh: "移除", en: "Remove" },
   gone: { zh: "已删除的任务", en: "A deleted task" }, away: { zh: "还没到这台设备的内容", en: "Something that isn’t on this device yet" },
-  due: { zh: "{day}截止", en: "due {day}" },
+  due: { zh: "{day}截止", en: "due {day}" }, finishedOn: { zh: "{day}完成", en: "finished {day}" }, canceledOn: { zh: "{day}取消", en: "canceled {day}" },
   isArchived: { zh: "已归档，不再出现在列表里。", en: "Archived: it no longer stands in the lists." },
   overdue: { zh: "已逾期 {days} 天。", en: "{days} days overdue." }, late: { zh: "已逾期 1 天。", en: "1 day overdue." },
   waits: { zh: "等“{name}”完成后才能继续。", en: "It waits until {name} is finished." },
@@ -150,6 +152,10 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "start" && waits && !!stay.by.agent) && !(id === "submit" && ((solo && !stay.by.agent) || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
+  if (row.repeat && may("cancel")) all.push({
+    id: "skip", name: { zh: "跳过本次", en: "Skip this occurrence" }, after: { zh: "已跳过本次", en: "Occurrence skipped" }, icon: "skip-forward", item, rare: true,
+    act: () => act(cancelTask, { ...only, skip: true }, [revision]),
+  });
   if (may("archive")) {
     const below = under(index, key, one => !one.archived).map(seen);
     all.push({
@@ -186,7 +192,7 @@ function nextOf(row: Task, { held }: Held, solo: boolean, me: string, waits: boo
 }
 
 const actionOf: Readonly<Record<string, TaskAction>> = {
-  title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", prerequisites: "update", related: "update",
+  title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", repeat: "repeat", prerequisites: "update", related: "update",
   project: "move", parent: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", subtasks: "attach",
 };
 const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -213,6 +219,10 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
   }
   if (again) lines.push({ tone: "warn", words: says.again });
   if (row.$.open.some(one => one.is === "incomplete")) lines.push({ words: says.partial });
+  if (!closed(row) && row.repeat?.rule.onNonWorking && row.repeat.rule.onNonWorking !== "none") {
+    const warning = holidayWarning(previewRepeat(row.repeat, row.due, work.today).missingYears);
+    if (warning) lines.push({ words: warning });
+  }
   return lines;
 }
 
@@ -237,7 +247,10 @@ class Source {
     if (this.#shows.size > 1) show();
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
-      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
+      const stops: Stop[] = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
+      if (typeof this.stay.items === "function") stops.push(this.stay.items(identityReads, tell));
+      if (typeof this.stay.on === "function") this.stay.on(identityChanged, tell);
+      this.#stops = stops;
     }
     return () => {
       if (!this.#shows.delete(show) || this.#shows.size) return;
@@ -247,6 +260,26 @@ class Source {
     };
   }
 
+  #identity: IdentityReads | undefined;
+  setIdentity(identity: IdentityReads | undefined) {
+    if (this.#identity === identity) return;
+    this.#identity = identity;
+    this.#index = undefined;
+    for (const each of [...this.#shows]) each();
+  }
+  named(input: AuthorInput) {
+    return nameAuthor(input, {
+      me: this.stay.me,
+      workspace: this.stay.workspace.kind,
+      device: this.work.context.device,
+      identity: this.#identity,
+      nameOf: id => this.stay.nameOf(id),
+    });
+  }
+  authorText(input: AuthorInput): string {
+    const [zh, en] = authorLabel(this.named(input));
+    return this.stay.say({ zh, en });
+  }
   find(key: TaskKey) { return this.stay.get(tasks, key) ? this.index.rows.get(key) : this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
   held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
@@ -257,10 +290,11 @@ class Source {
     const held = this.held(row), solo = work.context.workspace.kind === "solo", project = index.project(key), projectName = this.name(project);
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
+    const closedAt = closed(row) ? writtenAt(stay.wrote(tasks, key, "status")) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
     const shown = {
       item: seen(row), texts: text ? { description: text } : {},
       values: {
-        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, priority: priority === "none" ? null : priority, tags, start, estimate,
+        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
         prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
       path: [...projectName ? [{ title: projectName }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
@@ -268,7 +302,11 @@ class Source {
     };
     if (!index.rows.has(key)) {
       const by = authorOf(row.$.last), at = writtenAt(row.$.last), day = at ? { day: localDay(at) as Day } : undefined;
-      const who = by?.agent ? by.agent.id : solo ? undefined : by ? { person: by.person } : undefined;
+      const who = by?.agent
+        ? this.authorText(row.$.last)
+        : solo
+          ? (by && this.named(row.$.last).otherDevice ? this.authorText(row.$.last) : undefined)
+          : by ? { person: by.person } : undefined;
       const line: Line = day
         ? { words: who ? says.deletedBy : !solo && !by ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
         : { words: who ? says.deletedByNoDay : !solo && !by ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };
@@ -292,7 +330,7 @@ class Source {
     const { may } = this.held(row), { title, status, rank, due } = row, id = status === "done" ? "reopen" : status === "in-review" ? "accept" : "finish";
     return {
       key, title, item: seen(row), mark: status !== "in-review" && index.waiting(key).some(one => !("through" in one && one.through && known.has(one.through as TaskKey))) ? "waiting" : status, rank, ...(closed(row) && { over: true }),
-      ...(due && !closed(row) && { under: { words: says.due, with: { day: { day: due } } } }),
+      ...(closed(row) ? (() => { const at = writtenAt(stay.wrote(tasks, key, "status")); return at ? { under: { words: status === "done" ? says.finishedOn : says.canceledOn, with: { day: { day: localDay(at) as Day } } } } : {}; })() : due ? { under: { words: says.due, with: { day: { day: due } } } } : {}),
       ...(!readOnly && status !== "canceled" && !row.archived && { tick: { done: status === "done", ...(!damaged(row) && may(id) && { step: stepOf(id, row, index) }) } }), ...more,
     };
   }
@@ -305,10 +343,29 @@ class Source {
 }
 
 export function page(work: Work): ItemCode {
+  let identityNow: IdentityReads | undefined;
   const sources = new WeakMap<Stay, Source>();
+  const liveSources = new Set<Source>();
+  const stopIdentity = work.context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; for (const source of liveSources) source.setIdentity(undefined); return; }
+    if (item.code) { identityNow = item.code; for (const source of liveSources) source.setIdentity(item.code); return; }
+    void item.load().then(code => {
+      if (work.context.signal.aborted) return;
+      identityNow = code;
+      for (const source of liveSources) source.setIdentity(code);
+    }, () => {});
+  });
+  work.context.defer(() => { stopIdentity(); liveSources.clear(); });
   const of = (stay: Stay) => {
     let source = sources.get(stay);
-    if (!source) sources.set(stay, source = new Source(work, stay));
+    if (!source) {
+      source = new Source(work, stay);
+      source.setIdentity(identityNow);
+      sources.set(stay, source);
+      liveSources.add(source);
+      stay.signal.addEventListener("abort", () => { liveSources.delete(source!); }, { once: true });
+    }
     return source;
   };
   const rows = (draw: (row: Task, source: Source, readOnly: boolean) => readonly Row[]) => ({
@@ -336,11 +393,29 @@ export function page(work: Work): ItemCode {
     for (const row of source.index.rows.values()) for (const one of source.held(row).held.assignees) add(one);
     return [...found.values()];
   };
+  const sayAuthor = (input: AuthorInput, stay: Stay): string => {
+    const [zh, en] = authorLabel(nameAuthor(input, {
+      me: stay.me,
+      workspace: stay.workspace.kind,
+      device: work.context.device,
+      identity: identityNow,
+      nameOf: id => stay.nameOf(id),
+    }));
+    return stay.say({ zh, en });
+  };
   const nameOf = (of: string, value: unknown, stay: Stay): string => {
     if (of === "project") return stay.get(projects, value as Key<"project">)?.name ?? stay.say(says.away);
     if (of === "parent") return stay.get(tasks, value as TaskKey)?.title ?? stay.say(says.away);
-    if (of === "assignees") { const one = value as Assignee; return one.to === "agent" ? one.agent : nameOf("person", one.person, stay); }
-    return value === stay.me ? stay.say({ zh: "我", en: "Me" }) : String(value);
+    if (of === "assignees") {
+      const one = value as Assignee;
+      return one.to === "agent"
+        ? sayAuthor({ person: one.person, agent: one.agent }, stay)
+        : sayAuthor({ person: one.person }, stay);
+    }
+    if (of === "person" || of === "askedBy" || of === "acceptor" || of === "editors") {
+      return sayAuthor({ person: String(value) }, stay);
+    }
+    return String(value);
   };
 
   return {

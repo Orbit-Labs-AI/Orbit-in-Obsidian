@@ -1,6 +1,7 @@
 import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
 import { priorities, statuses, taskFields, type Task } from "../../../contracts/task.ts"
-import { asking, compared, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
+import { authorLabel, authorOf } from "../../../shared/author.ts"
+import { asking, compared, deletionOf, endOf, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
 import { AlertBar, asWritten, Button, component, confirm, dateSlip, derived, EditableWord, fill, h, ItemLink, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
 import { archived, type Item } from "../tasks.ts"
@@ -9,9 +10,9 @@ import { noneOf, wordsOf } from "./words.ts"
 
 const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], assignees: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
-  estimate: ["预计用时（天）", "Estimate (days)"], whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
+  whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
-  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteTitle: ["删除“{title}”？", "Delete {title}?"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
+  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"],
 } as const satisfies Record<string, Words>
 
 export const StepSlip = component({
@@ -23,7 +24,7 @@ export const StepSlip = component({
   const code = board.code.peek(), stepsNow = () => now.value?.fate === "here" ? now.value.steps : []
   const compare = () => {
     const asked = question.peek(), steps = now.peek()?.fate === "here" ? stepsNow() : [], begins = waits && steps.find(step => step.id === waits)
-    if (begins) { waits = undefined; question.value = asking(begins) } else if (asked && !sending) question.value = compared(asked, steps.find(step => step.id === asked.step.id))
+    if (begins) { waits = undefined; question.value = asking(begins) } else if (asked && !sending) question.value = compared(asked, steps.find(step => step.id === asked.step.id), board.reads)
   }
   if (code) ui.life.own(code.watch(item.key, board.stay, next => { now.value = next; compare() }))
   const go = async (step: Step, along: readonly Seen[], event: Event) => {
@@ -39,7 +40,7 @@ export const StepSlip = component({
   }
   return () => {
     const asked = question.value, steps = stepsNow().filter(step => !step.destroys)
-    if (asked?.gone) return [h(AlertBar, { tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: close }] })]
+    if (asked?.gone) return [h(AlertBar, { tone: "warn", text: pair(endOf(asked)!), exits: [{ label: pair(questionWords.close), onPress: close }] })]
     if (now.value && now.value.fate !== "here") return sentence(pair(refusals[now.value.fate === "deleted" ? "missing-id" : "read-only"]), {})
     if (!asked) return steps.length ? h(Toolbar, { label: words.state, along: "column", edge: "start", words: "shown", actions: steps.map((step): ToolbarAction => ({
       id: step.id, icon: step.icon, label: pair(step.name), onPress: from => { if (step.along?.items.length || step.words?.needed || step.says) question.value = asking(step); else return go(step, [], from.event) },
@@ -62,22 +63,24 @@ const DeleteNews = component({
   props: { board: s.own<Board>(), item: s.own<Item>(), question: s.own<State<Question>>(), sending: s.own<() => boolean>() }, words, role: "none", keys: [], states: { rest: ["没有变化", "Nothing has changed"], changed: ["有变化", "Something has changed"] },
 }, ui => {
   const { board, item, question, sending } = ui.props.peek(), code = board.code.peek()
-  if (code) ui.life.own(code.watch(item.key, board.stay, now => { if (!sending()) question.value = compared(question.peek(), now.fate === "here" ? now.steps.find(step => step.id === "delete") : undefined) }))
-  return () => question.value.gone ? h(AlertBar, { tone: "warn", text: pair(questionWords.gone), exits: [] })
-    : question.value.again && h(AlertBar, { tone: "warn", text: pair(newsOf(question.value)), exits: [{ label: pair(questionWords.seen), onPress: () => { question.value = looked(question.peek()) } }] })
+  if (code) ui.life.own(code.watch(item.key, board.stay, now => { if (!sending()) question.value = compared(question.peek(), now.fate === "here" ? now.steps.find(step => step.id === "delete") : undefined, board.reads) }))
+  return () => {
+    const { news } = deletionOf(question.value)
+    return news && h(AlertBar, { tone: "warn", text: pair(news), exits: question.value.gone ? [] : [{ label: pair(questionWords.seen), onPress: () => { question.value = looked(question.peek()) } }] })
+  }
 })
 /** What is deleted is what the question showed, also when it changes while it stands there. */
 const deleting = (board: Board, item: Item, step: Step): Opens => Object.assign((from: From) => {
   const question = state(asking(step))
   let sending = false
   return confirm(() => {
-    const { step, again, gone } = question.value, along = step.along?.items ?? [], said = [...(step.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(step.along!.name)] : []]
+    const { step } = question.value, { title, says, items, act, blocked } = deletionOf(question.value)
     return {
-      title: fill(words.deleteTitle, { title: step.item.title }), says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")], items: along.map(one => one.title), also: h(DeleteNews, { board, item, question, sending: () => sending }),
-      act: { label: along.length ? fill(words.deleteAll, { n: along.length + 1 }) : pair(step.name), blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined, onPress: async ({ event }: From) => {
+      title: pair(title), says: pair(says), items, also: h(DeleteNews, { board, item, question, sending: () => sending }),
+      act: { label: pair(act), blocked: blocked && pair(blocked), onPress: async ({ event }: From) => {
         const confirmed = { ...item, title: step.item.title }
         sending = true
-        const came = await board.act(confirmed, () => step.act({ words: "", along }), event, board.isNow(confirmed), { asks: true })
+        const came = await board.act(confirmed, () => step.act({ words: "", along: step.along?.items ?? [] }), event, board.isNow(confirmed), { asks: true })
         sending = false
         if (came === "changed") question.value = unsure(question.peek())
         return came !== "changed"
@@ -131,7 +134,9 @@ const EditSlip = component({
     try { if (await board.write(item, field, value, event, { seen, asks: !ui.life.ended }) === "changed") mine.value = { value }; else close() } finally { sending = false }
   }
   const byWhom = (): Words => {
-    const by = board.changedBy(item.key, field), who = by && (by.agent || by.person !== board.stay.me) ? board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }) : null
+    const stamp = board.changedStamp(item.key, field), by = authorOf(stamp)
+    const named = stamp && by ? board.author(stamp) : null
+    const who = named && !named.you ? authorLabel(named) : null
     return who ? fill(words.whoChanged, { who, now: said(now.value) }) : fill(words.changed, { now: said(now.value) })
   }
   return () => {
@@ -139,7 +144,7 @@ const EditSlip = component({
     return [
       theirs !== first && h(AlertBar, { tone: "warn", text: byWhom(), exits: draft ? [{ label: fill(words.put, { mine: said(draft.value) }), onPress: (from: From) => send(draft.value, from.event, theirs) }, keep] : [keep] }),
       field === "priority" ? h(Segmented, { label, along: "column", value: typed, options: priorityOptions, onPick: (value: string, event: Event) => send(value, event) })
-        : field === "estimate" ? h(PlainField, { label: words.estimate, placeholder: words.estimate, value: typed, kind: "number", min: 0, max: 1000, onCommit: (raw: string) => send(raw.trim() ? Number(raw) : null) })
+        : field === "estimate" ? h(PlainField, { label: pair(taskFields.estimate), placeholder: pair(taskFields.estimate), value: typed, kind: "number", min: 0, max: 1000, onCommit: (raw: string) => send(raw.trim() ? Number(raw) : null) })
         : dateSlip({ label, value: typed.value, today: board.today.peek(), onClose: why => { if (why !== "done") close() }, onCommit: day => { typed.value = day; void send(day || null) } }),
     ]
   }
@@ -174,6 +179,7 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
     ...unarchive ? [{ id: "unarchive", icon: "archive-restore", label: words.unarchive, onPress: run(unarchive) }] : [],
     ...states.length ? [{ id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }] : [],
     ...(["due", "priority", "assignees", "project"] as const).filter(field => (field !== "assignees" || board.people) && (field !== "project" || board.projects.peek().length) && board.mayField(item, field)).map((field): ToolbarAction => ({ id: field, icon: SIGNS[field], label: field === "assignees" && board.alone ? words.agent : words[field], onPress: at(edit(board, item, field)) })),
+    ...board.offeredFor(item),
     ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack, () => pair(giveBack.after)) }] : [],
     ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: archive.along?.items.length ? at(steps(board, item, "archive")) : run(archive) }] : [],
     ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(deleting(board, item, del)) }] : [],

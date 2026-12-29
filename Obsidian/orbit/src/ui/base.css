@@ -93,6 +93,10 @@
     }
   }
 
+  :is(.mod-sidedock, .workspace-drawer) .orbit-root {
+    --orbit-ground: var(--background-secondary);
+  }
+
   .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {
     --orbit-ground: var(--menu-background);
     --orbit-line: var(--menu-border-color);
@@ -138,19 +142,6 @@
     block-size: 100%;
     min-block-size: 0;
     container: orbit / inline-size;
-  }
-
-  .orbit-root:has(> .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :not(.orbit-thread) {
-    flex: none;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
-    align-self: flex-start;
   }
 
   .orbit-icon {
