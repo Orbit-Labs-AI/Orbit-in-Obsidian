@@ -140,8 +140,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await until(screen, "changed strip again", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Keep"))
       await press(screen, "Keep", ".orbit-page-says")
       await until(screen, "changes kept", () => !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-columns")))
-      await press(screen, "Undo", ".orbit-foot-line")
-      await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.querySelector(".orbit-foot-line")!.textContent!.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
+      await press(screen, "Undo")
+      await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.body.innerText.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
 
       const pressesBeforeRename = await screen.run(() => board.pressCount())
       await openMenu()

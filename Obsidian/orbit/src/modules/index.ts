@@ -15,6 +15,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { graphModule } from "../contracts/graph.ts";
+import { guardModule } from "../contracts/guard.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
@@ -44,8 +45,9 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
-  { of: exportModule, load: () => import("./export/settings.ts") },
+  { of: exportModule, load: () => import("./export/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
+  { of: guardModule, load: () => import("./guard/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
@@ -59,6 +61,5 @@ export const modules: readonly Module[] = [
   { of: transferModule, load: () => import("./transfer/index.ts") },
 ];
 
-export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
+export type { ExportModule } from "./export/module.ts";
 export const loadTransfer = () => import("./transfer/dialog.ts");
-export const loadExport = () => import("./export/index.ts");

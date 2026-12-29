@@ -15,6 +15,7 @@ import { standIn } from "../../detail/page/fields.ts"
 import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
+import { named } from "../../identity/named.ts"
 import { fill } from "./fill.ts"
 import { guests, lines, stays } from "./guests.ts"
 
@@ -72,7 +73,6 @@ export async function start() {
   }
   let orbit!: Orbit
   const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = [], revealedNotes: string[] = []
-  const personNames = new Map<string, string>()
   let shown: AbortController | undefined, pressCount = 0, stalled = asked.has("stall"), extraRows: readonly Task[] = [], rowPatch: ((row: Task) => Task) | null = null
   let extraLines: (at: string, about?: Json) => readonly unknown[] = () => []
   const pressed = (event: unknown) => {
@@ -102,11 +102,6 @@ export async function start() {
       nameOf: {
         value(key: unknown) {
           if (key === "file:notes/broken.md") return "notes/broken.md"
-          if (typeof key === "string") {
-            const named = personNames.get(key)
-            if (named) return named
-            if (key.startsWith("person:")) return key.slice("person:".length)
-          }
           return realStay.nameOf(key as never)
         },
       },
@@ -114,7 +109,9 @@ export async function start() {
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stay)
   }
   const guard = rights()
-  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
+  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
+  const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
+  orbit = await Orbit.open(kernel(), [...modules, named(names, me), ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       offer(screens, {
@@ -130,8 +127,6 @@ export async function start() {
   })
   await orbit.caughtUp()
   if (asked.has("inbox")) await orbit.part("inbox").start()
-  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
-  if (data) for (const one of data.people) if (one.id !== data.workspace.me) personNames.set(one.id, one.name)
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
   const view = asked.get("view"), startParam = asked.get("start")
   const initialInput: Record<string, unknown> = {}

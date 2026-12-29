@@ -10,7 +10,7 @@ export async function fill(orbit: Orbit, data: Data, me: string) {
   for (const one of data.projects) projects.set(one.id, (await caller.call(createProject, { name: one.name })).out.project)
   const usable = data.tasks.filter(one => (one.kind ?? "task") === "task"), known = new Set(usable.map(one => one.id)), closed = (one: Raw) => one.status === "done" || one.status === "canceled"
   const make = async (one: Raw) => {
-    const agent = one.owner ? agents.get(one.owner) : undefined, assignees = !one.owner ? [] : agent ? [{ to: "agent", person: people.get(agent.of) ?? me, agent: agent.name }] : [{ to: "person", person: people.get(one.owner) ?? one.owner }]
+    const agent = one.owner ? agents.get(one.owner) : undefined, assignees = !one.owner ? [] : agent ? [{ to: "agent", person: people.get(agent.of) ?? me, agent: agent.id }] : [{ to: "person", person: people.get(one.owner) ?? one.owner }]
     const { out } = await caller.call(createTask, {
       title: one.title, status: one.status === "in-review" || closed(one) ? "todo" : one.status, assignees, ...one.priority && { priority: one.priority }, ...one.labels && { tags: one.labels }, ...one.start && { start: one.start }, ...one.due && { due: one.due },
       ...one.project && { project: projects.get(one.project) }, ...one.parent && keys.has(one.parent) && { parent: keys.get(one.parent) },

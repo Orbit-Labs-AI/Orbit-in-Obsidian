@@ -67,7 +67,9 @@ export class Desk extends Bench {
     await this.pass();
     return sent;
   }
+  /** Something private that the run may read, because the place of its answer was private when it began. By the time of the answer that place is shared. */
   async secret(): Promise<(handoff: Handoff) => Promise<string>> {
+    this.orbit.store.privatePlace = () => true;
     const { out: { id } } = await this.soon(this.orbit.me.call(add, { title: SECRET })), rows = this.orbit.store.table(records).rows as unknown as Map<string, { shown: unknown }>, row = this.orbit.me.get(records, id)!;
     rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
     return async ({ as }) => (await as.call(inspect, { id })).out;

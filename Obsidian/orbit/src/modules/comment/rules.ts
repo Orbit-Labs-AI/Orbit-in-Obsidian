@@ -10,7 +10,7 @@ export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
 
 export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task | undefined) {
-  if (classifyTarget(workspace, undefined, key, () => !!row && !row.$.private) !== "shared") {
+  if (workspace.kind === "team" || classifyTarget(workspace, undefined, key, () => row) !== "shared") {
     return workspace.kind === "team"
       ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
       : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the discussion." };

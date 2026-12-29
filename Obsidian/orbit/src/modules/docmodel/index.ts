@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import type { FileKey, FileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { By, Item, Pane, Point } from "../../kernel/index.ts"
+import type { By, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
@@ -41,7 +41,7 @@ export default implement(docmodelModule, context => {
     pages: context.use(pages), signal: context.signal, guards: () => guards,
     exists: path => vault?.get(path) !== undefined,
     disk: path => vault!.read(path),
-    keyOf: path => register?.keyOf(path) ?? null,
+    keyOf: path => register?.keyOf(path, context) ?? null,
     soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }, context.own) } },
     lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),
     mount(box, path, blocks, grown) {
@@ -69,27 +69,28 @@ export default implement(docmodelModule, context => {
     for (const { path } of changed) await notes?.saved(path)
   })
 
-  async function noteAt(asked: string): Promise<string> {
+  async function noteAt(asked: string, eye: Look): Promise<string> {
     register = (await registers())[0]?.code
-    return pathOf(asked)
+    return pathOf(asked, eye)
   }
-  function pathOf(asked: string): string {
+  function pathOf(asked: string, eye: Look): string {
     if (asked.startsWith("file:")) {
-      const state = register?.about(asked as FileKey)
+      const state = register?.about(asked as FileKey, eye)
       if (state?.is === "here") return state.path
       throw state?.is === "on-its-way" ? onItsWay() : noNote(asked, [])
     }
     const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replace(/^\.?\//, "").normalize("NFC"), isNote = /\.md$/i.test(path)
-    if (isNote && vault?.get(path)) return path
-    if (!isNote && vault?.get(path + ".md")) return path + ".md"
+    const visible = (name: string) => !eye.by.agent && eye.by.person === context.me || !!register && register.privacy(name, eye) !== "unknown"
+    if (isNote && visible(path) && vault?.get(path)) return path
+    if (!isNote && visible(path + ".md") && vault?.get(path + ".md")) return path + ".md"
     const near: string[] = [], name = nameOf(path)
-    for (const info of vault?.all() ?? []) if (!info.folder && /\.md$/i.test(info.path) && nameOf(info.path) === name && near.push(info.path) === 5) break
+    for (const info of vault?.all() ?? []) if (!info.folder && /\.md$/i.test(info.path) && nameOf(info.path) === name && visible(info.path) && near.push(info.path) === 5) break
     throw noNote(asked, near)
   }
   /** The part of a place behind the note, which has to be this one. */
   function placeIn(path: string, at: string, index: number): Place {
     const file = read(at as Place)?.file
-    if (file && file !== path && pathOf(file) !== path) throw elsewhere(index)
+    if (file && file !== path && pathOf(file, context) !== path) throw elsewhere(index)
     return at.slice(Math.max(0, at.indexOf("/"))) as Place
   }
   function editsIn(path: string, edits: readonly NoteEdit[]): Edit[] {
@@ -109,14 +110,15 @@ export default implement(docmodelModule, context => {
   async function loadGuards() {
     guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
-  async function reading(asked: string, by: By) {
-    const path = await noteAt(asked), now = await notes!.now(path, by)
+  async function reading(asked: string, eye: Look) {
+    const path = await noteAt(asked, eye), now = await notes!.now(path, eye.by)
+    if ((eye.by.agent || eye.by.person !== context.me) && register?.privacy(path, eye) === "unknown") throw noNote(asked, [])
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return { path, version: now.version, tree: now.tree }
   }
   const house: House = {
     notes, ready: loadGuards,
-    async noteAt(file) { const path = await noteAt(file); await loadGuards(); return path },
+    async noteAt(file) { const path = await noteAt(file, context); await loadGuards(); return path },
     keyFor: ({ by }, module, key) => (key === undefined ? undefined : keyOfWork(by, JSON.stringify([module, key]))),
     filesFor: turn => context.use(files, turn),
   }
@@ -140,7 +142,7 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const path = await noteAt(file)
+          const path = await noteAt(file, context)
           await loadGuards()
           const begun = await notes.begin({ path, at: isWhole(at) ? HERE as string as Place : placeIn(path, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -148,12 +150,12 @@ export default implement(docmodelModule, context => {
       },
     },
     operations: {
-      async getOutline({ file }, { by }) {
-        const { path, tree, version } = await reading(file, by)
+      async getOutline({ file }, eye) {
+        const { path, tree, version } = await reading(file, eye)
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
       },
-      async getBlocks({ file, at, since, words, budget, after }, { by }) {
-        const { path, ...now } = await reading(file, by), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
+      async getBlocks({ file, at, since, words, budget, after }, eye) {
+        const { path, ...now } = await reading(file, eye), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(path, at!, 0) : rest!
@@ -172,7 +174,7 @@ export default implement(docmodelModule, context => {
       patchNote: {
         async run(input, turn) {
           const { file, since, edits, key, dryRun } = input
-          const path = await noteAt(file), asked = editsIn(path, edits)
+          const path = await noteAt(file, turn), asked = editsIn(path, edits)
           await loadGuards()
           return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) }))
         },
