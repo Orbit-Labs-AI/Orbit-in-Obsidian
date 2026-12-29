@@ -1622,18 +1622,17 @@ export const Schedule = component({
           options: modeOptions,
           value: modeDisplay,
           onPick: onPickMode,
+        })),
+      createElement("span", { ...ui.at("spacer"), "aria-hidden": "true" }),
+      props.filters && props.filters.length > 0 && createElement("div", ui.at("filters"),
+        props.filters.map(f => createElement(FilterChip, {
+          key: f.id,
+          label: f.label,
+          count: f.count,
+          on: f.on,
+          tone: f.tone,
         }))),
-
-    props.filters && props.filters.length > 0 && createElement("div", ui.at("filters"),
-      props.filters.map(f => createElement(FilterChip, {
-        key: f.id,
-        label: f.label,
-        count: f.count,
-        on: f.on,
-        tone: f.tone,
-      }))),
-
-    agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
+      agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount)),
 
     !hasVisibleItems && createElement("p", ui.at("empty-banner"),
       props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
