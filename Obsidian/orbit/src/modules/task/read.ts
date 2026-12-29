@@ -1,3 +1,4 @@
+import { statusStamp } from "./old/finished.ts";
 import type { Line } from "../../contracts/detail.ts";
 import { projects, type ProjectKey } from "../../contracts/project.ts";
 import {
@@ -298,7 +299,7 @@ export function reads(work: Work): Reads {
         const run = runs.get(key)?.map(item => item.state).find(state => state !== "ended") ?? null;
         if (tests.length) {
           const files = row.files.filter(file => work.fileName(eye, file));
-          const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
+          const finished = status === "done" ? statusStamp(row, eye.wrote(tasks, key, "status")) : null;
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: work.sources.related(key, eye, index.related.get(key)).filter(visible), files,

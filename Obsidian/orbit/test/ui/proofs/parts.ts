@@ -380,7 +380,7 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(result.afterSettingsStop, [0, 0]);
     assert.deepEqual(result.abortedState, [0, 0, 0]);
   } },
-  ...FIFTY.map(({ name, parts, half, rest = null }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, async run({ screen }) {
+  ...FIFTY.map(({ name, parts, half, rest = null }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, alone: true, async run({ screen }) {
     const selected = await screen.run((pressed: readonly string[], large: readonly string[], parts: readonly string[], rest: number | true | null, groups: number) => {
       const missing = orbit.stock.filter(({ declaration, examples }) => (declaration.id === "tooltip" || examples.some(({ press }) => press)) && !pressed.includes(declaration.id));
       if (missing.length) throw new Error(`no group opens ${missing.map(({ declaration }) => declaration.id)}`);

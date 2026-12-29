@@ -17,7 +17,7 @@ import type {
 } from "../../contracts/config.ts";
 import { derived, modOf, state, type Host, type Language, type Line, type State } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
-import { drawFoldRow, drawHeadRow, drawPartHead, drawPartRow, drawSettingRow, drawWhenOpen, isRestartPending } from "./rows.ts";
+import { drawFoldRow, drawHeadRow, drawPartRow, drawSettingRow, drawWhenOpen, isRestartPending } from "./rows.ts";
 import { featureRows, listed, switchable, switchOn } from "./switches.ts";
 import { drawSearch, type Search } from "./search.ts";
 import {
@@ -337,11 +337,8 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
             ...row,
             draw: drawn.draw(`fold:${row.id}`, [open, row.draw], () => drawWhenOpen(open, row.draw)),
           };
-          const inside = advancedGroups.flatMap(({ id, heading, says: about, scope, rows }) => [
-            ...advancedGroups.length > 1 && heading ? [wrapRow(bare(`${id}.heading`, drawn.draw(`${id}.heading`, [heading, about, scope], () => drawPartHead(options.host, heading, about, scope))))] : [],
-            ...rows.map(wrapRow),
-          ]);
-          groups.push({ id: `${page.id}.fold`, look: "advanced", rows: [bare(`${page.id}.advanced`, drawn.draw(`${page.id}.advanced`, [page, open, says.zh, options.stay], () => drawFoldRow(options.host, options.stay, advancedSettings, open, toWords(says)))), ...inside] });
+          groups.push({ id: `${page.id}.fold`, look: "advanced", rows: [bare(`${page.id}.advanced`, drawn.draw(`${page.id}.advanced`, [page, open, says.zh, options.stay], () => drawFoldRow(options.host, options.stay, advancedSettings, open, toWords(says))))] });
+          for (const group of advancedGroups) groups.push({ ...group, rows: group.rows.map(wrapRow) });
         }
       }
       builtGroups = groups;

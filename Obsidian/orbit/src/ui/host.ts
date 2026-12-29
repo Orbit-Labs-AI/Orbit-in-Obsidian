@@ -197,6 +197,8 @@ export interface NoteMargin {
   roomNow(width: number): "free" | "moves" | "none";
   /** Brings the words of this card (or "foot:" for the unlocated list) into the window. */
   scrollTo(card: string): void;
+  /** Gives the keyboard back to the note beside which this stands. */
+  focus(): void;
 }
 export interface MarginOwner {
   readonly content: Live<MarginContent | null>;
@@ -208,6 +210,7 @@ export interface MarginOwner {
 /** What a module gets that opens layers itself, without a view of its own. */
 export interface Screens {
   readonly host: Host;
+  whenAttached?(run: (session: AbortSignal) => void): End;
   /** What the person does in such a layer is his own act, as in a view. It ends with the signal. */
   stay(signal: AbortSignal): Stay;
   /** His click, for an operation that only a person may start. */
