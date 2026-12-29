@@ -153,26 +153,27 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
           summary: layoutFacts,
           place: "store.layout",
           action: readmeButton,
-        },
-          currentLayout.legacyFolders.length > 0 && sentence([
-            `检测到旧版目录：${currentLayout.legacyFolders.join("、")}。`,
-            `Detected legacy folders: ${currentLayout.legacyFolders.join(", ")}.`,
-          ], {}, "side"),
-          sentence([
-            `日志占用：${formatBytes(current.capacity.totalBytes)}，最大单文件 ${formatBytes(current.capacity.largestBytes)}（${current.capacity.utilizationPercent}%）。`,
-            `Log usage: ${formatBytes(current.capacity.totalBytes)}, largest file ${formatBytes(current.capacity.largestBytes)} (${current.capacity.utilizationPercent}%).`,
-          ], {}, "side"),
-          list({
-            label: ["记录集目录", "Collection catalog"],
-            place: "store.catalog",
-            rows: currentLayout.catalog,
-            id: item => item.id,
-            name: item => stay.say(item.name),
-            more: item => `${item.id} · ${item.owner} · ${item.place} · ${item.ownerState}`,
-            facts: [],
-            empty: ["尚未声明记录集。", "No collections declared."],
-          }),
-        ),
+          children: [
+            currentLayout.legacyFolders.length > 0 && sentence([
+              `检测到旧版目录：${currentLayout.legacyFolders.join("、")}。`,
+              `Detected legacy folders: ${currentLayout.legacyFolders.join(", ")}.`,
+            ], {}, "side"),
+            sentence([
+              `日志占用：${formatBytes(current.capacity.totalBytes)}，最大单文件 ${formatBytes(current.capacity.largestBytes)}（${current.capacity.utilizationPercent}%）。`,
+              `Log usage: ${formatBytes(current.capacity.totalBytes)}, largest file ${formatBytes(current.capacity.largestBytes)} (${current.capacity.utilizationPercent}%).`,
+            ], {}, "side"),
+            list({
+              label: ["记录集目录", "Collection catalog"],
+              place: "store.catalog",
+              rows: currentLayout.catalog,
+              id: item => item.id,
+              name: item => stay.say(item.name),
+              more: item => `${item.id} · ${item.owner} · ${item.place} · ${item.ownerState}`,
+              facts: [],
+              empty: ["尚未声明记录集。", "No collections declared."],
+            }),
+          ],
+        }),
       ];
     };
   });
