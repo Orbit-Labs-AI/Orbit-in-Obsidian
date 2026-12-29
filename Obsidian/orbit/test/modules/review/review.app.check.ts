@@ -135,7 +135,7 @@ async function runLanguage(language: "en" | "zh") {
   await hand.until("line shows revised", (sel, word) =>
     document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已修改", "Revised"));
 
-  await hand.press("sign off from top line", say("确认通过", "Sign off"));
+  await hand.press("approve from top line", say("通过", "Approve"));
   await checkState(notePath, "approved");
   await hand.until("approved state", (sel, word) =>
     document.querySelector<HTMLElement>(sel)?.innerText.includes(word) ?? false, lineSel, say("已通过", "Approved"));
@@ -149,10 +149,10 @@ async function runLanguage(language: "en" | "zh") {
   await hand.until("diff rendered in dialog", word => {
     const diff = document.querySelector<HTMLElement>(".orbit-dialog .orbit-diff");
     return !!diff && diff.innerText.includes(word) && diff.innerText.includes("Edited outside Obsidian after sign-off.");
-  }, say("通过时的版本", "Signed-off version"));
+  }, say("上次审阅的版本", "Version you reviewed"));
   await matrix("dialog-changed", ".orbit-dialog");
 
-  await hand.press("sign off again", say("再次确认通过", "Sign off again"));
+  await hand.press("approve again", say("再次通过", "Approve again"));
   await checkState(notePath, "approved");
   await hand.key("Escape", "Escape", 27);
   await hand.until("dialog closed again", () => !document.querySelector(".orbit-dialog"));

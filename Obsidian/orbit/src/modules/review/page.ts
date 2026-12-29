@@ -1,28 +1,31 @@
 import {
   approveReview, checkReview, reopenReview, reviewStates, reviews, reviseReview, sendBackReview,
-  type ReviewCheckOutput, type ReviewDecision, type ReviewKey,
+  type ReviewCheckOutput, type ReviewDecision, type ReviewKey, type ReviewRequest,
 } from "../../contracts/review.ts";
 import { sends, type ItemCode, type ItemNow, type Line, type Mark, type Row, type Seen } from "../../contracts/detail.ts";
-import { registerChanged, registeredFiles, type FileRegister } from "../../contracts/document.ts";
+import { registerChanged, registeredFiles } from "../../contracts/document.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { filesChanged, Refusal, type Context, type Draw, type Name, type Operation, type Stay } from "../../kernel/index.ts";
 import { ActionRow, AlertBar, Button, h, mount, PlainField, sentence, state, toast, type From, type Words } from "../../ui/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { reviewDiff } from "./diff.ts";
-import { findReviewsForFile, mergeReviews, noteTitle } from "./state.ts";
+import type { Reviews } from "./read.ts";
+import { noteTitle, reviewsOf } from "./state.ts";
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
 export const why = (error: unknown): Words =>
   error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
 
 export const stateMarkOf = (s: keyof typeof reviewStates): Mark =>
-  s === "approved" ? "done" : s === "changed" ? "overdue" : s === "sent-back" ? "waiting" : "in-review";
+  s === "approved" ? "done" : s === "withdrawn" ? "canceled" : s === "sent-back" ? "waiting" : "in-review";
 
 function otherLine(one: Pick<ReviewDecision, "kind" | "reason">): Line {
   if (one.kind === "approve") {
     return {
       tone: "warn",
       words: one.reason
-        ? { zh: "另一台设备同时确认通过了另一版（{reason}），当前以较新版本为准。", en: "Another device also signed off concurrently ({reason}); the newer version holds." }
-        : { zh: "另一台设备同时确认通过了另一版，当前以较新版本为准。", en: "Another device also signed off concurrently; the newer version holds." },
+        ? { zh: "另一台设备同时通过了另一版（{reason}），当前以较新版本为准。", en: "Another device also approved concurrently ({reason}); the newer version holds." }
+        : { zh: "另一台设备同时通过了另一版，当前以较新版本为准。", en: "Another device also approved concurrently; the newer version holds." },
       ...(one.reason ? { with: { reason: one.reason } } : {}),
     };
   }
@@ -43,8 +46,10 @@ function follow(stay: Stay, tell: () => void) {
     void Promise.resolve().then(() => { queued = false; if (!ended && !stay.signal.aborted) tell(); });
   };
   const stop = [stay.live(reviews, {}, defer), stay.live(registeredFiles, {}, defer), stay.rights(defer)];
+  if (typeof stay.items === "function") stop.push(stay.items(identityReads, defer));
   stay.on(filesChanged, defer);
   stay.on(registerChanged, defer);
+  if (typeof stay.on === "function") stay.on(identityChanged, defer);
   return () => { ended = true; for (const end of stop) end(); };
 }
 
@@ -94,12 +99,12 @@ function actionsDraw(_context: Context): Draw {
         const version = info.currentVersion ? { version: info.currentVersion } : {};
         return [
           error.value && h(AlertBar, { key: "err", tone: "crit", text: error.value, onDismiss: () => { error.value = null; } }),
-          info.state === "changed" && info.approvedText != null && info.currentText != null && reviewDiff({ before: info.approvedText, after: info.currentText }),
           info.note && sentence(["说明：{note}", "Note: {note}"], { note: [info.note, info.note] }, "side"),
+          info.waiting && info.answeredText != null && info.currentText != null && info.answeredText !== info.currentText && reviewDiff({ before: info.answeredText, after: info.currentText }),
           h(ActionRow, { key: "acts", label: ["审阅操作", "Review actions"] },
             here && info.state !== "approved" && h(Button, {
-              tone: "main", icon: "check", label: info.state === "changed" ? ["再次确认通过", "Sign off again"] : ["确认通过", "Sign off"],
-              onPress: ({ event }: From) => run(approveReview, { review: key, ...version }, ["已确认通过当前版本", "Signed off on this version"], event),
+              tone: "main", icon: "check", label: info.state === "changed" ? ["再次通过", "Approve again"] : ["通过", "Approve"],
+              onPress: ({ event }: From) => run(approveReview, { review: key, ...version }, ["已通过当前版本", "Approved this version"], event),
             }),
             here && h(Button, { icon: "undo-2", label: ["退回修改", "Send back"], onPress: () => { sendingBack.value = !sendingBack.peek(); error.value = null; } }),
             here && info.state === "sent-back" && h(Button, {
@@ -122,7 +127,19 @@ function actionsDraw(_context: Context): Draw {
   };
 }
 
-export function page(context: Context, getRegister: () => Promise<FileRegister | undefined>): ItemCode {
+const steps = {
+  submit: { zh: "提交审阅", en: "Submitted" }, revise: { zh: "已修改", en: "Revised" }, reopen: { zh: "重新打开", en: "Reopened" }, withdraw: { zh: "撤回", en: "Withdrawn" }, "give-back": { zh: "交还", en: "Given back" },
+} as const satisfies Record<ReviewRequest["kind"], Name>;
+
+export function page(context: Context, reads: Reviews): ItemCode {
+  let identityNow: IdentityReads | undefined;
+  const stopIdentity = context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  });
+  context.defer(stopIdentity);
   return {
     watch(item, stay, show) {
       const key = item as ReviewKey;
@@ -135,7 +152,7 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
           return;
         }
         const title = noteTitle(out.path, out.review ?? key), seen: Seen = { key, title, revision: out.revision }, lines: Line[] = [];
-        if (out.fileState === "deleted") lines.push({ tone: "warn", words: { zh: "这篇笔记已删除，原审阅结论不再有效。", en: "This note was deleted; its earlier sign-off no longer applies." } });
+        if (out.fileState === "deleted") lines.push({ tone: "warn", words: { zh: "这篇笔记已删除，原审阅结论不再有效。", en: "This note was deleted; its earlier approval no longer applies." } });
         else if (out.fileState === "on-its-way") lines.push({ tone: "warn", words: { zh: "这篇笔记正在同步中。", en: "This note is still syncing." } });
         for (const other of out.others) lines.push(otherLine(other));
         show({
@@ -152,18 +169,16 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
       history: {
         rows: (item, stay, show) => {
           const run = async () => {
-            const register = await getRegister(), direct = stay.get(reviews, item as ReviewKey);
-            const merged = mergeReviews(direct?.file ? findReviewsForFile(stay, register, direct.file) : direct ? [direct] : []);
-            if (!merged) { show([]); return; }
+            const register = await reads.register(), file = stay.get(reviews, item as ReviewKey)?.file, records = file ? reviewsOf(stay, register, file) : [];
+            if (!records.length) { show([]); return; }
+            const { held } = reads.of(stay, register, records, null);
             const entries: { at: string; row: Row }[] = [
-              ...merged.requests.map(req => {
-                const label = req.kind === "revise" ? stay.say({ zh: `第 ${req.round} 轮 · 已修改`, en: `Round ${req.round} · Revised` })
-                  : req.kind === "reopen" ? stay.say({ zh: `第 ${req.round} 轮 · 重新打开`, en: `Round ${req.round} · Reopened` })
-                    : stay.say({ zh: `第 ${req.round} 轮 · 提交审阅`, en: `Round ${req.round} · Submitted` });
+              ...held.requests.map(req => {
+                const label = stay.say({ zh: `第 ${req.round} 轮 · ${steps[req.kind].zh}`, en: `Round ${req.round} · ${steps[req.kind].en}` });
                 return { at: req.at, row: { key: `req:${req.id}`, title: req.note ? `${label} — ${req.note}` : label, mark: "in-review" as const } };
               }),
-              ...merged.decisions.map(dec => {
-                const label = dec.kind === "approve" ? stay.say({ zh: `第 ${dec.round} 轮 · 确认通过`, en: `Round ${dec.round} · Signed off` })
+              ...held.decisions.map(dec => {
+                const label = dec.kind === "approve" ? stay.say({ zh: `第 ${dec.round} 轮 · 通过`, en: `Round ${dec.round} · Approved` })
                   : stay.say({ zh: `第 ${dec.round} 轮 · 退回修改`, en: `Round ${dec.round} · Sent back` });
                 return { at: dec.at, row: { key: `dec:${dec.id}`, title: dec.reason ? `${label} — ${dec.reason}` : label, mark: dec.kind === "approve" ? "done" as const : "waiting" as const } };
               }),
@@ -177,6 +192,18 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
       },
     },
     choices: () => [],
-    nameOf: (_, value, stay) => stay.nameOf(String(value)),
+    nameOf: (of, value, stay) => {
+      if (of === "person") {
+        const [zh, en] = authorLabel(nameAuthor({ person: String(value) }, {
+          me: stay.me,
+          workspace: stay.workspace.kind,
+          device: context.device,
+          identity: identityNow,
+          nameOf: id => stay.nameOf(id),
+        }));
+        return stay.say({ zh, en });
+      }
+      return stay.nameOf(String(value));
+    },
   };
 }

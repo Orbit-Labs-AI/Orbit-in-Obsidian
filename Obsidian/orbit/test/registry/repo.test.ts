@@ -53,12 +53,14 @@ test("repository check:registry passes cleanly with under 2 seconds of work and 
   assert.equal(res.summary.releasedTeam, 504);
   assert.equal(res.summary.awaitedPersonal, 285);
   assert.equal(Object.values(res.summary.unclaimedByPlugin).reduce((sum, n) => sum + n, 0), res.summary.releasedLive);
+  assert.equal(Object.values(res.summary.platformsMissingByModule).reduce((sum, n) => sum + n, 0), res.summary.platformsMissing);
   assert.match(res.summary.proofReader, /awaiting zone quality/);
 
   const releaseRes = await loadRepoRegistry(repoRoot, { release: true });
   assert.ok(releaseRes.errors.length > 0);
   assert.match(releaseRes.errors.join("\n"), /no passing test proves it/);
   assert.match(releaseRes.errors.join("\n"), /released and gone/);
+  if (res.summary.platformsMissing > 0) assert.match(releaseRes.errors.join("\n"), /give platforms.*before release/);
 });
 
 test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
@@ -67,12 +69,14 @@ test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 coun
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /\d+\/\d+ modules, \d+ features/);
   assert.match(ok.stdout, /\d+ unmapped/);
+  assert.match(ok.stdout, /missing platforms \(\d+\):/);
   assert.match(ok.stdout, /proof: none/);
 
   const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
   assert.equal(rel.status, 1);
   assert.match(rel.stderr, /no passing test proves it/);
   assert.match(rel.stderr, /released and gone/);
+  assert.match(rel.stderr, /give platforms.*before release/);
 });
 
 test("src/kernel/own.ts contract with id orbit routes operations and collections to ID-prefix modules and may serve any module's feature", async () => {
@@ -518,6 +522,7 @@ test("importStagingRegistry splits staging lists into features.ts and old/<modul
         what: "Notify listeners when watched paths change.",
         solo: "same",
         level: "main",
+        platforms: { mobile: "another way: wakes when the app returns to the foreground" },
         from: ["kernel/events.changed-paths"],
         fate: "keep",
       }),
@@ -539,6 +544,8 @@ test("importStagingRegistry splits staging lists into features.ts and old/<modul
 
     const parity = await verifyStagingParity({ stagingDir: staging, rootDir: root, modules: ["events"] });
     assert.deepEqual(parity, { modules: 1, stagingFeatures: 1, repoFeatures: 1, stagingOld: 2, repoOld: 2, errors: [] });
+    const writtenEvents = readFileSync(join(root, "Obsidian", "orbit", "src", "modules", "events", "features.ts"), "utf8");
+    assert.match(writtenEvents, /"platforms":\{"mobile":"another way: wakes when the app returns to the foreground"\}/);
 
     writeFileSync(join(staging, "features", "jobs.jsonl"), "");
     assert.throws(() => importStagingRegistry({ stagingDir: staging, rootDir: root, modules: ["jobs"] }), /refusing empty feature list/);

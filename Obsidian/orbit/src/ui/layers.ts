@@ -429,14 +429,13 @@ function firstIn(scopes: readonly (Element | null | undefined)[], pick: (scope: 
   return null;
 }
 
-/** Places initial dialog focus by one rule: explicit or named first target, else first field, else filled main button, else first tabbable control. */
+/** Places initial dialog focus by one rule: named first target, else explicit fallback target, else first field, else filled main button, else first tabbable control. */
 export function focusDialog(layer: Layer, scopes: readonly (Element | null | undefined)[], options?: { readonly target?: HTMLElement | null | undefined; readonly skipOnTouch?: boolean | undefined }): void {
   const win = layer.element.ownerDocument.defaultView as Win | null;
   const touch = Boolean(win?.matchMedia("(hover: none)").matches);
-  const chosen = options?.target && canFocus(options.target)
-    ? options.target
-    : firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
-      ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
+  const chosen = firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>("[data-first]")].find(canFocus))
+    ?? (options?.target && canFocus(options.target) ? options.target : null)
+    ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FIELD)].find(canFocus))
       ?? firstIn(scopes, scope => [...scope.querySelectorAll<HTMLElement>(FILLED)].find(canFocus))
       ?? firstIn(scopes, scope => tabbable(scope)[0]);
   const target = (touch && options?.skipOnTouch) || !chosen ? layer.element : chosen;

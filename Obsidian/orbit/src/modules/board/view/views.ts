@@ -1,5 +1,6 @@
 import { layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
 import { Refusal } from "../../../kernel/index.ts"
+import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
@@ -34,7 +35,7 @@ const fieldName = (field: string): Words => field in taskKind.fields ? pair(task
 function choiceWords(board: Board, path: string, view: BoardView): Words {
   if (path.startsWith("filters/")) return filterWords(board, path.slice("filters/".length), view.filters?.[path.slice("filters/".length)])
   const field = path as Exclude<ViewField, "filters">, value = view[field], name = CHOICES[field]
-  const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
+  const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? board.guests.value?.find(one => one.data.layout === value)?.data.name ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
     : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
   return [`${name[0]}：${said[0]}`, `${name[1]}: ${said[1]}`]
 }
@@ -124,14 +125,14 @@ export const ViewNews = component({
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (!row || opened.today.value) return null
   if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
-  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? null : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
+  const stamp = clash?.wrote ?? (clash?.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
   return [
     clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
     h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),
   ]
 })
 
-export function unsupportedLine(view: BoardView) {
-  const missing = unsupportedIn(view)
+export function unsupportedLine({ view, guests }: Board) {
+  const missing = unsupportedIn(view.value, guests.value?.map(one => one.data))
   return missing.length > 0 && sentence(fill(words.unsupported, { parts: joined(missing.map(pair)) }), {})
 }

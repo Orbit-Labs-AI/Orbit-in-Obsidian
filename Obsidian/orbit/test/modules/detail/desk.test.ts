@@ -208,7 +208,7 @@ test("subtasks are added at the end, moved by hand and taken out; five prerequis
   deepStrictEqual(titles(), ["three", "two"]);
   const [inside] = page.rows["subtasks"]!.peek()!, others = (await Promise.all(["a", "b"].map(title => make({ title })))).flat();
   const seen = (one: TaskKey): Seen => ({ key: one, title: "", revision: me.get(tasks, one)!.$.revision });
-  const all = [page.add("prerequisites", { one: seen(others[0]!) }), page.add("prerequisites", { one: inside!.item! }), page.add("prerequisites", { one: seen(others[1]!) })];
+  const all = [page.add("prerequisites", { all: [seen(others[0]!)] }), page.add("prerequisites", { all: [inside!.item!] }), page.add("prerequisites", { all: [seen(others[1]!)] })];
   const told = await world.finish(Promise.all(all));
   deepStrictEqual([told[0], told[2], page.rows["prerequisites"]!.peek()!.length], [true, true, told[1] ? 3 : 2]);
   strictEqual(await world.finish(page.move("prerequisites", 1, 0)), true);
@@ -530,7 +530,9 @@ test("what two devices wrote without knowing of each other stands there in both 
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([authorOf(title!.here.wrote)?.person, authorOf(title!.other.wrote)?.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
-  for (const word of ["Title has two versions", "Title A", "Title B", "bob", "我"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  for (const word of ["Title has two versions", "Title A", "Title B", "Me", "Somebody not known yet"]) ok(bars.some(bar => bar.text[1]!.includes(word)), word);
+  for (const word of ["我", "尚未识别的人"]) ok(bars.some(bar => bar.text[0]!.includes(word)), word);
+  ok(bars.every(bar => !bar.text[0]!.includes("bob") && !bar.text[1]!.includes("bob")));
   strictEqual(await world.finish(page.take(step(page, "finish"), click)), false);
   deepStrictEqual(page.troubles.peek().get("finish")?.says.en, "It has two versions. Choose one of them first.");
   const chosen = bars.find(bar => bar.text[1]!.startsWith("Title"))!.exits;
@@ -677,7 +679,7 @@ test("a kept page belongs to who wrote it and to the workspace: nobody else is o
 test("the column beside the text is there only when something stands in it", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
   strictEqual(view.aside(), undefined);
-  await world.finish(page.add("prerequisites", { one: { key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision } }));
+  await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
   strictEqual((view.aside() as unknown[]).length, 1);
 });
 

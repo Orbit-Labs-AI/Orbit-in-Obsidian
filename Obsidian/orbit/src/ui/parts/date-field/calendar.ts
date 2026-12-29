@@ -1,6 +1,8 @@
 import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day } from "../../../shared/day.ts";
+import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, describeRecurrence, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
 import type { Language, Words } from "../../words.ts";
 
+export { CN_WORK_CALENDAR };
 export type DayMark = { readonly kind: "holiday" | "workday"; readonly name?: Words | undefined };
 export type DateCue = { readonly day: Day; readonly label: Words; readonly kind?: "prerequisite" | "parent" | undefined };
 
@@ -19,10 +21,6 @@ export function monthStart(day: Day, offsetMonths = 0): Day {
 
 export function mondayIndex(day: Day): number {
   return weekday(day) - 1;
-}
-
-function parts(day: Day) {
-  return { year: Number(day.slice(0, 4)), month: Number(day.slice(5, 7)), day: Number(day.slice(8)) };
 }
 
 const NUMERALS: Readonly<Record<string, number>> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -65,7 +63,7 @@ export function parseNaturalDate(input: string, base: Day = localDay(Date.now())
   let m = /^(\d{4}) ?[-/.年] ?(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text);
   if (m) return done(exactDay(Number(m[1]), Number(m[2]), Number(m[3])), true);
 
-  const bp = parts(base);
+  const bp = parseDayParts(base);
   if ((m = /^(\d{1,2}) ?[-/.月] ?(\d{1,2}) ?[日号]?$/.exec(text))) {
     for (let y = bp.year; y <= bp.year + 8; y += 1) {
       const d = exactDay(y, Number(m[1]), Number(m[2]));
@@ -75,7 +73,7 @@ export function parseNaturalDate(input: string, base: Day = localDay(Date.now())
   }
   if ((m = /^(\d{1,2}) ?[日号]$/.exec(text))) {
     for (let o = 0; o < 3; o += 1) {
-      const mo = parts(monthStart(base, o));
+      const mo = parseDayParts(monthStart(base, o));
       const d = exactDay(mo.year, mo.month, Number(m[1]));
       if (d && d >= base) return done(d);
     }
@@ -118,23 +116,21 @@ const EN_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", 
 
 export function formatDay(day: Day, lang: Language, { relative = true, base = localDay(Date.now()) } = {}): string {
   if (!isDay(day)) return day;
-  const p = parts(day);
+  const p = parseDayParts(day);
   const diff = daysBetween(base, day);
   if (relative && Math.abs(diff) <= 1) {
     const labels: readonly Words[] = [["昨天", "Yesterday"], ["今天", "Today"], ["明天", "Tomorrow"]];
     return labels[diff + 1]![lang === "zh" ? 0 : 1];
   }
-  const bp = parts(base);
+  const bp = parseDayParts(base);
   const wd = mondayIndex(day);
-  if (lang === "zh") {
-    return `${p.year !== bp.year ? `${p.year}年` : ""}${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`;
-  }
+  if (lang === "zh") return `${p.year !== bp.year ? `${p.year}年` : ""}${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`;
   return `${EN_WEEKDAYS[wd]}, ${EN_MONTHS[p.month - 1]} ${p.day}${p.year !== bp.year ? `, ${p.year}` : ""}`;
 }
 
 export function formatSpokenDay(day: Day, lang: Language): string {
   if (!isDay(day)) return day;
-  const p = parts(day);
+  const p = parseDayParts(day);
   const wd = mondayIndex(day);
   return lang === "zh"
     ? `${p.year}年${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`
@@ -142,7 +138,7 @@ export function formatSpokenDay(day: Day, lang: Language): string {
 }
 
 export function formatMonthTitle(monthDay: Day, lang: Language): string {
-  const p = parts(monthDay);
+  const p = parseDayParts(monthDay);
   return lang === "zh" ? `${p.year}年${p.month}月` : `${EN_MONTHS_LONG[p.month - 1]} ${p.year}`;
 }
 
@@ -156,90 +152,16 @@ export function formatRelativeOffset(day: Day, base: Day, lang: Language): strin
     : (lang === "zh" ? `${-diff} 天前` : `${-diff} days ago`);
 }
 
-export const CN_HOLIDAYS: Readonly<Record<Day, DayMark>> = {
-  "2025-01-01": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2025-01-26": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2025-01-28": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-01-29": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-01-30": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-01-31": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-02-01": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-02-02": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-02-03": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-02-04": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2025-02-08": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2025-04-04": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2025-04-05": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2025-04-06": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2025-04-27": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2025-05-01": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2025-05-02": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2025-05-03": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2025-05-04": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2025-05-05": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2025-05-31": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2025-06-01": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2025-06-02": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2025-09-28": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2025-10-01": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-02": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-03": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-04": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-05": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-06": { kind: "holiday", name: ["中秋", "Mid-Autumn"] },
-  "2025-10-07": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-08": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2025-10-11": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-01-01": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2026-01-02": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2026-01-03": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2026-01-04": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-02-14": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-02-15": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-16": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-17": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-18": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-19": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-20": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-21": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-22": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-23": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2026-02-28": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-04-04": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2026-04-05": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2026-04-06": { kind: "holiday", name: ["清明", "Qingming"] },
-  "2026-05-01": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2026-05-02": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2026-05-03": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2026-05-04": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2026-05-05": { kind: "holiday", name: ["劳动节", "Labor Day"] },
-  "2026-05-09": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-06-19": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2026-06-20": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2026-06-21": { kind: "holiday", name: ["端午", "Dragon Boat"] },
-  "2026-09-20": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2026-09-25": { kind: "holiday", name: ["中秋", "Mid-Autumn"] },
-  "2026-09-26": { kind: "holiday", name: ["中秋", "Mid-Autumn"] },
-  "2026-09-27": { kind: "holiday", name: ["中秋", "Mid-Autumn"] },
-  "2026-10-01": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-02": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-03": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-04": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-05": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-06": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-07": { kind: "holiday", name: ["国庆", "National Day"] },
-  "2026-10-10": { kind: "workday", name: ["调休上班", "Adjusted workday"] },
-  "2027-01-01": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2027-01-02": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2027-01-03": { kind: "holiday", name: ["元旦", "New Year"] },
-  "2027-02-06": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-07": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-08": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-09": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-10": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-11": { kind: "holiday", name: ["春节", "Spring Festival"] },
-  "2027-02-12": { kind: "holiday", name: ["春节", "Spring Festival"] },
-};
+function buildCnHolidays(): Readonly<Record<Day, DayMark>> {
+  const marks: Record<Day, DayMark> = {};
+  for (const table of Object.values(CN_HOLIDAY_TABLES)) {
+    for (const h of table.holidays) marks[h.day] = { kind: "holiday", name: [h.nameZh, h.nameEn] };
+    for (const w of table.workdays) marks[w.day] = { kind: "workday", name: [w.nameZh, w.nameEn] };
+  }
+  return marks;
+}
+
+export const CN_HOLIDAYS: Readonly<Record<Day, DayMark>> = buildCnHolidays();
 
 export function parseRepeat(raw: string): RepeatSpec | null {
   const s = raw.trim().toLowerCase();
@@ -259,22 +181,29 @@ export function formatRepeatValue(spec: RepeatSpec): string {
   return `every ${n} ${n === 1 ? spec.unit.slice(0, -1) : spec.unit}`;
 }
 
+function repeatSpecToRule(spec: RepeatSpec): RecurrenceRule {
+  if (spec.kind === "every") {
+    const frequency = spec.unit === "days" ? "daily" : spec.unit === "weeks" ? "weekly" : "monthly";
+    return { frequency, interval: spec.n };
+  }
+  if (spec.kind === "daily") return { frequency: "daily" };
+  if (spec.kind === "weekdays") return { frequency: "daily", onNonWorking: "skip" };
+  if (spec.kind === "weekly") return { frequency: "weekly" };
+  if (spec.kind === "biweekly") return { frequency: "weekly", interval: 2 };
+  return { frequency: "monthly" };
+}
+
 export function formatRepeat(raw: string, lang: Language): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   const spec = parseRepeat(trimmed);
   if (!spec) return trimmed;
-  const table: Readonly<Record<string, Words>> = {
-    daily: ["每天", "Daily"],
-    weekdays: ["每个工作日", "Weekdays"],
-    weekly: ["每周", "Weekly"],
-    biweekly: ["每两周", "Every 2 weeks"],
-    monthly: ["每月", "Monthly"],
-  };
-  if (spec.kind !== "every") return table[spec.kind]![lang === "zh" ? 0 : 1];
-  const unitZh = { days: "天", weeks: "周", months: "个月" }[spec.unit];
-  const unitEn = { days: spec.n === 1 ? "day" : "days", weeks: spec.n === 1 ? "week" : "weeks", months: spec.n === 1 ? "month" : "months" }[spec.unit];
-  return lang === "zh" ? `每 ${spec.n} ${unitZh}` : `Every ${spec.n} ${unitEn}`;
+  if (spec.kind === "every" && spec.n === 1) {
+    const unitZh = { days: "天", weeks: "周", months: "个月" }[spec.unit];
+    const unitEn = { days: "day", weeks: "week", months: "month" }[spec.unit];
+    return lang === "zh" ? `每 1 ${unitZh}` : `Every 1 ${unitEn}`;
+  }
+  return describeRecurrence(repeatSpecToRule(spec), lang);
 }
 
 export function quickDateChoices(base: Day): readonly { readonly id: string; readonly label: Words; readonly day: Day }[] {

@@ -54,15 +54,15 @@ export function attachReviewLine(ui: Screens, stay: Stay): () => void {
 
     return (): Child => {
       const row = info.value;
-      if (!row || !row.exists || !row.review || !row.state) return null;
+      if (!row || !row.exists || !row.review || !row.state || row.state === "withdrawn") return null;
       const reviewKey = row.review;
       const openDetail = ({ event }: From) => run(() => send({ by: openItem, input: { item: reviewKey } }, event));
-      const signOff = ({ event }: From) => run(
+      const approve = ({ event }: From) => run(
         () => send({
           by: approveReview,
           input: { review: reviewKey, ...(row.currentVersion ? { version: row.currentVersion } : {}) },
         }, event),
-        ["已确认通过当前版本", "Signed off on this version"],
+        ["已通过当前版本", "Approved this version"],
       );
       const markRevised = ({ event }: From) => run(
         () => send({ by: reviseReview, input: { review: reviewKey } }, event),
@@ -83,16 +83,16 @@ export function attachReviewLine(ui: Screens, stay: Stay): () => void {
         label: ["审阅状态", "Review status"],
         end: [
           (row.state === "waiting" || row.state === "revised") && [
-            h(Button, { key: "ok", tone: "main", icon: "check", label: ["确认通过", "Sign off"], onPress: signOff }),
+            h(Button, { key: "ok", tone: "main", icon: "check", label: ["通过", "Approve"], onPress: approve }),
             h(Button, { key: "back", icon: "undo-2", label: ["退回修改", "Send back"], onPress: openDetail }),
           ],
           row.state === "changed" && [
             h(Button, { key: "cmp", icon: "git-compare-arrows", label: ["查看修改", "View changes"], onPress: openDetail }),
-            h(Button, { key: "ok2", tone: "main", icon: "check", label: ["再次通过", "Sign off again"], onPress: signOff }),
+            h(Button, { key: "ok2", tone: "main", icon: "check", label: ["再次通过", "Approve again"], onPress: approve }),
           ],
           row.state === "sent-back" && [
             h(Button, { key: "rev", icon: "refresh-cw", label: ["标为已修改", "Mark revised"], onPress: markRevised }),
-            h(Button, { key: "ok", icon: "check", label: ["确认通过", "Sign off"], onPress: signOff }),
+            h(Button, { key: "ok", icon: "check", label: ["通过", "Approve"], onPress: approve }),
           ],
           row.state === "approved" && h(Button, { key: "reopen", icon: "rotate-ccw", label: ["重新打开", "Reopen"], onPress: reopen }),
           h(Button, { key: "detail", label: ["详情", "Details"], onPress: openDetail }),
