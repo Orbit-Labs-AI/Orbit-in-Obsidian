@@ -1,5 +1,5 @@
 import { fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
-import { archiveTask, deleteTask, restoreTask, tasks, type Task, type TaskKey } from "../../contracts/task.ts";
+import { archiveTask, deleteTask, restoreTask, taskRights, tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
 
 import type { Context, Look } from "../../kernel/index.ts";
@@ -126,11 +126,9 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
     }
     if (!matchedRows.length) return found;
 
-    let index: TaskIndex<Task, Task> | undefined;
-    const descendants = (row: Task) => {
-      index ??= new TaskIndex<Task, Task>(look.all(tasks), { today: localDay(context.now()) });
-      return goingWith(row, index, (one, act) => rights(context, look, look.by, one).may(act)).along;
-    };
+    const index = parentsWithChildren && matchedRows.some(m => parentsWithChildren!.has(m.row.key))
+      ? new TaskIndex<Task, Task>(look.all(tasks), { today: localDay(context.now()) })
+      : undefined;
 
     for (const { row, files, matched } of matchedRows) {
       const allowed = may(row);
@@ -145,14 +143,19 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
               : matched.length !== files.length
                 ? stay.shared
                 : null;
-      let family: readonly Task[] | undefined;
-      const children = !stays && parentsWithChildren?.has(row.key) ? () => family ??= descendants(row) : undefined;
-      const entry: Reference = {
+      const along = !stays && index && parentsWithChildren!.has(row.key)
+        ? goingWith(row, index, (one, act) => {
+          if (act === "delete") return taskRights.delete.from.includes(one.status) && may(one).yes;
+          return index.children.has(one.key) && rights(context, look, look.by, one).may(act);
+        }).along
+        : [];
+      found.push({
         id: row.key,
         title: { en: row.title, zh: row.title },
         files: matched,
-        revisions: [row.$.revision],
+        revisions: [row.$.revision, ...along.map(one => one.$.revision)],
         stays,
+        ...(along.length ? { along: along.map(one => ({ en: one.title, zh: one.title })) } : {}),
         take(tx) {
           const current = tx.get(tasks, row.key);
           if (!current) {
@@ -161,7 +164,7 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
           }
           if (current.$.revision !== row.$.revision) throw changed();
           const extra: TaskKey[] = [];
-          for (const one of children?.() ?? []) {
+          for (const one of along) {
             const sub = tx.get(tasks, one.key);
             if (!sub) {
               if (tx.deleted(tasks, one.key)) continue;
@@ -172,12 +175,7 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
           }
           tx.do(deleteTask, { tasks: [row.key, ...extra] });
         },
-      };
-      found.push(children ? {
-        ...entry,
-        get revisions() { return [row.$.revision, ...children().map(one => one.$.revision)]; },
-        get along() { return children().map(one => ({ en: one.title, zh: one.title })); },
-      } : entry);
+      });
     }
     return found;
   };
