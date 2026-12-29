@@ -7,6 +7,7 @@ import { asked, deviceAddress as address, remoteTerms } from "./mention.ts";
 const device = text(64), publicKey = text(60), agent = text(40), person = text(80), request = key("request");
 const route = shape({
   request, digest: text(80), until: moment(), comment: key("comment"), picked: flag(),
+  model: maybe(text(400)), thinking: maybe(text(80)),
   from: shape({ ...address.fields, person }), to: shape({ ...address.fields, person, agent }),
 });
 export type Route = Of<typeof route>;
