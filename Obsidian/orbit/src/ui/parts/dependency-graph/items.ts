@@ -48,26 +48,28 @@ export const Item = component({
   });
   const { at } = doing;
   return ({ id, row, beside, look, step, depth, how, chain, late, apart, collapsed, closed, facts, port }) => {
-    if (look !== "mark") doing.widths.value;
-    const say = (words: Words) => ui.say(words), known = row !== undefined, mark = look === "mark", head = look === "head", post = look === "before" || look === "after", unread = known && how.unread?.(row) === true;
-    const sign = known ? how.sign?.(row) : beside?.sign, text = known ? how.name(row) : beside?.name ?? "", opens = !mark && (known || beside?.onOpen !== undefined);
-    const said = known && !mark ? facts.map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)) : [], belongs = known && !mark ? how.belongs?.(row, apart) : null, more = known && look === "card" ? how.more?.(row) : null;
-    const line = (part: string, ...kids: unknown[]) => createElement("div", at(part), ...kids as Child[]);
-    return createElement("div", {
-      ...at("item", { look, chain, chosen: chosen.value, near: near.value === true, off: near.value === false && !chosen.value, unread, done: known && Boolean(how.done?.(row)), ...mark && { mark: id } }),
+    const say = (words: Words) => ui.say(words), known = row !== undefined, mark = look === "mark", post = look === "before" || look === "after", unread = known && how.unread?.(row) === true;
+    const sign = known ? how.sign?.(row) : beside?.sign, text = known ? how.name(row) : beside?.name ?? "", opens = known || beside?.onOpen !== undefined;
+    const about = {
+      ...at("item", { look, chain, chosen: chosen.value, near: near.value === true, off: near.value === false && !chosen.value, unread, done: known && Boolean(how.done?.(row)) }),
       role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, "aria-selected": chosen.value, "aria-expanded": collapsed === undefined ? undefined : !collapsed,
-    }, createElement("div", { ...at("cell"), role: "gridcell", "aria-colindex": step + 1 },
+    }, dot = createElement("i", at("dot"));
+    if (mark) return createElement("div", { ...about, "data-mark": id, "aria-label": late ? `${text}, ${ui.say("late")}` : text }, createElement("div", { ...at("cell"), role: "gridcell", "aria-colindex": step + 1 }, sign ?? dot, late && createElement("span", at("late"), createElement(Icon, { name: "circle-alert" }))));
+    doing.widths.value;
+    const said = known ? facts.map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)) : [], belongs = known ? how.belongs?.(row, apart) : null, more = known && look === "card" ? how.more?.(row) : null;
+    const line = (part: string, ...kids: unknown[]) => createElement("div", at(part), ...kids as Child[]);
+    return createElement("div", about, createElement("div", { ...at("cell"), role: "gridcell", "aria-colindex": step + 1 },
       !isNothing(belongs) && line("belongs", drawCell(say, belongs)),
       line("title",
-        createElement("span", at("sign"), post && createElement(Icon, { name: look === "before" ? "arrow-left" : "arrow-right" }), sign ?? (post ? null : createElement("i", at("dot")))),
-        mark ? createElement("span", { class: "orbit", "data-unseen": "" }, text) : createElement("span", { ...at("name", { whole: whole.value }), ref: title, ...opens && { "data-open": "" } }, unread && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("unread"), " "), ...known ? named(how, row, say, at("after")) as Child[] : [text]),
-        collapsed !== undefined && createElement("span", { ...at("fold"), "data-fold": id, title: undefined, "aria-hidden": "true" }, createElement(Icon, { name: collapsed ? "chevron-right" : "chevron-down" })),
+        createElement("span", at("sign"), post && createElement(Icon, { name: look === "before" ? "arrow-left" : "arrow-right" }), sign ?? (post ? null : dot)),
+        createElement("span", { ...at("name", { whole: whole.value }), ref: title, ...opens && { "data-open": "" } }, unread && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("unread"), " "), ...known ? named(how, row, say, at("after")) as Child[] : [text]),
+        collapsed !== undefined && createElement("span", { ...at("fold"), "data-fold": id, "aria-hidden": "true" }, createElement(Icon, { name: collapsed ? "chevron-right" : "chevron-down" })),
         closed > 0 && createElement("span", { ...at("closed"), role: "button", tabIndex: 0, "data-closed": id, "aria-label": ui.say(WORDS.closed).replace("{count}", String(closed)) }, createElement(Icon, { name: "circle-check" }), closed)),
-      cut.value && !whole.value && !mark && line("quiet", createElement("span", { ...at("whole"), role: "button", tabIndex: 0, "data-whole": "", onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, ui.say("whole"))),
+      cut.value && !whole.value && line("quiet", createElement("span", { ...at("whole"), role: "button", tabIndex: 0, "data-whole": "", onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, ui.say("whole"))),
       post && line("quiet", ui.say("outside")),
       said.length > 0 && line("facts", said.map(([fact, cell]) => createElement("span", { ...at("fact"), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, cell)))),
       !isNothing(more) && line("quiet", drawCell(say, more)),
-      late && createElement("span", at("late"), createElement(Icon, { name: "circle-alert" }), createElement("span", { ...at("late-words"), "data-unseen": mark ? "" : undefined }, ui.say("late")))),
-    port && !mark && createElement("i", { ...at("port"), "data-port": id, "aria-hidden": "true" }));
+      late && createElement("span", at("late"), createElement(Icon, { name: "circle-alert" }), ui.say("late"))),
+    port && createElement("i", { ...at("port"), "data-port": id, "aria-hidden": "true" }));
   };
 });

@@ -411,14 +411,10 @@
 
   .orbit-dependency-graph-late {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 0.375em;
     color: var(--orbit-crit);
     font-size: 0.875em;
-  }
-
-  .orbit-dependency-graph-late-words {
-    overflow-wrap: anywhere;
   }
 
   .orbit-dependency-graph-item[data-look="mark"] {
@@ -428,17 +424,11 @@
   }
 
   .orbit-dependency-graph-item[data-look="mark"] > .orbit-dependency-graph-cell {
-    padding-block-start: calc(var(--orbit-port) - 0.8em);
-  }
-
-  .orbit-dependency-graph-item[data-look="mark"] .orbit-dependency-graph-title,
-  .orbit-dependency-graph-item[data-look="mark"] .orbit-dependency-graph-late {
-    justify-content: center;
-  }
-
-  .orbit-dependency-graph-item[data-look="mark"] .orbit-dependency-graph-sign {
+    display: grid;
+    place-items: center;
+    grid-auto-rows: 1.6em;
     inline-size: 1em;
-    background: transparent;
+    margin-block-start: calc(var(--orbit-port) - 0.8em);
   }
 
   .orbit-dependency-graph-marks {
@@ -452,9 +442,6 @@
     inline-size: 1em;
   }
 
-  .orbit-dependency-graph-marks > .orbit-dependency-graph-item[data-look="mark"]:nth-child(n + 2) > .orbit-dependency-graph-cell {
-    padding-block-start: 0;
-  }
 
   .orbit-dependency-graph-marks[data-names] {
     display: block;

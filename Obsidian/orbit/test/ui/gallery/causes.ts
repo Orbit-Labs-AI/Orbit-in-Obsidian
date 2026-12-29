@@ -65,6 +65,13 @@ export const few: CausesMap = {
       { is: "outside", key: "before U-111", task: "U-111", side: "before", from: 1, to: 1, row: 3, rows: 1 }, { is: "outside", key: "after U-090", task: "U-090", side: "after", from: 4, to: 4, row: 2, rows: 1 }] } }] } }] }],
   lines: [line("U-006", "U-007", { deciding: true }), line("U-007", "U-008", { deciding: true }), line("U-008", "U-009", { deciding: true, late: true }), line("U-010", "U-011"), line("U-011", "U-012"), line("U-012", "U-009"), line("U-006", "U-013"), line("U-111", "U-013", { source: "before U-111" }), line("U-013", "U-090", { target: "after U-090" }), line("U-010", "U-008")],
 };
+const unfinished = all.tasks.filter(task => task.status !== "done" && task.status !== "canceled");
+/** So many open tasks in one project and 37 steps, each waiting for one or two of the step before: the most that a map is asked to show. */
+export const crowd = (count: number, steps = 37): { readonly map: CausesMap; readonly rows: readonly Task[] } => {
+  const id = (at: number) => `C-${at}`, rows = Array.from({ length: count }, (_, at): Task => { const { parent, blockedBy, ...task } = unfinished[at % unfinished.length]!; return { ...task, id: id(at), title: `${at + 1} · ${task.title}` }; });
+  const lines = rows.flatMap((_, at) => at % steps === 0 ? [] : [line(id(at - 1), id(at), { deciding: at < steps, late: at % 11 === 0 }), ...at > steps && at % 3 === 0 ? [line(id(at - steps - 1), id(at))] : []]);
+  return { rows, map: { steps, faults: [], lines, projects: [{ project: "guide", anyTime: [], closed: [], groups: [{ key: "crowd", goals: [{ task: id(steps - 1), row: 0, parts: { done: 0, all: 0 }, chain: rows.slice(0, steps).map(task => task.id), days: null }], flow: { rows: Math.ceil(count / steps), anyTime: [], items: rows.map((_, at) => item([id(at), at % steps + 1, Math.floor(at / steps)])) } }] }] } };
+};
 const loop: readonly MapFault[] = [
   { is: "loop", path: ["U-051", "U-131", "U-125", "U-051"], via: ["waitsFor", "partOf", "waitsFor"], cut: { kind: "blocks", from: "U-131", to: "U-051" } }, { is: "duplicate", task: "U-109" },
 ];

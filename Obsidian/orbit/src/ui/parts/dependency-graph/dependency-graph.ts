@@ -73,7 +73,7 @@ export const DependencyGraph = component({
   const sheet = derived(() => sheetOf(map.value, open.value)), found = derived(() => waysOf(sheet.value, map.value, parentOf)), marksOnly = derived(() => named.value.length === 1 && sheet.value.steps > 1);
   const tracks = derived(() => tracksOf(wide.value, sheet.value.steps, open.value, found.value.beside, marksOnly.value)), heads = derived(() => new Set(sheet.value.pieces.flatMap(piece => piece.is === "frame" || piece.is === "project" || piece.is === "band" ? [piece.row] : [])));
   const below = (row: number) => { const lanes = found.value.below.get(row); return lanes === undefined ? heads.value.has(row) ? 0.375 : SPACE : SPACE + (lanes - 1) * LANE; };
-  const rows = long(ui, derived(() => sheet.value.rows), { guess: derived(() => em.value * ROW_EM), more: 3 }), geometry = derived((): Geometry => ({ em: em.value, tracks: tracks.value, top: rows.top, below }));
+  const rows = long(ui, derived(() => sheet.value.rows), { guess: derived(() => em.value * ROW_EM), more: 2 }), geometry = derived((): Geometry => ({ em: em.value, tracks: tracks.value, top: rows.top, below }));
 
   const chain = derived(() => new Set(sheet.value.pieces.flatMap(piece => piece.is === "goal" ? piece.goal.chain : [])));
   /** Where a line has no place for its own sign, the task says that it is due too early. */
@@ -100,6 +100,7 @@ export const DependencyGraph = component({
   const element = (id: string) => root.current?.querySelector<HTMLElement>(`[data-id="${ground.win.peek().CSS.escape(id)}"]`) ?? undefined;
   const stepOf = ({ piece, step }: Stop) => piece && step >= 1 && step <= sheet.peek().steps && piece.is !== "frame" && piece.is !== "fault" ? step : null;
 
+  const firstNow = () => stops.peek().find(one => one.step === 1 && one.piece && one.piece.is !== "frame" && one.piece.is !== "fault");
   const asks = (steps: readonly number[]) => { asked.value = steps; };
   /** The next steps that are closed on this side; what can be done now stays where it is. */
   const turn = (way: 1 | -1) => {
@@ -121,6 +122,7 @@ export const DependencyGraph = component({
       go(id);
     });
   });
+  const letGo = (id: string) => { props.peek().chosen.value = null; steps.to(places.peek().get(id) ?? steps.here()); };
   const choose = (id: string) => { const { chosen } = props.peek(); if (chosen.peek() === id) go(id); else chosen.value = id; };
   const openIt = (id: string, beside: boolean) => { const { onOpen, other } = props.peek(), row = byId.peek().get(id), stop = stopOf(id); if (row !== undefined) onOpen?.(row, beside); else other(stop?.piece?.is === "outside" ? stop.piece.task : id).onOpen?.(beside); };
   const enter = (id: string, beside: boolean) => {
@@ -164,7 +166,7 @@ export const DependencyGraph = component({
         case "ArrowLeft": if (frame && !frame.collapsed) onCollapse(id, true); else across(stop, -1); return true;
         case "ArrowDown": upright(stop, 1); return true;
         case "ArrowUp": upright(stop, -1); return true;
-        case "Home": { const first = stops.peek().find(one => one.step === 1 && one.piece && one.piece.is !== "frame" && one.piece.is !== "fault"); if (first) to(first.id); return true; }
+        case "Home": { const first = firstNow(); if (first) to(first.id); return true; }
         case "End": { const list = sheet.peek().pieces.filter(piece => piece.is === "goal"), goal = list.find(piece => piece.last >= stop.row) ?? list.at(-1); if (goal) to(stopOf(goal.goal.task) ? goal.goal.task : goal.goal.chain.at(-1) ?? id); return true; }
         case " ": if (stop.piece && stop.piece.is !== "ended") choose(id); else enter(id, false); return true;
         case "Escape": if (chosen.peek() === null) return false; chosen.value = null; return true;
@@ -236,6 +238,7 @@ export const DependencyGraph = component({
     }
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }
     if (!rows.body.current) return;
+    if (steps.current.peek() === null) steps.current.value = (stopOf(chosen.peek()) ?? firstNow())?.id ?? null;
     steps.settle();
     putBack();
   });
@@ -243,6 +246,8 @@ export const DependencyGraph = component({
 
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
   const doing: Doing = { at, here, chosen, widths: derived(() => tracks.value.css), near: derived(() => chosen.value === null ? null : props.value.near.value) }, how = steady<How>(() => { const { name, title, sign, after, more, belongs, facts, unread, done } = props.value; return { name, title, sign, after, more, belongs, facts, unread, done }; });
+  /** A goal says its dates at the end of its line, so its frame doesn't say them again. */
+  const dated = derived(() => how.value.facts.filter(fact => fact.end)), undated = derived(() => how.value.facts.filter(fact => !fact.end));
   const isOn = (way: Way) => { const set = doing.near.value, id = chosen.value, touches = (piece: Piece) => piece.is === "goal" || (piece.is === "card" || piece.is === "frame" ? id === piece.task || set!.has(piece.task) : piece.is === "marks" && piece.tasks.some(task => id === task || set!.has(task))); return set === null ? null : way.lines.length ? way.lines.some(({ from, to }) => (id === from || set.has(from)) && (id === to || set.has(to))) : touches(way.source) && touches(way.target); };
 
   const onClick = (event: MouseEvent) => {
@@ -257,22 +262,22 @@ export const DependencyGraph = component({
   };
 
   const axis = () => {
-    const { open, left, right, css } = tracks.value, { steps: count, counts } = sheet.value, list = [...open].sort((a, b) => a - b), cell = (id: string, step: number, column: string, states: Record<string, boolean>, ...kids: unknown[]) => createElement("div", { ...at("step", states), key: id, "data-id": id, role: "button", tabIndex: here.value === id ? 0 : -1, style: { gridColumn: column } }, ...kids as Child[]);
+    const { open, left, right, css } = tracks.value, { steps: count, counts } = sheet.value, list = [...open].sort((a, b) => a - b), cell = (id: string, step: number, column: string, states: Record<string, boolean>, ...kids: unknown[]) => createElement("div", { ...at("step", states), key: id, "data-id": id, role: "columnheader", "aria-expanded": states.open, tabIndex: here.value === id ? 0 : -1, style: { gridColumn: column } }, ...kids as Child[]);
     const wideAt = (step: number) => right[step]! - left[step]!, name = (step: number) => ui.say(step === 1 ? "now" : fill(WORDS.step, { n: step })), arrow = (way: 1 | -1) => createElement("span", { ...at("turn"), "data-turn": way, role: "img", "aria-label": ui.say(way > 0 ? "later" : "earlier") }, createElement(Icon, { name: way > 0 ? "chevron-right" : "chevron-left" }));
     const steps = Array.from({ length: count }, (_, index) => {
       const step = index + 1, stands = open.has(step), more = named.value.some(other => other > list.at(-1)!) && step === list.at(-1), before = step === (list.find(one => one > 1) ?? 1) && named.value.some(other => other < step && !open.has(other));
       return cell(stepId(step), step, cells(step, step), { open: stands }, before && arrow(-1), stands || wideAt(step) >= 4.5 ? [createElement("span", at("step-name"), name(step)), createElement("span", at("count"), counts[step])] : wideAt(step) >= 1 ? createElement("span", at("step-name"), step) : createElement("span", { class: "orbit", "data-unseen": "" }, name(step)), more && arrow(1));
     });
-    return createElement("div", { ...at("axis"), role: "row", style: { gridTemplateColumns: css } }, createElement("div", { ...at("ended-name"), style: { gridColumn: cells(0, 0) } }, wideAt(0) >= 2.5 && ui.say("ended")), steps, cell(GOALS, count + 1, cells(count + 1, count + 1), { goal: true }, createElement("span", at("step-name"), ui.say("goals"))));
+    return createElement("div", { ...at("axis"), role: "row", style: { gridTemplateColumns: css } }, createElement("div", { ...at("ended-name"), role: "columnheader", style: { gridColumn: cells(0, 0) } }, createElement("span", { class: "orbit", "data-unseen": wideAt(0) >= 2.5 ? undefined : "" }, ui.say("ended"))), steps, cell(GOALS, count + 1, cells(count + 1, count + 1), { goal: true }, createElement("span", at("step-name"), ui.say("goals"))));
   };
 
   const item = (id: string, look: Look, piece: Piece, more: { readonly key?: string; readonly task?: string; readonly closed?: number; readonly collapsed?: boolean; readonly port?: boolean } = {}) => {
-    const { other, parent, ties } = props.value, task = more.task ?? id, row = byId.value.get(task), all = how.value.facts, goal = look === "head" && sheet.value.places.has(`goal ${task}`);
-    return createElement(Item, { key: more.key ?? id, id, row, beside: row === undefined ? other(task) : null, look, step: piece.from, depth: piece.depth, how: how.value, doing, chain: chain.value.has(task) && look !== "head", late: late.value.has(task), apart: row !== undefined && ![null, piece.within].includes(parent?.(row) ?? null), ...more.collapsed !== undefined && { collapsed: more.collapsed }, closed: more.closed ?? 0, facts: goal ? all.filter(fact => !fact.end) : all, port: ties !== undefined && row !== undefined && piece.is !== "fault" && (look === "card" || look === "head") });
+    const { other, parent, ties } = props.value, task = more.task ?? id, row = byId.value.get(task), goal = look === "head" && sheet.value.places.has(`goal ${task}`);
+    return createElement(Item, { key: more.key ?? id, id, row, beside: row === undefined ? other(task) : null, look, step: piece.from, depth: piece.depth, how: how.value, doing, chain: chain.value.has(task) && look !== "head", late: late.value.has(task), apart: row !== undefined && ![null, piece.within].includes(parent?.(row) ?? null), ...more.collapsed !== undefined && { collapsed: more.collapsed }, closed: more.closed ?? 0, facts: goal ? undated.value : how.value.facts, port: ties !== undefined && row !== undefined && piece.is !== "fault" && (look === "card" || look === "head") });
   };
 
   const goalCell = ({ goal }: PieceOf<"goal">) => {
-    const { task, parts, chain, days } = goal, shown = sheet.value.tasks.get(task), row = byId.value.get(task), told = shown?.is === "frame" || shown?.is === "card" && open.value.has(shown.from), dates = row === undefined ? [] : how.value.facts.filter(fact => fact.end).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
+    const { task, parts, chain, days } = goal, shown = sheet.value.tasks.get(task), row = byId.value.get(task), told = shown?.is === "frame" || shown?.is === "card" && open.value.has(shown.from), dates = row === undefined ? [] : dated.value.map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
     return [createElement("i", { ...at("ring"), "aria-hidden": "true" }), createElement("div", at("goal-says"),
       !told && createElement("span", { ...at("name"), "data-open": "" }, nameOf(task)), dates.map(([fact, cell]) => createElement("span", { ...at("goal-date"), key: fact.id }, drawCell(ui.say, cell))),
       parts.all > 1 && createElement("span", at("quiet"), ui.say([`${parts.done}/${parts.all} 项`, `${parts.done} of ${parts.all}`])), chain.length > 1 && createElement("span", at("quiet"), ui.say(counted(chain.length, "步", "step", "steps"))), days !== null && createElement("span", at("quiet"), ui.say(counted(days, "个工作日", "working day", "working days"))))];
@@ -325,7 +330,7 @@ export const DependencyGraph = component({
   return ({ label, rows: list, map, empty, chosen: choice, explains, narrow }) => {
     const id = choice.value, small = room.value > 0 && room.value < NARROW, nothing = !map.projects.length && !map.faults.length, beside = room.value >= BESIDE, explained = id !== null && !small && !nothing;
     const guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard }), acts: readonly ToolbarAction[] = [
-      ...id !== null && (() => { const row = byId.value.get(id); return row !== undefined && props.value.actions?.(row).length; })() ? [{ id: "\nactions", icon: "ellipsis", label: WORDS.actions, onPress: ({ at: from, event }: { at: Element; event: Event }) => menuOf(id, from, event) }] : [], { id: "\nclose", icon: "x", label: WORDS.close, onPress: () => { choice.value = null; } }];
+      ...id !== null && (() => { const row = byId.value.get(id); return row !== undefined && props.value.actions?.(row).length; })() ? [{ id: "\nactions", icon: "ellipsis", label: WORDS.actions, onPress: ({ at: from, event }: { at: Element; event: Event }) => menuOf(id, from, event) }] : [], { id: "\nclose", icon: "x", label: WORDS.close, onPress: () => letGo(id!) }];
     return createElement("div", { ...at(undefined, { beside: explained && beside, chosen: explained, narrow: small }), ref: root, role: "group", "aria-labelledby": ui.id("label"), style: { blockSize: small || nothing ? null : `${high.value}px`, "--orbit-port": `${PORT}em`, "--orbit-high": `${high.value}px` } },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       nothing ? createElement("div", at("empty"), drawCell(ui.say, empty)) : small ? narrow() : [
@@ -333,7 +338,7 @@ export const DependencyGraph = component({
           onContextMenu: (event: MouseEvent) => { const at = (event.target as Element).closest<HTMLElement>("[data-id]"); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); menuOf(at.dataset.id!, at, event); } },
           onAuxClick: (event: MouseEvent) => { const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id; if (event.button === 1 && id !== undefined && stopOf(id)?.piece) openIt(id, true); },
         }, guard(steps.before), wide.value > 0 && axis(), createElement("div", { ...at("scroller"), ref: scroller }, plane()), guard(steps.after)),
-        explained && createElement("aside", { ...at("explains"), key: "explains", "aria-label": nameOf(id) }, createElement("div", at("acts"), createElement(Toolbar, { label: asWritten(nameOf(id)), actions: acts })), createElement("div", at("says"), explains(id))),
+        explained && createElement("aside", { ...at("explains"), key: "explains", "aria-label": nameOf(id), onKeyDown: (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); letGo(id); } } }, createElement("div", at("acts"), createElement(Toolbar, { label: asWritten(nameOf(id)), actions: acts })), createElement("div", at("says"), explains(id))),
       ]);
   };
 });
