@@ -2,8 +2,26 @@ import assert from "node:assert/strict";
 import { moves, remains } from "../checks.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Proof } from "../kit/prove.ts";
+import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
+
+/** The time after which a field stores by itself, in the proofs where it passes only when they say so: a busy machine changes no order then. */
+const OWN_TIME = 4_321;
+async function ownTime(screen: Screen) {
+  type Held = { pass(): void; end(): void };
+  await screen.run((ms: number) => {
+    const { setTimeout: start, clearTimeout: stop } = window, held = new Map<number, () => void>();
+    let last = 0;
+    window.setTimeout = ((run: () => void, after?: number) => { if (after !== ms) return start(run, after); held.set(last -= 1, run); return last; }) as typeof window.setTimeout;
+    window.clearTimeout = ((one?: number) => { if (!held.delete(one!)) stop(one); }) as typeof window.clearTimeout;
+    Object.assign(window, { ownTime: { pass() { for (const [one, run] of [...held]) { held.delete(one); run(); } }, end() { window.setTimeout = start; window.clearTimeout = stop; } } });
+  }, OWN_TIME);
+  return {
+    pass: async () => { await screen.run(() => { (window as unknown as { ownTime: Held }).ownTime.pass(); }); await screen.rest(40); },
+    end: () => screen.run(() => { const own = window as unknown as { ownTime?: Held }; own.ownTime!.end(); delete own.ownTime; }),
+  };
+}
 
 export const fields: readonly Proof[] = [
   { name: "plain field on rebind saves the first task only and shows the second one untouched", async run({ screen }) {
@@ -874,19 +892,21 @@ export const fields: readonly Proof[] = [
     const left = await seen();
     assert.deepEqual(left.tried, [`first: ${left.shown}`], "a press elsewhere ends the composition, and what stands then is stored once");
 
-    await begin(false, 150);
+    const time = await ownTime(screen);
+    await begin(false, OWN_TIME);
     await edit();
     await screen.compose("zhong");
-    await screen.rest(320);
+    await time.pass();
     assert.deepEqual((await seen()).tried, [], "a time that ran before rests while one composes");
     await screen.type("中");
-    await screen.rest(320);
+    await time.pass();
     assert.deepEqual((await seen()).tried, ["first: one-a中"]);
+    await time.end();
     await screen.run(() => { delete (window as unknown as { whose?: unknown }).whose; });
   } },
   { name: "letters that an input method leaves behind when the window loses the focus are stored only once the person has come back to them", async run({ screen }) {
     type Bench = { tried: string[]; mount: { end(): void } };
-    const input = "#behind input";
+    const input = "#behind input", time = await ownTime(screen);
     /** The window goes, and the field stays the active one. */
     const goAway = () => screen.run((input: string) => { const field = document.querySelector(input)!; field.dispatchEvent(new FocusEvent("blur")); field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); }, input);
     const begin = async (debounceMs: number) => {
@@ -905,34 +925,35 @@ export const fields: readonly Proof[] = [
       await goAway();
       /** Only then does Chrome end the composition, with its bare letters. */
       await screen.type("zhong");
-      await screen.rest(260);
+      await time.pass();
       assert.deepEqual(await seen(), { tried: [], shown: "one-azhong" }, `the window is left, ${debounceMs} ms`);
     };
     const seen = () => screen.run((input: string) => ({ tried: [...(window as unknown as { behind: Bench }).behind.tried], shown: document.querySelector<HTMLInputElement>(input)?.value ?? null }), input);
 
-    for (const debounceMs of [0, 150]) {
+    for (const debounceMs of [0, OWN_TIME]) {
       await begin(debounceMs);
       await goAway();
-      await screen.rest(260);
+      await time.pass();
       assert.deepEqual((await seen()).tried, [], "left a second time without a change");
       for (let letter = 0; letter < 5; letter += 1) await screen.key("Backspace");
       await screen.type("中");
-      if (debounceMs) await screen.rest(320); else await screen.key("Tab");
+      if (debounceMs) await time.pass(); else await screen.key("Tab");
       await screen.rest(40);
       assert.deepEqual(await seen(), { tried: ["one-a中"], shown: "one-a中" }, `he goes on, ${debounceMs} ms`);
 
       for (const leaves of ["Enter", "press"] as const) {
         await begin(debounceMs);
         if (leaves === "Enter") await screen.key("Enter"); else await screen.click(await screen.at("#behind button"));
-        await screen.rest(260);
+        await time.pass();
         assert.deepEqual(await seen(), { tried: ["one-azhong"], shown: "one-azhong" }, `${leaves} takes the letters as they stand, ${debounceMs} ms`);
       }
 
       await begin(debounceMs);
       await screen.run(() => { (window as unknown as { behind: Bench }).behind.mount.end(); });
-      await screen.rest(260);
+      await time.pass();
       assert.deepEqual((await seen()).tried, ["one-a"], `the field goes, ${debounceMs} ms`);
     }
+    await time.end();
     await screen.run(() => { delete (window as unknown as { behind?: unknown }).behind; });
   } },
   { name: "Escape and a button that decides give up a plain field from the press down, also when its own time to save comes before the release", async run({ screen }) {
@@ -963,12 +984,13 @@ export const fields: readonly Proof[] = [
       assert.deepEqual([await tried(), await screen.run((input: string) => document.querySelector<HTMLInputElement>(input)!.value, input)], [["Kept-draft"], "Kept-draft"], leave);
     }
 
+    const time = await ownTime(screen);
     for (const [where, after] of [[".orbit-field-frame-reset button", ["default"]], [".orbit-plain-field-clear button", [""]]] as const) for (const inside of [true, false]) {
-      await begin(false, 300);
+      await begin(false, OWN_TIME);
       await edit();
       const spot = await screen.at(`#down ${where}`);
       await mouse("mousePressed", spot);
-      await screen.rest(420);
+      await time.pass();
       assert.deepEqual(await tried(), [], "nothing is stored between press and release");
       const end = inside ? spot : { x: 900, y: 700 };
       if (!inside) await mouse("mouseMoved", end);
@@ -976,6 +998,7 @@ export const fields: readonly Proof[] = [
       await screen.rest(60);
       assert.deepEqual(await tried(), inside ? after : ["Kept-draft"], `${where}, released ${inside ? "on it" : "elsewhere"}`);
     }
+    await time.end();
     await screen.run(() => { delete (window as unknown as { down?: unknown }).down; });
   } },
   { name: "a press that decides about a plain field gives up what was typed and never saves it first, also when a default is refused", async run({ screen }) {
