@@ -4,7 +4,7 @@ import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { kernel, localDisk, type Host } from "./kernel.ts";
-import { busy, changed, failed, lost, type Tell } from "./messages.ts";
+import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { guarded, offline, recover } from "./storage.ts";
@@ -121,8 +121,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     catch { userName = undefined; }
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
-    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true);
+    const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const identity = await device(local, async (id, why) => {
       await memory.registration?.remember(id);

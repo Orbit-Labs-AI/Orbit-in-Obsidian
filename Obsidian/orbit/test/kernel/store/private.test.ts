@@ -415,15 +415,37 @@ test("a second person opens an empty device and leaves the first person's work i
   await back.orbit.close();
 });
 
-for (const anonymous of ["me", "a".repeat(32)]) test(`only the first named owner inherits ${anonymous} on this device`, async () => {
-  const solo = await start({}, false, anonymous);
+for (const [anonymous, teamFirst] of [["me", false], ["a".repeat(32), true]] as const) test(`only the first named owner inherits ${anonymous} on this device`, async () => {
+  const solo = await start({ privacy: { tell() {} } }, teamFirst, anonymous);
   const note = await solo.me.call(write, secret);
   await solo.orbit.close();
-  const here = { disk: solo.disk, local: solo.local, device: { id: solo.orbit.store.device } };
+  const here = { disk: solo.disk, local: solo.local, device: { id: solo.orbit.store.device }, privacy: { tell: (words: { en: string }) => assert.doesNotMatch(words.en, /hidden/) } };
   for (const person of ["alice", "ben", "alice"]) {
     const team = await start(here, true, person);
     assert.equal(team.me.get(notes, note.out)?.title, person === "alice" ? secret.title : undefined);
+    assert.deepEqual((await team.orbit.health()).aside, []);
     await team.orbit.close();
+  }
+});
+
+test("an ownerless team upgrade keeps the root; a broken owner file cannot give that root away", async () => {
+  const disk = new Disk(), local = new Disk(), host = { disk, local, device: { id: "desk" } };
+  await local.write("kernel/old-device-data", "unsent");
+  const ann = await start(host, true, "ann");
+  assert.equal(await ann.orbit.host.local.read("kernel/old-device-data"), "unsent");
+  await ann.orbit.close();
+  const head = local.data.get("kernel/head.json")!;
+  for (const lost of [false, true]) {
+    local.data.set("owner.json", "{");
+    if (lost) local.data.delete("kernel/head.json");
+    const ben = await start(host, true, "ben");
+    assert.equal(await ben.orbit.host.local.read("kernel/old-device-data"), undefined);
+    await ben.orbit.close();
+    assert.equal(local.data.get("kernel/head.json"), lost ? undefined : head);
+    const back = await start(host, true, "ann");
+    assert.equal(await back.orbit.host.local.read("kernel/old-device-data"), lost ? undefined : "unsent");
+    await back.orbit.close();
+    assert.equal(local.data.get("kernel/old-device-data"), "unsent");
   }
 });
 
@@ -459,7 +481,7 @@ test("two offline solo groups remain linked if the image is lost before signing 
 });
 
 test("solo devices witness each other only in private acts and an unknown profile gets no access", async () => {
-  const phone = await start({}, false, "phone");
+  const phone = await start({}, false, "f".repeat(32));
   const note = await phone.me.call(write, secret);
   await phone.orbit.close();
   const disk = phone.disk.fork(), mac = await start({ disk }, false, "mac");

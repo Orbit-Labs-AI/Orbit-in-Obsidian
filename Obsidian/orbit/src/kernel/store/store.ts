@@ -1,7 +1,7 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
-import { writeWhole, type Host } from "./host.ts";
+import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
@@ -15,7 +15,7 @@ type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
 type File = [name: string, holds: string | null, length: number, joined?: number];
 export interface Head {
-  v: 1; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
+  v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
   personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
   catalog?: string; files: File[]; unread: [string, string][]; incoming: [Act, boolean][]; blocked: [Act, boolean][];
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
@@ -26,11 +26,8 @@ const DELTA = 200;
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
 
 export async function memory(host: Host): Promise<Head | undefined> {
-  const text = await host.local.read(HEAD);
-  if (text === undefined) return;
-  const head = JSON.parse(text) as Head;
-  if (head?.v !== 1 || typeof head.device !== "string") throw new Refusal("failed", "the device image is not readable");
-  return head;
+  const head = decoded(await host.local.read(HEAD));
+  if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
 }
 
 class Live {
@@ -199,11 +196,14 @@ export class Store {
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined);
   }
 
+  #base: File[] = [];
   async verified(head: Head | undefined): Promise<Head | undefined> {
-    if (!head?.personal) return head;
-    let ids: unknown;
-    try { ids = JSON.parse(await this.#host.local.read(head.personal.ids) ?? "null"); } catch { return; }
+    if (!head) return;
+    const base = head.catalog ? decoded(await this.#host.local.read(head.catalog)) : [];
+    const ids = head.personal ? decoded(await this.#host.local.read(head.personal.ids)) : [];
+    if (!Array.isArray(base) || !base.every(row => Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "string")) return;
     if (!Array.isArray(ids) || !ids.every(id => typeof id === "string")) return;
+    this.#base = base;
     this.#order.privateIds = new Set(ids);
     return head;
   }
@@ -228,11 +228,11 @@ export class Store {
     order.seen = Seen.from(head.seen);
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
-    const base: File[] = head.catalog ? JSON.parse(await this.#host.local.read(head.catalog) ?? "[]") : [];
-    for (const [name, holds, length, joined] of [...base, ...head.files]) {
+    for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
       if (holds === null) this.log.files.delete(name);
       else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined !== undefined && { joined }) });
     }
+    this.#base = [];
     for (const [name] of head.files) this.log.changed.add(name);
     for (const [name, reason] of head.unread) this.log.unread.set(name, reason);
     for (const one of head.incoming) this.#incoming.push(one);
@@ -594,7 +594,7 @@ export class Store {
       this.#indexed = this.#privateIds.size;
     }
     const head: Head = {
-      v: 1, device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
+      v: 1, owner: this.person, ...(this.log.linked && { author: this.log.linked }), device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
       ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
@@ -650,6 +650,6 @@ export class Store {
     const held = this.#held(), seen = this.#order.seen;
     const lost = [...seen.runs(), ...this.log.origins.runs()].filter(run => !held.covers(...run)).map(([writer, from, to]) => `${writer}:${from}-${to}`);
     const missing = [...new Set([...seen.gaps(), ...this.#missing, ...this.#order.waiting.keys(), ...lost])];
-    return { unread: [...this.log.unread], missing, unwritten: this.log.waiting };
+    return { unread: this.log.reported, missing, unwritten: this.log.waiting };
   }
 }

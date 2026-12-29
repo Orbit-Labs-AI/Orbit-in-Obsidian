@@ -36,29 +36,26 @@ export interface Carrier {
   nudge(): void;
 }
 
-export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: string[] }
+export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: string[]; readonly other?: true }
 
-export async function profile(local: Disk, person: string, solo: boolean, assigned: boolean): Promise<Profile> {
-  const key = "owner.json", raw = await local.read(key);
-  const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
-  const old = !raw && JSON.parse(await local.read("kernel/head.json") ?? "null");
-  const prior = old?.personal?.owner ?? old?.more?.soloPerson;
-  const root = raw ? JSON.parse(raw) : prior && { prefix: "", person: prior, solo: old.more?.soloPerson === prior };
-  if (root && !raw) await writeWhole(local, key, JSON.stringify(root));
-  if (root?.person === person) return root;
-  if (root?.solo && anonymous(root.person) && !solo && !anonymous(person)) {
-    const head = JSON.parse(await local.read("kernel/head.json") ?? "null");
-    const mine = { prefix: "", person, author: root.person, groups: head?.personal?.groups ?? [] };
-    await writeWhole(local, key, JSON.stringify(mine));
-    return mine;
-  }
+export const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
+export function decoded(raw?: string) {
+  try { return JSON.parse(raw ?? "null"); } catch { return null; }
+}
+
+export async function profile(local: Disk, person: string, solo: boolean, assigned: boolean, hasDevice = false): Promise<Profile> {
+  const key = "owner.json", raw = await local.read(key), saved = decoded(raw);
   const prefix = "people/p-" + encodeURIComponent(person) + "/";
-  if (!root) {
-    const mine = { prefix: solo || !assigned || anonymous(person) ? "" : prefix, person, solo };
-    await writeWhole(local, key, JSON.stringify(mine));
-    return mine;
-  }
-  return { prefix };
+  if (saved?.person === person && (saved.prefix === "" || saved.prefix === prefix)) return saved;
+  const head = !saved?.person || anonymous(saved.person) ? decoded(await local.read("kernel/head.json")) : null;
+  const prior = saved?.person ?? head?.owner ?? head?.personal?.owner ?? head?.more?.soloPerson;
+  const claim = prior && anonymous(prior) && !anonymous(person);
+  if (prior ? prior !== person && !claim : raw !== undefined) return { prefix, other: true };
+  const root = prior || head || hasDevice || solo || !assigned || anonymous(person) || (await local.list("kernel")).length;
+  const author = claim ? prior : head?.author;
+  const mine = { prefix: root ? "" : prefix, person, ...(author && { author, groups: head?.personal?.groups ?? [] }) };
+  await writeWhole(local, key, JSON.stringify(mine));
+  return mine;
 }
 
 export function within(disk: Disk, prefix: string): Disk {

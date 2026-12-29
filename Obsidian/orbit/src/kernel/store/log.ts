@@ -1,5 +1,5 @@
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
-import { writeWhole, type Host } from "./host.ts";
+import { anonymous, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
@@ -9,6 +9,7 @@ const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]
 async function discard(disk: Host["disk"], name: string): Promise<void> {
   if (await disk.read(name) !== undefined) await disk.remove(name);
 }
+const HIDDEN = "not-allowed: another person’s private work";
 const MANY = 16;
 const ORIGIN = "kernel/origin.";
 const FULL = 512 * 1024;
@@ -64,6 +65,7 @@ export class Log {
   #carried(writer: Writer): boolean { return writer !== this.personal || this.privacy.carried; }
   readonly files = new Map<string, File>();
   readonly unread = new Map<string, string>();
+  get reported() { return [...this.unread].filter(([, reason]) => !reason.startsWith(HIDDEN)); }
   readonly #joined = new Set<string>();
   readonly changed = new Set<string>();
   copied = false;
@@ -187,7 +189,7 @@ export class Log {
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
-    let newer = 0, start = 0, foreign = false;
+    let newer = 0, start = 0, foreign = "";
     const decoded = lines.map(readLine);
     for (const [i, seal] of decoded.entries()) {
       if (seal === "newer") newer++;
@@ -198,7 +200,7 @@ export class Log {
       for (let j = begin; j < i; j++) {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-        if (writer === this.personal && !this.#belongs(entry)) { foreign = true; continue; }
+        if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
         acts.push(entry);
         if (seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
@@ -209,7 +211,7 @@ export class Log {
       start = i + 1;
     }
     for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
-    const warning = [foreign && "not-allowed: another person’s private work", damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
+    const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
       newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
     return { acts, warning, text };
   }
@@ -274,7 +276,7 @@ export class Log {
     const unknown = [...this.unread].filter(([, why]) => why.startsWith("not-allowed:")).map(([path]) => path);
     if (!unknown.length) return;
     if (before !== this.groups.size) yield* this.look(unknown);
-    else if (!this.#warned) {
+    else if (!this.#warned && unknown.some(path => !this.unread.get(path)!.startsWith(HIDDEN))) {
       this.#warned = true;
       this.#host.privacy?.tell?.({
         en: "Some work in Orbit/private/ is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.",

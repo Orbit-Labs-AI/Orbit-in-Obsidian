@@ -241,7 +241,7 @@ export class Orbit {
   static async open(host: Host, modules: readonly Module[], setup: Setup): Promise<Orbit> {
     const opening = slot(Orbit.#homes, host.local, async () => {
       const account = host.profile ?? await profile(host.local, setup.person ?? "me", setup.workspace.kind === "solo", !!host.device);
-      const home: Host = account.prefix && !host.profile ? Object.create(host, { local: { value: within(host.local, account.prefix) } }) : host;
+      const home: Host = account.prefix && !host.profile ? Object.create(host, { local: { value: within(host.local, account.prefix) }, profile: { value: account } }) : host;
       let head = await memory(home);
       const device = home.device?.id ?? head?.device ?? home.random(10);
       if (head && device !== head.device) {
@@ -265,7 +265,7 @@ export class Orbit {
   async #open(head: Head | undefined): Promise<void> {
     const had = head?.more as Kept | undefined;
     this.#active = had?.active;
-    this.#soloPerson = this.#workspace.kind === "solo" ? this.person : had?.soloPerson;
+    this.#soloPerson = this.#workspace.kind === "solo" || this.store.log.linked && (!had?.soloPerson || had.soloPerson === this.store.log.linked) ? this.person : had?.soloPerson;
     await this.#follows.restore(had?.follows);
     for (const id of had?.sound ?? []) this.#sound.add(id);
     await this.store.open(head, (): Kept => ({
