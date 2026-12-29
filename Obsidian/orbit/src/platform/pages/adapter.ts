@@ -419,7 +419,7 @@ export function createObsidianPages(options: {
     },
     panesOf: path => collectOpen(path).map(({ owner, cm }) => isCard(owner) ? cardPane(owner, cm) : viewPane(owner, cm)),
     looseOf,
-    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
+    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ pane: view.editor?.cm, base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
     outlived: options.outlived,
@@ -595,16 +595,17 @@ export function createObsidianPages(options: {
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
     if (options.protection.excluded(file.path, { is: "typed" })) return await native.apply(owner, args);
     owner.lastSavedData = before;
+    const pane = isCard(owner) ? editorOfCard(owner) : (owner as InternalMarkdownView).editor?.cm;
     const modify = async () => {
       if (isGone(file)) return;
       const isCard = cards.has(owner as Card);
       if (isCard || (owner.file === file && shows(owner, normalizeVaultPath(file.path)))) {
-        if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before) : engine.saveOpen(file.path))) saveLater(owner);
+        if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before, pane) : engine.saveOpen(file.path))) saveLater(owner);
         return;
       }
       let base = before;
       for (let text = plain(data); text !== plain(base) && !isGone(file); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
-        await engine.onPaneClosing(file.path, text, base);
+        await engine.onPaneClosing(file.path, text, base, pane);
         base = text;
         if (typeof owner.lastSavedData === "string") owner.lastSavedData = text;
       }
