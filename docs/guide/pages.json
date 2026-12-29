@@ -3456,9 +3456,19 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
+            "auth",
             "forge"
           ],
           "owns": [
+            "auth.github-auto",
+            "auth.github-connect",
+            "auth.github-consumers",
+            "auth.github-disconnect",
+            "auth.github-match",
+            "auth.github-retry",
+            "auth.github-secret",
+            "auth.per-member",
+            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
