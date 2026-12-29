@@ -12,6 +12,13 @@ async function until(condition, label) {
 }
 
 async function prepare(page) {
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSMediaRule)) continue;
+      if (rule.conditionText === "(hover: none)") rule.media.mediaText = "all";
+      if (rule.conditionText === "(hover: hover)") rule.media.mediaText = "not all";
+    }
+  }
   const global = { parts: "orbit", config: "orbit", board: "board", views: "board", detail: "detail", decision: "votes", graph: "graphPage", identity: "identity", export: "bench" }[page];
   if (global) await until(() => window[global], global);
   if (page === "parts") {
@@ -44,7 +51,7 @@ async function prepare(page) {
     document.body.append(box);
     harness.renderTabPageInto(box, groups[0].rows.find(item => item.id === "general"));
   }
-  await until(() => document.querySelector(".orbit button, button.orbit"), page);
+  await until(() => document.querySelector("button, input, textarea, [role=button], select"), page);
   await document.fonts.ready;
   await pause(300);
   return global;
@@ -66,7 +73,7 @@ export async function check(row, page) {
     await until(() => document.body.innerText.includes(input.value + ".md"), "file preview");
   }
   const root = document.querySelector(".orbit-dialog") ?? document.body;
-  const controls = [...root.querySelectorAll("button, input, textarea, [role=button]")].filter(el => el.getClientRects().length);
+  const controls = [...root.querySelectorAll("button, input, textarea, [role=button], select")].filter(el => el.getClientRects().length);
   const findings = inspect(root, orbitInspectOptions({ mode: "touch", maxFindings: 50, maxPerCode: 15 }));
   errors.push(...findings.filter(item => item.severity === "error").map(item => item.message));
   if (document.documentElement.scrollWidth > innerWidth + 1) errors.push("Horizontal page overflow");
@@ -75,6 +82,6 @@ export async function check(row, page) {
     controls: controls.length, errors, findings, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
     support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
       backdrop: CSS.supports("backdrop-filter", "blur(1px)"), dialog: typeof HTMLDialogElement === "function",
-      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, hover: matchMedia("(hover:hover)").matches },
+      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, nativeHover: matchMedia("(hover:hover)").matches, simulatedCSSHover: "none" },
   };
 }

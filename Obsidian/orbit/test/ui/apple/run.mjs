@@ -14,7 +14,7 @@ const pages = {
   board: "/test/modules/board/page/index.html?data=solo",
   detail: "/test/modules/detail/page/index.html?lang=en",
   config: "/test/ui/gallery/index.html?bare&config",
-  decision: "/test/modules/decision/page/index.html?lang=en",
+  decision: "/test/modules/decision/page/index.html?lang=en&team",
   identity: "/test/modules/identity/page/index.html?lang=zh",
   export: "/test/modules/export/page/index.html?lang=en&phone",
   document: "/test/modules/document/page/index.html?lang=zh",
