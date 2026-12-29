@@ -36,6 +36,17 @@ function visualProbeBundle(): Promise<string> {
   return visualProbePromise;
 }
 
+export async function ensureVisualProbe(hand: Hand, app: WalkSession) {
+  if (await hand.run(() => "__orbitVisual" in window)) return;
+  const source = await visualProbeBundle();
+  const res = (await app.host.cdp!.send("Runtime.evaluate", { expression: source, returnByValue: true })) as {
+    exceptionDetails?: { text?: string; exception?: { description?: string } };
+  };
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "visual probe load failed");
+  }
+}
+
 interface KnownTouchGeometry {
   readonly finding: string;
   readonly code: Finding["code"];
@@ -53,7 +64,7 @@ const KNOWN_TOUCH_GEOMETRY: readonly KnownTouchGeometry[] = [
 
 ];
 
-function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
+export function isKnownTouchGeometry(hit: { readonly code: Finding["code"]; readonly target: string; readonly related?: string }): boolean {
   return KNOWN_TOUCH_GEOMETRY.some(rule =>
     rule.code === hit.code
     && hit.target.includes(rule.target)
@@ -111,17 +122,6 @@ export class Touch extends Hand {
     this.#app = app;
   }
 
-  async #ensureVisualProbe() {
-    if (await this.run(() => "__orbitVisual" in window)) return;
-    const source = await visualProbeBundle();
-    const res = (await this.#app.host.cdp!.send("Runtime.evaluate", { expression: source, returnByValue: true })) as {
-      exceptionDetails?: { text?: string; exception?: { description?: string } };
-    };
-    if (res.exceptionDetails) {
-      throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text ?? "visual probe load failed");
-    }
-  }
-
   async #dismissEmulationMoveNotice() {
     const buttonPoint = await this.run(async () => {
       const deadline = performance.now() + 1200;
@@ -163,7 +163,7 @@ export class Touch extends Hand {
   }
 
   async geometry(label: string, hintSelector?: string) {
-    await this.#ensureVisualProbe();
+    await ensureVisualProbe(this, this.#app);
     await this.run((hintSelector: string | null) => new Promise<void>(done => {
       const SURFACE = ".orbit-dialog, .modal.mod-settings .vertical-tab-content, .orbit-page";
       let prev = "";
