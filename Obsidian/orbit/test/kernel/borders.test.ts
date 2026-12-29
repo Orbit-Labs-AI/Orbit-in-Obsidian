@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { cardPart } from "../kit/world/contracts/cards.ts";
 import { commentPart } from "../kit/world/contracts/comments.ts";
 import { taskPart } from "../kit/world/contracts/tasks.ts";
-import { entries, type Contract } from "../../src/kernel/index.ts";
+import type { Contract } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 
 const ROOT = join(import.meta.dirname, "../kit/world");
@@ -44,7 +44,10 @@ test("time, chance, timers and the disk come only from the host", () => {
 });
 
 test("every declaration can be read without starting anything, has one ID, and names its feature", () => {
-  const contracts: readonly Contract[] = [taskPart, commentPart, cardPart], all = contracts.flatMap(entries);
+  const contracts: readonly Contract[] = [taskPart, commentPart, cardPart];
+  const all = contracts.flatMap(({ collections = [], operations = {}, events = [], settings = [], gives = [], points = [] }) => [
+    ...collections.map(({ id, feature }) => ({ id: "collection:" + id, feature })), ...Object.values(operations), ...events, ...settings, ...gives, ...points,
+  ]);
   strictEqual(new Set(all.map(one => one.id)).size, all.length);
   deepStrictEqual(all.filter(one => !one.feature).map(one => one.id), [], "entries that nobody owns");
   for (const one of contracts) for (const operation of Object.values(one.operations ?? {})) ok(operation.id.startsWith(`${one.id}.`) && operation.input.json["type"] === "object", operation.id);
