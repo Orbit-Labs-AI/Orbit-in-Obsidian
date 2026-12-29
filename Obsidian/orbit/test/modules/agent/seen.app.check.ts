@@ -1,4 +1,4 @@
-// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide|hidden [folder for pictures]; the parts can run side by side
+// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide|hidden|given [folder for pictures]; the parts can run side by side
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { asks, type AnswerPlace } from "../../../src/contracts/mention.ts";
@@ -67,9 +67,9 @@ const reads = async (what: string, test: (text: string) => boolean, path = "Note
 };
 let count = 0;
 /** No page lets a person write @ in a task yet, so the request comes from here; all after it is the product. */
-const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly path: string; readonly at: string; readonly words: string }) => {
+const askOnTask = async (item: string, answer: AnswerPlace, target?: { readonly path?: string; readonly at?: string; readonly words: string }) => {
   const { file } = await call("document.ensure-key", { path: target?.path ?? "Notes/Harbour.md" });
-  const read = await call("docmodel.get", { file }), at = target?.at ?? read.blocks.find(({ text }: { text: string }) => text === LINE).at;
+  const read = await call("docmodel.get", { file }), at = target?.at ?? read.blocks.find(({ text }: { text: string }) => text === (target?.words ?? LINE)).at;
   const me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me as string);
   const [ask] = asks({ key: `walk-${++count}`, asker: me, words: "@{AlphainO} How many boats pay?", names: [], to: [{ agent: { person: me, agent: "alphaino" }, wish: null }], answer,
     about: [{ on: { to: "place", place: file + at }, seen: read.version, words: target?.words ?? LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
@@ -368,6 +368,19 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     const saved = await note("Notes/Table.md"), savedTree = parse(saved);
     assert.equal(ownText(savedTree, unitsOf(savedTree).all.at(-1)!.block.children[2]!), proposal);
     assert.equal(saved, `| Name | Paid | Sent |\n| --- | --- | --- |\n| Bill | no |  ${proposal}|\n`);
+  }],
+], given: [
+  ["an answer that begins with a number takes the place of a numbered line just as it was shown, and Undo brings the line back", async () => {
+    await edit(LINE, "2. Boats pay");
+    await askOnTask(await taskPage(), "instead", { words: "2. Boats pay" });
+    await standIn("say", "10 boats pay");
+    await standIn("finish");
+    await said("This will stand there instead");
+    await looks("18-number");
+    await hand.press("replace", "Replace the passage");
+    await reads("the answer as it was shown", text => text === "# Harbour fees\n\n10 boats pay\n");
+    await hand.press("undo", "Undo the answer");
+    await reads("the numbered line is back", text => text === "# Harbour fees\n\n2. Boats pay\n");
   }],
 ] };
 await walk(session, hand, `what is seen of a request, ${part}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), parts[part!]!);
