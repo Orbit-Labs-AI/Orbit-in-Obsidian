@@ -11,6 +11,7 @@ export interface Scope {
   who: string;
   device: string;
   here?: HereDays;
+  private?: boolean;
 }
 
 type Entry = Partial<DayCount> & { day: Day; person: string; notes: DayCount["notes"] };
@@ -47,11 +48,11 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
   if (note.is === "deleted") add(values, "metrics.deleted-notes", n);
 }
 
-function entries(records: Iterable<DayCount>, { me, device, who, here }: Scope): Entry[] {
+function entries(records: Iterable<DayCount>, { me, device, who, here, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
   for (const [day, open] of here?.open ?? []) {
     for (const apart of [false, true]) {
-      if (apart && who !== me) continue;
+      if (apart && (!allow || who !== me)) continue;
       const notes = apart ? open.apart : open.shared;
       if (!Object.keys(notes).length) continue;
       replaced.add(countKey(day, "counted", me, device, apart));
@@ -61,7 +62,7 @@ function entries(records: Iterable<DayCount>, { me, device, who, here }: Scope):
   for (const row of records) {
     if (!row.day || replaced.has(row.count)) continue;
     const person = authorOf(row.$.made)?.person;
-    if (!person || row.$.private && (person !== me || who !== me)) continue;
+    if (!person || row.$.private && (!allow || person !== me || who !== me)) continue;
     out.push({ ...row, person, day: row.day });
   }
   for (const past of here?.past ?? []) {

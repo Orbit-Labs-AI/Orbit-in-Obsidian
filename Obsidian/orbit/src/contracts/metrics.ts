@@ -340,7 +340,7 @@ export const toBuild = {
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days], operations: { listDefinitions, listMetrics, openStatistics, updateDays }, points: [counted],
+  collections: [days], operations: { listMetrics, listDefinitions, openStatistics, updateDays }, points: [counted],
   gives: [way("link", openStatistics, { id: "metrics.link" }), statisticsMain, command(openStatistics, { icon: "chart-column" })],
   skill: {
     zh: "使用者问“这周写了多少、完成了什么”时用 metrics.list。引用数字时带上时段；coverage.says 里的说明要一起转达，null 是没有统计到，不是 0。活跃度只反映参与多少，不要拿来评价人。写周报时用 days: 7，任务的具体内容用 task.list 查。",

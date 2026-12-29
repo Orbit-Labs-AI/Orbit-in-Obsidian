@@ -1,17 +1,19 @@
-import { listMetrics, type Asked } from "../../../src/contracts/metrics.ts";
-import { createTask, finishSeen, finishTask, tasks } from "../../../src/contracts/task.ts";
-import { Hub } from "../../kit/world/carriers.ts";
-import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
-import type { Day } from "../../../src/kernel/index.ts";
-import { writingOf } from "../../../src/modules/metrics/writing.ts";
-import { days, metricsModule, updateDays, type DayCount, type NoteDay } from "../../../src/contracts/metrics.ts";
-import { Device, World } from "../../kit/world/world.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scores } from "../../../src/contracts/metrics.ts";
+import { counted as point, days, listMetrics, metricsModule, noteKey, scores, updateDays, written, type Asked, type Counted, type DayCount, type MetricId, type NoteDay } from "../../../src/contracts/metrics.ts";
+import { createTask, finishSeen, finishTask, tasks } from "../../../src/contracts/task.ts";
+import { contract, files, give, implement, offer, type Day, type Files } from "../../../src/kernel/index.ts";
+import { activity, Related, total } from "../../../src/modules/metrics/activity.ts";
+import type { Here } from "../../../src/modules/metrics/here.ts";
+import { createMetricsModule } from "../../../src/modules/metrics/index.ts";
 import { dayScoreOf, scoreOf, scoreSeries } from "../../../src/modules/metrics/score.ts";
+import { writingOf } from "../../../src/modules/metrics/writing.ts";
+import { addDays } from "../../../src/shared/day.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
 
-test("dev.23 caps each day before summing and awards half the points at one quarter of the target", () => {
+test("dev.23 caps each day before summing and awards half the points at one quarter of the target", { tags: ["metrics.daily-score", "metrics.period-score"] }, () => {
   const table = [{ ...scores.solo[0], weight: 30, daily: 100, full: 700 }];
   const result = scoreOf([{ "metrics.words": 500 }, { "metrics.words": 50 }], table);
   assert.deepEqual(result.parts[0], { id: "writing", amount: 550, counted: 150, week: 525, points: 30 * Math.sqrt(0.75) });
@@ -19,7 +21,7 @@ test("dev.23 caps each day before summing and awards half the points at one quar
   assert.equal(dayScoreOf({ "metrics.words": 1000 }, table), 85);
 });
 
-test("daily scores redistribute rhythm points and rolling scores include six days before the first day shown", () => {
+test("daily scores redistribute rhythm points and rolling scores include six days before the first day shown", { tags: ["metrics.personal-score"] }, () => {
   const work = { "metrics.words": 1250, "metrics.active-days": 1 };
   assert.equal(dayScoreOf(work, scores.solo), 47);
   assert.equal(dayScoreOf({ "metrics.active-days": 1 }, scores.team), 0);
@@ -135,5 +137,111 @@ test("team totals and source reads exclude private writing and single-person que
   assert.deepEqual(own.figures[0]?.days, [null, 70]);
   assert.equal(own.before, null);
   await assert.rejects(world.finish(orbit.me.call(listMetrics, { ...input, who: "bob" })), { code: "not-by-member" });
+  await device.close();
+});
+
+test("the device's open notes replace its row; Git, keywords, weekday hours, vault totals and folders use this same answer", async () => {
+  const paths = ["One/Two/Three/paper.md", "One/Two/ink.md", "Jobs/save.md"], [a, b, c] = paths.map(noteKey);
+  const local: Here = {
+    vault: { notes: 3, words: 250 },
+    async read() {
+      return {
+        past: [{ day, person: "me", notes: { [a!]: { own: 9 } }, commits: 1 }],
+        history: "read", reading: null,
+        open: new Map([[day, { shared: { [a!]: { own: 10 }, [b!]: { agent: 3 }, [c!]: { bulk: 8 } }, apart: {} }]]),
+        hours: new Map([[day, [0, 3]]]),
+        terms: new Map([[day, [{ word: "paper", notes: paths.map(noteKey), titled: false }]]]),
+      };
+    },
+  };
+  class Desk extends Device {
+    override setup() {
+      const base = super.setup();
+      const registry = { all: () => paths.map(path => ({ path, bytes: 0, changed: 0, folder: false })) } as unknown as Files;
+      return { ...base, services: [...base.services ?? [], offer(files, registry)] };
+    }
+  }
+  const world = new World(7), device = new Desk(world, [{ of: metricsModule, load: async () => ({ default: createMetricsModule(local) }) }]);
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(updateDays, { days: [counted({ [a!]: { own: 8 } })] }));
+  const { out } = await world.finish(orbit.me.call(listMetrics, { to: day, days: 1, metrics: ["metrics.words", "metrics.vault-words"], also: ["now", "hours", "keywords", "folders", "pairs"] }));
+  assert.deepEqual(out.figures.map(f => [f.metric, f.value]), [["metrics.words", 10]]);
+  assert.deepEqual(out.now, [{ metric: "metrics.vault-words", n: 250, parts: [] }]);
+  assert.deepEqual(out.folders?.map(f => [f.folder, f.notes, f.own]), [["One/Two", 2, 10], ["Jobs", 1, 0]]);
+  assert.deepEqual(out.pairs?.map(p => [p.a, p.b, p.weight]), [["Jobs", "One", 1]]);
+  assert.deepEqual(out.keywords, [{ word: "paper", notes: 3 }]);
+  assert.equal(out.hours?.[1]?.[1], 3);
+  assert.equal(out.coverage.history, "read");
+  await device.close();
+});
+
+test("private acts stay out of team figures; imported facts are replaced and mentions, assignments and reviews keep their own weights", { tags: ["metrics.personal-reviews", "metrics.notification-count", "metrics.team-facts"] }, () => {
+  const edits = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [String(i), { own: 1 }]));
+  const writing = writingOf([row(day, "a", edits, { mentions: { b: 2 } }), row(day, "b", edits),
+    row("2026-12-25", "a", {}, { from: "old", counts: { "task.done": 4 } })], { me: "a", device: "here", who: "everyone" });
+  const at = new Date(2026, 11, 29, 12).toISOString(), by = { person: "a" };
+  const facts: Counted[] = [
+    { at, by, metric: "task.done", old: true }, { at, by, metric: "task.done", private: true },
+    { at, by, metric: "task.assigned", bond: "assign", to: ["b"] },
+    { at, by, metric: "metrics.mentions", bond: "mention", to: ["everyone"] },
+    { at, by: { person: "b", agent: { id: "ai" } }, metric: "review.approved", bond: "review", to: ["a"] },
+    { at, by, metric: "review.requested", to: ["b"] },
+    { at, by: { person: "b" }, metric: "review.sent-back", bond: "review", to: ["a"] },
+  ];
+  const related = new Related(true, new Map()), options = { me: "a", from: day as Day, members: new Set(["a", "b"]), who: "everyone", related };
+  const [only] = activity([day], writing, facts, options);
+  assert.equal(only!.values["task.done"], undefined);
+  assert.deepEqual([only!.values["metrics.mentions"], only!.values["metrics.requests"], only!.agents["review.approved"]], [3, 7, 1]);
+  assert.deepEqual(related.rankedPairs(), [{ a: "a", b: "b", weight: 16, by: { mention: 3, together: 5, assign: 1, review: 2 } }]);
+  const [mine] = activity([day], writing, facts, { ...options, who: "a" });
+  assert.deepEqual([mine!.values["task.done"], mine!.values["metrics.requests"]], [1, 2]);
+});
+
+test("a year of 12 writers, 10,000 tasks and 20,000 comments still counts a shared note once", t => {
+  const dates = Array.from({ length: 365 }, (_, i) => addDays(day, i - 364) as Day);
+  const authors = Array.from({ length: 12 }, (_, i) => "p" + i);
+  const rows = dates.flatMap(date => authors.map(person => row(date, person, { common: { own: 2 } })));
+  const facts: Counted[] = Array.from({ length: 30_000 }, (_, i) => ({
+    at: new Date(dates[i % 365] + "T12:00:00").toISOString(), by: { person: authors[i % 12]! }, metric: i < 10000 ? "task.done" : "comment.written",
+  }));
+  const start = performance.now();
+  const writing = writingOf(rows, { ...mine, who: "everyone" });
+  const year = activity(dates, writing, facts, { ...mine, who: "everyone", from: dates[0]!, members: new Set(authors) });
+  const counts = ["metrics.notes", "metrics.words", "task.done", "comment.written"].map(metric => total(metric as MetricId, year));
+  t.diagnostic(`Writing and action totals: ${(performance.now() - start).toFixed(1)} ms`);
+  assert.deepEqual(counts, [1, 8760, 10000, 20000]);
+});
+
+test("watching a question updates once per changed row; failure of one contribution doesn't turn it into a zero", { tags: ["metrics.partial-results"] }, async () => {
+  const bad = contract({ id: "broken", gives: [give(point, { id: "broken.counted", feature: "metrics.team-facts", data: { metrics: [{ ...written[0]!, id: "broken.done" }] } })] });
+  const other = { of: bad, load: async () => ({ default: implement(bad, () => ({ gives: { "broken.counted": { read() { throw new Error("private message"); } } } })) }) };
+  const world = new World(5), device = new Device(world, [metrics, other]), orbit = await device.open();
+  const shown: (number | null)[][] = [];
+  const stop = orbit.me.answer(listMetrics, { days: 1, to: day, metrics: ["broken.done", "metrics.words"] }, ({ figures, coverage }) => {
+    assert.doesNotMatch(JSON.stringify(coverage), /private message/);
+    assert.ok(coverage.says.some(saying => saying.en.includes("incomplete")));
+    shown.push(figures.map(f => f.value));
+  });
+  await world.run(world.now + 1000);
+  for (const own of [5, 5, 6]) {
+    await world.finish(orbit.me.call(updateDays, { days: [counted({ paper: { own } })] }));
+    await world.run(world.now + 1000);
+  }
+  stop();
+  assert.deepEqual(shown, [[null, null], [null, 5], [null, 6]]);
+  await device.close();
+});
+
+test("the team sees this device's unsaved shared words, not its private edits or hours", async () => {
+  const here: Here = {
+    vault: null, read: async () => ({
+      hours: new Map([[day, [5]]]), terms: new Map(), history: "none", reading: null, past: [],
+      open: new Map([[day, { shared: { doc: { own: 10 } }, apart: { quiet: { own: 50 } } }]]),
+    }),
+  };
+  const world = new World(1), device = new TeamDevice(world, [{ of: metricsModule, load: async () => ({ default: createMetricsModule(here) }) }], "alice");
+  const orbit = await device.open();
+  const { out } = await world.finish(orbit.me.call(listMetrics, { days: 1, to: day, metrics: ["metrics.words"], also: ["hours"] }));
+  assert.deepEqual([out.figures[0]?.value, out.hours], [10, undefined]);
   await device.close();
 });

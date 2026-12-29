@@ -108,7 +108,7 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   const eye: Eye = own ? look : { ...look, all: of => look.all(of, "shared") };
   const [told, local] = await Promise.all([sources.read(eye), here?.read(shift(span[0]!, -7), to, look.signal)]);
   const personal = own ? local : undefined;
-  const writing = writingOf(eye.all(days), { me, device: context.device, who, ...local && { here: personal ?? { ...local, open: new Map() } } });
+  const writing = writingOf(eye.all(days), { me, device: context.device, who, private: own, ...local && { here: local } });
   const members = new Set([me]);
   if (team) {
     for (const row of writing.days.values()) for (const key of row.keys()) if (key) members.add(key);
@@ -125,7 +125,7 @@ export async function answer(context: Context, sources: Sources, input: Asked, l
   return {
     from, to, who: scope, before: previous ? { from: previous[0]!.day, to: previous.at(-1)!.day } : null,
     figures: figuresOf(metrics, rows, previous, daily, unavailable),
-    coverage: coverage(rows, writing.from, personal, told.missing.length > 0, want),
+    coverage: coverage(rows, writing.from, local, told.missing.length > 0, own ? want : []),
     ...daily && { days: list },
     ...want.includes("now") && { now: standing(told, now, own ? here?.vault : null) },
     ...want.includes("score") && { score: scored(team, rows, previous, all) },
