@@ -4,7 +4,7 @@ import { boardModule, copyViewLink, createView, listBoard, listViews } from "../
 import { dated } from "../../../src/contracts/calendar.ts";
 import { copyLink, detailModule, listChanges } from "../../../src/contracts/detail.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { waiting } from "../../../src/contracts/inbox.ts";
+import { progress, waiting } from "../../../src/contracts/inbox.ts";
 import { counted } from "../../../src/contracts/metrics.ts";
 import { createProject, getProject, listProjects, projectModule } from "../../../src/contracts/project.ts";
 import { reference } from "../../../src/contracts/reference.ts";
@@ -81,6 +81,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
     parent: sharedTask,
     private: true,
   }))).out.tasks as [TaskKey];
+  const [privDone] = (await world.finish(alice.me.call(createTask, { title: "Done " + CANARY, status: "done", private: true }))).out.tasks as [TaskKey];
   const [privDeleted] = (await world.finish(alice.me.call(createTask, { title: "Deleted " + CANARY, private: true }))).out.tasks as [TaskKey];
   await world.finish(alice.me.call(deleteTask, { tasks: [privDeleted] }, { expect: [alice.me.get(tasks, privDeleted)!.$.revision] }));
   const { out: { view: privView } } = await world.finish(alice.me.call(createView, {
@@ -143,10 +144,12 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
   strictEqual(copied.length, 1);
 
   let waitingCode: { read: (eye: unknown) => { readonly entries: readonly { readonly item: string; readonly private?: boolean }[] } } | undefined;
+  let progressCode: { read: (eye: unknown) => { readonly entries: readonly { readonly item: string; readonly private?: boolean }[] } } | undefined;
   let datedCode: { read: (eye: unknown, q: unknown) => readonly { readonly item: string }[] } | undefined;
   let countedCode: { read: (eye: unknown) => readonly { readonly private?: true }[]; now?: (eye: unknown, today: Day) => readonly { readonly n: number }[] } | undefined;
   let refCode: ((keys: readonly string[], look: unknown, action: "archive" | "delete" | "restore") => readonly { readonly id: string; readonly stays: unknown }[]) | undefined;
   alice.me.items(waiting, all => { waitingCode = all.find(one => one.id === "task.waiting")?.code as never; });
+  alice.me.items(progress, all => { progressCode = all.find(one => one.id === "task.progress")?.code as never; });
   alice.me.items(dated, all => { datedCode = all.find(one => one.id === "task.dated")?.code as never; });
   alice.me.items(counted, all => { countedCode = all.find(one => one.id === "task.counted")?.code as never; });
   alice.me.items(reference, all => { refCode = all.find(one => one.id === "task.reference")?.code as never; });
@@ -160,6 +163,15 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
   ok(aliceWaiting.entries.some(e => e.item === privTask && e.private === true), "owner waiting marks private entry private: true");
   const bobWaiting = waitingCode!.read(colleagueLook);
   ok(!bobWaiting.entries.some(e => e.item === privTask), "colleague waiting omits private task");
+
+  const aliceProgress = progressCode!.read(alice.me);
+  ok(aliceProgress.entries.some(e => e.item === privDone && e.private === true), "owner progress marks private done entry private: true");
+  const bobProgress = progressCode!.read(colleagueLook);
+  ok(!bobProgress.entries.some(e => e.item === privDone), "colleague progress omits private done task");
+
+  const sharedBeforeAttach = alice.me.get(tasks, sharedTask)!.$.revision;
+  await rejects(world.finish(alice.me.call(updateTask, { tasks: [sharedTask], attachPaths: ["Private/Secret.md"] }, { expect: [sharedBeforeAttach] })), (e: unknown) => e instanceof Refusal && (e.code === "private" || e.code === "hidden"));
+  strictEqual(alice.me.get(tasks, sharedTask)!.$.revision, sharedBeforeAttach, "attaching private path to shared task refuses without modifying it");
 
   const bobDated = datedCode!.read(colleagueLook, { from: "2026-12-01", to: "2027-01-31", today: "2026-12-29", late: true, undated: true });
   ok(!bobDated.some(e => e.item === privTask), "colleague dated omits private task");

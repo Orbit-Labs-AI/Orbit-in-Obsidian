@@ -1,4 +1,4 @@
-import { fileRegister, type FileRegister } from "./document.ts";
+import { ensureFile, fileRegister, registeredFiles, type FileRegister } from "./document.ts";
 import { managedNotes, noteRegions } from "./docmodel.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
@@ -11,7 +11,6 @@ import {
 import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
-import { ensureFile, registeredFiles } from "./document.ts";
 import { clipboard } from "./services.ts";
 import { progress as progressPoint, waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -859,8 +858,8 @@ export const taskModule = contract({
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
-    give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
+    give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],

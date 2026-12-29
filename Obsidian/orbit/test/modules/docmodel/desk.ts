@@ -31,7 +31,7 @@ export class Desk extends Device {
     this.bridge = bridge
   }
   /** As the host tells it after every save. */
-  pageChanged(change: PageChange) { this.#bridge.emit(pageChanged, change) }
+  pageChanged(change: PageChange) { this.bridge.emit(pageChanged, change) }
   async fileChanged(path: string) { await this.#tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
   /** Somebody moves a note, and the host tells it. */
   async move(from: string, to: string) {

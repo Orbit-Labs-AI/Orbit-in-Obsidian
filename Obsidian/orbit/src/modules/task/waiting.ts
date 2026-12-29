@@ -111,7 +111,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
 export const progressTasks = (work: Work): WaitingSource => ({
   read(look: Eye) {
     const { context } = work, { me } = context, solo = context.workspace.kind === "solo", who = identities(context.workspace.kind, me, context.device);
-    const index = work.index(look), found: Found[] = [];
+    const index = work.index(look, [], look.by.person !== me ? "shared" : undefined), found: Found[] = [];
     for (const row of index.rows.values()) {
       if (row.archived || row.status === "canceled") continue;
       const { held } = rights(context, look, look.by, row);

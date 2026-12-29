@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { boardModule } from "../../../src/contracts/board.ts";
-import { copyLinkMenu, detailModule, items, type ItemCode, type Seen } from "../../../src/contracts/detail.ts";
+import { copyLinkMenu, detailModule, items, type ItemCode, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import { createTask, taskItem, taskModule, tasks, type TaskKey } from "../../../src/contracts/task.ts";
@@ -65,7 +65,7 @@ async function begin(Kind: typeof Alone, person = "ada") {
     wait: (ms, run) => world.later(ms, run),
     random: () => String(world.below(1e9)),
   }, { leaves: async () => true, show: what => { shown.push(what); }, close: () => { void desk.closed(desk.top!); }, back: () => { void desk.closed(desk.top!); } });
-  const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as TaskKey[];
+  const make = async (input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks as [TaskKey, ...TaskKey[]];
   const open = async (item: Key) => { await world.finish(desk.open({ item })); await world.run(); return desk.top as Page; };
   const openNew = async (known?: Record<string, unknown>) => { await world.finish(desk.openNew(createTask.id, (known ?? {}) as never)); await world.run(); return desk.top as Blank; };
   const screen = { desk, ui: { here: { host: null }, lines: (at: string) => at === "item" ? [{ id: copyLinkMenu.id, label: ["复制链接", "Copy link"], icon: "link", onPress: () => {} }] : [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen;
@@ -204,11 +204,11 @@ test("detail Page shows lock badge, offers standalone private copy without modif
 
   const parentPage = await team.open(sharedParent);
   const parentNow = parentPage.now.peek();
-  ok(parentNow && parentNow.fate === "here");
+  if (!parentNow || parentNow.fate !== "here") throw new Error("expected live parent page");
   for (const id of ["finish", "delete", "archive"]) {
-    const step = parentNow.steps.find(s => s.id === id);
-    ok(step, "shared parent offers " + id);
-    ok(!(step!.along?.items ?? []).some(one => one.key === privUnderShared), id + " along excludes private subtask of shared parent");
+    const found: Step | undefined = parentNow.steps.find(s => s.id === id);
+    if (!found) throw new Error("shared parent missing step " + id);
+    ok(!(found.along?.items ?? []).some(one => one.key === privUnderShared), id + " along excludes private subtask of shared parent");
   }
 
   const solo = await begin(Alone);

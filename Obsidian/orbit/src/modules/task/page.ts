@@ -378,7 +378,7 @@ class Source {
       }
     }
     const tools: ItemTool[] = [];
-    if (row.home && work.context.has(clipboard)) {
+    if (row.home && !row.$.private && work.context.has(clipboard)) {
       const info = this.fileInfo(row.home.file);
       if (info.state === "here" && info.path) {
         const at = row.home.at, path = info.path;
@@ -566,7 +566,7 @@ export function page(work: Work): ItemCode {
         },
       },
     },
-    hasPrivate: stay => [...stay.all(tasks), ...stay.deletedOf(tasks)].some(row => row.$.private),
+    hasPrivate: stay => [...stay.all(tasks)].some(row => row.$.private) || [...work.context.deletedOf(tasks)].some(row => row.$.private && Boolean(work.deleted(stay, row.key))),
     isPrivate: (item, stay) => stay.get(tasks, item as TaskKey)?.$.private === true,
     choices(name, item, stay, values) {
       const source = of(stay);

@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { copyLinkMenu, noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { copyLinkMenu, history, noRoom, placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -1074,9 +1074,6 @@ export class PageView extends View {
     if (data.as === "text") return page.data.fields[name]?.shown !== "set" || page.text(name)?.text || this.hasDraft(name) ? this.written(name, "long") : undefined;
     if (data.as === "own") {
       const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
-<<<<<<< HEAD
-      return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, name === history.id ? this : { item: page.key, at: here }); } });
-=======
       const turn = here ? screen.desk.atTurn.value : 0;
       const load = async () => {
         const loaded = code ?? await part.load?.();
@@ -1089,13 +1086,12 @@ export class PageView extends View {
           key: here ? `${name}:${here}:${turn}` : name,
           of: { module: part.module ?? page.data.kind, load },
           ui: screen.ui,
-          input: { item: page.key, at: here },
+          input: name === history.id ? this : { item: page.key, at: here },
           cause: words.failed,
           density: "inline",
           onClose: () => { screen.close(); },
         }),
       ];
->>>>>>> core/noon-next
     }
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
     return [
@@ -1130,20 +1126,14 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { words: said, centre, add } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
-<<<<<<< HEAD
     const editableState = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : null;
     const stateCell: Child | Words = this.workspace === "team" && shown.private
       ? [editableState ?? sentence(pair(shown.state.words), {}), h(Chip, { key: "private", icon: "lock", label: pair(privateWords.onlyForMe) })]
       : editableState ?? pair(shown.state.words);
-    return [
-      this.sentence(said, stateCell, this.where()),
-=======
-    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const hiddenDrafts = this.otherAccount && (this.drafts.entries.value.size > 0 || page.writing);
     return [
       hiddenDrafts && h(AlertBar, { key: "account-switched", tone: "warn", text: words.accountSwitched }),
-      this.sentence(said, stateWord, this.where()),
->>>>>>> core/noon-next
+      this.sentence(said, stateCell, this.where()),
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 1).map((line, at) => this.line(line, at)),
       this.keptAfterDelete(now),
       this.rivals(),
@@ -1168,13 +1158,8 @@ export class BlankView extends View {
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
-<<<<<<< HEAD
-      data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay, blank.privateLocked ? { ...blank.values.peek(), private: true } : blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
-=======
       data: blank.data, key: blank.key, stay, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
-      choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
->>>>>>> core/noon-next
+      choices: name => blank.code.choices(name, null, stay, blank.privateLocked ? { ...blank.values.peek(), private: true } : blank.values.peek()), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
     this.blank = blank;
