@@ -91,7 +91,7 @@ export interface Guard {
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;
-  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
+  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;

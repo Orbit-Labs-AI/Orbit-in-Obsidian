@@ -137,7 +137,12 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
       const row = eye.get(conflicts, key);
       const found = row && visible(row, eye);
       if (!found) throw denied();
-      return found;
+      return { ...found, check() {
+        const current = eye.get(conflicts, key);
+        const view = current && visible(current, eye);
+        if (!view) throw denied();
+        if (view.entry.round !== found.entry.round || view.entry.state === "waiting") throw stale();
+      } };
     }
     const one = (await local(eye)).find(entry => entry.key === key);
     if (!one) throw denied();
@@ -181,15 +186,15 @@ export function records(context: Context, source: Pick<ConflictFiles, "local">) 
   function keep(tx: Tx, input: { conflict: ConflictKey }) {
     const update = proposed(tx, input);
     if (!("receipt" in update)) throw denied();
-    const { conflict, receipt: { intent, stage }, binding, actor, previous } = update;
+    const { conflict, receipt: { intent, stage, guarded }, binding, actor, previous } = update;
     const key = receiptKey(conflict);
     const had = tx.visible.get(conflictReceipts, key);
     if (had?.$.revision !== previous) throw stale();
     const matches = had && had.binding === binding && same(had.intent, intent) && had.actor === actor;
     if (stage === "saved" && !matches) throw stale();
-    if (matches && (had.stage === stage || had.stage === "saved")) return;
-    if (had && had.binding === binding && !matches) throw stale();
-    const values = { intent, stage, binding, actor };
+    if (matches && (had.stage === "saved" || had.stage === stage && (!guarded || had.guarded))) return;
+    if (had && had.binding === binding && !matches && (had.actor !== actor || had.intent.review === intent.review)) throw stale();
+    const values = { intent, stage, binding, actor, guarded: !!guarded || !!(matches && had.guarded) };
     if (!had) tx.create(conflictReceipts, values, { key });
     else {
       tx.expect(had.$.revision);
