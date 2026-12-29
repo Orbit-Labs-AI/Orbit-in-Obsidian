@@ -26,7 +26,7 @@ const engine: Engine = {
   }),
   nameFit: () => null,
   scoreOf: () => 0,
-  placesOf: (sheet, fit) => ({ version: "revision", places: [{ in: "text", at: "/paragraph", under: [], excerpt: sheet.text, marks: fit.text }] }),
+  placesOf: (sheet, fit) => ({ version: "revision", places: [{ in: "text", at: "/paragraph", under: [], excerpt: sheet.text.slice(0, limits.excerpt), marks: fit.text }] }),
 };
 
 function vault(room = 40_000, ahead = false, step = 0) {

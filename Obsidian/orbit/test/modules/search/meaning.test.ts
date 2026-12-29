@@ -1,6 +1,6 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { choose, deleteConsent, deleteServer, exchanges, servers } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, deleteConsent, deleteServer, exchanges, servers } from "../../../src/contracts/model.ts";
 import { find } from "../../../src/contracts/search.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { StandInServer } from "../../kit/model-server.ts";
@@ -107,22 +107,27 @@ test("a folder that search leaves out is never sent, and closing one later takes
   strictEqual(it.disk.size("notes"), kept - 3);
 });
 
-const meanwhile: readonly (readonly [string, (it: Opened, account: `account:${string}`) => Promise<unknown>])[] = [
+const meanwhile: readonly (readonly [string, (it: Opened, account: `account:${string}`, other?: `account:${string}`) => Promise<unknown>])[] = [
   ["its folder is closed", it => it.closes("Sea")],
   ["the yes is taken back", (it, account) => it.press(deleteConsent, { account })],
-  ["another account is to pay", it => it.connect(it.key, "another-sample-key-not-real")],
+  ["another account is to pay", (it, _account, other) => it.press(chooseAccount, { account: other! })],
   ["no model is chosen any more", it => it.press(choose, { work: "vectors", model: null })],
   ["the note is deleted", async it => { it.remove("Sea/Whale.md"); await it.pass(1_000); }],
 ];
 for (const [what, change] of meanwhile) test(`words that wait for the key stay here when ${what} meanwhile`, { tags: ["search.meaning", "model.own-server", "model.disclosure"] }, async t => {
-  const it = await opened(t, { keyed: true }), asked = it.server.asked.length, keyAsks = it.keychain.asks, hold = Promise.withResolvers<void>();
-  const account = [...it.me().all(exchanges)][0]!.account as `account:${string}`;
+  const it = await opened(t, { keyed: true }), account = [...it.me().all(exchanges)][0]!.account as `account:${string}`;
+  let other: `account:${string}` | undefined;
+  if (what === "another account is to pay") {
+    other = await it.connect(it.key, "another-sample-key-not-real");
+    await it.press(chooseAccount, { account });
+  }
+  const asked = it.server.asked.length, keyAsks = it.keychain.asks, hold = Promise.withResolvers<void>();
   it.keychain.waits = hold.promise;
   it.write("Sea/Whale.md", "Whales dive to 2,000 metres.");
   await it.pass(3_000);
   ok(it.keychain.asks > keyAsks);
   strictEqual(it.server.asked.length, asked);
-  const changing = change(it, account);
+  const changing = change(it, account, other);
   await it.pass(1_000);
   hold.resolve();
   await it.soon(changing);
