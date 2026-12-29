@@ -407,13 +407,18 @@ test("judge case: the same note in a private and a shared folder keeps private f
   const foundPriv = (await world.finish(me.call(listFinds, {}))).out;
   assert.deepEqual(foundPriv.loose.map(x => x.id), [privThread]);
   assert.equal(foundPriv.loose.find(x => x.id === sharedDec), undefined);
+  const digest = (await world.finish(me.call(listWaiting, {}))).out.entries.find(e => e.kind === "settle");
+  assert.ok(digest?.private);
+  await world.finish(me.call(updateEntries, {
+    entries: [{ entry: digest.entry, round: digest.round }], private: digest.private, set: { away: true },
+  }));
 
   await world.finish(me.call(settle, { stamp: foundPriv.stamp, items: [{ id: privThread, choice: "keep" }] }, { expect: foundPriv.expect }));
   assert.equal(me.get(kept, privThread)?.$.private, true);
 
   const logNames = await world.finish(device.disk.list("log"));
   const sharedLog = (await world.finish(Promise.all(logNames.map(name => device.disk.read(name))))).filter(Boolean).join("\n");
-  for (const secret of [privThread, privateFile, "Private note secret"]) {
+  for (const secret of [privThread, privateFile, "Private note secret", digest.round]) {
     assert.ok(!sharedLog.includes(secret), `shared log leaked ${secret}`);
   }
 

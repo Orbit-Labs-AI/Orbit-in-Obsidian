@@ -1,12 +1,15 @@
 import { inboxModule, limits, markOf, marks, ring, type WaitingSource } from "../../contracts/inbox.ts";
+import { moves } from "../../contracts/lifecycle.ts";
 import { digest, type Eye } from "../../kernel/index.ts";
 import { candidates, operationsToCheck, providers, type Check } from "./finds.ts";
 
 const entry = "lifecycle:settle";
 
-function roundFor(look: Eye, keys: string[], since: string | null) {
-  const person = look.by.person;
-  const last = look.get(marks, markOf(person, null, entry))?.round;
+function roundFor(look: Eye, keys: string[], since: string | null, alone: boolean, personal: boolean) {
+  const { person, agent } = look.by;
+  const mark = look.get(marks, markOf(person, null, entry, alone, personal));
+  const own = agent ? look.get(marks, markOf(person, agent.id, entry, alone, personal)) : mark;
+  const last = mark?.awayMark?.round ?? own?.readMark?.round ?? mark?.round;
   const current = keys.sort().join(",");
   if (last?.startsWith("set:")) {
     const previous = new Set(last.slice(4).split(","));
@@ -35,9 +38,11 @@ export function waitingForItems(check: Check): WaitingSource {
       if (!keys.length) return { entries: [], next };
       const since = times.sort().at(-1) ?? null;
       const count = keys.length;
+      const personal = items.some(item => item.private) || issues.some(issue => issue.ticket && look.get(moves, issue.ticket)?.$.private);
+      const round = roundFor(look, keys, since, context.workspace.kind === "solo", personal);
       return {
         entries: [{
-          entry, item: entry, round: roundFor(look, keys, since), kind: "settle", since,
+          entry, item: entry, round, private: personal, kind: "settle", since,
           title: context.say({ en: count === 1 ? "1 item needs your decision" : `${count} items need your decision`, zh: `有 ${count} 项需要你决定` }),
           line: context.say({ en: "Review items without a note, stopped moves and archived files past their time.", zh: "查看失去笔记的条目、中断的移动和超过保留期的归档文件。" }),
           where: null, due: null, from: null, revision: null,
