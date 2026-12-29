@@ -313,13 +313,13 @@ export function createObsidianPages(options: {
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
     },
-    process: async (path, origin, work) => {
+    process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
       options.protection.check(path);
       const before = new Uint8Array(await app.vault.readBinary(file));
-      await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
       const saved = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before);
+      if (ownBase === undefined || plain(ownBase) !== plain(saved)) await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
       let retire: (() => void) | undefined;
       try {
         await app.vault.process(file, found => {

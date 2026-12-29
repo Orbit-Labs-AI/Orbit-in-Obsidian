@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { GitRepository } from "../git/index.ts";
+import type { CommitInfo, GitRepository } from "../git/index.ts";
 import { Trouble } from "./trouble.ts";
 
 const key = (...values: unknown[]) => createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 32);
@@ -87,10 +87,14 @@ export class WorkingCopy {
     return settings;
   }
 
-  async begin(tip: string, signal: AbortSignal) {
+  async begin(tip: string, files: ReadonlyMap<string, unknown>, author: CommitInfo["author"], signal: AbortSignal) {
     const base = await this.#repo.mergeBase(this.#head, tip, signal);
     if (!base) throw new Trouble("separate-history");
-    await this.advance({ shared: base, common: base, track: base }, signal);
+    const absent = new Map<string, null>();
+    if (base === this.#head) for await (const { path, mode } of this.#repo.tree(base, signal))
+      if (mode.startsWith("100") && !files.has(path) && !path.split("/").some(part => part.startsWith("."))) absent.set(path, null);
+    const common = await this.#repo.project(base, absent, { author, message: "Leave missing checkout files unconfirmed" }, signal);
+    await this.advance({ shared: base, common, track: base }, signal);
     await this.save();
   }
 
