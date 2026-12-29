@@ -79,6 +79,8 @@ function makeFakeLinks(): { service: NoteLinks; setComplete(v: boolean): void; s
       usedBy: path => usage[path] ?? [],
       uses: () => [],
       leads: () => null,
+      follow: () => null,
+      write: path => path,
       watch(changed) {
         listeners.add(changed);
         return () => { listeners.delete(changed); };

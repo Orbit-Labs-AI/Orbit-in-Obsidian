@@ -1,5 +1,5 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
-import { filesHeld, guardModule } from "./contracts/guard.ts";
+import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
@@ -186,7 +186,9 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       const pages = createObsidianPages({
+        mobile: services.surroundings.service.form !== "computer",
         app: this.app,
+        clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
@@ -249,7 +251,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, pages, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {
@@ -259,9 +261,30 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (this.#closing || this.ready !== opening) return;
-        await pages.recover();
+        const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
+          if (recovered.length) shell.sayNote(recovered[0]!, recovered.length === 1
+            ? ["已恢复笔记。", "Note recovered."]
+            : [`已恢复 ${recovered.length} 篇笔记。`, `Recovered ${recovered.length} notes.`]);
+          const offerCopy = (index: number) => {
+            const copy = kept[index], more = kept.length - index - 1;
+            if (!copy || running.orbit.me.signal.aborted) return;
+            const shown = shell.sayNote(copy.path, [
+              "笔记可能被截断，已保留较完整的版本。" + (more ? `另有 ${more} 篇。` : ""),
+              "This note may be cut short. A fuller version is kept." + (more ? ` ${more} more.` : ""),
+            ], {
+              label: ["恢复此版本", "Bring it back"],
+              onPress: async ({ event }) => {
+                const press = shell.pressed(event);
+                if (!press || this.running !== running) throw new Error("Restoring a version requires a press in this window");
+                await running.orbit.me.call(restoreKept, { id: copy.id }, { press });
+                offerCopy(index + 1);
+              },
+            });
+            if (shown) void copy.told().catch(error => running.orbit.report("pages.recovery", error));
+          };
+          offerCopy(0);
           running.orbit.me.on(filesHeld, items => {
             for (const group of Map.groupBy(items, item => item.why).values()) {
               const { path, says } = group[0]!, extra = group.length - 1;
