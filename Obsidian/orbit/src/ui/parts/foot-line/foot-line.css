@@ -15,6 +15,12 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-foot-line:empty {
+    min-block-size: 0;
+    padding-block: 0;
+    border: none;
+  }
+
   .orbit-foot-line > .orbit-button {
     flex: none;
     white-space: nowrap;

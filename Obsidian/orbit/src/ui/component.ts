@@ -2,6 +2,7 @@ import { batch, computed, signal, type ReadonlySignal, type Signal } from "@prea
 import { Component, createContext, createElement, type ComponentChildren, type ComponentClass, type VNode } from "preact";
 import { Field } from "./draft.ts";
 import type { Host } from "./host.ts";
+import type { Line } from "./parts/menu/lines.ts";
 import { Life, type Around } from "./life.ts";
 import type { Drawn, Given, Props } from "./schema.ts";
 import { assertWords, inLanguage, type NonBlank, type NonEmptyWords, type Words } from "./words.ts";
@@ -31,6 +32,7 @@ export type Declaration<P extends Props = Props, W extends Dictionary = Dictiona
 /** Where a tree of components stands: its program and its window. */
 export type Ground = Around & {
   readonly host: Host;
+  readonly places?: Live<readonly Line[]>;
   /** Ends with the view. It owns a dialog, which stays when the button that opened it is drawn no longer. */
   readonly view: Life;
 };

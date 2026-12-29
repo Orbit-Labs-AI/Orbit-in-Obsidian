@@ -1,15 +1,17 @@
 import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import type { Live } from "../component.ts";
+import type { Line } from "../parts/menu/lines.ts";
 import type { Json, ViewData } from "../../kernel/index.ts";
 import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
 
-/** What the shell gives the views: their page, their look, and the line of places above those in the middle, until it is told to end. */
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
   readonly looks: Looks;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
-  line(place: HTMLElement, declared: Declared, leaf: WorkspaceLeaf): () => void;
+  places(declared: Declared, leaf: WorkspaceLeaf): Live<readonly Line[]>;
 }
 /** Whether what stands in this tab may make way for another place: Back brings it again as it was. */
 export const givesWay = (view: View) => (view as { givesWay?: boolean }).givesWay === true;
@@ -19,7 +21,7 @@ const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, line }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, places }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -31,7 +33,6 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
-    #page: HTMLElement | null = null;
     givesWay = true;
 
     getViewType() { return typeOf(declared); }
@@ -49,10 +50,6 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     protected override async onOpen() {
       this.contentEl.addClass("orbit-view");
       this.contentEl.tabIndex = -1;
-      if (data.place === "main") {
-        this.register(line(this.contentEl.createDiv("orbit-view-line"), declared, this.leaf));
-        this.#page = this.contentEl.createDiv("orbit-view-page");
-      }
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
@@ -67,7 +64,8 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
-      stage(this.#page ?? this.contentEl, declared, {
+      stage(this.contentEl, declared, {
+        inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
         signal: this.#shown.signal, input, lost,
         title: words => {
           this.title = words;
@@ -160,5 +158,5 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-places-row button:not([tabindex='-1'])")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-page-title button, .orbit-page-title")?.focus({ preventScroll: true });
 }

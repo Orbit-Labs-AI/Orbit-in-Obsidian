@@ -143,7 +143,7 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     deepStrictEqual(await screen.run(() => board.errors), []);
   });
 
-  test("foot line names finished, canceled, archived and filtered tasks, and clicking each brings them back", { timeout: 55_000, tags: ["board.hidden-said"] }, async t => {
+  test("the foot has one way back, and More still offers finished, canceled, archived and filtered tasks", { timeout: 55_000, tags: ["board.hidden-said"] }, async t => {
     const { screen, keys } = await openBoard(t, { view: { layout: "list" } });
     const leafId = await screen.run(() => [...board.keys].find(([id, key]) => {
       const row = board.get(id);
@@ -158,40 +158,31 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     await until(screen, "toast cleared or foot ready", () => {
       const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(b => b.innerText.trim() === "Close");
       close?.click();
-      return !close && Boolean(document.querySelector(".orbit-foot-line")?.textContent?.includes("archived"));
+      return !close && Boolean(document.querySelector(".orbit-foot-line")?.textContent?.includes("finished"));
     });
 
-    await until(screen, "foot names done, canceled and archived", () => {
-      const text = document.querySelector(".orbit-foot-line")?.textContent ?? "";
-      return ["done", "canceled", "archived"].every(part => text.includes(part));
-    });
-
-    await clickText(screen, "Show finished ones", ".orbit-foot-line");
-    await until(screen, "done shown", () => {
-      const summary = document.querySelector(".orbit-foot-line .orbit-sentence-pattern")?.textContent ?? "";
-      return summary.length > 0 && !summary.includes("done");
-    });
-
-    await clickText(screen, "Show canceled ones", ".orbit-foot-line");
-    await until(screen, "canceled shown", () => {
-      const summary = document.querySelector(".orbit-foot-line .orbit-sentence-pattern")?.textContent ?? "";
-      return summary.length > 0 && !summary.includes("canceled");
-    });
-
-    await clickText(screen, "Show archived ones", ".orbit-foot-line");
-    await until(screen, "archived shown", (sel: string) => {
-      const summary = document.querySelector(".orbit-foot-line .orbit-sentence-pattern")?.textContent ?? "";
-      return summary.length > 0 && !summary.includes("archived") && Boolean(document.querySelector(sel));
-    }, leafSel);
-
-    await clickText(screen, "Overdue", ".orbit-page-controls", false);
-    await until(screen, "foot names filtered tasks", () => (document.querySelector(".orbit-foot-line .orbit-sentence-pattern")?.textContent ?? "").includes("left out by filters"));
-
-    await clickText(screen, "Clear all", ".orbit-foot-line");
-    await until(screen, "filtered tasks restored", () => {
-      const summary = document.querySelector(".orbit-foot-line .orbit-sentence-pattern")?.textContent ?? "";
-      return summary.length > 0 && !summary.includes("left out by filters");
-    });
+    strictEqual(await screen.run(() => document.querySelectorAll(".orbit-foot-line button").length), 1);
+    await screen.click(await screen.at(".orbit-foot-line button"));
+    await until(screen, "done shown", () => document.querySelector(".orbit-foot-line")?.textContent?.includes("Hide finished"));
+    await screen.click(await screen.at(".orbit-page-more button"));
+    await clickText(screen, "Finished tasks", ".orbit-menu", false);
+    for (const id of ["canceled", "archived"]) {
+      const selector = `[data-line="board.${id}"]`;
+      await until(screen, "choice for " + id, (sel: string) => document.querySelector(sel)?.getAttribute("aria-checked") === "false", selector);
+      await screen.click(await screen.at(selector));
+      await until(screen, id + " shown", (sel: string) => document.querySelector(sel)?.getAttribute("aria-checked") === "true", selector);
+    }
+    await screen.key("Escape");
+    await screen.key("Escape");
+    await until(screen, "archived row is back", (sel: string) => !document.querySelector(".orbit-menu") && document.querySelector(sel), leafSel);
+    const total = await screen.run(() => document.querySelector(".orbit-list")!.getAttribute("aria-rowcount"));
+    await screen.click(await screen.at(".orbit-page-more button"));
+    await clickText(screen, "Filter", ".orbit-menu", false);
+    await clickText(screen, "Overdue", ".orbit-popover", false);
+    await screen.key("Escape");
+    await until(screen, "the filter is named", () => document.querySelector(".orbit-page-narrowed")?.textContent?.includes("Overdue"));
+    await screen.click(await screen.at(".orbit-page-narrowed button"));
+    await until(screen, "filtered tasks restored", (n: string | null) => !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list")?.getAttribute("aria-rowcount") === n, total);
     deepStrictEqual(await screen.run(() => board.errors), []);
   });
 
@@ -321,7 +312,8 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     ok(statusView.foots >= 1, "open columns show where they end");
     ok(statusView.strips.includes("done"), "finished column stands as a strip");
 
-    await clickText(screen, "Display", ".orbit-page-tools");
+    await screen.click(await screen.at(".orbit-page-more button"));
+    await clickText(screen, "Group and order", ".orbit-menu");
     await until(screen, "Display popover", () => Boolean(document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent?.includes("Group by")));
     await clickText(screen, "Status");
     await clickText(screen, "Priority");

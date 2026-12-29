@@ -42,7 +42,7 @@ async function until<A extends unknown[]>(screen: Screen, what: string, check: (
   }
   throw new Error(`never came: ${what} ${JSON.stringify(await screen.run(() => ({
     title: document.querySelector("h2")?.innerText,
-    says: document.querySelector(".orbit-page-says")?.textContent,
+    says: document.querySelector(".orbit-page-news")?.textContent,
     foot: document.querySelector(".orbit-foot-line")?.textContent,
     layers: [...document.querySelectorAll(".orbit-layer")].map(one => one.textContent!.slice(0, 300)),
     errors: board.errors?.slice(0, 5),
@@ -51,6 +51,11 @@ async function until<A extends unknown[]>(screen: Screen, what: string, check: (
 }
 
 async function press(screen: Screen, words: string, within = "body") {
+  if (within === ".orbit-page-views") await until(screen, "the view switch", () => document.querySelector(".orbit-page-views"))
+  if (within === ".orbit-page-views" && !await screen.run(() => document.querySelector(".orbit-page-views")?.getClientRects().length)) {
+    await screen.click(await screen.at(".orbit-page-more button"))
+    within = ".orbit-menu"
+  }
   const find = (words: string, within: string) => {
     const found = [...document.querySelectorAll<HTMLElement>(`${within} :is(button, [role=button], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=radio], [role=option], [role=tab], [role=checkbox], label)`)].filter(one => one.getClientRects().length && one.innerText.replace(/\s+/g, " ").trim().startsWith(words)).at(-1)
     if (!found) return null
@@ -103,8 +108,11 @@ describe("saved board views in Chrome on the real kernel", () => {
       await screen.key("Escape")
       await until(screen, "menu closed", () => !document.querySelector(".orbit-menu"))
 
-      await press(screen, "Overdue", ".orbit-page-controls")
-      await until(screen, "filtered", () => document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters"))
+      await screen.click(await screen.at(".orbit-page-more button"))
+      await press(screen, "Filter", ".orbit-menu")
+      await press(screen, "Overdue", ".orbit-popover")
+      await screen.key("Escape")
+      await until(screen, "filtered", () => document.querySelector(".orbit-page-narrowed")?.textContent?.includes("Overdue"))
 
       await openMenu()
       await press(screen, "Save view", ".orbit-menu")
@@ -121,25 +129,25 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await openMenu()
       await press(screen, "Today", ".orbit-menu")
-      await until(screen, "Today active", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Today")
+      await until(screen, "Today active", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim().startsWith("Today"))
 
       await openMenu()
       await press(screen, "Urgent solo", ".orbit-menu")
       await until(screen, "saved view restored", () => {
         const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close"))
         close?.click()
-        return !close && !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters")
+        return !close && !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-page-narrowed")!.textContent!.includes("Overdue")
       })
 
-      await press(screen, "Columns", ".orbit-page-controls")
-      await until(screen, "changed strip", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"))
-      await press(screen, "Go back", ".orbit-page-says")
-      await until(screen, "reset to list", () => !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-list")))
+      await press(screen, "Columns", ".orbit-page-views")
+      await until(screen, "changed strip", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"))
+      await press(screen, "Go back", ".orbit-page-news")
+      await until(screen, "reset to list", () => !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-list")))
 
-      await press(screen, "Columns", ".orbit-page-controls")
-      await until(screen, "changed strip again", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Keep"))
-      await press(screen, "Keep", ".orbit-page-says")
-      await until(screen, "changes kept", () => !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-columns")))
+      await press(screen, "Columns", ".orbit-page-views")
+      await until(screen, "changed strip again", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Keep"))
+      await press(screen, "Keep", ".orbit-page-news")
+      await until(screen, "changes kept", () => !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-columns")))
       await press(screen, "Undo")
       await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.body.innerText.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
 
@@ -190,7 +198,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       ok(await screen.run(() => Boolean(document.querySelector(".orbit-dialog"))), "checking Share checkbox must not prematurely submit")
       await press(screen, "Save view", ".orbit-dialog")
       await until(screen, "shared saved", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Team triage")
-      ok(await screen.run(() => document.querySelector(".orbit-page-says")!.textContent!.includes("Shared")))
+      ok(await screen.run(() => document.querySelector(".orbit-page-news")!.textContent!.includes("Shared")))
 
       await openMenu()
       strictEqual(await screen.run(() => /first/i.test(document.querySelector(".orbit-menu")!.textContent!)), false)
@@ -210,41 +218,41 @@ describe("saved board views in Chrome on the real kernel", () => {
       strictEqual(roMenu.includes("Delete view"), false)
       await screen.key("Escape")
 
-      await press(screen, "Columns", ".orbit-page-controls")
-      await until(screen, "read-only changed strip", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Save as"))
-      const stripText = await screen.run(() => document.querySelector(".orbit-page-says")!.textContent!)
+      await press(screen, "Columns", ".orbit-page-views")
+      await until(screen, "read-only changed strip", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Save as"))
+      const stripText = await screen.run(() => document.querySelector(".orbit-page-news")!.textContent!)
       strictEqual(stripText.includes("Keep"), false)
       ok(stripText.includes("Go back"))
     }))
 
   test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is about what its question showed", { timeout: 55_000 }, () =>
     stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async screen => {
-      const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true })), says = (words: string, within = ".orbit-page-says") => until(screen, words, (words: string, within: string) => document.querySelector(within)?.textContent?.includes(words), words, within)
+      const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true })), says = (words: string, within = ".orbit-page-news") => until(screen, words, (words: string, within: string) => document.querySelector(within)?.textContent?.includes(words), words, within)
       await screen.run((start: string) => board.show({ start }), key)
       await until(screen, "the view", () => document.querySelector("h2")?.innerText === "Sprint")
-      await press(screen, "Columns", ".orbit-page-controls")
+      await press(screen, "Columns", ".orbit-page-views")
       await screen.run((view: string) => board.changeView({ view, set: { layout: "table" } }), key)
       await says("Just changed elsewhere: Layout: Table")
-      strictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-says button")].some(one => one.innerText.trim() === "Keep")), false)
-      await press(screen, "Keep mine", ".orbit-page-says")
-      await press(screen, "Keep", ".orbit-page-says")
-      await until(screen, "mine is kept", async (view: string) => (await board.listViews()).find(one => one.start === view)?.view.layout === "columns" && !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"), key)
+      strictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-news button")].some(one => one.innerText.trim() === "Keep")), false)
+      await press(screen, "Keep mine", ".orbit-page-news")
+      await press(screen, "Keep", ".orbit-page-news")
+      await until(screen, "mine is kept", async (view: string) => (await board.listViews()).find(one => one.start === view)?.view.layout === "columns" && !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"), key)
       await screen.click(await screen.at(".orbit-page-title button"))
       await press(screen, "Delete view", ".orbit-menu")
       await until(screen, "the question", () => document.querySelector("[role=alertdialog]")?.textContent?.includes("Sprint"))
       await screen.run((view: string) => board.changeView({ view, name: "Do not delete me" }), key)
       await press(screen, "Delete view", "[role=alertdialog]")
       await until(screen, "nothing deleted, and why", () => document.body.innerText.includes("has just been changed, so nothing was done") && document.querySelector("h2")?.innerText === "Do not delete me")
-      await press(screen, "Table", ".orbit-page-controls")
+      await press(screen, "Table", ".orbit-page-views")
       await says("Changed")
       await screen.run((view: string) => board.deleteView(view), key)
-      await until(screen, "All tasks without the filter of the dead one", () => document.querySelector("h2")?.innerText === "All tasks" && !document.querySelector(".orbit-page-controls")!.textContent!.includes("High") && document.querySelector(".orbit-list"))
-      await press(screen, "Save my changes as a new view", ".orbit-page-says")
+      await until(screen, "All tasks without the filter of the dead one", () => document.querySelector("h2")?.innerText === "All tasks" && !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list"))
+      await press(screen, "Save my changes as a new view", ".orbit-page-news")
       await until(screen, "the form", () => document.querySelector(".orbit-dialog input[type=text]"))
       await screen.click(await screen.at(".orbit-dialog input[type=text]"))
       await screen.type("Mine again")
       await screen.key("Enter")
-      await until(screen, "with my filter and theirs", () => document.querySelector("h2")?.innerText === "Mine again" && document.querySelector(".orbit-page-controls")!.textContent!.includes("High") && document.querySelector(".orbit-table"))
+      await until(screen, "with my filter and theirs", () => document.querySelector("h2")?.innerText === "Mine again" && document.querySelector(".orbit-page-narrowed")!.textContent!.includes("High") && document.querySelector(".orbit-table"))
     }))
 
   test("what a view asks for that is not there yet is said in the foot, and a view that is gone in a bar", { timeout: 55_000 }, () =>
@@ -260,10 +268,10 @@ describe("saved board views in Chrome on the real kernel", () => {
       })
 
       await screen.run(() => board.show({ start: "view:does-not-exist" }))
-      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-says")?.textContent?.includes("This view isn’t here any more; All tasks is shown."))
+      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-news")?.textContent?.includes("This view isn’t here any more; All tasks is shown."))
       strictEqual(await screen.run(() => document.querySelector(".orbit-page-title")?.textContent?.trim()), "All tasks")
-      await press(screen, "Dismiss", ".orbit-page-says")
-      await until(screen, "missing view bar dismissed", () => !document.querySelector(".orbit-page-says")?.textContent)
+      await press(screen, "Dismiss", ".orbit-page-news")
+      await until(screen, "missing view bar dismissed", () => !document.querySelector(".orbit-page-news")?.textContent)
     }))
 
   test("the head folds before anything touches: at every width, type size and language no word lies on another, none is cut, and the name stands whole", { timeout: 90_000 }, async () => {
@@ -278,7 +286,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       for (const [width, height, touch] of [[1440, 900, false], [1100, 800, false], [760, 900, false], [510, 800, false], [360, 740, true]] as const) {
         await screen.size(width, height, touch)
         for (const layout of ["list", "columns"] as const) {
-          await press(screen, layout === "list" ? lang === "zh" ? "列表" : "List" : lang === "zh" ? "分列" : "Columns", ".orbit-page-controls")
+          await screen.rest(120)
+          await press(screen, layout === "list" ? lang === "zh" ? "列表" : "List" : lang === "zh" ? "分列" : "Columns", ".orbit-page-views")
           await until(screen, "the layout", (layout: string) => Boolean(document.querySelector(layout === "columns" ? ".orbit-columns-entry" : ".orbit-page-body [data-kind=row]")), layout)
           await screen.rest(150)
           const name = `${width}-${layout}-${lang}-${type}`
@@ -291,49 +300,54 @@ describe("saved board views in Chrome on the real kernel", () => {
   })
 
   test("typing in the search moves nothing in the head, also not in a saved view", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
-    const places = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-top :is(button, input, h2), .orbit-page-body")].filter(one => one.getClientRects().length && !one.closest(".orbit-page-says, .orbit-page-close")).map(one => { const { left, top } = one.getBoundingClientRect(); return [one.className === "orbit orbit-page-body" ? "" : one.innerText.replace(/\d+/g, "").trim(), Math.round(left), Math.round(top)].join(" ") }))
+    const places = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-find :is(button, input)")].map(one => {
+      const { left, top, width, height } = one.getBoundingClientRect()
+      return [left, top, width, height]
+    }))
     const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list" }, shared: true }))
     await screen.run((start: string) => board.show({ start }), key)
     await until(screen, "the saved view", () => document.querySelector("h2")?.innerText.trim() === "Sprint")
     await until(screen, "the rows", () => document.querySelector(".orbit-list-line[data-kind=row]"))
     await screen.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus())
-    const before = await places()
     await screen.key("/")
     await until(screen, "the search has the focus", () => document.activeElement?.closest(".orbit-page-find"))
+    const before = await places()
     for (const letter of "zzq") {
       await screen.type(letter)
       await screen.rest(120)
       deepStrictEqual(await places(), before, `after ${letter}`)
     }
-    await until(screen, "Changed", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"))
+    await until(screen, "Changed", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"))
   }))
 
   test("in a narrow place the search opens over the whole line and goes back, the faces stand behind one button, and a hidden word is told on hover", { timeout: 55_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [360, 740], view: { layout: "list" } }, async screen => {
     const shows = (at: string) => screen.run((at: string) => { const one = document.querySelector<HTMLElement>(at); return Boolean(one?.getClientRects().length) && getComputedStyle(one!).visibility === "visible" }, at)
-    deepStrictEqual([await shows(".orbit-page-field"), await shows(".orbit-page-seek"), await shows(".orbit-page-gathers"), await shows(".orbit-page-gathered")], [false, true, false, true])
+    deepStrictEqual([await shows(".orbit-page-field"), await shows(".orbit-page-more"), await shows(".orbit-page-views")], [false, true, false])
     await screen.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus())
     await screen.key("/")
     await until(screen, "the search over the line", () => { const field = document.querySelector(".orbit-page-find")!.getBoundingClientRect(), top = document.querySelector(".orbit-page-top")!; return document.activeElement?.closest(".orbit-page-find") && field.width >= top.clientWidth - 40 - 1 })
-    deepStrictEqual([await shows(".orbit-page-tools"), await shows(".orbit-page-head")], [false, await screen.run(() => document.querySelector(".orbit-page-top")!.hasAttribute("data-below"))])
+    deepStrictEqual([await shows(".orbit-page-actions"), await shows(".orbit-page-title")], [false, false])
     await screen.type("zzq")
     await until(screen, "nothing fits", () => !document.querySelector(".orbit-page-body [data-kind=row]"))
     await screen.key("Escape")
     await until(screen, "the words are gone", () => document.querySelector(".orbit-page-body [data-kind=row]") && document.activeElement?.closest(".orbit-page-find"))
     await screen.key("Escape")
-    await until(screen, "folded again", () => !document.querySelector("[data-finding]") && document.querySelector(".orbit-page-seek")!.getClientRects().length)
+    await until(screen, "folded again", () => !document.querySelector("[data-finding]") && document.querySelector(".orbit-page-more")!.getClientRects().length)
     const stood = await screen.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus(); return document.activeElement!.getAttribute("data-id") })
     await screen.key("/")
     await until(screen, "the search again", () => document.activeElement?.closest(".orbit-page-find"))
     await screen.key("Escape")
     await until(screen, "where one was", (stood: string | null) => document.activeElement?.getAttribute("data-id") === stood, stood)
-    const filter = await screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-page-tools > button")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } })
+    const filter = await screen.run(() => { const { left, top, width, height } = document.querySelector(".orbit-page-more > button")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } })
     await screen.move(filter)
-    await until(screen, "the word on hover", () => [...document.querySelectorAll(".orbit-layer")].some(one => one.textContent === "Filter"))
-    await screen.click(await screen.at(".orbit-page-gathered button"))
+    await until(screen, "the word on hover", () => [...document.querySelectorAll(".orbit-layer")].some(one => one.textContent === "More"))
+    await screen.click(filter)
+    await press(screen, "Filter", ".orbit-menu")
     await until(screen, "the faces", () => document.querySelectorAll(".orbit-layer .orbit-filter-chip").length > 1)
-    const [face, count] = await screen.run(() => { const chip = document.querySelector<HTMLElement>(".orbit-layer .orbit-filter-chip")!; return [chip.querySelector(".orbit-filter-chip-words")!.textContent!, Number(chip.querySelector(".orbit-filter-chip-count")!.textContent)] as const })
-    await press(screen, face, ".orbit-layer")
-    await until(screen, "the button names the face, the foot its number", (face: string, count: number) => document.querySelector(".orbit-page-gathered")?.textContent === face && document.querySelector(".orbit-foot-line")?.textContent?.startsWith(`${count} shown`), face, count)
+    const [face, count] = await screen.run(() => { const chip = document.querySelector<HTMLElement>(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip")!; return [chip.querySelector(".orbit-filter-chip-words")!.textContent!, Number(chip.querySelector(".orbit-filter-chip-count")!.textContent)] as const })
+    await screen.click(await screen.at(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip"))
+    await screen.key("Escape")
+    await until(screen, "one sentence names the face", (face: string, count: number) => document.querySelector(".orbit-page-narrowed")?.textContent?.includes(face) && document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, face, count)
   }))
 
   test("a name that has no room even alone is cut and shows whole on hover", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [360, 740], view: { layout: "list" } }, async screen => {
@@ -355,7 +369,7 @@ describe("saved board views in Chrome on the real kernel", () => {
 /** Runs in the page: words of the head that lie on each other, stand beyond its edge or are cut. */
 function headFaults(): string[] {
   const top = document.querySelector<HTMLElement>(".orbit-page-top")!, style = getComputedStyle(top), box = top.getBoundingClientRect(), right = box.right - parseFloat(style.paddingInlineEnd), faults: string[] = []
-  const seen = [...top.querySelectorAll<HTMLElement>("button, input, h2, .orbit-page-beside, .orbit-sentence-pattern, [role=radio]")].filter(one => { const rect = one.getBoundingClientRect(); return rect.width > 1 && rect.height > 1 && getComputedStyle(one).visibility === "visible" && !one.closest("[data-unseen]") })
+  const seen = [...top.querySelectorAll<HTMLElement>("button, input, h2, .orbit-sentence-pattern, [role=radio]")].filter(one => { const rect = one.getBoundingClientRect(); return rect.width > 1 && rect.height > 1 && getComputedStyle(one).visibility === "visible" && !one.closest("[data-unseen]") })
   const said = (one: HTMLElement) => (one.innerText || one.getAttribute("placeholder") || one.tagName).replace(/\s+/g, " ").trim()
   for (const one of seen) {
     const a = one.getBoundingClientRect()
@@ -373,7 +387,7 @@ function headFaults(): string[] {
       if (wide > 1 && high > 1 && said(one) < said(other)) faults.push(`${said(one)} lies on ${said(other)}`)
     }
   }
-  const line = [...top.querySelectorAll<HTMLElement>(".orbit-page-controls :is(.orbit-segmented-words, .orbit-filter-chip-words)")].map(one => { const words = document.createRange(); words.selectNodeContents(one.querySelector("[data-words]") ?? one); return words.getBoundingClientRect() }), first = line[0]!
+  const line = [...top.querySelectorAll<HTMLElement>(".orbit-page-views .orbit-segmented-words")].map(one => { const words = document.createRange(); words.selectNodeContents(one.querySelector("[data-words]") ?? one); return words.getBoundingClientRect() }), first = line[0]!
   const middle = (one: DOMRect) => (one.top + one.bottom) / 2, off = Math.max(0, ...line.filter(one => one.top < first.bottom - 4).map(one => Math.abs(middle(one) - middle(first))))
   if (off > 1) faults.push(`crooked by ${Math.round(off * 10) / 10}`)
   if (document.querySelector<HTMLElement>(".orbit-page")!.scrollWidth > document.querySelector(".orbit-page")!.clientWidth + 1) faults.push("the page scrolls sideways")

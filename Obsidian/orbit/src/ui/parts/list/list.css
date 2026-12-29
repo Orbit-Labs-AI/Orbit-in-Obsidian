@@ -106,25 +106,18 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-list[data-dots] .orbit-list-name[data-dots]:not(:last-child)::before {
-    content: "";
-    position: absolute;
-    inset-inline: calc(var(--orbit-from) + var(--orbit-sign)) 0;
-    inset-block-end: 0.5em;
-    block-size: 1.5px;
-    background: repeating-linear-gradient(to left, var(--orbit-soft) 0 1.5px, transparent 1.5px 7px);
-    opacity: 0.45;
+  .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-cell[data-extra] {
+    visibility: hidden;
   }
 
-  .orbit-list-words {
-    position: relative;
+  .orbit-list-line:not(:hover, :focus-within, [data-chosen]) .orbit-list-fact[data-extra] {
+    display: none;
   }
 
-  .orbit-list[data-dots] .orbit-list-name[data-dots] > .orbit-list-words {
-    padding-inline-end: 0.5em;
-    background: var(--orbit-bed);
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
+  @media (hover: hover) {
+    .orbit-list-line:not(:hover, :focus-within, [data-chosen]) .orbit-editable-word {
+      background-image: none;
+    }
   }
 
   .orbit-list-line[data-unread] .orbit-list-words {
@@ -140,11 +133,27 @@
     font-size: 0.875em;
   }
 
+  .orbit-list-words [data-together] {
+    white-space: normal;
+  }
+
+  .orbit-list-after .orbit-state-mark[data-state="waiting"] {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-list-after .orbit-state-mark {
+    white-space: normal;
+  }
+
   .orbit-list-after {
     margin-inline-start: 0.75em;
     color: var(--orbit-soft);
     font-size: 0.875em;
     font-weight: 400;
+  }
+
+  .orbit-list-cell[data-end] {
+    white-space: nowrap;
   }
 
   .orbit-list-cell[data-end],
@@ -192,6 +201,30 @@
     column-gap: 1.1em;
   }
 
+  .orbit-list[data-slim] .orbit-list-under {
+    min-inline-size: 0;
+    column-gap: 0.8em;
+  }
+
+  .orbit-list-under > .orbit-list-after {
+    flex: 1 1 5em;
+    min-inline-size: 0;
+    margin-inline-start: 0;
+    font-size: inherit;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-list-under > .orbit-list-after .orbit-state-mark {
+    white-space: nowrap;
+  }
+
+  .orbit-list[data-slim] .orbit-list-under > .orbit-list-fact {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
   .orbit-list-fact {
     max-inline-size: 100%;
   }
@@ -220,6 +253,8 @@
   }
 
   .orbit-list-counts {
+    display: inline-block;
+    max-inline-size: calc(100% - 0.75em);
     margin-inline-start: 0.75em;
     color: var(--orbit-soft);
     font-size: 0.875em;
@@ -237,6 +272,18 @@
 
     .orbit-list-line:not([data-kind="group"]) {
       padding-block: 0.65em;
+    }
+
+    .orbit-list-line[data-kind="group"] > .orbit-list-name:has(.orbit-stems-tools) {
+      padding-inline-end: var(--orbit-target);
+    }
+
+    .orbit-list-line[data-kind="group"] .orbit-stems-tools {
+      position: absolute;
+      inset-inline-end: 0;
+      inset-block-start: 50%;
+      transform: translateY(-50%);
+      margin-inline-start: 0;
     }
 
     .orbit-list-actions {

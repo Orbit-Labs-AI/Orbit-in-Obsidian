@@ -1,5 +1,5 @@
 import { command, contract, implement, operation, shape, view, way, type Draw, type Module, type When } from "../../../src/kernel/index.ts";
-import { h, mount, screens, state, TextField } from "../../../src/ui/index.ts";
+import { h, mount, Page, screens, state } from "../../../src/ui/index.ts";
 
 type Spec = { readonly zh: string; readonly en: string; readonly rank: number; readonly icon: string; readonly side?: true; readonly when?: When; readonly forgets?: true };
 /** A place with a search, which is its look. One that forgets keeps it to itself, as a page does that knows nothing of tabs yet. */
@@ -13,7 +13,7 @@ function place(id: string, { zh, en, rank, icon, side, when, forgets }: Spec): M
       const { search: kept } = (screen.look ?? {}) as { search?: string }, search = state(kept ?? "");
       mount(screen, stay, ({ life }) => {
         if (!forgets) life.effect(() => { screen.keep?.({ search: search.value }); });
-        return () => h(TextField, { label: [`查找${zh}`, `Find in ${en}`], value: search });
+        return () => h(Page, { title: [zh, en], find: { label: [`查找${zh}`, `Find in ${en}`], value: search } });
       });
     }) satisfies Draw },
   }) as never) }) };
