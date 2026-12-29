@@ -547,6 +547,11 @@ export class PagesEngine {
     }
   }
 
+  async matches(path: string, isSeen: (bytes: Uint8Array | null) => boolean) {
+    const clean = isValidPagePath(path);
+    return !!clean && clean === path && !this.#adapter.signal.aborted && isSeen(await this.#adapter.readBytes(clean));
+  }
+
   async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
     const { signal, protection } = this.#adapter;
@@ -572,7 +577,7 @@ export class PagesEngine {
         await this.#keepDrafts(page, drafts);
       }
       if (found && (landing || protection) || landing && drafts.length) {
-        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+        if (!await this.matches(clean, isSeen) || !ready()) return false;
       }
       if (now !== null) this.#rest.seedKnown(clean, plain(now));
       await this.#adapter.writeBytes(clean, bytes, landing && (() => landing.install(ready)));
