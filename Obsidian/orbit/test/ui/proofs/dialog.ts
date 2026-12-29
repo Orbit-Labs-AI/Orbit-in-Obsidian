@@ -170,7 +170,7 @@ export const dialog: readonly Proof[] = [
   { name: "a dialog is moved and stretched by pointer and by keys, Escape takes a drag back, and it comes back where it was", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
-    const start = await screen.run(frame), head = { x: start[0] + 120, y: start[1] + 20 };
+    const start = await screen.run(frame), head = { x: start[0] + 120, y: start[1] + 8 };
     await screen.drag(head, { x: head.x + 90, y: head.y + 60 });
     assert.deepEqual((await screen.run(frame)).map((value, index) => value - start[index]!), [90, 60, 0, 0]);
     await screen.drag({ x: head.x + 90, y: head.y + 60 }, { x: head.x - 100, y: head.y }, { drop: false });
@@ -417,7 +417,7 @@ export const dialog: readonly Proof[] = [
               title: ["任务详情", "Task detail"],
               start: {},
               width: "medium",
-              draw: () => orbit.createElement(orbit.Disclosure, { title: ["讨论", "Discussion"], open: orbit.state(true) },
+              draw: () => orbit.createElement(orbit.Disclosure, { label: ["讨论", "Discussion"], place: "proof:talk", folds: [{ id: "talk", waits: true, says: ["讨论", "Discussion"], draw: () =>
                 orbit.createElement("div", { class: "orbit orbit-native" },
                   orbit.createElement("div", { class: "orbit orbit-root" },
                     orbit.createElement(orbit.Thread, {
@@ -435,8 +435,7 @@ export const dialog: readonly Proof[] = [
                       },
                     }),
                   ),
-                ),
-              ),
+                ) }] }),
             });
           },
         }), "padding:20px");
@@ -508,7 +507,7 @@ export const dialog: readonly Proof[] = [
     await screen.rest(60);
     const back1440 = await screen.run(frame);
     assert.ok(centerDelta(back1440, 1440) <= 2 && inside(back1440, 1440, 900), `back1440: ${JSON.stringify(back1440)}`);
-    const head = { x: back1440[0] + 120, y: back1440[1] + 20 };
+    const head = { x: back1440[0] + 120, y: back1440[1] + 8 };
     await screen.drag(head, { x: head.x + 260, y: head.y + 220 });
     await screen.rest(40);
     const moved = await screen.run(frame);

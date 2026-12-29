@@ -9,6 +9,7 @@ import {
   linkRecords,
   page,
   removeDevice,
+  personChangeUnavailable,
   renewDevice,
   setDevice,
   thisDevice,
@@ -30,12 +31,12 @@ import type {
   Source,
 } from "../../contracts/identity.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
-import type { Draw, Eye, Of, Tx } from "../../kernel/index.ts";
+import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
-import type { List, Me, No, Proven, Row } from "./rules.ts";
+import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
 import { drawStatus } from "./status.ts";
 import { drawIdentityPage } from "./view.ts";
 
@@ -44,8 +45,6 @@ export interface IdentityOptions {
   open?(source: Source | null): void;
   readonly draw?: Draw;
 }
-
-const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 const defaultDeviceName = (form: Card["form"], language: "zh" | "en"): string =>
   form === "phone" ? (language === "zh" ? "手机" : "Phone") : form === "tablet" ? (language === "zh" ? "平板" : "Tablet") : (language === "zh" ? "这台电脑" : "This computer");
@@ -61,12 +60,21 @@ const unsignedHost = (device: DeviceId): IdentityHost => ({
   },
 });
 
-const claimsDigest = (claims: ReadonlyMap<KeyText, { readonly card: Card; readonly at: string | null }>): string =>
-  JSON.stringify(
-    [...claims.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([key, { card, at }]) => [key, card.n, card.name, card.knows.length, card.gone.length, at]),
-  );
+type Device = Rec<typeof devices>;
+
+const versionsOf = ({ key, line, signature, $ }: Device): Signed[] => {
+  const versions = new Map([["", { line, signature }]]);
+  for (const entry of $.open) {
+    if (entry.is !== "other-value" || typeof entry.value !== "string") continue;
+    versions.set(entry.wrote.act, { ...(versions.get(entry.wrote.act) ?? { line, signature }), [entry.field]: entry.value });
+  }
+  return [...versions.values()].map(version => ({ key, ...version }));
+};
+
+const listLost = {
+  en: "Orbit could not check all the devices you removed. This device started with an empty list. Confirm your devices again.",
+  zh: "Orbit 无法核对所有移除记录。这台设备已从空列表重新开始，请重新确认设备。",
+};
 
 export const createIdentityModule = (options: IdentityOptions = {}) =>
   implement(identityModule, context => {
@@ -81,36 +89,40 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       called: options.first?.called ?? provided?.called ?? seed?.called ?? "",
     };
 
-    const readCache = new Map<string, Promise<Proven | null>>();
-    const me = (): Me => ({ key: host.key ?? rules.unsignedKey(host.id), device: host.id, person: context.me });
-    const listOf = (look: Pick<Eye, "all">): List =>
-      new Map(
-        [...look.all(known)]
-          .filter(row => row.$.last.by?.person === context.me)
-          .map(({ $: _, ...row }) => [row.source, row]),
-      );
+    const keyNow = () => host.key ?? rules.unsignedKey(host.id);
+    const me: Me = { key: keyNow(), device: host.id, person: context.me };
+    const over = () => keyNow() !== me.key;
+    const listOf = (look: Pick<Eye, "all">, home = me.key): Map<Source, Row> =>
+      new Map([...look.all(known)]
+        .filter(row => (row.home ?? rules.unsignedKey(me.device)) === home && row.$.last.by?.person === me.person)
+        .map(({ $: _, home: __, ...row }) => [row.source, row]));
 
-    let cachedList: List = new Map();
-    let built: string | null | undefined = null;
+    let cached: { act: string | undefined; list: List } | undefined;
     const now = (): List => {
-      const newest = context.newest(known)?.act;
-      if (newest !== built) {
-        cachedList = listOf(context);
-        built = newest;
+      const act = context.newest(known)?.act;
+      if (!cached || cached.act !== act) cached = { act, list: listOf(context) };
+      const own = cached.list.get(me.key);
+      return !over() ? cached.list : new Map(own && [[me.key, { ...own, gone: true }]]);
+    };
+
+    const verified = new WeakMap<Device, Proven | undefined>();
+    const verify = async (record: Device) => {
+      if (!verified.has(record)) {
+        const versions = await Promise.all(versionsOf(record).map(rules.Proven.read));
+        verified.set(record, rules.Proven.together(versions.filter(one => one !== null)));
       }
-      return cachedList;
+      return verified.get(record);
     };
-
-    const proven = ({ line, key, signature }: Signed) => {
-      const id = signature + line;
-      if (!readCache.has(id)) readCache.set(id, rules.Proven.read({ line, key, signature }));
-      return readCache.get(id)!;
+    const read = async (_: unknown, eye: Eye) => {
+      await Promise.all([...eye.all(devices)].map(verify));
     };
+    const foundIn = (look: Pick<Eye, "all">): Found =>
+      new Map([...look.all(devices)].flatMap(record => {
+        const heads = verified.get(record);
+        return heads ? [[record.key, heads] as const] : [];
+      }));
 
-    const cards = async (eye: Pick<Eye, "all">) =>
-      (await Promise.all([...eye.all(devices)].map(proven))).filter((one): one is Proven => one !== null);
-
-    let claims = new Map<KeyText, { readonly card: Card; readonly at: string | null }>();
+    let claims: Found = new Map();
     let claimsFingerprint = "";
 
     const claimOf = (device: DeviceId, person: PersonId): Card | undefined => {
@@ -123,58 +135,44 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       return matched;
     };
 
-    const keep = (tx: Tx, changed: readonly Row[], own?: (card: Card) => Card, published?: Card): boolean => {
-      const before = listOf(tx);
-      const list = new Map(before);
-      const current = me();
-      const demoted = rules.former(list, current);
-      for (const row of [...changed, ...demoted]) list.set(row.source, row);
-      const inheritedSaid = !before.has(current.key)
-        ? demoted.flatMap(row => (row.answer === "no" ? [] : row.said)).filter(key => key !== current.key)
-        : [];
-      const oldBase = list.get(current.key) ?? { ...rules.blank(current.key, null), self: true };
-      const old = inheritedSaid.some(key => !oldBase.said.includes(key))
-        ? { ...oldBase, said: [...new Set([...oldBase.said, ...inheritedSaid])].sort() }
-        : oldBase;
-      const draft = own ? own(old.card ?? rules.defaultCard(current, first)) : undefined;
-      const nextCard = rules.ownCard(new Map(list).set(current.key, old), current, first, published, draft);
-      list.set(current.key, { ...old, self: true, card: nextCard });
-
-      let wrote = false;
-      for (const [source, row] of list) {
-        const { source: _, ...values } = row;
-        const prev = before.get(source);
+    const save = (tx: Tx, rows: Iterable<Row>) => {
+      const home = me.key;
+      for (const { source, ...row } of rows) {
         const raw = tx.get(known, source);
-        if (!raw) {
-          tx.create(known, values, { key: source });
-          wrote = true;
-        } else if (!prev) {
-          tx.change(known, source, values);
-          wrote = true;
-        } else {
-          const patch: Record<string, unknown> = {};
-          for (const [field, value] of Object.entries(values)) {
-            if (!sameValue(prev[field as keyof Row], value)) patch[field] = value;
-          }
-          if (Object.keys(patch).length > 0) {
-            tx.change(known, source, patch);
-            wrote = true;
-          }
+        const values = { ...row, home };
+        if (!raw) tx.create(known, values, { key: source });
+        else {
+          const patch = Object.fromEntries(Object.entries(values).filter(([field, value]) =>
+            !rules.isSame(raw[field as keyof typeof values], value)));
+          if (Object.keys(patch).length) tx.change(known, source, patch);
         }
       }
-      return wrote;
     };
 
-    const done = (row: Row | No): Row => {
-      if (typeof row === "string") throw new Refusal(row, identityRefusals[row]);
-      return row;
+    const open = (tx: Tx, found: Found): Map<Source, Row> | undefined => {
+      if (over() || tx.by.person !== me.person) return;
+      let list = listOf(tx);
+      if (!list.has(me.key)) {
+        list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous);
+        if (list.get(me.key)!.conflict) tx.say(context.say(listLost));
+      }
+      return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found);
     };
 
-    type Found = ReadonlyMap<Source, Proven>;
-    const byHand = <I>(change: (list: List, input: I, found: Found) => Row | No) => ({
-      look: async (_: I, eye: Eye): Promise<Found> => new Map((await cards(eye)).map(one => [one.card.key, one])),
-      do: (tx: Tx, input: I, found: Found) => {
-        keep(tx, [done(change(listOf(tx), input, found))]);
+    const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
+      const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
+      save(tx, list.set(me.key, { ...list.get(me.key)!, card }).values());
+    };
+
+    const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx) => Row | No) => ({
+      look: read,
+      do(tx: Tx, input: I) {
+        const found = foundIn(tx), list = open(tx, found);
+        if (!list) throw new Refusal("over", identityRefusals.over);
+        const row = change(list, input, found, tx);
+        if (typeof row === "string") throw new Refusal(row, identityRefusals[row]);
+        list.set(row.source, row);
+        keep(tx, row.source === me.key ? list : rules.hear(list, me, found, [row.source]), found);
       },
     });
 
@@ -185,26 +183,19 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     context.live(devices, {}, () =>
       context.work.once("hear", "soon", async turn => {
-        const prevFingerprint = claimsFingerprint;
-        const prevAct = context.newest(known)?.act;
+        const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
-        const afterAct = context.newest(known)?.act;
-        if (claimsFingerprint !== prevFingerprint && afterAct === prevAct) {
-          context.emit(identityChanged, null, turn);
-        }
-        if (host.key) {
-          const own = now().get(host.key);
-          if (own?.card && !own.gone && own.answer !== "no" && context.get(devices, host.key)?.line !== JSON.stringify(own.card)) {
-            schedulePublish();
-          }
-        }
+        if (claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
+        schedulePublish();
       }),
     );
     context.live(known, {}, (_, __, caller) => {
-      const own = now().get(me().key);
-      if (own?.gone || own?.answer === "no") {
+      if (over()) return;
+      const own = now().get(me.key);
+      if (own && rules.hasLeft(own)) {
         context.emit(identityChanged, null, caller);
         if (provided) {
+          if (own.conflict && context.has(screens)) context.use(screens).host.report(new Refusal("incomplete", listLost));
           return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? "person" : "removed"));
         }
         return;
@@ -215,64 +206,61 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const reads: IdentityReads = {
       here() {
-        const list = now();
-        const current = me();
-        const ownRow = list.get(current.key);
-        const own = ownRow?.card ?? rules.defaultCard(current, first);
-        const stoppedKeys = [...rules.stops(list, current, current.key, current.person)];
+        const list = now(), own = list.get(me.key) ?? rules.begin(me, first).get(me.key)!;
+        const stoppedKeys = [...rules.stops(list, me, me.key)];
         return {
-          device: current.device,
+          device: me.device,
           key: host.key,
           code: host.key ? rules.codeOf(host.key) : null,
-          person: current.person,
-          called: own.called,
-          name: own.name,
-          agents: own.agents,
-          stoppedBy: stoppedKeys.map(one => list.get(one)?.card?.name ?? "").filter(name => !isOpaqueId(name)),
+          person: me.person,
+          called: own.card!.called,
+          name: own.card!.name,
+          agents: rules.agentsOf(own),
+          stoppedBy: stoppedKeys.map(one => {
+            const name = (list.get(one) ?? claims.get(one))?.card?.name ?? "";
+            return isOpaqueId(name) ? "" : name;
+          }),
           stoppedKeys,
-          restoredConflict: !!ownRow?.conflict,
-          waiting: rules.waitingCount(list, current, claims.keys()),
+          restoredConflict: own.conflict,
+          waiting: rules.waitingCount(list, me, claims.keys()),
         };
       },
       localAgents: () => reads.here().agents,
-      owner: key => rules.owner(now(), me(), first, key),
-      byline: wrote => rules.byline(now(), me(), first, wrote, claimOf, language),
-      who: (id, written) => rules.who(now(), me(), id, written),
-      author: wrote => rules.author(now(), me(), wrote),
-      mine: () => rules.mine(now(), me()),
-      places: () => rules.places(now(), me()),
-      verify: (purpose, signed) => rules.verify(now, me(), purpose, signed),
-      isHere: to => host.key !== null && to.key === host.key && to.device === host.id,
-      answers: agent => rules.answers(now(), me(), agent),
-      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me(), purpose, signed, to),
-      vouches: (key, device, person) => rules.vouches(now(), key, device, person),
+      owner: key => rules.owner(now(), me, first, key),
+      byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language),
+      who: (id, written) => rules.who(now(), me, id, written),
+      author: wrote => rules.author(now(), me, wrote),
+      mine: () => rules.mine(now(), me),
+      places: () => rules.places(now(), me),
+      verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
+      isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,
+      answers: agent => rules.answers(now(), me, agent),
+      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
+      vouches: (key, device, person) => rules.vouches(now(), me, key, device, person),
     };
 
-    const waitingName = () => {
+    const unanswered = () => {
       const list = now();
-      const current = me();
-      for (const [key, { card }] of claims) {
-        if (key === current.key || rules.isGone(list, current, key)) continue;
+      return [...claims.values()].map(({ card }) => card).filter(({ key }) => {
         const row = list.get(key);
-        if (!row || (!row.self && row.answer === null)) return card.name;
-      }
-      return null;
+        return key !== me.key && !rules.isGone(list, me, key) && (!row || (!row.self && row.answer === null));
+      });
     };
 
     return {
       operations: {
-        confirmDevice(tx, { seen }) {
-          keep(tx, [done(rules.confirmSelf(listOf(tx), me(), seen ?? []))]);
-        },
+        confirmDevice: byHand<Of<typeof confirmDevice.input>>((list, { seen }) =>
+          rules.confirmSelf(list, me, seen ?? []),
+        ),
         getIdentity: () => reads.here(),
         linkRecords: byHand<Of<typeof linkRecords.input>>((list, { source }, found) =>
-          rules.claim(list, me(), source, found.get(source), true),
+          rules.claim(list, me, source, found.get(source), true),
         ),
-        listAgents: (_, eye) => [...rules.places(listOf(eye), me())],
+        listAgents: (_, eye) => [...rules.places(listOf(eye), me)],
         listDevices: async (_, eye) => {
-          const found = await cards(eye);
+          await read(_, eye);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
-          return [...rules.rows(listOf(eye), me(), first, found, seenAt)];
+          return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
         },
         openIdentity({ source }) {
           if (options.open) {
@@ -286,89 +274,68 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           throw new Refusal("off", identityModule.name);
         },
         removeDevice: byHand<Of<typeof removeDevice.input>>((list, { key }, found) =>
-          rules.remove(list, me(), key, found.get(key)),
+          rules.remove(list, me, key, found.get(key)),
         ),
-        renewDevice(tx, { before }) {
-          const beforeList = listOf(tx);
-          for (const row of rules.renew(beforeList, me(), before)) {
-            const { source, ...values } = row;
-            if (!tx.get(known, source)) {
-              tx.create(known, values, { key: source });
-            } else {
-              tx.change(known, source, {
-                self: values.self,
-                answer: values.answer,
-                whose: values.whose,
-                gone: values.gone,
-                said: values.said,
-                kept: values.kept,
-                conflict: values.conflict,
-              });
-            }
-          }
-        },
+        renewDevice: byHand<Of<typeof renewDevice.input>>((list, { before }, _, tx) => {
+          if (before !== "me") throw new Refusal("forbidden", personChangeUnavailable);
+          const lost = !!tx.get(devices, me.key)?.$.open.some(one => one.is === "incomplete");
+          if (lost) tx.say(context.say(listLost));
+          return rules.renew(list.get(me.key)!, me, before, lost);
+        }),
         setDevice: {
-          async look(_, eye): Promise<Signed | null> {
-            if (!host.key) return null;
-            const own = listOf(eye).get(host.key);
-            if (!own?.card || own.gone || own.answer === "no") return null;
-            const line = JSON.stringify(own.card);
-            return eye.get(devices, own.card.key)?.line !== line ? host.sign("identity", line) : null;
+          async look(_, eye) {
+            const own = over() ? undefined : listOf(eye).get(me.key), record = eye.get(devices, me.key), at = eye.get(known, me.key)?.$.revision;
+            if (!host.key || !own?.card || rules.hasLeft(own)) return;
+            const heads = record && await verify(record);
+            if (heads && (heads.is(own.card) || !heads.acknowledgedBy(own.card))) return;
+            return { signed: await host.sign("identity", JSON.stringify(own.card)), record, at };
           },
-          do(tx, _, signed: Signed | null) {
-            if (!signed) return;
-            const { key, line, signature } = signed;
-            if (tx.get(devices, key)) tx.change(devices, key, { line, signature });
-            else tx.create(devices, { line, signature }, { key });
+          do(tx, _, ready: { signed: Signed; record: Device | undefined; at: Revision | undefined } | undefined) {
+            if (!ready || over()) return;
+            const { signed: { key, line, signature }, record, at } = ready;
+            if (key !== me.key || tx.get(known, key)?.$.revision !== at || tx.get(devices, key)?.$.revision !== record?.$.revision) return;
+            if (record) {
+              tx.expect(record.$.revision);
+              tx.change(devices, key, { line, signature });
+            } else tx.create(devices, { line, signature }, { key });
           },
         },
         trustDevice: byHand<Of<typeof trustDevice.input>>((list, { key, seen, person }, found) =>
-          rules.trust(list, me(), key, found.get(key), person ?? context.me, seen ?? []),
+          rules.trust(list, me, key, found.get(key), person ?? context.me, seen ?? []),
         ),
         unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source }, found) =>
-          rules.claim(list, me(), source, found.get(source), false),
+          rules.claim(list, me, source, found.get(source), false),
         ),
-        update: (tx, { called, device }) => {
-          keep(tx, [], card => ({ ...card, called: called ?? card.called, name: device ?? card.name }));
-        },
-        updateAgent: (tx, { agent, name, answers }) => {
-          keep(tx, [], card => {
-            const was = card.agents.find(one => one.id === agent);
-            if (!was && !name) throw new Refusal("unknown", updateAgent.refuses.unknown);
-            return {
-              ...card,
-              agents: [
-                ...card.agents.filter(one => one.id !== agent),
-                { id: agent, name: name ?? was!.name, answers: answers ?? was?.answers ?? false },
-              ].sort((a, b) => (a.id < b.id ? -1 : 1)),
-            };
-          });
-        },
+        update: byHand<Of<typeof update.input>>((list, { called, device }) => {
+          const own = list.get(me.key)!, card = own.card!;
+          return { ...own, card: { ...card, called: called ?? card.called, name: device ?? card.name } };
+        }),
+        updateAgent: byHand<Of<typeof updateAgent.input>>((list, { agent, name, answers }) => {
+          const own = list.get(me.key)!, agents = rules.agentsOf(own), was = agents.find(one => one.id === agent);
+          if (!was && !name) throw new Refusal("unknown", updateAgent.refuses.unknown);
+          return {
+            ...own,
+            agents: [
+              ...agents.filter(one => one.id !== agent),
+              { id: agent, name: name ?? was!.name, answers: answers ?? was?.answers ?? false },
+            ].sort((a, b) => (a.id < b.id ? -1 : 1)),
+          };
+        }),
         updateKnown: {
-          look: (_, eye) => cards(eye),
-          do(tx, _, found: readonly Proven[]) {
-            const nextClaims = new Map<KeyText, { readonly card: Card; readonly at: string | null }>();
-            for (const { card } of found) {
-              nextClaims.set(card.key, { card, at: tx.get(devices, card.key)?.$.last.at ?? null });
-            }
-            claims = nextClaims;
-            claimsFingerprint = claimsDigest(nextClaims);
-
-            const current = me();
-            const list = listOf(tx);
-            const selfRow = list.get(current.key);
-            if (selfRow?.gone || selfRow?.answer === "no") return;
-            const published = host.key ? found.find(one => one.card.key === host.key)?.card : undefined;
-            const changed = found.map(one => rules.hear(list, current, one)).filter((row): row is Row => row !== null);
-            keep(tx, changed, undefined, published);
+          look: read,
+          do(tx) {
+            const found = foundIn(tx), list = open(tx, found);
+            claims = found;
+            claimsFingerprint = JSON.stringify([...found.values()].map(one => one.signatures));
+            if (list) keep(tx, list, found);
           },
         },
       },
       gives: {
         "identity.reads": reads,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null),
-        "identity.overview": drawOverview(reads, waitingName),
-        "identity.status": drawStatus(reads, waitingName, language),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
+        "identity.overview": drawOverview(reads, unanswered),
+        "identity.status": drawStatus(reads, unanswered, language),
       },
     };
   });

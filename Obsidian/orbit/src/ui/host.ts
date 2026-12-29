@@ -7,6 +7,9 @@ import type { Line } from "./parts/menu/lines.ts";
 import type { Language, Words } from "./words.ts";
 import type { Exit } from "./parts/alert-bar/alert-bar.ts";
 
+/** The name under which Obsidian's layout keeps a view that is declared with this ID. */
+export const viewType = (id: string) => `orbit-${id}`;
+
 export type Front = {
   readonly elements: readonly Element[];
   /** The controls of the program that no tag and no role gives away, as a selector. */
@@ -18,8 +21,13 @@ export type Front = {
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
+export type ModKey = "⌘" | "Ctrl";
+
+export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
+
 export interface Host {
   readonly language: ReadonlySignal<Language>;
+  readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
@@ -34,6 +42,8 @@ export interface Host {
   above(target: Element, layer: Element): boolean;
   /** What the program itself holds in front of its views in this window: dialogs, menus, the bars of a phone. What a message of ours must not cover is asked here. */
   front(win: Win): Front;
+  /** Closes open phone sidebar drawers before a dialog opens outside them, keeping sidebar views and drafts alive. */
+  clearDrawers?(win: Win): void;
   /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
   report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */

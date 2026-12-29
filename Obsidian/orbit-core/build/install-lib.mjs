@@ -60,15 +60,34 @@ async function pluginPlan({ sourceDir, id }, files, pluginsPath, replace) {
   return { result, changes, exists };
 }
 
-async function enabledChange(config, results) {
+async function readEnabledList(config) {
   const dest = path.join(config, ENABLED_LIST);
   const before = await contents(dest);
   let list;
   try { list = before ? JSON.parse(before) : []; }
   catch { list = null; }
   if (!Array.isArray(list) || list.some(item => typeof item !== "string")) throw new Error(`${ENABLED_LIST} must be a JSON array of plugin IDs. Nothing was installed.`);
-  for (const { id } of results) if (!list.includes(id)) list.push(id);
-  return { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(list, null, 2)}\n`) };
+  return { dest, before, list };
+}
+
+function enabledChange({ dest, before, list }, results, transformEnabled = null) {
+  if (transformEnabled) {
+    const next = transformEnabled(list, results, before !== null);
+    if (next === null) return { change: null, added: [] };
+    const added = results.map(item => item.id).filter(id => !list.includes(id) && next.includes(id));
+    if (before !== null && JSON.stringify(next) === JSON.stringify(list)) return { change: null, added };
+    return { change: { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(next, null, 2)}\n`) }, added };
+  }
+  const added = [];
+  const next = [...list];
+  for (const { id } of results) {
+    if (!next.includes(id)) {
+      next.push(id);
+      added.push(id);
+    }
+  }
+  if (before !== null && !added.length) return { change: null, added };
+  return { change: { dest, key: ENABLED_LIST, before, next: Buffer.from(`${JSON.stringify(next, null, 2)}\n`) }, added };
 }
 
 async function prepare(work, change) {
@@ -91,18 +110,34 @@ async function checkParent(dest) {
   if (!(await statOrNull(parent))?.isDirectory() || path.relative(parent, await realpath(parent))) throw new Error(`Unsafe installation directory: ${parent}.`);
 }
 
-async function restore({ dest, before, backup, stage }, move) {
+async function restore({ dest, key, before, next, backup, stage }, move) {
   await checkParent(dest);
   const current = await contents(dest);
-  if (before && !current?.equals(before)) {
+  if (before === null ? current === null : current?.equals(before)) return false;
+  if (key === ENABLED_LIST) {
+    if (!current?.equals(next)) return true;
+    if (before) {
+      await copyFile(backup, stage);
+      await verify(stage, before);
+      if (!(await contents(dest))?.equals(next)) return true;
+      await move(stage, dest);
+    } else {
+      if (!(await contents(dest))?.equals(next)) return true;
+      await rm(dest);
+    }
+    await verify(dest, before);
+    return false;
+  }
+  if (before) {
     await copyFile(backup, stage);
     await verify(stage, before);
     await move(stage, dest);
-  } else if (!before && current) await rm(dest);
+  } else if (current) await rm(dest);
   await verify(dest, before);
+  return false;
 }
 
-export async function installPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, rename: move = rename, signal }) {
+export async function planInstallPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, refuseEnabled = null, transformEnabled = null }) {
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
   if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
     throw new Error("The config directory must be a single directory name.");
@@ -116,11 +151,16 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
     `The vault config directory ${configDirName} must already exist and must not be a symlink.`,
     vault, "Vault config directory escaped vault root.",
   );
+  const enabledState = enable || transformEnabled || refuseEnabled ? await readEnabledList(config) : null;
+  if (refuseEnabled && enabledState) {
+    const blocked = enabledState.list.find(id => refuseEnabled.match(id));
+    if (blocked) throw new Error(refuseEnabled.message(blocked));
+  }
   const pluginsPath = path.join(config, "plugins");
   const directories = [];
   if (await statOrNull(pluginsPath)) await assertRealDir(pluginsPath, "Refusing symlinked or non-directory plugins folder.", vault, "Plugins directory escaped vault root.");
   else directories.push(pluginsPath);
-  const results = [], changes = [];
+  const results = [], changes = [], guards = [];
   for (const source of sources) {
     const plan = await pluginPlan(source, files, pluginsPath, replace);
     if (results.some(item => item.id === plan.result.id)) throw new Error(`Duplicate plugin: ${plan.result.id}`);
@@ -128,14 +168,40 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
     results.push(plan.result);
     changes.push(...plan.changes);
   }
-  if (enable) changes.push(await enabledChange(config, results));
+  let enableAdded = [];
+  if (enabledState) {
+    let enabledPlanned = false;
+    if (enable || transformEnabled) {
+      const planned = enabledChange(enabledState, results, transformEnabled);
+      enableAdded = planned.added;
+      if (planned.change) {
+        changes.push(planned.change);
+        enabledPlanned = true;
+      }
+    }
+    if (!enabledPlanned) guards.push({ dest: enabledState.dest, before: enabledState.before });
+  }
+  return { config, directories, results, changes, guards, enableAdded };
+}
 
+export async function applyInstallPlan(plan, { rename: move = rename, signal } = {}) {
+  const { config, directories, results, changes, guards = [] } = plan;
   const work = await mkdtemp(path.join(config, ".orbit-install-backup-"));
   const created = [], touched = [];
   let keep = false;
   try {
     for (const change of changes) await prepare(work, change);
     signal?.throwIfAborted();
+    for (const guard of guards) {
+      await checkParent(guard.dest);
+      await verify(guard.dest, guard.before);
+    }
+    for (const change of changes) {
+      if (change.key === ENABLED_LIST) {
+        await checkParent(change.dest);
+        await verify(change.dest, change.before);
+      }
+    }
     for (const dir of directories) {
       await mkdir(dir);
       created.push(dir);
@@ -148,12 +214,18 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
       await move(change.stage, change.dest);
     }
     for (const change of changes) await verify(change.dest, change.next);
+    for (const guard of guards) {
+      await checkParent(guard.dest);
+      await verify(guard.dest, guard.before);
+    }
     signal?.throwIfAborted();
   } catch (error) {
     const failures = [];
+    let preservedList = false;
     for (const change of touched.reverse()) {
-      try { await restore(change, move); }
-      catch (failure) { failures.push(failure.message); }
+      try {
+        if (await restore(change, move)) preservedList = true;
+      } catch (failure) { failures.push(failure.message); }
     }
     for (const dir of created.reverse()) {
       try { await rmdir(dir); }
@@ -161,12 +233,18 @@ export async function installPlugins({ sources, vaultPath, configDirName = ".obs
     }
     keep = failures.length > 0;
     const status = keep ? `Could not restore every file (${failures.join("; ")}). Recover the originals from ${work}`
+      : preservedList ? `The previous plugins were restored, keeping the concurrent changes in ${ENABLED_LIST}.`
       : touched.length ? "The previous installation was restored." : "Nothing was changed.";
     throw new Error(`${error.message} ${status}`, { cause: error });
   } finally {
     if (!keep) await rm(work, { recursive: true, force: true }).catch(error => console.warn(`Cannot remove ${work}: ${error.message}`));
   }
   return results;
+}
+
+export async function installPlugins({ rename: move = rename, signal, ...options }) {
+  const plan = await planInstallPlugins(options);
+  return applyInstallPlan(plan, { rename: move, signal });
 }
 
 export async function installPlugin({ sourceDir, ...options }) {
