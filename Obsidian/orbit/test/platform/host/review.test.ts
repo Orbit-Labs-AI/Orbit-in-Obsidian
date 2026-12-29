@@ -62,6 +62,27 @@ function place(root: string) {
   return { folder: root, files: computer(root) };
 }
 
+test("desktop whole writes retry a directory flush once and report a persistent failure", { skip: process.platform === "win32", tags: ["host.atomic-write"] }, async t => {
+  const root = await folder(t), open = fs.open, disk = computer(root), told: Name[] = [];
+  await mkdir(join(root, "Orbit"));
+  let attempts = 0;
+  fs.open = async (path, flags, mode) => {
+    const handle = await open(path, flags, mode);
+    if ((await handle.stat()).isDirectory()) {
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => { if (++attempts !== 2) throw new Error("sync failed"); await sync(); };
+    }
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.open = open; syncBuiltinESMExports(); });
+  const checked = guarded(disk, () => true, message => told.push(message));
+  await checked.write("first", "one");
+  assert.deepEqual([attempts, told.length], [2, 0]);
+  await assert.rejects(checked.write("second", "two"));
+  assert.deepEqual([attempts, told.length], [4, 1]);
+});
+
 test("a computer that cannot flush a folder, such as Windows, still saves", async t => {
   const root = await folder(t), open = fs.open;
   fs.open = async (path, flags, mode) => {
