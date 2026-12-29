@@ -13,6 +13,7 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 - What an item is about stands open in the middle (`place: "centre"`); every other part, and every fact without a clause of its own (`says`), is a word of the one folded line, which says what is inside and keeps for the person what he has opened.
 - A step happens at once, with everything in `along`; `cameOf` says in one line what came of it, what went along and what stayed, and Undo takes all of it back. Only words that are the act itself (`words.needed`, such as what is missing when work goes back) are asked for; others can be given from All actions. One that `destroys` stands last among all actions.
 - Over words that the device can't keep, the dialog asks before it closes.
+- `detail.copy-link` (offered as **Copy link** on items, task rows and item comments whenever the clipboard service is present) returns `{ link }` with an `obsidian://orbit?open=item&…` address through `ui-links` (`link.ts`), optionally pointing to a part or comment (`at`). Only person calls write to the clipboard and show a toast; agents receive the link without touching the local clipboard. Opening a missing, deleted or forbidden item or comment shows one neutral sentence that reveals nothing.
 - `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
 
 ## How a module adds a kind of item
@@ -30,6 +31,7 @@ A module can also add a part to the items of others through `detail.parts`.
 ```sh
 node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
+node --test Obsidian/orbit/test/modules/detail/link.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
