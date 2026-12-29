@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
   addAnswer, alphainoModule, answerOf, chatOf, chats, createQuestion, deleteChat, getChat,
-  keepReading, listChats, NEW, nextOf, nexts, readingOf, readings, restoreChat, setNext, turnOf, turns, updateChat,
+  keepReading, listChats, NEW, nextOf, nexts, readingOf, readings, restoreChat, saveNext, setNext, turnOf, turns, updateChat,
 } from "../../../src/contracts/alphaino.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { BUILT_IN, drivers, requests } from "../../../src/contracts/agent.ts";
@@ -87,6 +87,7 @@ test("a team chat, its long words, attachments, renamed title and receipts stay 
   const ben = orbit.as({ person: "ben" }, "window");
   assert.deepEqual((await ben.call(listChats, {})).out.chats, []);
   for (const work of [
+    () => ben.call(createQuestion, { words: "Anonymous?" }), () => ben.call(setNext, { chat: NEW, about, files }),
     () => ben.call(getChat, read), () => ben.call(deleteChat, read), () => ben.call(updateChat, { chat, title: "Shared" }),
     () => ben.call(createQuestion, { chat, words: "Can I?" }), () => ben.call(setNext, { chat, about: [], files: [] }),
   ]) await assert.rejects(async () => work(), { code: "missing" });
@@ -114,6 +115,7 @@ test("solo Sync takes a conversation but not the next question; delete follows i
   assert.deepEqual((await c.me.call(listChats, {})).out.chats, []);
   await assert.rejects(async () => c.me.call(getChat, read), { code: "missing" });
   await assert.rejects(async () => c.me.call(createQuestion, { chat, words: "Another?" }), { code: "deleted" });
+  await assert.rejects(async () => c.me.call(createQuestion, first), { code: "deleted" });
   await c.me.call(restoreChat, read, { expect: c.orbit.store.lookUp.deleted(chats, chat)!.$.revision });
   await assert.rejects(async () => c.me.call(restoreChat, read, { expect: c.me.get(chats, chat)!.$.revision }), { code: "not-deleted" });
   await b.me.call(undo, { act: gone.act! });
@@ -238,6 +240,7 @@ test("only the exact answer being placed may appear, not a tool call during work
   await assert.rejects(async () => as.call(addAnswer, { ...input, words: "All" }), { code: "over" });
   const { out } = await as.call(addAnswer, input);
   assert.equal(me.get(turns, out.turn)?.whole, false);
+  await assert.rejects(async () => keepSources(orbit.as({ person: "ann" }, "automatic"), { request, left: 0, earlier: 0, sources: [] }), { code: "not-allowed" });
 });
 
 test("source records cannot be backfilled, overwritten or undone; an exact retry is safe", { tags: ["alphaino.answer-sources"] }, async t => {
@@ -249,6 +252,7 @@ test("source records cannot be backfilled, overwritten or undone; an exact retry
   await me.call(stage, { ...stamp, state: "working" });
   await keepSources(as, reading);
   const row = me.get(readings, readingOf(reading.request))!;
+  await assert.rejects(async () => keepSources(orbit.as({ person: "ann", agent: { id: BUILT_IN, session: run } }, "agent"), reading), { code: "not-allowed" });
   await assert.rejects(async () => me.call(undo, { act: row.$.made.act }), { code: "not-allowed" });
   await keepSources(as, reading);
   await assert.rejects(async () => keepSources(as, { ...reading, left: 2 }), { code: "not-allowed" });
@@ -285,8 +289,9 @@ test("changing attachments does not reset the chosen model or evict an older uns
   for (let index = 0; index < 201; index++) {
     const { out: { chat } } = await me.call(createQuestion, { words: "Boat " + index });
     await me.call(setNext, { chat, about, files });
-    await me.call(setNext, { chat, about: [], files: [] });
+    await saveNext(me, { chat, about: [], files: [] });
   }
+  assert.equal([...me.all(nexts)].length, 1);
   assert.deepEqual(choice(), [first.model, first.thinking, files]);
 });
 
