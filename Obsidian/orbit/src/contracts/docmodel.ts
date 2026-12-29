@@ -1,5 +1,5 @@
-import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
+import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, signal, text, whole, writes } from "../kernel/index.ts";
+import type { Caller, Of, Operation, Origin, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -388,6 +388,22 @@ export const noteMoments = point<Record<never, never>, NoteMoments>({
   id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
 });
 
+export interface BlockAt { readonly index: number; readonly kind: string; readonly from: number; readonly to: number }
+export type BlockChange =
+  | { readonly is: "added"; readonly now: BlockAt }
+  | { readonly is: "removed"; readonly was: BlockAt }
+  | { readonly is: "changed" | "moved"; readonly was: BlockAt; readonly now: BlockAt; readonly moved: boolean };
+export interface BlocksChanged {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly saved: boolean;
+  readonly changes: readonly BlockChange[];
+}
+export const blocksChanged = signal<BlocksChanged>({
+  id: "docmodel.blocks-changed", feature: "docmodel.told-once",
+  name: { en: "Blocks changed in a note", zh: "笔记中的块已变化" },
+});
+
 export const docmodelModule = contract({
   id: "docmodel",
   fixed: true,
@@ -395,6 +411,7 @@ export const docmodelModule = contract({
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
+  signals: [blocksChanged],
   operations: { dropIntent, getBlocks, getExcerpt, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [

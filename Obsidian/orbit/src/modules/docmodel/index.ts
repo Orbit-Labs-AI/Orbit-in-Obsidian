@@ -1,13 +1,14 @@
-import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
-import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
+import { digest, files, filesChanged, implement, pageChanged, pages, Refusal } from "../../kernel/index.ts"
 import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
+import { notification } from "./changes.ts"
 import { Draft } from "./draft.ts"
 import { excerptOf } from "./excerpt.ts"
 import { answered, doorFor, mustBeAllowed } from "./door.ts"
@@ -66,6 +67,10 @@ export default implement(docmodelModule, context => {
   }) : undefined
   if (notes) context.defer(() => notes.end())
   if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
+  context.hear(pageChanged, (change, from) => {
+    notes?.rested(change.path)
+    if (change.before !== change.after) context.emit(blocksChanged, notification(change), from)
+  })
   context.hear(filesChanged, async ({ files: changed, moved }) => {
     for (const { from, to } of moved) notes?.renamed(from, to)
     for (const { path } of changed) await notes?.saved(path)
