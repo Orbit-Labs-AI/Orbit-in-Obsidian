@@ -11,6 +11,7 @@ import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
+import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
@@ -35,6 +36,7 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
+  { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
