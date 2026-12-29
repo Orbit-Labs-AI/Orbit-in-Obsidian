@@ -56,7 +56,7 @@ export const Popover = component({
   };
   return ({ title, head, aside, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
     createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title), aside && createElement("span", ui.at("aside"), ui.say(aside))),
-    createElement("div", { ...ui.at("body"), ref: body }, children),
+    createElement("div", { ...ui.at("body", { "slip-body": true }), ref: body }, children),
     head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
 });
 

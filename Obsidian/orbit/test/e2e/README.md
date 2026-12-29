@@ -19,6 +19,17 @@ The phone starts at 390 by 844, the tablet at 820 by 1180. Both turn with a task
 
 These checks emulate touch and Obsidian’s reported insets. They cannot prove what a real on-screen keyboard covers, what survives when iOS ends the app, or how fast a device feels.
 
+## Android emulator
+
+Use an isolated Android SDK and a disposable AOSP API 35 ARM64 userdebug device. Under the folder below, put the SDK with Emulator and Platform Tools in `sdk/`, the AVD named `orbit-api35` in `avd/`, and the official APK in `apk/Obsidian-1.16.2.apk`. Keep all three outside Git. Use gesture navigation, an English system keyboard and a phone display of 1080 by 2340 at 440 dpi. Leave ports 5039, 5564 and 5565 free.
+
+```sh
+export ORBIT_ANDROID_ROOT="$HOME/orbit-android"
+npm run test:apps -- --on android --json "$ORBIT_ANDROID_ROOT/run.json"
+```
+
+One emulator boot per attempt runs the phone steps, not the desktop, split or tablet checks. The test uses a synthetic vault, the system keyboard, rotation, Android Back, the share sheet without sending, and two process kills. It clears app data and WebView storage only on the disposable emulator. Read `run.json`, `logs/` and `pictures/` together. Reserve 5632 MiB and allow 300 seconds per attempt, plus a retry on failure.
+
 ## Add a module
 
 1. Export a `TouchStep` in `test/modules/<module>/touch.ts`. Start from the [settings example](../modules/config/touch.ts). Use the public command to enter the page and a tap to perform the action.

@@ -183,6 +183,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
+  assert.equal(generalSolo.groups.some(group => group.id === "general.intro"), false);
   assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
   assert.equal(generalSolo.groups.some(g => g.id === "general.advanced-entry"), false);
 
@@ -191,6 +192,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   assert.ok(advGroup);
   const advPage = advGroup.rows[0] as TabPage;
   assert.equal(advPage.id, "writing.advanced");
+  assert.equal(advPage.groups.some(group => group.id?.endsWith(".intro")), false);
   assert.equal(advPage.name, "高级");
   assert.equal(advPage.value(), "");
 

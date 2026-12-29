@@ -2,7 +2,8 @@ import { signal } from "@preact/signals";
 import { createElement, render, type ComponentChildren } from "preact";
 import { Standing, type Ground } from "./component.ts";
 import { Guard } from "./guard.ts";
-import { standsAs, type Steps } from "./frame.ts";
+import { sheetIn, standsAs, type Steps } from "./frame.ts";
+import { pullDown } from "./pull.ts";
 import type { Host } from "./host.ts";
 import { Life, type End, type Win } from "./life.ts";
 import { place, px, type Align, type Box, type Side } from "./place.ts";
@@ -659,10 +660,14 @@ export class Layer implements Steps {
       render(createElement(Standing.Provider, { value: ground }, createElement(Guard, null, createElement(Content, null))), this.element);
       this.life.effect(() => {
         this.element.lang = stack.host.language.value === "zh" ? "zh-CN" : "en";
-        this.element.dataset.stands = standsAs({
+        const content = this.element.querySelector("[data-slip-body]") ?? this.element;
+        const stance = standsAs({
           kind: this.kind, form: this.hands.value.form, beside: Boolean(options.beside),
-          works: this.kind === "menu" || !!this.element.querySelector(TABBABLE),
+          works: this.kind === "menu" || !!content.querySelector(TABBABLE),
         });
+        this.element.dataset.stands = stance;
+        this.lay();
+        if (stance === "sheet") return pullDown(this.life, this.element, () => this.close("closed"));
       });
     });
     if (!this.open || !this.anchor) return;
@@ -777,7 +782,17 @@ export class Layer implements Steps {
     if (!visible(anchor)) return this.close("anchor");
     const room = roomOf(this.#stack.win);
     const maxW = Math.max(0, room.width - 2 * EDGE_PX), maxH = Math.max(0, room.height - 2 * EDGE_PX);
-    element.style.maxWidth = "";
+    if (element.dataset.stands === "sheet") {
+      const box = sheetIn(room, room.height, false);
+      delete element.dataset.side;
+      Object.assign(element.style, {
+        left: px(box.left), top: "auto", bottom: px(this.#stack.win.innerHeight - room.top - room.height),
+        width: px(box.width), maxWidth: px(box.width), maxHeight: px(box.height),
+      });
+      this.#moved?.rearm();
+      return;
+    }
+    Object.assign(element.style, { bottom: "", width: "", maxWidth: "" });
     const size = { width: element.offsetWidth, height: element.scrollHeight + element.offsetHeight - element.clientHeight };
     const box = anchor.getBoundingClientRect();
     const at = place({ anchor: this.#spot ? { left: box.left + this.#spot.x, top: box.top + this.#spot.y, width: 0, height: 0 } : box, size, room, side: this.#options.side ?? "below", align: this.#options.align ?? "start", gap: GAP_PX, edge: EDGE_PX });
