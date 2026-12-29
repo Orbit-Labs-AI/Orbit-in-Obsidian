@@ -152,7 +152,9 @@
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
-  .orbit-dialog .orbit-text {
+  .orbit-dialog .orbit-text,
+  .orbit-dialog-title .orbit-field:not(.orbit-text *),
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
     margin-inline: -11px;
   }
 
@@ -167,27 +169,14 @@
     box-shadow: none !important;
   }
 
-  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
-    margin-inline: -11px;
-  }
-
   /* In an empty page only the field in use has an edge. Its words stand in the line of the page all the time. */
-  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
-    margin-inline: -11px;
-  }
-
   .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {
     border-color: transparent;
     background: none;
   }
 
-  .orbit-dialog-text {
-    display: grid;
-    align-content: start;
-    gap: 14px;
-  }
-
   /* What a module draws itself keeps the rhythm of the page around it. */
+  .orbit-dialog-text,
   .orbit-dialog-text .orbit-root {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -357,9 +346,8 @@
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="n"] { inset: -24px 8px auto; block-size: 24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="e"] { inset: 8px -24px 20px auto; inline-size: 24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="w"] { inset: 8px auto 20px -24px; inline-size: 24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
-  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { block-size: 44px; inline-size: 44px; bottom: -24px; right: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { block-size: 44px; inline-size: 44px; bottom: -24px; left: -24px; }
 
   /* Where a finger changes the size, as on the windows of a tablet. The other corner does the same. */
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"]::after {

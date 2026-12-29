@@ -225,7 +225,7 @@ export const syncModule = contract({
   signals: [syncChanged],
   operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
   gives: [
-    command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage, syncState,
-    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
+    command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
+    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncState, syncItem,
   ],
 });

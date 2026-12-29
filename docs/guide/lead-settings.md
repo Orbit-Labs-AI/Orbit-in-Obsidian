@@ -11,7 +11,7 @@ Before changing a setting for the team, press the underlined word and read where
 
 In Orbit's settings, look for **For the whole team**. Change the value there and Orbit saves it at once. Only a maintainer can change it. For example, to set the number of deletions that calls for a check, see [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders).
 
-A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can press **Remove my choice** to follow the suggestion again.
+A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again.
 
 ## Say what everybody sees first
 

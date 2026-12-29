@@ -52,7 +52,8 @@
       font-weight: 600;
     }
 
-    .orbit-editable-word[data-state="locked"] {
+    .orbit-editable-word[data-state="locked"],
+    .orbit-unfolding-action[data-blocked] {
       color: GrayText;
       text-decoration: none;
     }
@@ -61,12 +62,19 @@
       text-decoration: underline wavy 1.5px Highlight;
     }
 
-    .orbit-button:not([data-blocked]):not([aria-busy]):hover {
+    .orbit-button:not([data-blocked]):not([aria-busy]):hover,
+    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"],
+    .orbit-diff-mark {
       outline: 1px solid Highlight;
       outline-offset: -1px;
     }
 
-    .orbit-button[data-tone="main"] {
+    .orbit-button[data-tone="main"],
+    .orbit[aria-pressed="true"],
+    .orbit-filter-chip[data-on],
+    .orbit-thread-reaction[data-mine],
+    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"],
+    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
       forced-color-adjust: none;
       border: 1px solid Highlight;
       background-color: Highlight;
@@ -98,17 +106,10 @@
       background-color: currentColor;
     }
 
-    .orbit[aria-pressed="true"],
-    .orbit-filter-chip[data-on],
-    .orbit-thread-reaction[data-mine] {
-      forced-color-adjust: none;
-      border: 1px solid Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
     .orbit[aria-pressed="true"] > .orbit-icon,
-    .orbit-filter-chip[data-on] > .orbit-icon {
+    .orbit-filter-chip[data-on] > .orbit-icon,
+    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
+    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
       color: inherit;
     }
 
@@ -116,7 +117,9 @@
       border: 1px solid ButtonText;
     }
 
-    .orbit-filter-chip-ring {
+    .orbit-filter-chip-ring,
+    .orbit-person-mark-seal,
+    .orbit-margin-pill {
       border: 1px solid currentColor;
     }
 
@@ -125,26 +128,12 @@
       background-color: Canvas;
     }
 
-    .orbit-unfolding-action[data-blocked] {
-      color: GrayText;
-    }
-
-    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"] {
-      forced-color-adjust: none;
-      border: 1px solid Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
     .orbit-segmented[data-along="row"] > .orbit-segmented-option[aria-checked="true"]::after,
-    .orbit-columns-tab[aria-selected="true"]::after {
+    .orbit-columns-tab[aria-selected="true"]::after,
+    .orbit-metric-part,
+    .orbit-loading-state-fill {
       forced-color-adjust: none;
       background-color: Highlight;
-    }
-
-    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"] {
-      outline: 1px solid Highlight;
-      outline-offset: -1px;
     }
 
     .orbit-switch-track {
@@ -154,9 +143,11 @@
     }
 
     .orbit-switch[data-on] .orbit-switch-track,
-    .orbit-switch[aria-checked="true"] .orbit-switch-track {
+    .orbit-switch[aria-checked="true"] .orbit-switch-track,
+    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
       border-color: Highlight;
       background-color: Highlight;
+      color: HighlightText;
     }
 
     .orbit-switch-thumb {
@@ -190,12 +181,6 @@
       color: Canvas;
     }
 
-    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
-      border-color: Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
     .orbit-checkbox[data-blocked] .orbit-checkbox-box {
       border-color: GrayText;
     }
@@ -214,61 +199,29 @@
       color: HighlightText;
     }
 
-    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
-    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
-      color: inherit;
-    }
-
     .orbit[aria-selected="true"]:not([role="tab"]),
     .orbit-list-line[data-chosen],
-    .orbit-table-line[data-chosen] {
+    .orbit-table-line[data-chosen],
+    .orbit-step-rows-item[data-chosen] {
       outline: 2px solid Highlight;
       outline-offset: -2px;
-    }
-
-    .orbit-columns-strip {
-      border: 1px solid CanvasText;
     }
 
     .orbit-columns-strip:hover {
       border-color: Highlight;
     }
 
-    .orbit-person-mark-seal {
-      border: 1px solid currentColor;
-    }
-
-    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
-      forced-color-adjust: none;
-      border-color: Highlight;
-      background-color: Highlight;
-      color: HighlightText;
-    }
-
-    .orbit-metric-share {
-      block-size: 6px;
-      border: 1px solid CanvasText;
-    }
-
-    .orbit-metric-part {
-      forced-color-adjust: none;
-      background-color: Highlight;
-    }
-
+    .orbit-metric-share,
     .orbit-loading-state-track {
       block-size: 6px;
       border: 1px solid CanvasText;
-    }
-
-    .orbit-loading-state-fill {
-      forced-color-adjust: none;
-      background-color: Highlight;
     }
 
     .orbit-loading-state-bar {
       border: 1px solid GrayText;
     }
 
+    .orbit-columns-strip,
     .orbit-failed-state-raw,
     .orbit-plain-field-code-wrap,
     .orbit-alert-bar,
@@ -291,22 +244,9 @@
       background-color: Highlight;
     }
 
-    .orbit-margin-pill {
-      border: 1px solid currentColor;
-    }
-
     .orbit-diff-row[data-changed],
     .orbit-diff-hunk {
       border-block: 1px solid CanvasText;
-    }
-
-    .orbit-diff-mark {
-      outline: 1px solid Highlight;
-    }
-
-    .orbit-step-rows-item[data-chosen] {
-      outline: 2px solid Highlight;
-      outline-offset: -2px;
     }
 
     .orbit-step-rows-item[data-cause] {
