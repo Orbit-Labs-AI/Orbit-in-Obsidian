@@ -1,7 +1,11 @@
 import { TFile, type App } from "obsidian";
 import type { GuideHost, GuidePlace } from "../../contracts/system-guide.ts";
 
-interface Inside { readonly workspace: { readonly leftRibbon?: { readonly items?: readonly { readonly title?: string }[] } } }
+const hasRibbon = (workspace: object, name: string): boolean => {
+  if (!("leftRibbon" in workspace) || typeof workspace.leftRibbon !== "object" || workspace.leftRibbon === null) return false;
+  if (!("items" in workspace.leftRibbon) || !Array.isArray(workspace.leftRibbon.items)) return false;
+  return workspace.leftRibbon.items.some(item => typeof item === "object" && item !== null && "title" in item && item.title === name);
+};
 
 /** What the tour points at. Obsidian draws the signs in the first window only; a phone keeps them in a menu, a tablet in its sidebar. */
 export function createGuideHost(app: App, page: Document): GuideHost {
@@ -10,7 +14,7 @@ export function createGuideHost(app: App, page: Document): GuideHost {
     [...page.querySelectorAll<HTMLElement>(selector)].find(one => one.isShown() && fits(one)) ?? null;
   return {
     places(name) {
-      const kept = (app as unknown as Inside).workspace.leftRibbon?.items?.some(({ title }) => title === name), tab = workspace.getMostRecentLeaf()?.view.containerEl;
+      const kept = hasRibbon(workspace, name), tab = workspace.getMostRecentLeaf()?.view.containerEl;
       const sign = seen(".side-dock-ribbon-action", one => one.getAttribute("aria-label") === name), menu = kept ? seen(".mobile-navbar-action-menu") : null;
       const sidebar = kept ? seen(".sidebar-toggle-button.mod-left .clickable-icon") : null, bar = seen(".mobile-navbar"), head = seen(".view-header", one => tab?.contains(one) === true);
       const all: readonly (GuidePlace | null)[] = [

@@ -30,7 +30,7 @@ export interface Step {
 }
 
 /** An answer follows the records it was read from. What a module knows without a record it tells by a signal. */
-const asked = <I, O>(operation: Operation<I, O>, input: (stay: Stay) => I, is: (answer: O) => boolean, ...signals: readonly Signal<any>[]): NonNullable<Step["done"]> =>
+const asked = <I, O>(operation: Operation<I, O>, input: (stay: Stay) => I, is: (answer: O) => boolean, ...signals: readonly Signal<never>[]): NonNullable<Step["done"]> =>
   (stay, show, failed) => {
     let end: End | undefined, over = false;
     const ask = () => {
