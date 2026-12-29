@@ -3,16 +3,18 @@ import { Follows, type KeptFollows } from "./follow.ts";
 import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
-import { deviceSettings, doings, own, personSettings, settings } from "./own.ts";
+import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
 import { memory, pendingReceipt, Store, Unopened, type Head, type LiveIndex, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look } from "./store/record.ts";
-import { freeze } from "./store/table.ts";
+import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
+import { hasBlockedSharedValue } from "./setting-guard.ts";
+import { SettingLoop } from "./setting-loop.ts";
 
 export interface Speaker {
   readonly signal: AbortSignal;
@@ -42,6 +44,21 @@ export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
 export interface Offered { readonly id: string; readonly name: Words; readonly what: Words; readonly agent: "may" | "asks"; readonly does: Operation["does"]; readonly input: JsonSchema; readonly output: JsonSchema }
+export interface SettingConflict<T = Json> {
+  readonly value: T;
+  readonly locked: boolean;
+  readonly wrote: Stamp;
+}
+export interface Explained<T = Json> {
+  readonly value: T;
+  readonly from: "normal" | "team" | "person" | "device";
+  readonly locked: boolean;
+  readonly wrote: Stamp | null;
+  readonly team?: T;
+  readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
+  readonly conflicts?: readonly SettingConflict<T>[];
+  readonly held?: true;
+}
 export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
@@ -51,6 +68,7 @@ export interface Watch extends Look, Archive {
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
   answer<I, O>(operation: Operation<I, O, any>, input: I, show: (answer: O, caller: Speaker) => void, failed?: (why: unknown) => void): Stop;
   setting<T>(of: Setting<T>): T;
+  explain<T>(of: Setting<T>): Explained<T>;
   isOn(module: Contract): boolean;
   live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], change: Difference<KeyOf<C>>, caller: Speaker) => void): Stop;
   items<T>(point: Point<T> & { legacy: true }, show: (items: readonly T[], caller: Speaker) => void): Stop;
@@ -182,6 +200,10 @@ export class Orbit {
   readonly #services: ReadonlyMap<Service, unknown>;
   readonly #sound = new Set<string>();
   readonly #ended = new Map<string, number>();
+  readonly #settingLoop = new SettingLoop(3, 3_600_000);
+  readonly #remoteSettings = new Set<string>();
+  readonly #pendingAuto = new Map<string, { readonly before: unknown; readonly remote: boolean }>();
+  readonly #corruptReported = new Set<string>();
 
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
     this.#workspace = freeze(workspace);
@@ -197,6 +219,7 @@ export class Orbit {
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
       if (!local) this.#follows.news(act, past);
       if (act.do.some(c => c.in === settings.id || c.in === deviceSettings.id)) {
+        this.#trackSettingsAct(act, !!local);
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
       } else {
         for (const answer of this.#answers.values()) answer.refresh(act, local);
@@ -219,13 +242,35 @@ export class Orbit {
       return turn;
     }, (owner, caller, reach) => this.#enter(owner, caller, reach));
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
-    const check = (module: string, name: string, value: Json): Json => {
-      const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
-      if (!setting) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
-      return value === null ? null : setting.type.check(value, name);
+    const check = (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined, via: string): Json => {
+      const found = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
+      if (!found) throw new Refusal("invalid", `"${module}" has no setting "${name}"`);
+      if (lock !== undefined && layer !== "team") throw new Refusal("invalid", { en: "Only team settings can be locked or unlocked.", zh: "只有团队设置可以锁定或解除锁定。" });
+      if (lock === true && workspace.kind === "solo") throw new Refusal("invalid", { en: "Locks apply only in a team workspace.", zh: "仅团队空间支持锁定设置。" });
+      if (lock === true && value === null) throw new Refusal("invalid", { en: "A locked setting needs a value.", zh: "锁定的设置必须指定一个值。" });
+      if (value !== null && "for" in found && !layerAllowed(found, layer)) {
+        throw new Refusal("invalid", found.for === "device"
+          ? "this setting belongs only on this device"
+          : { en: "This setting belongs only to the team.", zh: "这项设置只对整个团队生效，不能由个人或本机覆盖。" });
+      }
+      const checked = value === null ? null : found.type.check(value, name);
+      if (layer !== "device" && checked !== null && hasBlockedSharedValue(name, checked)) {
+        throw new Refusal("invalid", { en: "Secrets, executable paths, and device paths cannot be shared across devices.", zh: "密钥、可执行程序路径和本机路径不能跨设备共享。" });
+      }
+      if (lock === true && "for" in found && !settingLockAllowed(found, checked)) {
+        throw new Refusal("invalid", { en: "This value cannot be locked for the team.", zh: "团队不能将这项设置锁定为此值。" });
+      }
+      if (workspace.kind === "team" && layer !== "team" && checked !== null) {
+        const rawLock = this.store.lookUp.get(settings, module)?.locks[name];
+        if (this.#validLock(found, name, rawLock) !== undefined) {
+          throw new Refusal("not-allowed", { en: "This setting is locked by the team.", zh: "这项设置已由团队锁定。" });
+        }
+      }
+      if (via === "automatic") this.#guardSettingLoop(module, name, layer, checked, lock);
+      return checked;
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", who => this.#soloPerson === who);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -317,8 +362,18 @@ export class Orbit {
       await this.host.local.remove(file);
     }
     await this.#gate.open();
-    await this.store.load(settings);
-    await this.store.load(deviceSettings);
+    const declared = new Map<string, Setting>();
+    for (const part of this.#parts.values()) for (const [name, option] of options(part.of)) {
+      if ("kind" in option) declared.set(name, option);
+    }
+    const schema = [...declared].map(([id, item]) => [id, item.type.json, item.for, item.locks]);
+    for (const table of [settings, deviceSettings]) await this.store.load(table, {
+      schema,
+      accepts: (path, raw) => {
+        const name = path.slice(path.indexOf("/") + 1), of = declared.get(name);
+        return !of || this.#safeValue(of, raw, table === settings) !== undefined;
+      },
+    });
     this.#apply();
     await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards === true).map(part => part.start()));
     let ready = false;
@@ -481,6 +536,157 @@ export class Orbit {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+  }
+
+  #settingLoopKey(tableId: string, rowId: string, path: string): string {
+    return `${tableId}/${rowId}/${path}`;
+  }
+
+  #guardSettingLoop(module: string, name: string, layer: "team" | "person" | "device", value: Json, lock: boolean | undefined): void {
+    const table = layer === "device" ? deviceSettings : settings;
+    const rowId = layer === "device" ? module : layer === "person" ? personSettings(module, this.#workspace.kind === "solo", this.person) : module;
+    if (!rowId) return;
+    const checkPath = (path: string, next: unknown) => {
+      const key = this.#settingLoopKey(table.id, rowId, path);
+      const head = this.store.has(table) ? this.store.table(table).heads(rowId, path)[0] : undefined;
+      const current = head?.value ?? null;
+      const remote = this.#remoteSettings.has(key) || (!!head && head.stamp.device !== null && head.stamp.device !== this.store.device);
+      const plan = this.#settingLoop.plan(key, { current, next, remote }, this.host.clock.now());
+      if (!plan.allowed) {
+        if (plan.newlyHeld) {
+          this.report("config.loop-stop", new Refusal("loop", { en: `Stopped syncing "${name}" after repeated conflicting writes.`, zh: `设置“${name}”因反复冲突写入已暂留本机。` }));
+          this.store.refresh(table.id);
+        }
+        throw new Refusal("loop", { en: "This setting is held locally after repeated conflicting writes.", zh: "这项设置因反复冲突写入已暂留本机。" });
+      }
+      this.#pendingAuto.set(key, { before: current, remote });
+    };
+    checkPath(`values/${name}`, value);
+    if (layer === "team" && lock !== undefined) checkPath(`locks/${name}`, lock ? value : null);
+  }
+
+  #trackSettingsAct(act: Act, local: boolean): void {
+    const now = this.host.clock.now(), mine = local || this.store.origin(act);
+    for (const change of act.do) {
+      if (change.in !== settings.id && change.in !== deviceSettings.id) continue;
+      for (const [path, value] of Object.entries(change.set)) {
+        const key = this.#settingLoopKey(change.in, change.id, path);
+        if (mine) {
+          if (act.via === "automatic") {
+            const pending = this.#pendingAuto.get(key);
+            this.#pendingAuto.delete(key);
+            if (pending) this.#settingLoop.commit(key, { before: pending.before, value, remote: pending.remote }, now);
+            this.#remoteSettings.delete(key);
+          } else {
+            this.#settingLoop.release(key);
+            this.#remoteSettings.delete(key);
+          }
+        } else {
+          this.#remoteSettings.add(key);
+        }
+      }
+    }
+  }
+
+  #reportCorrupt(layerKey: string, actId: string, name: string, field: "values" | "locks"): void {
+    const token = `${layerKey}@${actId}`;
+    if (this.#corruptReported.has(token)) return;
+    this.#corruptReported.add(token);
+    this.report("config.corrupt-guard", new Refusal("invalid", { en: `Ignored a damaged value for setting "${name}" (${field}).`, zh: `已忽略设置“${name}”的损坏记录（${field}）。` }));
+  }
+
+  #validValue<T>(of: { readonly type: Setting<T>["type"] }, name: string, raw: unknown): T | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    try { return of.type.check(raw, name); }
+    catch { return undefined; }
+  }
+
+  #safeValue<T>(of: Setting<T>, raw: unknown, shared: boolean): T | undefined {
+    const value = this.#validValue(of, of.id, raw);
+    return shared && value !== undefined && hasBlockedSharedValue(of.id, value) ? undefined : value;
+  }
+
+  #validLock<T>(of: { readonly type: Setting<T>["type"]; readonly for?: string; readonly locks?: readonly T[] }, name: string, raw: unknown): T | undefined {
+    const value = this.#validValue(of, name, raw);
+    return value !== undefined && settingLockAllowed(of, value) ? value : undefined;
+  }
+
+  #teamConflicts<T>(of: Setting<T>, module: string, locked: boolean, current: T): readonly SettingConflict<T>[] | undefined {
+    const row = this.store.lookUp.get(settings, module);
+    if (!row) return undefined;
+    const target = `${locked ? "locks" : "values"}/${of.id}`;
+    const found: SettingConflict<T>[] = [];
+    for (const item of row.$.open) {
+      if (item.is !== "other-value" || item.field !== target) continue;
+      const value = locked ? this.#validLock(of, of.id, item.value) : this.#validValue(of, of.id, item.value);
+      if (value === undefined || same(value, current)) continue;
+      found.push({ value, locked, wrote: item.wrote });
+    }
+    return found.length ? found : undefined;
+  }
+
+  #isSettingHeld(module: string, name: string, mineId?: string): boolean {
+    return this.#settingLoop.isHeld(this.#settingLoopKey(settings.id, module, `values/${name}`))
+      || this.#settingLoop.isHeld(this.#settingLoopKey(settings.id, module, `locks/${name}`))
+      || (mineId !== undefined && this.#settingLoop.isHeld(this.#settingLoopKey(settings.id, mineId, `values/${name}`)))
+      || this.#settingLoop.isHeld(this.#settingLoopKey(deviceSettings.id, module, `values/${name}`));
+  }
+
+  #resolve<T>(of: Setting<T>, person: string): Explained<T> {
+    const module = of.id.split(".")[0]!, solo = this.#workspace.kind === "solo";
+    const mineId = personSettings(module, solo, person);
+    const readLayer = (table: typeof settings | typeof deviceSettings, id: string, field: "values" | "locks") => {
+      const path = `${field}/${of.id}`, layerKey = this.#settingLoopKey(table.id, id, path);
+      const heads = this.store.has(table) ? this.store.table(table).heads(id, path) : [];
+      let fallback: { value: T; wrote: Stamp } | undefined;
+      for (const head of heads) {
+        if (!head.unreadable && head.value === null) return;
+        const checked = head.unreadable ? undefined : this.#safeValue(of, head.value, table === settings);
+        if (checked === undefined) {
+          this.#reportCorrupt(layerKey, head.stamp.act, of.id, field);
+          if (!fallback && head.prior) {
+            const prior = this.#safeValue(of, head.prior.value, table === settings);
+            if (prior !== undefined && (field !== "locks" || settingLockAllowed(of, prior))) fallback = { value: prior, wrote: head.prior.stamp };
+          }
+          continue;
+        }
+        if (field !== "locks" || settingLockAllowed(of, checked)) return { value: checked, wrote: head.stamp };
+      }
+      return fallback;
+    };
+    const held = this.#isSettingHeld(module, of.id, mineId) ? { held: true as const } : {};
+    if (of.for === "device") {
+      const local = readLayer(deviceSettings, module, "values");
+      return local
+        ? { value: local.value, from: "device", locked: false, wrote: local.wrote, reset: { for: "device", to: of.normal, from: "normal" }, ...held }
+        : { value: of.normal, from: "normal", locked: false, wrote: null, ...held };
+    }
+    const locked = !solo ? readLayer(settings, module, "locks") : undefined;
+    if (locked) {
+      const conflicts = this.#teamConflicts(of, module, true, locked.value);
+      return { value: locked.value, from: "team", locked: true, wrote: locked.wrote, ...(conflicts ? { conflicts } : {}), ...held };
+    }
+    const team = readLayer(settings, module, "values");
+    const conflicts = !solo && team ? this.#teamConflicts(of, module, false, team.value) : undefined;
+    const conflictField = conflicts ? { conflicts } : {};
+    if (of.for === "team" || (!solo && of.when?.role === "maintainer")) {
+      return team
+        ? { value: team.value, from: "team", locked: false, wrote: team.wrote, ...(!same(team.value, of.normal) ? { reset: { for: "team", to: of.normal, from: "normal" } } : {}), ...conflictField, ...held }
+        : { value: of.normal, from: "normal", locked: false, wrote: null, ...held };
+    }
+    const mine = (mineId ? readLayer(settings, mineId, "values") : undefined)
+      ?? (!solo && this.#soloPerson === person ? readLayer(settings, `${module}@me`, "values") : undefined);
+    const local = readLayer(deviceSettings, module, "values");
+    if (local) {
+      const below = mine ? { to: mine.value, from: "person" as const } : team ? { to: team.value, from: "team" as const } : { to: of.normal, from: "normal" as const };
+      return { value: local.value, from: "device", locked: false, wrote: local.wrote, ...(!solo && team ? { team: team.value } : {}), reset: { for: "device", ...below }, ...conflictField, ...held };
+    }
+    if (mine) {
+      const below = team ? { to: team.value, from: "team" as const } : { to: of.normal, from: "normal" as const };
+      return { value: mine.value, from: "person", locked: false, wrote: mine.wrote, ...(!solo && team ? { team: team.value } : {}), reset: { for: "person", ...below }, ...conflictField, ...held };
+    }
+    if (team) return { value: team.value, from: "team", locked: false, wrote: team.wrote, ...conflictField, ...held };
+    return { value: of.normal, from: "normal", locked: false, wrote: null, ...held };
   }
 
   #switched(tx: Tx, id: string, on: boolean): { readonly along: readonly string[]; readonly says: Words } {
@@ -700,10 +906,8 @@ export class Orbit {
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
         tell();
       }),
-      setting: of => {
-        const value = this.#value(of.id.split(".")[0]!, of.id);
-        return value === undefined ? of.normal : of.type.check(value, of.id);
-      },
+      setting: of => this.#resolve(of, by.person).value,
+      explain: of => this.#resolve(of, by.person),
       isOn: of => this.#parts.get(of.id)?.on ?? false,
       live: (of, query, show) => watch(scope => {
         if (owner.run?.shared) observe?.(of.id);
@@ -733,8 +937,11 @@ export class Orbit {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
-          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id) ?? one.normal);
-          if (previous && next.every((value, index) => value === previous![index])) return;
+          const next = list.map(one => {
+            const exp = this.#resolve(one, by.person);
+            return [exp.value, exp.from, exp.locked, exp.wrote?.act ?? null, exp.team ?? null, exp.reset?.for ?? null, exp.reset?.to ?? null];
+          });
+          if (previous && next.every((value, index) => same(value, previous![index]))) return;
           previous = next;
           draw(scope, "settings", show, act, act?.do.every(c => c.in === deviceSettings.id));
         };

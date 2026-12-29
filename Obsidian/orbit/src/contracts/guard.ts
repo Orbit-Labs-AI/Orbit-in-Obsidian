@@ -50,7 +50,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
-  id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: null,
+  id: "guard.private-folder", feature: "guard.private-folder", for: "person", normal: null,
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
     const name = oldFolder(raw);
@@ -149,7 +149,7 @@ export const restoreKept = operation({
 });
 
 export const deletionLimit = setting({
-  id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
+  id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "person",
   at: "sync/method", order: 30, level: "advanced", agent: "asks",
   name: { zh: "删除限额", en: "Deletion limit" },
   what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },

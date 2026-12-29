@@ -6,7 +6,7 @@ import { Log } from "./log.ts";
 import { personal, PRIVATE_FILE_RETENTION_MS, refers, separate, type FileRemoval } from "./private.ts";
 import { collectPrivateFiles, hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
-import { GONE, ORDER, Table, type DeviceAnswer, type Row } from "./table.ts";
+import { GONE, ORDER, Table, type DeviceAnswer, type Recovery, type Row } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
@@ -187,8 +187,12 @@ export class Store {
       if (this.#answersIndexed) return;
       const local = this.#host.local, prefix = "kernel/device.";
       for (const path of await local.list("kernel")) if (path.startsWith(prefix) && !this.#tables.has(path.slice(prefix.length))) {
-        const text = await local.read(path);
-        if (text?.includes('"answers":')) for (const [key, answer] of JSON.parse(text).answers ?? []) this.deviceAnswers.set(key, answer);
+        try {
+          const text = await local.read(path);
+          if (!text) continue;
+          const body = await this.#unwrapDevice(text);
+          if (body.includes('"answers":')) for (const [key, answer] of JSON.parse(body).answers ?? []) this.deviceAnswers.set(key, answer);
+        } catch { }
       }
       this.#answersIndexed = true;
     });
@@ -231,6 +235,8 @@ export class Store {
   readonly #images = new Map<string, Image>();
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
+  readonly #deviceUnread = new Map<string, string>();
+  readonly #unavailable = new Set<string>();
   readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
   #privateRevision = 0;
   readonly #schemas = new Map<string, AnyCollection>();
@@ -473,14 +479,25 @@ export class Store {
   }
   async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: () => void): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
-      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
+      if (this.#unavailable.has(name)) throw new Refusal("failed", {
+        en: "Device settings could not be read. Reopen the workspace before changing them.",
+        zh: "无法读取本机设置。请重新打开工作空间后再修改。",
+      });
+      const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText(), undefined, table.recovery);
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
       for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
       if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
-      await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
+      const body = next.toText();
+      const isSettings = name === "config.device-settings";
+      const written = isSettings ? body.slice(0, -1) + `,"sum":"${(await this.#host.hash(body)).slice(0, 20)}"}` : body;
+      await writeWhole(this.#host.local, "kernel/device." + name, written);
       onSaved?.();
+      if (isSettings) {
+        const backup = "kernel/backup/device." + name;
+        await writeWhole(this.#host.local, backup, written).catch(error => this.#work.report(backup, error));
+      }
       if (act.req) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
       this.#tables.set(name, next);
       this.#attach(name, next, act);
@@ -617,7 +634,7 @@ export class Store {
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
-        const table = new Table(old.of, this.#order);
+        const table = new Table(old.of, this.#order, old.recovery);
         table.replay(acts);
         ready.push(table);
       }
@@ -631,21 +648,63 @@ export class Store {
     }, request?.stop);
   }
 
-  load(of: AnyCollection): Promise<void> {
+  load(of: AnyCollection, recovery?: Recovery): Promise<void> {
     if (this.has(of)) return Promise.resolve();
     return this.#work.do([IMAGES], "now", async () => {
       if (this.has(of)) return;
       const name = of.id, local = this.#host.local;
       if (of.place === "device") {
-        const path = "kernel/device." + name, text = (await local.list("kernel")).includes(path) ? await local.read(path) : undefined;
-        const table = text === undefined ? new Table(of) : Table.from(of, text);
+        const path = "kernel/device." + name, backupPath = "kernel/backup/device." + name, asidePath = "kernel/aside/device." + name;
+        const files = await local.list("kernel");
+        const listed = files.includes(path);
+        let text: string | undefined, readFailed: unknown;
+        if (listed) {
+          try {
+            text = await local.read(path);
+            if (text === undefined) readFailed = new Error("missing listed file");
+          }
+          catch (error) { readFailed = error; }
+        }
+        let table: Table | undefined, reason: string | undefined;
+        if (readFailed !== undefined) {
+          reason = `cannot be read: ${readFailed instanceof Error ? readFailed.message : String(readFailed)}`;
+        } else if (text !== undefined) {
+          try {
+            table = Table.from(of, await this.#unwrapDevice(text), undefined, recovery);
+          } catch (error) {
+            reason = error instanceof Error && error.message === "checksum" ? "is cut or was changed" : "malformed device records";
+          }
+        }
+        if (reason) {
+          this.#deviceUnread.set(path, reason);
+          this.#work.report(path, new Refusal("failed", `${path}: ${reason}`));
+          if (text !== undefined) await writeWhole(local, asidePath, text).catch(error => this.#work.report(asidePath, error));
+        }
+        if (!table && (reason || files.includes(backupPath))) {
+          try {
+            const backupText = await local.read(backupPath);
+            if (backupText !== undefined) {
+              table = Table.from(of, await this.#unwrapDevice(backupText), undefined, recovery);
+              if (!reason) {
+                this.#deviceUnread.set(path, "missing primary file; recovered from backup");
+                this.#work.report(path, new Refusal("failed", `${path}: recovered from backup`));
+              }
+            } else if (files.includes(backupPath)) throw new Error("missing listed backup");
+          } catch (error) {
+            this.#deviceUnread.set(backupPath, "cannot read the backup");
+            this.#work.report(backupPath, error);
+          }
+        }
+        if (name === "config.device-settings" && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
+        else this.#unavailable.delete(name);
+        table ??= new Table(of, undefined, recovery);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
         this.#publish(table);
         if (table.last) this.#n = Math.max(this.#n, table.last.n);
         return;
       }
       const image = this.#images.get(name);
-      let table = new Table(of, this.#order), restored = false;
+      let table = new Table(of, this.#order, recovery), restored = false;
       if (image && image.print === table.print) try {
         const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
@@ -666,7 +725,7 @@ export class Store {
       if (!restored) {
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(name);
-        table = new Table(of, this.#order);
+        table = new Table(of, this.#order, recovery);
         const acts: Act[] = this.#during = [];
         try {
           for await (const batch of this.log.all(() => this.#retry.add(name))) {
@@ -828,9 +887,23 @@ export class Store {
   state(): string {
     return digest([...this.#tables].sort(([a], [b]) => a < b ? -1 : 1).map(([name, table]) => JSON.stringify([name, [...table.all()]])).join());
   }
+  async #unwrapDevice(text: string): Promise<string> {
+    const signed = /^([\s\S]+),"sum":"([0-9a-f]{20})"\}$/.exec(text);
+    if (signed) {
+      const body = signed[1]! + "}";
+      if ((await this.#host.hash(body)).slice(0, 20) !== signed[2]) throw new Error("checksum");
+      const parsed = JSON.parse(body) as { rows?: unknown; stamps?: unknown };
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.rows) || !Array.isArray(parsed.stamps)) throw new Error("malformed");
+      return body;
+    }
+    const parsed = JSON.parse(text) as { rows?: unknown; stamps?: unknown };
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.rows) || !Array.isArray(parsed.stamps)) throw new Error("malformed");
+    return text;
+  }
+
   async health(): Promise<Health> {
     const { unread, missing, unwritten } = await this.check();
-    const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
+    const aside: Health["aside"] = [...unread, ...this.#deviceUnread].flatMap(([path, reason]) => {
       const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
       const mine = path.startsWith("private/");
       const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];

@@ -20,7 +20,7 @@ Some settings apply **On this device only**, while others apply **On all your de
 
 Turn off features you do not use so they leave nothing running on this device while keeping all of your notes and records intact.
 
-Open Features in Orbit's settings and toggle the feature off. If another feature relies on it, Orbit lists what stops along with it and asks you to confirm with **Switch off**. Turn it back on at any time; if a feature it needs is off, Orbit offers to enable that one first. Agents cannot switch features on or off.
+Open Features in Orbit's settings and turn the feature off. The notice names the features that stopped with it. Press Undo in the notice to turn it back on. You can also turn it on later in Features. If a feature it needs is off, enable that one first. An agent can switch ordinary features on or off. Only you can switch protected features.
 
 ## Your name and your devices
 

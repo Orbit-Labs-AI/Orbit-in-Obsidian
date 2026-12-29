@@ -6,11 +6,11 @@ import { flag, json, key as recordKey, list, maybe, named, one, privateRead, Ref
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
 
-const fields = { values: named(json(2_000_000), 10_000) }, key = { id: text(300) };
-export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields });
+const fields = { values: named(json(2_000_000), 10_000) }, sharedFields = { ...fields, locks: named(json(2_000_000), 10_000) }, key = { id: text(300) };
+export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields: sharedFields });
 export const deviceSettings = collection({ id: "config.device-settings", feature: "config.unified-settings", key, fields, place: "device" });
 const layers = one("team", "person", "device");
-const config = [settings, deviceSettings].map(of => writes(of, { create: true, fields: ["values"] }));
+const config = [writes(settings, { create: true, fields: ["values", "locks"] }), writes(deviceSettings, { create: true, fields: ["values"] })];
 const undoName = { en: "Undo", zh: "撤销" };
 export const undo = operation({
   id: "ops.undo", feature: "ops.undo", does: "write", name: undoName, what: undoName, agent: "may", writes: [],
@@ -27,7 +27,7 @@ export const resolveConflict = operation({
 const settingName = { en: "Change settings", zh: "修改设置" };
 export const updateSettings = operation({
   id: "config.update", feature: "config.unified-settings", does: "write", agent: "may", writes: config,
-  name: settingName, what: settingName, input: shape({ set: fields.values, for: layers }),
+  name: settingName, what: settingName, input: shape({ set: fields.values, for: layers, lock: maybe(flag()) }),
   says: (input, language) => `${settingName[language]}: ${JSON.stringify(input)}`,
 });
 const switchName = { en: "Switch a module on or off", zh: "开启或关闭模块" };
@@ -78,14 +78,51 @@ export function personSettings(module: string, solo: boolean, person: string): s
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
 
+export function layerAllowed(of: { readonly for?: string }, layer: "team" | "person" | "device"): boolean {
+  return of.for === "device" ? layer === "device" : of.for === "team" ? layer === "team" : true;
+}
+
+export function settingLockAllowed(of: { readonly for?: string; readonly locks?: readonly unknown[] }, value: unknown): boolean {
+  if (value === null || value === undefined || of.for === "device") return false;
+  return of.locks === undefined || of.locks.some(allowed => equal(allowed, value));
+}
+
 export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
-export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
-  const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
-    const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
+export function doings(
+  store: Store,
+  find: (name: string) => Collection<any> | undefined,
+  check: (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined, via: string) => Json,
+  solo: boolean,
+  soloOwner: (person: string) => boolean = () => false,
+): Map<string, Doing> {
+  const put = (tx: Parameters<Doing["do"]>[0], layer: "team" | "person" | "device", module: string, name: string, value: Json, lock?: boolean): void => {
+    if (layer === "device") {
+      const values = { [name]: value };
+      if (tx.get(deviceSettings, module)) tx.change(deviceSettings, module, { values });
+      else if (value !== null) tx.create(deviceSettings, { values }, { key: module });
+      return;
+    }
+    const id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
     if (!id) throw new Refusal("not-allowed", "a team setting needs a named person");
+    const existing = tx.get(settings, id);
     const values = { [name]: value };
-    if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
+    if (layer === "team") {
+      const lockValue = lock === true ? value : lock === false || value === null || (existing && Object.hasOwn(existing.locks, name)) ? null : undefined;
+      if (existing) tx.change(settings, id, lockValue === undefined ? { values } : { values, locks: { [name]: lockValue } });
+      else if (value !== null || (lockValue !== undefined && lockValue !== null)) {
+        tx.create(settings, { values, locks: lockValue !== undefined && lockValue !== null ? { [name]: lockValue } : {} }, { key: id });
+      }
+      return;
+    }
+    if (existing) tx.change(settings, id, { values });
+    else if (value !== null) tx.create(settings, { values, locks: {} }, { key: id });
+    if (!solo && value === null && soloOwner(tx.by.person)) {
+      const legacyId = `${module}@me`;
+      if (legacyId !== id && tx.get(settings, legacyId)?.values[name] !== undefined) {
+        tx.change(settings, legacyId, { values: { [name]: null } });
+      }
+    }
   };
   type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
   return new Map<string, Doing>([
@@ -179,7 +216,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     [updateSettings.id, { do(tx, input: Of<typeof updateSettings.input>) {
       for (const [id, value] of Object.entries(input.set)) {
         const module = id.split(".")[0]!;
-        put(tx, input.for, module, id, check(module, id, value));
+        put(tx, input.for, module, id, check(module, id, value, input.for, input.lock, tx.via), input.lock);
       }
     } }],
     [switchModule.id, { do: (tx, { module, on, for: layer }) => put(tx, layer, "orbit", `on.${module}`, on) }],

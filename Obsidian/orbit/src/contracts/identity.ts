@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
 
@@ -493,12 +493,47 @@ export const statusItem = give(statusItems, {
   },
 });
 
+const pathText = text(200);
+const teamFolder = {
+  feature: "identity.member-folders", for: "team", level: "advanced", agent: "may",
+  at: "team/team-ways", when: { workspace: "team" },
+} as const;
+const folderPath = (weekly: boolean) => checked(pathText.json, (raw, path) => {
+  const value = pathText.check(raw, path);
+  if (/[\\:*?"<>|\u0000-\u001f]/.test(value) || value.split("/").some(part => !part || part !== part.trim() || part.startsWith("."))) {
+    throw new InvalidFolder("invalid", { en: "Enter a folder path inside the vault, without hidden folders.", zh: "请填写仓库内的文件夹路径，不含隐藏文件夹。" });
+  }
+  if (weekly && (!/\{(?:name|member)\}/.test(value) || value === "{member}")) {
+    throw new InvalidFolder("invalid", { en: "Use {name} or a subfolder of {member} for weekly reports.", zh: "请用 {name} 或 {member} 下的子文件夹存放周报。" });
+  }
+  return value;
+});
+
+export const memberFolder = setting({
+  ...teamFolder, id: "identity.member-folder", type: folderPath(false), normal: "团队/成员与分工", order: 20,
+  name: { zh: "成员文件夹位置", en: "Member folders location" },
+  what: { zh: "每位成员在这里有自己的文件夹。", en: "Each member has a folder of his own here." },
+  says: { some: { zh: "成员各自的文件夹放在{<text>}。", en: "The folders of the members are in {<text>}." } },
+  words: [{ zh: "成员 文件夹 目录 分工 个人目录", en: "member folder root directory people team" }],
+  replaces: [{ key: "team/orbit-identity/setting/memberRoot" }, { key: "team/orbit-split-explorer/setting/memberRoot" }],
+});
+
+export const weeklyFolder = setting({
+  ...teamFolder, id: "identity.weekly-folder", type: folderPath(true), normal: "团队/进展汇报/周报/{name}", order: 30,
+  name: { zh: "周报文件夹模板", en: "Weekly report folder" },
+  what: { zh: "路径里的 {name} 会换成成员的名字。", en: "{name} in the path becomes the name of the member." },
+  says: { some: { zh: "成员的周报放在{<text>}。", en: "The weekly reports of the members are in {<text>}." } },
+  words: [{ zh: "周报 汇报 模板 文件夹 路径", en: "weekly report folder template path member" }],
+  replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
+});
+
 export const identityModule = contract({
   id: "identity",
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
   collections: [devices, known],
+  settings: [memberFolder, weeklyFolder],
   points: [identityReads],
   signals: [identityChanged],
   operations: {

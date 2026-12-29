@@ -214,7 +214,10 @@ export class Gate {
     for (const collection of contract.collections ?? []) this.#owners.set(collection.id, home);
     for (const [id, setting] of options(contract)) {
       const full = "kind" in setting ? id : `${contract.id}.${id}`;
-      if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + full);
+      if ("for" in setting && setting.for === "device") {
+        this.#deviceOnly.add("values/" + full);
+        this.#deviceOnly.add("locks/" + full);
+      }
       if (setting.agent === "may") this.#maySetting.add(full);
     }
     if (PROTECTED_MODULES.has(contract.id) || contract.guards || contract.uses?.some(s => s.id === "agentEntry") || Object.values(contract.operations ?? {}).some(op => op.uses?.some(s => s.id === "agentEntry"))) this.#protectedModules.add(contract.id);
@@ -909,7 +912,7 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
-      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined);
+      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined, via);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };

@@ -5,7 +5,8 @@ import type { Fields, Json, Solid, Type } from "./schema.ts";
 import { created, Order, stampOf } from "./seen.ts";
 
 export { created };
-export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
+export interface Recovery { readonly schema: unknown; accepts(path: string, value: unknown): boolean }
+export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly prior?: Pick<Head, "stamp" | "value">; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
 interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head>; replaced?: true; joined?: Record<string, Stamp[]> }
 export interface Row {
   snapshots?: Snapshot[];
@@ -42,11 +43,13 @@ export class Table {
   #shared: Stamp | undefined | null;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
-  constructor(of: AnyCollection, order = new Order()) {
+  readonly recovery: Recovery | undefined;
+  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery) {
     this.of = of;
+    this.recovery = recovery;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -116,6 +119,15 @@ export class Table {
     return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
   }
 
+  #prior(id: string, path: string, value: unknown, removed: readonly string[]): Head["prior"] {
+    if (!this.recovery || !removed.length || value === null || this.recovery.accepts(path, value)) return;
+    for (const head of this.heads(id, path)) {
+      if (!removed.includes(this.name(head.stamp.act))) continue;
+      if (head.value === null) return;
+      if (!head.unreadable && this.recovery.accepts(path, head.value)) return { value: head.value, stamp: head.stamp };
+      if (head.prior && this.recovery.accepts(path, head.prior.value)) return head.prior;
+    }
+  }
   fold(stamp: Stamp, change: Change, twin = false): void {
     const { id, made, set, old } = change;
     const chosen = this.#order.stamp(stamp);
@@ -149,7 +161,8 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
+      const prior = this.#prior(id, path, value, removed);
+      heads.push({ stamp: chosen, ...(prior && { prior }), value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
       if (snapshot) {
         snapshot.values[path] = heads.at(-1)!;
@@ -354,8 +367,8 @@ export class Table {
     }
     this.#ordered = undefined;
   }
-  static from(of: AnyCollection, text: string, order?: Order): Table {
-    const table = new Table(of, order);
+  static from(of: AnyCollection, text: string, order?: Order, recovery?: Recovery): Table {
+    const table = new Table(of, order, recovery);
     table.overlay(text);
     return table;
   }
