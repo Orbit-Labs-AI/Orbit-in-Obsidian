@@ -238,10 +238,10 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
           });
         },
       }, context.signal);
-      context.settings([gitCarries], refresh);
-      context.live(teamSigners, {}, refresh);
-      context.live(maintainerRoster, {}, refresh);
-      context.live(signerPin, {}, () => { revision++; });
+      context.defer(context.settings([gitCarries], refresh));
+      context.defer(context.live(teamSigners, {}, refresh));
+      context.defer(context.live(maintainerRoster, {}, refresh));
+      context.defer(context.live(signerPin, {}, () => { revision++; }));
     }
   }
 

@@ -31,8 +31,8 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
   const outcome = current ? current.outcome : standing(row), wording = wordingOf(row);
   if (current && !deleted && !row.archived) {
     const { state } = current, info = showPoll(row, current, stay.me, true), mine = info.ballots.find(one => one.voter === stay.me);
-    if (owner && state === "draft" && row.options.length > 1) steps.push({ id: "start", name: startVote.name, after: { zh: "投票开始了", en: "The vote is open" }, item, icon: "vote", act: () => act(startVote, { decision: key, review: revision }, [revision]) });
-    if (owner && state === "open" && current.count.tally.quorumMet && info.ballots.length) steps.push({ id: "end", name: { zh: "结束投票", en: "End the vote" }, after: { zh: "投票已经结束，正在计票", en: "The vote has ended and is being counted" }, item, icon: "flag", act: () => act(conclude, { decision: key, wording, review: revision }, [revision]) });
+    if (owner && state === "draft" && row.options.length > 1) steps.push({ id: "start", name: startVote.name, after: { zh: "投票已开始", en: "The vote is open" }, item, icon: "vote", act: () => act(startVote, { decision: key, review: revision }, [revision]) });
+    if (owner && state === "open" && current.count.tally.quorumMet && info.ballots.length) steps.push({ id: "end", name: { zh: "结束投票", en: "End the vote" }, after: { zh: "投票已结束，正在计票", en: "The vote has ended and is being counted" }, item, icon: "flag", act: () => act(conclude, { decision: key, wording, review: revision }, [revision]) });
     if (mine && info.canVote) steps.push({ id: "withdraw", name: withdraw.name, after: { zh: "已撤回你的选票", en: "Your vote is withdrawn" }, item, icon: "undo-2", act: () => cast(row, nothing), back: () => cast(row, mine) });
     if (outcome) steps.push({ id: "object", name: info.objections.some(one => one.person === stay.me) ? { zh: "修改我的异议", en: "Change my objection" } : objectToDecision.name, after: { zh: "已记下你的异议", en: "Your objection is noted" }, item, icon: "message-square", ...owner && { rare: true }, words: { name: { zh: "异议", en: "Objection" }, needed: true },
       act: ({ words }) => act(objectToDecision, { decision: key, wording, review: revision, words }, [revision]) });
@@ -128,10 +128,10 @@ export function page(context: Context, receipts: ProposalReads, resolve?: Who): 
         const lines: Line[] = [], said = (answers: readonly string[]) => answers.join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" });
         for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: one.question } } });
         const earlier = current?.state === "open" && current.count.needsRevote.includes(stay.me) && showPoll(row, current, stay.me, true).excluded.find(one => one.voter === stay.me);
-        if (earlier) lines.push({ tone: "warn", words: { zh: "问题在你投票之后变了。你当时选的是“{answer}”，请重新投票。", en: "The question changed after you voted. You had chosen “{answer}”. Please vote again." }, with: { answer: said([...earlier.labels, ...earlier.words ? [earlier.words] : []]) } });
+        if (earlier) lines.push({ tone: "warn", words: { zh: "你投票后问题已修改。你当时选的是“{answer}”，请重新投票。", en: "The question changed after you voted. You had chosen “{answer}”. Please vote again." }, with: { answer: said([...earlier.labels, ...earlier.words ? [earlier.words] : []]) } });
         if (row.outcome && outcome !== row.outcome) lines.push(current && outcome
           ? { tone: "warn", words: { zh: "后来收到的有效选票改变了原来的决定：{words}", en: "A ballot delivered later changed the previous answer: {words}" }, with: { words: said(answer(row, row.outcome)) } }
-          : { words: { zh: "作出决定“{words}”后，问题或选项有了变化。", en: "The question or options have changed since you chose “{words}”." }, with: { words: said(answer(row, row.outcome)) } });
+          : { words: { zh: "作出决定“{words}”后，问题或选项已修改。", en: "The question or options have changed since you chose “{words}”." }, with: { words: said(answer(row, row.outcome)) } });
         const mayNot = !manages(row, stay) ? [...Object.keys(decisionFields), "waiting"] : current && (row.asked || outcome) ? ["question", "options", ...state === "open" ? [] : ["closes"], "reason"] : [...outcome || row.reason.length ? [] : ["reason"], ...row.options.length ? [] : ["options"]];
         const next = actions.find(one => one.id === "start")?.id;
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot, ...next && { next } };
