@@ -136,7 +136,10 @@ export class Proven {
     const said = (await fits("identity", signed)) ? readJson(signed.line) : null;
     if (!said) return null;
     const checked = cardType.check(Object.fromEntries(Object.keys(cardType.fields).map(name => [name, said[name]])));
-    return checked.ok && checked.value.key === signed.key ? new Proven(checked.value, [signed.signature], [checked.value]) : null;
+    if (!checked.ok || checked.value.key !== signed.key) return null;
+    return Object.values(checked.value.until ?? {}).every(seen => Seen.valid(seen.acts))
+      ? new Proven(checked.value, [signed.signature], [checked.value])
+      : null;
   }
 
   static together(versions: readonly Proven[]): Proven | undefined {
