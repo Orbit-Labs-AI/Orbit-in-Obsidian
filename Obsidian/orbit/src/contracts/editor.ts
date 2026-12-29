@@ -29,6 +29,7 @@ export type SettleResult = "saved" | "kept" | "only here";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
 export type NotePaneId = string;
 export type NoteViewMode = "live" | "source";
+export type NoteMarkMode = NoteViewMode | "reading";
 export type NoteMarkKind = "inline" | "line" | "block";
 export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
 
@@ -172,6 +173,7 @@ export interface TextOptions extends WritingOptions {
 }
 
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
+  readonly external?: boolean;
   readonly text: string;
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
@@ -367,7 +369,7 @@ export interface NoteMarkClick {
   readonly mark: NoteMark;
   readonly note: string;
   readonly pane: NotePaneId;
-  readonly mode: NoteViewMode;
+  readonly mode: NoteMarkMode;
   readonly event: Event;
   readonly target: HTMLElement;
   readonly rect: DOMRect;
@@ -381,22 +383,23 @@ export interface NoteEditStep {
 export interface NoteMarkHost {
   readonly note: string;
   readonly pane: NotePaneId;
-  readonly mode: NoteViewMode;
+  readonly mode: NoteMarkMode;
   readonly length: number;
   readonly version: symbol;
   set(marks: readonly NoteMark[], version: symbol): boolean;
   slice(from: number, to: number): string;
   visible(): readonly NoteSpan[];
+  /** Null as long as nothing of the mark is on the page: far from the screen only as much is drawn as Obsidian needs. */
   rectOf(id: string): DOMRect | null;
   scrollTo(from: number, to?: number): void;
   onViewport(listener: () => void): () => void;
   /** A disk edit replaces the whole text in one step. Look up the passage again when its range collapses. */
-  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep) => void): () => void;
+  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
 }
 
 export interface NoteMarksData {
   readonly order?: number;
-  readonly modes?: readonly NoteViewMode[];
+  readonly modes?: readonly NoteMarkMode[];
 }
 
 export interface NoteMarksCode {
@@ -589,6 +592,29 @@ export const draftChanged = signal<{
   name: { zh: "草稿已更新", en: "Draft updated" },
 });
 
+export interface DraftPlaceData {
+  readonly module: string;
+  readonly order?: number;
+}
+
+export interface DraftPlaceCode {
+  name?(parts: DraftKey): { readonly zh: string; readonly en: string } | string | undefined;
+  open(parts: DraftKey): boolean | void | Promise<boolean | void>;
+}
+
+export interface ContributedDraftPlace {
+  readonly id: string;
+  readonly data: DraftPlaceData;
+  readonly code: DraftPlaceCode;
+}
+
+export const draftPlaces = point<DraftPlaceData, DraftPlaceCode>({
+  id: "editor.draft-place",
+  feature: "editor.find-drafts",
+  name: { zh: "草稿归属位置", en: "Draft destination" },
+  eager: true,
+});
+
 export const triggers = point<TriggerData, TriggerCode>({
   id: "editor.trigger",
   feature: "editor.insert-menu",
@@ -629,6 +655,31 @@ export const deleteDraft = operation({
   },
   example: {
     input: { draft: "comment:thread-1" },
+  },
+});
+
+export const openDrafts = operation({
+  id: "editor.open-drafts",
+  feature: "editor.find-drafts",
+  does: "read",
+  agent: "may",
+  name: { zh: "打开未发送草稿", en: "Open unsent drafts" },
+  what: {
+    zh: "打开本机未发送草稿弹窗，查看草稿内容、回到原处继续写或直接删除并支持撤销。",
+    en: "Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.",
+  },
+  input: shape({
+    module: maybe(text(60, { zh: "按所属模块筛选", en: "Filter by owning module" })),
+  }),
+  output: shape({
+    shown: one({
+      here: { zh: "已显示", en: "Shown" },
+      offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" },
+      headless: { zh: "无界面", en: "No screen" },
+    }),
+  }),
+  example: {
+    input: {},
   },
 });
 
@@ -778,12 +829,16 @@ export const editorModule = contract({
     deleteDraft,
     focusPanel,
     listDrafts,
+    openDrafts,
     setDraft,
     editorStatus,
   },
   signals: [draftChanged],
-  points: [noteMarks, notePanels, triggers],
-  gives: [command(focusPanel, { needs: "note" })],
+  points: [draftPlaces, noteMarks, notePanels, triggers],
+  gives: [
+    command(focusPanel, { needs: "note" }),
+    command(openDrafts, { icon: "file-pen-line" }),
+  ],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },

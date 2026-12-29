@@ -210,6 +210,7 @@ export default class OrbitPlugin extends Plugin {
         app: this.app,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
+        pages: () => this.#pages?.service,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         ...(this.setup.person !== undefined ? { person: this.setup.person } : {}),
       });
@@ -237,6 +238,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => layout.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
+        registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },

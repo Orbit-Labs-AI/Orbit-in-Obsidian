@@ -135,7 +135,7 @@ export function createObsidianSettingsTab(
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
-      ...(group.plain ? { cls: "orbit-settings-plain" } : {}),
+      cls: "orbit-settings-plain",
       ...(group.heading && features?.length && options.guide ? {
         extraButtons: [btn => {
           const placeholder = btn.extraSettingsEl;

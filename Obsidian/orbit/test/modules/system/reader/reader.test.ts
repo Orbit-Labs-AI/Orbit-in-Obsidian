@@ -32,12 +32,14 @@ import type { Declared } from "../../../../src/ui/shell/stage.ts";
 import { placesOf } from "../../../../src/ui/shell/ways.ts";
 import type { ModuleState } from "../../../../src/contracts/config.ts";
 import { Device, World } from "../../../kit/world/world.ts";
+import { fakeFrame } from "../../../ui/fakes.ts";
 import { createStandinStay, loadRegisterSettings } from "../../config/standin.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../../../..");
 
 function fakeHost(language: "zh" | "en" = "en"): Host {
   return {
+    ...fakeFrame(),
     home: {} as any,
     life: {} as any,
     language: state(language),

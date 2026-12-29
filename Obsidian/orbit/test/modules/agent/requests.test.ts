@@ -367,17 +367,19 @@ test("a view of the task follows the request and stops saying Working when the m
   assert.equal(bench.program.runs.length, 3, "coming back starts nothing");
 });
 
-test("nobody but the run itself can say how far it came, and an agent may not stop without a yes", { tags: ["agent.progress", "agent.stop"] }, async () => {
+test("only the run can record progress; an agent can stop the current request without a confirmation", { tags: ["agent.progress", "agent.stop"] }, async () => {
   const bench = new Bench();
   bench.program.work = never;
   await bench.open();
   const { ask } = await bench.send(), { run } = bench.row(ask.request)!;
   for (const to of ["publishing", "answered", "failed"] as const) {
-    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 })), code("over"), to);
+    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 }, { press: bench.orbit.press() })), code("over"), to);
   }
   const agent = bench.orbit.as({ person: "ada", agent: { id: "other" } }, "agent");
-  await assert.rejects(bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision })), code("ask-first"));
-  assert.equal(bench.row(ask.request)!.state, "working");
+  assert.equal(agent.may(moveRequest).yes, false);
+  await bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision }));
+  assert.equal(bench.row(ask.request)!.state, "stopped");
+  assert.equal(bench.replies().length, 0);
 });
 
 test("before the records are read nobody says never", { tags: ["agent.progress"] }, async () => {
