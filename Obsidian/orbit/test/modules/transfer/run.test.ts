@@ -117,6 +117,7 @@ test("old move chains follow the original document, not the new note at its form
   const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
+    progress() {}, report() {},
     person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);

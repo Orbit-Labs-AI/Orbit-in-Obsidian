@@ -47,7 +47,7 @@ class Road implements Transport {
   }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
   enabled = false;
-  use(enabled: boolean) { this.enabled = enabled; }
+  use(...choice: Parameters<Transport["use"]>) { this.enabled = choice[0]; }
   nudge() {}
   suspended = false;
   rounds = 0;

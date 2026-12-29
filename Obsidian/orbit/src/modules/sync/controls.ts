@@ -169,7 +169,7 @@ export async function controls(context: Context, tell: () => void, carrier: () =
           if (!invalid()) throw changed();
           const version = broken && await device!.inspect();
           if (version === settingsUnavailable) throw new Refusal("unavailable", {
-            zh: "仍然无法读取旧设置。请修复 orbit-sync/device.json 后重试。", en: "The old settings are still unreadable. Repair orbit-sync/device.json, then try again.",
+            zh: "仍然无法读取旧版同步插件的本机设置。请修复设置文件后重试。", en: "Orbit still cannot read the old sync settings on this device. Repair the settings file and try again.",
           });
           if (version && version !== broken) {
             if (broken === settingsUnavailable) broken = version;

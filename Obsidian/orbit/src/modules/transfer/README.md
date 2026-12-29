@@ -14,7 +14,7 @@ If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a
 
 ## Device versions
 
-Open **Devices and format compatibility** in the switch dialog. Orbit records this installation’s version when it changes. Personal device IDs stay local. In a shared workspace, `transfer.list-devices` also shows earlier devices, maintainers, decision settings and files it could not verify. `transfer.check-format` requires at least one compatible device per member for decision format 2. A store change also waits for incompatible devices used in the last 30 days. Devices silent for more than 180 days are listed separately.
+Open the device list in the switch dialog to check versions and format compatibility. Orbit records this installation’s version when it changes. Personal device IDs stay local. In a shared workspace, `transfer.list-devices` also shows earlier devices, maintainers, decision settings and files it could not verify. `transfer.check-format` requires at least one compatible device per member for decision format 2. A store change also waits for incompatible devices used in the last 30 days. Devices silent for more than 180 days are listed separately.
 
 ## Operations and tests
 
