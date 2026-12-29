@@ -23,8 +23,8 @@ test("only a maintainer may confirm inherited access names, only when each is kn
     await world.finish(orbit.store.commit({
       by: { person: "alice" }, via: "test", op: "access.import",
       do: [{ in: places.id, id: key, made: true, seen: [],
-        old: { from: "team/access", place: "Finance", edition: "team", sum: "old" },
-        set: { path: "Finance", edits: "owners", locked: false, duty: "", "owners/dan": "dan", "owners/eve": "eve" } }],
+        old: { from: "team/access", place: "Finance", edition: "team", sum: "a".repeat(20) },
+        set: { path: "Finance", edits: "owners", locked: false, duty: "", "owners/dan": true, "owners/eve": true } }],
     }, orbit.me.signal));
     await world.run();
     const check = () => one.finish(orbit.me.call(checkAccess, { path: "Finance/Budget.md", person: "dan" }));

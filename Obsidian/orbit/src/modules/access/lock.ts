@@ -1,7 +1,7 @@
-import { askToEdit, noteLock, protectPlace, type Why } from "../../contracts/access.ts";
+import { accessWindow, askToEdit, noteLock, protectPlace, type Why } from "../../contracts/access.ts";
 import { openItem, sends } from "../../contracts/detail.ts";
 import { undo, type Context } from "../../kernel/index.ts";
-import { AlertBar, h, screens, state, toast, type Exit, type Screens, type Words } from "../../ui/index.ts";
+import { AlertBar, h, menu, screens, state, toast, type Exit, type Screens, type Words } from "../../ui/index.ts";
 import type { Places } from "./places.ts";
 
 export function watchLocks(context: Context, here: Places) {
@@ -31,8 +31,11 @@ export function watchLocks(context: Context, here: Places) {
       : requestAction(ui, context, at, reason);
     const { zh, en } = reason.says;
     const text: Words = verdict.yes ? [`仅提醒：${zh}`, `Reminder only: ${en}`] : [zh, en];
+    const more: Exit | null = context.workspace.kind === "team" ? {
+      label: ["更多", "More"], onPress: menu([{ id: "access.details", label: ["谁能修改…", "Who can edit…"], onPress: () => ui.open(accessWindow, { path: at }) }]),
+    } : null;
     return h(AlertBar, { text, tone: verdict.yes ? "ink" : "warn", icon: verdict.yes ? "info" : "lock",
-      exits: action ? [action] : [] });
+      exits: action && more ? [action, more] : action ? [action] : more ? [more] : [] });
   }));
 }
 

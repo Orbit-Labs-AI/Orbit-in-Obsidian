@@ -3,6 +3,7 @@ import {
 } from "../kernel/index.ts";
 import type { AnyCollection, By, FieldOf, Given, KeyOf, LongText, May, Of, Operation, Rec, Stamp, Watch, Words } from "../kernel/index.ts";
 import { ensureFile, fileKey } from "./document.ts";
+import { known } from "./identity.ts";
 import { createTask, tasks } from "./task.ts";
 
 export interface Actor extends By {
@@ -320,13 +321,43 @@ export const askToEdit = operation({
   },
 });
 
+const whichPlace = shape({ path: maybe(place), review: maybe(flag()) });
+export const openAccess = operation({
+  id: "access.open", feature: "access.rules", does: "read", agent: "may",
+  name: { zh: "查看谁能修改这篇笔记", en: "Show who can edit this note" },
+  what: { zh: "打开一个文件夹或笔记的权限窗口。", en: "Opens the window that says who can edit a folder or note." },
+  input: shape({ path: place }), output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+});
+export const accessWindow = dialog({
+  id: "access.window", feature: "access.rules", name: { zh: "谁能修改", en: "Who can edit" }, icon: "lock-keyhole", size: "medium", input: whichPlace,
+});
+export const foldersPart = settingsPart({
+  id: "access.folders", feature: "access.change-rule", at: "team/rules", name: { zh: "文件夹的编辑规则", en: "Edit rules of folders" }, icon: "folder-lock", when: { workspace: "team" },
+});
+/** Names that came from an older version give no right until a maintainer has said once that they are these people. */
+export const confirmPeople = operation({
+  id: "access.confirm-people", feature: "access.previous-assignments", does: "write", agent: "never", when: { workspace: "team", role: "maintainer" },
+  name: { zh: "确认旧规则中的人", en: "Confirm the people in old rules" },
+  what: { zh: "确认从旧版带来的负责人和编辑者就是现在的这些成员，之后他们可以修改。", en: "Says that the people named in rules from an older version are these members. From then on they can edit." },
+  input: shape({ paths: list(place, 200) }), writes: [writes(places, { fields: ["owners", "editors", "edits"] })],
+  refuses: {
+    unclear: { zh: "有人尚未识别或重名。请先核对身份，再确认权限。", en: "A name is unknown or shared by two people. Check their identities before confirming access." },
+    changed: { zh: "规则已更改，请重新查看。", en: "The rule changed. Read it again." },
+  },
+  says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
+});
+
 export const accessModule = contract({
   id: "access", fixed: true, guards: true,
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
-  collections: [places, editRequests], reads: [tasks], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
-  operations: { askToEdit, carryRules, checkAccess, deleteRule, listPlaces, protectPlace, setPriority, updateRule },
+  collections: [places, editRequests], reads: [tasks, known], settings: [enforceRules], points: [accessReads, placeRules, recordRules, sightRules, touches],
+  operations: { askToEdit, carryRules, checkAccess, confirmPeople, deleteRule, listPlaces, openAccess, protectPlace, setPriority, updateRule },
   gives: [
+    accessWindow, foldersPart,
+    command(openAccess, { needs: "note", when: { workspace: "team" }, icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
+    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", 71),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", 71),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
@@ -347,28 +378,6 @@ export const accessModule = contract({
 });
 
 /* ---- What the later pieces build. Each moves its part into `accessModule` with its handlers; whoever lands last removes `toBuild`. ---- */
-
-const whichPlace = shape({ path: maybe(place) });
-export const openAccess = operation({
-  id: "access.open", feature: "access.rules", does: "read", agent: "may",
-  name: { zh: "查看谁能修改这篇笔记", en: "Show who can edit this note" },
-  what: { zh: "打开一个文件夹或笔记的权限窗口。", en: "Opens the window that says who can edit a folder or note." },
-  input: shape({ path: place }), output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
-});
-export const accessWindow = dialog({
-  id: "access.window", feature: "access.rules", name: { zh: "谁能修改", en: "Who can edit" }, icon: "lock-keyhole", size: "medium", input: whichPlace,
-});
-export const foldersPart = settingsPart({
-  id: "access.folders", feature: "access.change-rule", at: "team/rules", name: { zh: "文件夹的编辑规则", en: "Edit rules of folders" }, icon: "folder-lock", when: { workspace: "team" },
-});
-/** Names that came from an older version give no right until a maintainer has said once that they are these people. */
-export const confirmPeople = operation({
-  id: "access.confirm-people", feature: "access.previous-assignments", does: "write", agent: "never", when: { workspace: "team", role: "maintainer" },
-  name: { zh: "确认旧规则中的人", en: "Confirm the people in old rules" },
-  what: { zh: "确认从旧版带来的负责人和编辑者就是现在的这些成员，之后他们可以修改。", en: "Says that the people named in rules from an older version are these members. From then on they can edit." },
-  input: shape({ paths: list(place, 200) }), writes: [writes(places, { fields: ["owners", "editors"] })],
-  says: ({ paths }, language) => language === "zh" ? `确认 ${paths.length} 条规则中的人` : `Confirm the people in ${paths.length} ${paths.length === 1 ? "rule" : "rules"}`,
-});
 
 /** The panes of one open note. The host treats editor, properties and title alike, also in a second window. */
 export interface LockPane {
@@ -418,10 +427,8 @@ export const clearCrossings = operation({
 });
 
 export const toBuild = {
-  collections: [crossings], operations: { clearCrossings, confirmPeople, listCrossings, openAccess }, points: [goingRule],
+  collections: [crossings], operations: { clearCrossings, listCrossings }, points: [goingRule],
   gives: [
-    accessWindow, foldersPart, give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
-    command(openAccess, { needs: "note", icon: "lock-keyhole", replaces: ["team/orbit-identity/command/open-access", "team/orbit-identity/command/set-document-policy"] }),
-    way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
+    give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
   ],
 } as const;

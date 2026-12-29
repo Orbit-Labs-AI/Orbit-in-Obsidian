@@ -2,10 +2,13 @@ import { accessModule, localRights, recordRules, type Actor, type RecordRule } f
 import { files, implement, resolveConflict, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { changesOf } from "./change.ts";
+import { confirmHere } from "./confirm.ts";
 import { watchLocks } from "./lock.ts";
 import { effects } from "./effects.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
+import { folderSentences } from "./sentences.ts";
+import { accessDialog, openHere } from "./window.ts";
 
 const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
@@ -92,7 +95,7 @@ export default implement(accessModule, context => {
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
-    gives: { "access.places": may, "access.reads": here.reads },
-    operations: { ...operations, ...readsOf(context, here, vault), askToEdit: askToEditHere(context, here, vault) },
+    gives: { "access.places": may, "access.reads": here.reads, "access.window": accessDialog(context, here, vault), "access.folders": folderSentences(here, vault) },
+    operations: { ...operations, ...readsOf(context, here, vault), askToEdit: askToEditHere(context, here, vault), confirmPeople: confirmHere(here), openAccess: openHere(context, here) },
   };
 });
