@@ -157,6 +157,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Delete view", ".orbit-menu")
       await until(screen, "deleted at once with Undo toast and no confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "All tasks" && document.body.innerText.includes("Deleted view"))
       strictEqual(await heading(), "All tasks")
+      await press(screen, "Undo")
+      await until(screen, "Undo restores the deleted view", () => document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent renamed")
       strictEqual(await screen.run(() => board.all().length), taskCountBefore)
     }))
 
@@ -215,7 +217,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       ok(stripText.includes("Go back"))
     }))
 
-  test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is about what its question showed", { timeout: 55_000 }, () =>
+  test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is limited to the revision seen when opening the menu", { timeout: 55_000 }, () =>
     stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async screen => {
       const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true })), says = (words: string, within = ".orbit-page-says") => until(screen, words, (words: string, within: string) => document.querySelector(within)?.textContent?.includes(words), words, within)
       await screen.run((start: string) => board.show({ start }), key)

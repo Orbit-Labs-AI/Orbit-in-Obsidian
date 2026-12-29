@@ -98,7 +98,7 @@ const naming = (board: Board, view: BoardView, row?: Saved) => ({ ground, life }
   key: row ? `${KEY}:${row.view}` : KEY, title: row ? words.renameTitle : words.saveTitle, width: "small", start: {}, draw: ({ layer }) => h(NameForm, { board, view, layer: layer.element, close: () => layer.close("done"), ...row && { row } }),
 })
 
-const viewsMenu = (board: Board): Opens => menu(() => {
+const viewsMenu = (board: Board, whenOpened: () => Saved | undefined): Opens => menu(() => {
   const { opened } = board, today = opened.today.value, { own, shared } = opened.all.value, row = today ? undefined : opened.saved.value, changed = opened.changed.value, mine = opened.mine.value, lines: Line[] = []
   const add = (id: string, label: Words, section: Line["section"], more: Omit<Line, "id" | "label" | "section" | "order">) => { lines.push({ id: `board.view.${id}`, label, section, order: lines.length + 1, ...more }) }
   const open = (start: string, label: Words, section: Line["section"], note?: Words) => add(start, label, section, { ...(today ? "today" : opened.start.value) === start && { icon: "check" }, ...note && { note }, onPress: () => opened.select(start) })
@@ -110,7 +110,8 @@ const viewsMenu = (board: Board): Opens => menu(() => {
   if (!today) add("save-as", row ? words.saveAs : words.saveView, "share", { icon: "bookmark-plus", onPress: naming(board, board.view.peek()) })
   if (row && mine) {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
-    add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) })
+    const seen = whenOpened()
+    if (seen?.view === row.view) add("delete", words.delete, "danger", { icon: "trash-2", onPress: ({ event }: From) => change(board, seen.name, words.deleted, () => opened.delete(seen, event)) })
   }
   return lines
 }, { label: words.views })
@@ -118,7 +119,17 @@ const viewsMenu = (board: Board): Opens => menu(() => {
 export const ViewHeading = component({
   id: "board-view-heading", name: ["视图标题", "View heading"], purpose: ["显示当前视图名称，按下打开视图列表和操作。", "Shows the current view name and opens the list of views and actions."],
   props: { board: s.own<Board>() }, words, role: "none", keys: [{ press: "Enter", does: ["打开视图列表", "Opens the list of views"] }], states: { rest: ["当前视图", "Current view"] },
-}, () => ({ board }) => h(Button, { label: board.name.value, icon: "chevron-down", onPress: viewsMenu(board) }))
+}, () => {
+  let seen: Saved | undefined
+  return ({ board }) => {
+    const offer = viewsMenu(board, () => seen)
+    const open = Object.assign((from: From) => {
+      seen = board.opened.saved.peek()
+      return offer(from)
+    }, offer)
+    return h(Button, { label: board.name.value, icon: "chevron-down", onPress: open })
+  }
+})
 
 export const ViewNews = component({
   id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
