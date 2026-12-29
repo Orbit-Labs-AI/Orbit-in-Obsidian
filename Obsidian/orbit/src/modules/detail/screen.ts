@@ -104,7 +104,7 @@ export class Screen implements Stage {
       else if (command === "back") this.back();
       else if (command === "undo") void top.undo(event);
       else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
-      else if (command === "step" && !this.#pages.get(top)?.answer(event)) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
+      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }
     }, { capture: true });
   }
   #keyed: DetailForm["layer"] | null = null;
