@@ -23,6 +23,7 @@ import {
   type AnyCollection,
   type By,
   type Context,
+  type Eye,
   type Item,
   type Of,
   type Reach,
@@ -174,7 +175,7 @@ export function createStoreErase(context: Context) {
     }
   };
 
-  const previewOperation: Read<Of<typeof previewErase.input>, Of<typeof previewErase.output>, never> = async (input, eye) => {
+  const previewTargets = async (input: Of<typeof previewErase.input>, eye: Eye): Promise<Of<typeof previewErase.output>> => {
     if (!input.targets.length) throw new Refusal("empty", eraseRefusals.empty);
     if (input.targets.length > eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
     const targets = await expandTargets(input.targets);
@@ -211,6 +212,8 @@ export function createStoreErase(context: Context) {
     };
   };
 
+  const previewOperation: Read<Of<typeof previewErase.input>, Of<typeof previewErase.output>, never> = (input, eye) => previewTargets(input, eye);
+
   const eraseOperation: Reach<Of<typeof eraseNow.input>, Of<typeof eraseNow.output>, never> = {
     async run(input, turn) {
       if (turn.by.agent || turn.by.person !== context.me || turn.via !== "window") {
@@ -234,7 +237,7 @@ export function createStoreErase(context: Context) {
     const at = input.item.indexOf(":");
     const of = at > 0 ? collections.get(input.item.slice(0, at)) : undefined;
     if (!of) throw new Refusal("not-allowed", eraseRefusals["not-allowed"]);
-    const preview = await previewOperation({ targets: [{ of: of.id, key: input.item }] }, eye);
+    const preview = await previewTargets({ targets: [{ of: of.id, key: input.item }] }, eye);
     if (!context.has(screens)) return { shown: "offered" as const };
     const ui = context.use(screens);
     const stay = ui.stay(context.signal);

@@ -315,14 +315,19 @@ export const eraseNow = operation({
   example: { input: { scope: "private", targets: [{ of: "memory.entries", key: "memory:k7m2q9xd4p", revision: "rev" }] } },
 });
 
+export function isWatch(look: Look): look is Look & Watch {
+  const watch: Partial<Watch> = look;
+  return typeof watch.modules === "function" && typeof watch.items === "function";
+}
+
 export function fitsErase(about: Json | undefined, look: Look): boolean {
   if (!about || typeof about !== "object" || Array.isArray(about) || typeof (about as Record<string, unknown>).item !== "string") return false;
-  if (look.by.agent) return false;
+  if (look.by.agent || !isWatch(look)) return false;
   const item = (about as { readonly item: string }).item, at = item.indexOf(":");
   if (at <= 0) return false;
   const prefix = item.slice(0, at);
   let collection: AnyCollection | undefined;
-  const stopModules = (look as unknown as Watch).modules(all => {
+  const stopModules = look.modules(all => {
     for (const part of all) for (const of of part.of.collections ?? []) {
       if (of.place === "device") continue;
       if (Object.values(of.key ?? {}).some(field => field.prefix === prefix)) collection = of;
@@ -336,7 +341,7 @@ export function fitsErase(about: Json | undefined, look: Look): boolean {
   if (!canEraseShared(collection.id)) return false;
   if (row.$.made?.by?.person === look.by.person) return true;
   let maintains = false;
-  const stopRoster = (look as unknown as Watch).items(maintainers, ([item]) => { maintains = item?.code?.maintains(look.by.person) === true; });
+  const stopRoster = look.items(maintainers, ([item]) => { maintains = item?.code?.maintains(look.by.person) === true; });
   stopRoster();
   return maintains;
 }
