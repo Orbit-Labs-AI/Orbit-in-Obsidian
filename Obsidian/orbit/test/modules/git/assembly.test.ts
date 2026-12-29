@@ -6,7 +6,7 @@ import {
   confirmBackup,
   gitBackup,
   gitDesk,
-  gitModule,
+
   listBackupHolds,
   listSavedStates,
   listWorktrees,
@@ -15,6 +15,7 @@ import {
   type GitDesk,
   type Recording,
 } from "../../../src/contracts/git-backup.ts";
+import { gitModule } from "../../../src/contracts/git.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
 import { offer, updateSettings } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -81,7 +82,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     here: { toast(spec: unknown) { toasts.push(spec); } },
     async open(view: { id: string }) { opened.push(view.id); },
   };
-  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "guard", "identity", "config"].includes(of.id)));
+  const device = new Device(world, modules.filter(({ of }) => ["git", "sync", "guard", "identity", "config", "docmodel"].includes(of.id)));
   device.setup = () => ({
     person: "me",
     workspace: { kind: "solo", name: "Vault" },
@@ -90,7 +91,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
       offer(gitDesk, desk),
       offer(screens, fakeScreens as never),
       offer(surroundings, {
-        device: "computer", platform: "mac", language: "en", dark: false, fontSize: 16,
+        form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
         timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
       }),
     ],

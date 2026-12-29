@@ -16,7 +16,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
-import { gitModule } from "../contracts/git-backup.ts";
+import { gitModule } from "../contracts/git.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
