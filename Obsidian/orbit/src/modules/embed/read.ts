@@ -2,10 +2,12 @@ import { getOutline, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { getLink, ItemInNote, listItems } from "../../contracts/embed.ts";
 import { files, Refusal, type Context, type Eye, type Key, type Look, type Of, type Stop } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { findItemLinks, itemTitle, paperItemText } from "../../shared/item-link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { apply } from "../../shared/markdown/text.ts";
 import { screens } from "../../ui/index.ts";
-import type { KnownItems } from "./known.ts";
+import { sharedEye, type KnownItems } from "./known.ts";
 
 const MAX_LIST = 500;
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
@@ -21,6 +23,8 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     const priv = register?.privacy(path, eye) ?? "unknown";
     return priv === "shared" || eye.readPrivate();
   };
+
+  const isPrivatePath = (path: string, eye: Look): boolean => register?.privacy(path, eye) === "private";
 
   const resolvePath = (asked: string, eye: Look): string => {
     const store = context.has(files) ? context.use(files) : undefined;
@@ -110,13 +114,36 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     };
   };
 
-  const onPaper = async (item: Key, eye: Eye, day: string): Promise<string> => {
+  const onPaper = async (item: Key, eye: Look, day: string): Promise<string> => {
     const entry = await known.snapshot(item, eye);
     const lang = context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
-    if (entry.is === "unknown") return lang === "zh" ? "未知条目" : "Unknown item";
+    if (entry.is === "unknown" || entry.is === "on-its-way") return lang === "zh" ? "未知条目" : "Unknown item";
     if (entry.is === "deleted") return paperItemText(entry.title || item, lang === "zh" ? "已删除" : "Deleted", day, lang);
     return paperItemText(entry.title || item, entry.state, day, lang);
   };
 
-  return { list, get, onPaper, resolvePath, readText, mayRead };
+  const prepareForExport = async (path: string, text: string): Promise<string> => {
+    if (!text.includes("obsidian://")) return text;
+    const shared = sharedEye(context);
+    if (register && register.privacy(path, shared) === "private") return text;
+    const tree = parse(text);
+    const links = findItemLinks(tree);
+    if (!links.length) return text;
+    const day = localDay(context.now());
+    const cache = new Map<Key, Promise<string>>();
+    const edits: { readonly from: number; readonly to: number; readonly insert: string }[] = [];
+    for (const found of links) {
+      let pending = cache.get(found.item);
+      if (!pending) {
+        pending = onPaper(found.item, shared, day);
+        cache.set(found.item, pending);
+      }
+      const paper = await pending;
+      const inCell = tree.blockAt(found.from)?.kind === "cell";
+      edits.push({ from: found.from, to: found.to, insert: inCell ? paper.replaceAll("|", "\\|") : paper });
+    }
+    return apply(text, edits);
+  };
+
+  return { list, get, onPaper, prepareForExport, resolvePath, readText, mayRead, isPrivatePath };
 }

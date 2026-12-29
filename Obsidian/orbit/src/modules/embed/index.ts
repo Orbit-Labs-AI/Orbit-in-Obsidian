@@ -4,7 +4,10 @@ import { implement } from "../../kernel/index.ts";
 import { createFormOps } from "./form.ts";
 import { createInserter } from "./insert.ts";
 import { KnownItems } from "./known.ts";
+import { screens } from "../../ui/index.ts";
 import { createEmbedMarks } from "./marks.ts";
+import { wireEmbedPasting } from "./paste.ts";
+import { createPickerDialog } from "./picker.ts";
 import { createPlaces } from "./places.ts";
 import { createReader } from "./read.ts";
 import { createTitleTools } from "./titles.ts";
@@ -18,6 +21,8 @@ export default implement(embedModule, context => {
   const titles = createTitleTools(context, known, getManaged);
   const places = createPlaces(context, known);
   const inserter = createInserter(context, known, getManaged);
+  const ui = context.has(screens) ? context.use(screens) : undefined;
+  if (ui?.pasting) context.defer(wireEmbedPasting(ui, context, known, reader.isPrivatePath, inserter.formatPastedAddress));
 
   return {
     operations: {
@@ -32,6 +37,8 @@ export default implement(embedModule, context => {
     gives: {
       "embed.notes": (notes: ManagedNotes) => { managed = notes; },
       "embed.marks": createEmbedMarks(context, known),
+      "embed.picker": createPickerDialog(context, reader.isPrivatePath, inserter.insertItemAtCursor),
+      "embed.paper": (path: string, text: string) => reader.prepareForExport(path, text),
       "embed.rules": titles.lintRule,
       "embed.where": places.detailPart,
     },

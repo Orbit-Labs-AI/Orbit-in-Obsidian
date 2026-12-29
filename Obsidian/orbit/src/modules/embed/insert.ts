@@ -1,12 +1,12 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
-import { openPicker } from "../../contracts/embed.ts";
-import type { Context, Eye, Key, Of } from "../../kernel/index.ts";
+import { openPicker, pickerDialog } from "../../contracts/embed.ts";
+import type { Context, Eye, Key, Look, Of } from "../../kernel/index.ts";
 import { parseItemAddress, writeItemMarkdown } from "../../shared/item-link.ts";
-import { screens, toast } from "../../ui/index.ts";
+import { screens } from "../../ui/index.ts";
 import type { KnownItems } from "./known.ts";
 
 export function createInserter(context: Context, known: KnownItems, getManaged: () => ManagedNotes | undefined) {
-  const formatPastedAddress = async (pasted: string, eye: Eye): Promise<string | null> => {
+  const formatPastedAddress = async (pasted: string, eye: Look): Promise<string | null> => {
     const parsed = parseItemAddress(pasted);
     if (!parsed) return null;
     const entry = await known.snapshot(parsed.item, eye);
@@ -40,12 +40,9 @@ export function createInserter(context: Context, known: KnownItems, getManaged: 
   const open = async (input: Of<typeof openPicker["input"]>, _eye: Eye): Promise<void> => {
     const ui = context.has(screens) ? context.use(screens) : undefined;
     if (!ui) return;
-    const path = input.path ?? ui.note.value?.path;
+    const path = input.path ?? ui.note.peek()?.path;
     if (!path) return;
-    toast(ui.here, {
-      key: "embed.picker",
-      text: ["粘贴条目链接，或用命令插入任务、决策或讨论。", "Paste an item link or use a command to insert a task, decision or thread."],
-    });
+    await ui.open(pickerDialog, { path });
   };
 
   return { open, formatPastedAddress, insertItemAtCursor };

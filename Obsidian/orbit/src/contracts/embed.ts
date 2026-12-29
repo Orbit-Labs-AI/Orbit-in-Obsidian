@@ -1,8 +1,9 @@
 import { act, detailModule, parts as detailParts, type Act, type Line, type Mark, type Said, type Step } from "./detail.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { noteMarks } from "./editor.ts";
+import { exportNotes } from "./export.ts";
 import { lintRules } from "./lint.ts";
-import { command, contract, flag, give, list, maybe, one, operation, orNull, point, shape, text, whole } from "../kernel/index.ts";
+import { command, contract, dialog, flag, give, list, maybe, one, operation, orNull, point, shape, text, whole } from "../kernel/index.ts";
 import type { Key, Name, Of, Stay, Stop, Words } from "../kernel/index.ts";
 
 export { act };
@@ -149,6 +150,17 @@ export const embedRules = [
   },
 ] as const;
 
+export const pickerDialog = dialog({
+  id: "embed.picker",
+  feature: "embed.insert",
+  name: { zh: "插入条目", en: "Insert an item" },
+  icon: "list-plus",
+  size: "small",
+  input: openPicker.input,
+});
+
+export const paper = give(exportNotes, { id: "embed.paper", feature: "embed.paper", data: null });
+
 export const embedModule = contract({
   id: "embed",
   name: { zh: "嵌入条目", en: "Embedded items" },
@@ -161,6 +173,8 @@ export const embedModule = contract({
     give(managedNotes, { id: "embed.notes", feature: "embed.read", data: {} }),
     command(openHere, { needs: "note", icon: "square-arrow-out-up-right" }),
     command(openPicker, { needs: "note", icon: "list-plus" }),
+    paper,
+    pickerDialog,
     give(lintRules, { id: "embed.rules", feature: "embed.titles", data: { rules: embedRules } }),
     give(detailParts, {
       id: "embed.where",
