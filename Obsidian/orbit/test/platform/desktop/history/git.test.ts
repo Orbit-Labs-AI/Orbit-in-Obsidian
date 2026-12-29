@@ -5,6 +5,11 @@ import { mkdir, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lab } from "../git/lab.ts";
+import { createDesk } from "../../../../src/platform/desktop/git-backup/desk.ts";
+import { catalogue } from "../../../../src/platform/desktop/git-backup/catalogue.ts";
+import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { projection } from "../../../../src/platform/host/storage.ts";
+import { handClock } from "../git-carrier/two.ts";
 import { sourceSays } from "../../../../src/contracts/history.ts";
 import { gitSource } from "../../../../src/platform/desktop/history/git.ts";
 
@@ -459,4 +464,86 @@ test("rejects on caller abort and removes temporary view on dispose", { tags: ["
   await source.dispose();
   const viewsAfter = (await readdir(tmpdir())).filter(name => name.startsWith("orbit-refs-") && !viewsBefore.has(name));
   assert.deepEqual(viewsAfter, []);
+});
+
+test("approved backup heads join HEAD once across moves and pages and lose access on desk close", { tags: ["history.git-source", "git.live-backup"] }, async t => {
+  const { root, git, write, commit, home, env } = await lab(t);
+  const binding = "b".repeat(64), prefix = "refs/orbit/backup/" + binding + "/history/";
+  const path = "Notes/B.md", old = "A.md", signal = t.signal;
+  const save = (message: string, seconds: number) => {
+    Object.assign(env, { GIT_AUTHOR_DATE: seconds + " +0000", GIT_COMMITTER_DATE: seconds + " +0000" });
+    return commit(message);
+  };
+  await write(old, "before");
+  const first = await save("before", 1700000000);
+  await git("switch", "-qc", "snapshot");
+  await mkdir(join(root, "Notes"));
+  await git("mv", old, path);
+  const moved = await save("moved", 1700000001);
+  await write(path, "");
+  const empty = await save("empty", 1700000003);
+  await git("update-ref", prefix + "confirmed", empty);
+  await git("rm", "-q", path);
+  const deleted = await save("deleted", 1700000003);
+  await git("update-ref", prefix + "pending", deleted);
+  await write(path, "not this device");
+  const other = await save("unapproved", 1700000005);
+  await git("update-ref", "refs/orbit/backup/" + "a".repeat(64) + "/history/confirmed", other);
+  await git("switch", "-q", "main");
+  await write(path, "head");
+  const main = await save("main", 1700000002);
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const ask = { most: 10, after: null, since: null };
+  const initial = await source.list(path, ask, signal);
+  assert.deepEqual(initial.versions.map(v => v.id), ["git:" + main]);
+
+  const options = { root, configDir: ".obsidian", clock: handClock().clock, deviceDir: async () => home };
+  let failed = false;
+  const desk = createDesk({
+    options, carrier: new GitCarrier(options), local: projection(), mixed: () => false, paused: () => false,
+    scope: async () => "c".repeat(64), sign: async line => ({ line, key: "key", signature: "sig" }),
+  }, () => ({
+    async approved(_, request) {
+      request.throwIfAborted();
+      if (failed) throw new Error(root);
+      return binding;
+    },
+    async review() { return { backup: null, ignore: null, restore: null, lock: null }; },
+    async confirm() { return false; },
+  }), catalogue);
+  t.after(() => desk.close());
+  const page = await source.list(path, { ...ask, most: 2, since: initial.mark }, signal);
+  assert.equal(page.state, "ready");
+  assert.deepEqual(page.versions.map(v => [v.id, v.isNew]), [["git:" + deleted, true], ["git:" + empty, true]]);
+  assert.ok(page.next);
+  assert.ok(page.mark);
+  assert.ok(!JSON.stringify(page).includes(root));
+  await git("update-ref", "-d", prefix + "pending");
+  const rest = await source.list(path, { ...ask, after: page.next, since: initial.mark }, signal);
+  assert.deepEqual(rest.versions.map(v => [v.id, v.path, v.isNew]), [
+    ["git:" + main, path, false], ["git:" + moved, path, true], ["git:" + first, old, false],
+  ]);
+  assert.equal(rest.next, null);
+  const texts = await source.read([...page.versions, ...rest.versions], signal);
+  assert.deepEqual(texts.get("git:" + deleted), { is: "deleted" });
+  assert.deepEqual(texts.get("git:" + empty), { is: "text", text: "" });
+  assert.deepEqual(texts.get("git:" + first), { is: "text", text: "before" });
+  const again = await source.list(path, { ...ask, since: page.mark }, signal);
+  assert.equal(again.versions.some(v => v.isNew), false);
+  const unapproved = "git:" + other;
+  assert.deepEqual((await source.read([{ id: unapproved, path }], signal)).get(unapproved), { is: "gone" });
+  await git("symbolic-ref", "HEAD", "refs/heads/unborn");
+  const backupOnly = await source.list(path, ask, signal);
+  assert.deepEqual(backupOnly.versions.map(v => v.id), [empty, moved, first].map(oid => "git:" + oid));
+  await git("symbolic-ref", "HEAD", "refs/heads/main");
+  failed = true;
+  const partial = await source.list(path, ask, signal);
+  assert.equal(partial.state, "partial");
+  assert.equal(partial.mark, null);
+  assert.deepEqual(partial.versions.map(v => v.id), ["git:" + main]);
+  await desk.close();
+  assert.deepEqual((await source.list(path, ask, signal)).versions.map(v => v.id), ["git:" + main]);
+  assert.equal((await source.list(path, { ...ask, after: page.next }, signal)).versions.length, 0);
+  assert.equal((await source.read([{ id: "git:" + empty, path }], signal)).get("git:" + empty)?.is, "gone");
 });
