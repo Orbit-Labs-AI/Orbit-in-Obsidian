@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { assertIsolated } from "../../../orbit-collab-core/e2e/env.mjs";
+import { profileProcesses } from "../../../orbit-collab-core/e2e/host.mjs";
 import {
+  OrbitAppSession,
   acquireProfileLease,
-  guardLaunch,
   isPidAlive,
   openOrbitApp,
   OwnershipError,
-  releaseProfileLease,
+  removeOnExit,
   sha256Of,
+  verifyCleanQuit,
   type CleanupProof,
   type DiskFileState,
   type OrbitInspection,
@@ -53,6 +58,7 @@ export function verifyLoadedOrbit(inspection: OrbitInspection, expected: PluginM
   assert.equal(inspection.orbit.present, true, "orbit manifest must be discovered by Obsidian");
   assert.equal(inspection.orbit.enabled, true, "orbit must be in enabledPlugins");
   assert.equal(inspection.orbit.loaded, true, "orbit plugin instance must be loaded");
+  assert.equal(inspection.orbit.running, true, "orbit plugin kernel must be running");
   assert.equal(inspection.orbit.id, expected.id, "loaded plugin id must match production manifest");
   assert.equal(inspection.orbit.version, expected.version, "loaded plugin version must match production manifest");
   assert.equal(inspection.orbit.name, expected.name, "loaded plugin name must match production manifest");
@@ -97,6 +103,7 @@ export async function runNegativeControls(baseTmp: string): Promise<{
     orbit: {
       present: true,
       loaded: true,
+      running: true,
       enabled: true,
       id: manifest.id,
       version: manifest.version,
@@ -162,6 +169,15 @@ export async function runNegativeControls(baseTmp: string): Promise<{
   assert.throws(
     () => verifyLoadedOrbit({
       ...validInspection,
+      orbit: { ...validInspection.orbit, running: false },
+    }, manifest),
+    /running/,
+  );
+  persistenceRejected.push("not-running-plugin");
+
+  assert.throws(
+    () => verifyLoadedOrbit({
+      ...validInspection,
       installedManifests: [{ id: "orbit", version: manifest.version }, { id: "orbit-board", version: "0.1.0-dev.23" }],
       legacyOrbitIds: ["orbit-board"],
     }, manifest),
@@ -172,68 +188,65 @@ export async function runNegativeControls(baseTmp: string): Promise<{
   const isolated = await assertIsolated(baseTmp);
   const negRoot = await mkdtemp(join(isolated, "orbit-neg-"));
   const ownershipRefused: string[] = [];
+  const userdata = join(negRoot, "userdata");
+  await mkdir(userdata, { recursive: true });
+  const lease = await acquireProfileLease(userdata, "holder-1");
+  const session = new OrbitAppSession({
+    name: "orbit-negative",
+    root: negRoot,
+    vault: join(negRoot, "vault-orbit"),
+    userdata,
+    home: join(negRoot, "home"),
+    pluginDir: join(negRoot, "vault-orbit", ".obsidian", "plugins", "orbit"),
+    lease,
+    build: { command: "negative-controls", gitRef: "0".repeat(40), manifest, files: [] },
+    deadlineAt: Date.now() + 30_000,
+    log: () => {},
+  });
   try {
-    const userdata = join(negRoot, "userdata");
-    await mkdir(userdata, { recursive: true });
     const sentinelPath = join(userdata, "preexisting.txt");
     const sentinelText = "preserve-existing-profile-file";
     await writeFile(sentinelPath, sentinelText);
+    const leaseJson = await readFile(lease.path, "utf8");
 
-    const lease1 = await acquireProfileLease(userdata, "holder-1");
-    let launchCalls = 0;
-    let quitCalls = 0;
-    await assert.rejects(
-      guardLaunch({
-        userdata,
-        port: 1,
-        runId: "contender-2",
-        checkProcesses: async () => [],
-        checkPort: async () => false,
-        launch: async () => { launchCalls += 1; return "started"; },
-        quit: async () => { quitCalls += 1; },
-      }),
-      error => error instanceof OwnershipError,
-    );
-    assert.equal(launchCalls, 0, "refused leased launch must not launch");
-    assert.equal(quitCalls, 0, "refused leased launch must not invoke quit");
+    await assert.rejects(acquireProfileLease(userdata, "contender-2"), error => error instanceof OwnershipError);
+    await writeFile(lease.path, JSON.stringify({ ownerPid: 999_999, runId: "other-holder", acquiredAt: new Date().toISOString() }) + "\n");
+    await assert.rejects(session.launch(), error => error instanceof OwnershipError);
     assert.equal(await readFile(sentinelPath, "utf8"), sentinelText, "refused leased launch must preserve existing files");
     ownershipRefused.push("leased-profile");
-    assert.equal(await releaseProfileLease(lease1), true, "holder must release its own lease");
+    await writeFile(lease.path, leaseJson);
 
-    await assert.rejects(
-      guardLaunch({
-        userdata,
-        port: 1,
-        runId: "contender-3",
-        checkProcesses: async () => [{ pid: 999_999, ppid: 1, cpuSeconds: 0, rssBytes: 0, command: "Obsidian --user-data-dir=" + userdata }],
-        checkPort: async () => false,
-        launch: async () => { launchCalls += 1; return "started"; },
-        quit: async () => { quitCalls += 1; },
-      }),
-      error => error instanceof OwnershipError,
-    );
-    assert.equal(launchCalls, 0, "refused running-profile launch must not launch");
-    assert.equal(quitCalls, 0, "refused running-profile launch must not invoke quit");
-    assert.equal(await readFile(sentinelPath, "utf8"), sentinelText, "refused running-profile launch must preserve existing files");
-    ownershipRefused.push("running-profile-process");
+    const squatter = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", "--user-data-dir=" + userdata], { stdio: "ignore" });
+    try {
+      for (const end = Date.now() + 5_000; Date.now() < end;) {
+        if ((await profileProcesses(userdata)).some(row => row.pid === squatter.pid)) break;
+        await new Promise(done => setTimeout(done, 50));
+      }
+      await assert.rejects(session.launch(), error => error instanceof OwnershipError);
+      assert.ok(squatter.pid !== undefined && isPidAlive(squatter.pid), "a refused launch must not kill a pre-existing process");
+      assert.equal(await readFile(sentinelPath, "utf8"), sentinelText, "refused running-profile launch must preserve existing files");
+      ownershipRefused.push("running-profile-process");
+    } finally {
+      if (squatter.exitCode === null) squatter.kill("SIGKILL");
+      await once(squatter, "exit");
+    }
+    for (const end = Date.now() + 5_000; (await profileProcesses(userdata)).length > 0 && Date.now() < end;) {
+      await new Promise(done => setTimeout(done, 50));
+    }
 
-    await assert.rejects(
-      guardLaunch({
-        userdata,
-        port: 1,
-        runId: "contender-4",
-        checkProcesses: async () => [],
-        checkPort: async () => true,
-        launch: async () => { launchCalls += 1; return "started"; },
-        quit: async () => { quitCalls += 1; },
-      }),
-      error => error instanceof OwnershipError,
-    );
-    assert.equal(launchCalls, 0, "refused busy-port launch must not launch");
-    assert.equal(quitCalls, 0, "refused busy-port launch must not invoke quit");
-    assert.equal(await readFile(sentinelPath, "utf8"), sentinelText, "refused busy-port launch must preserve existing files");
-    ownershipRefused.push("busy-debug-port");
+    const server = createServer();
+    await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => done()); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    try {
+      await assert.rejects(session.launch({ port: address.port }), error => error instanceof OwnershipError);
+      assert.equal(await readFile(sentinelPath, "utf8"), sentinelText, "refused busy-port launch must preserve existing files");
+      ownershipRefused.push("busy-debug-port");
+    } finally {
+      await new Promise<void>(done => server.close(() => done()));
+    }
   } finally {
+    await session.close();
     await rm(negRoot, { recursive: true, force: true });
   }
 
@@ -355,6 +368,7 @@ export async function runInstallReopenCheck(options: { deadlineMs?: number; nega
 
   const isolated = await assertIsolated(baseTmp);
   const outerDir = await mkdtemp(join(isolated, "orbit-install-outer-"));
+  const stopOuterCleanup = removeOnExit(outerDir);
   const siblingPath = join(outerDir, "preexisting-" + randomUUID().slice(0, 8) + ".txt");
   const siblingContent = "synthetic-preexisting-file-must-survive";
   const siblingSha = sha256Of(siblingContent);
@@ -377,10 +391,7 @@ export async function runInstallReopenCheck(options: { deadlineMs?: number; nega
     const typed = await createAndTypeCjkNote(session);
 
     const quit1 = await session.quit();
-    assert.equal(quit1.gone, true, "first Obsidian process must exit cleanly");
-    assert.equal(quit1.portClosed, true, "first debug port must close cleanly");
-    assert.equal(quit1.remainingProfilePids, 0, "no profile processes may remain after first quit");
-    assert.equal(quit1.ownedPidsGone, true, "all owned PIDs from first launch must be gone");
+    verifyCleanQuit(quit1);
     assert.equal(isPidAlive(launch1.pid), false, "first Obsidian PID must not be alive after quit");
 
     const diskWhileStopped = await session.readVaultFile(typed.noteRelPath);
@@ -491,6 +502,7 @@ export async function runInstallReopenCheck(options: { deadlineMs?: number; nega
     if (existsSync(outerDir)) {
       await rm(outerDir, { recursive: true, force: true }).catch(() => {});
     }
+    stopOuterCleanup();
   }
 }
 
