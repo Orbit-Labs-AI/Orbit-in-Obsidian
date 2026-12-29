@@ -1,5 +1,5 @@
 import {
-  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, listHost, markKind, panes, places,
+  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, dialogMoveTo, followPaths, importRules, listHost, markKind, panes, places,
   applyLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
   type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
@@ -18,6 +18,7 @@ import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.t
 import { follow, promotedPlaces } from "./records.ts";
 import { hiddenVisibility, revealKey } from "./hidden.ts";
 import { revealInPane, watchFinding } from "./find.ts";
+import { mountMoveToDialog } from "./move-to.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
@@ -600,8 +601,14 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         },
       },
 
-      openFolderPicker({ path }) {
-        if (!host?.moveActiveFile?.(path)) throw new Refusal("missing", { zh: "请先打开要移动的笔记。", en: "Open the note to move first." });
+      async openFolderPicker({ path, paths }) {
+        const targets = paths?.length ? paths : path ? [path] : [];
+        if (!targets.length) throw new Refusal("missing", { zh: "请先选择要移动的文件或文件夹。", en: "Select a file or folder to move first." });
+        if (ui) {
+          await ui.open(dialogMoveTo, { paths: targets });
+          return { opened: true };
+        }
+        if (!host?.moveActiveFile?.(targets[0]!)) throw new Refusal("missing", { zh: "请先打开要移动的笔记。", en: "Open the note to move first." });
         return { opened: true };
       },
 
@@ -856,6 +863,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     gives: {
       "split.previous-agent": (screen, stay) => previousTab(screen, stay, "agent"),
       "split.previous-middle": (screen, stay) => previousTab(screen, stay, "middle"),
+      "split.move-to": (screen, stay) => mountMoveToDialog(screen, stay, engine, ui),
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
       "split.status-summary": statusSettingsLines(Boolean(dots)),

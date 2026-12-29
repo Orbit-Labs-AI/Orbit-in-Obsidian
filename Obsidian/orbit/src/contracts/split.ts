@@ -398,9 +398,9 @@ export const moveDeviceRulesToVault = operation({
 
 export const openFolderPicker = operation({
   id: "split.open-folder-picker", feature: "split.move-to-folder", does: "read", agent: "may",
-  name: { zh: "将当前笔记移动到文件夹…", en: "Move the current note to a folder…" },
-  what: { zh: "打开 Obsidian 的移动窗口。", en: "Open Obsidian's folder picker for the active note." },
-  input: shape({ path: pathText }), output: shape({ opened: flag() }),
+  name: { zh: "移动到文件夹…", en: "Move to a folder…" },
+  what: { zh: "打开文件夹选择器，将所选文件或文件夹移到目标文件夹。", en: "Opens the folder picker to move the chosen files or folders into a destination folder." },
+  input: shape({ path: maybe(pathText), paths: maybe(list(pathText, 10_000)) }), output: shape({ opened: flag() }),
 });
 
 export const undoLastChange = operation({
@@ -924,10 +924,10 @@ export const settingMemberFolders = setting({
   id: "split.member-folders", feature: "split.member-folders", agent: "may",
   type: flag(), normal: true, for: "person", level: "advanced", when: { workspace: "team" },
   at: "files/file-list-more", order: 5,
-  name: { zh: "展开自己的成员文件夹", en: "Unfold your own member folder" },
+  name: { zh: "展开自己的成员文件夹", en: "Expand your own member folder" },
   what: { zh: "每个成员的文件夹在“成员”设置中指定。", en: "Which folder belongs to whom is set under Members." },
   says: {
-    on: { zh: "文件列表打开时，{展开你的成员文件夹，收起其他成员的}。", en: "When the file list opens, {your member folder is unfolded and those of the others are folded}." },
+    on: { zh: "文件列表打开时，{展开你的成员文件夹，收起其他成员的}。", en: "When the file list opens, {your member folder is expanded and those of the others are collapsed}." },
     off: { zh: "文件列表打开时，{成员文件夹保持原样}。", en: "When the file list opens, {member folders stay as they were}." },
   },
   words: [
@@ -976,17 +976,7 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
   return paths.map(path => ({ does, path, into }));
 }
 
-export const splitToBuild = {
-  dragging: {
-    gives: [
-      dialogMoveTo,
-      way("menu", openFolderPicker, {
-        id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input",
-        name: { zh: "移动到文件夹…", en: "Move to a folder…" },
-      }),
-    ],
-  },
-} as const;
+
 
 export const dialogPaneManager = dialog({
   id: "split.pane-manager", feature: "split.manage-panes",
@@ -1036,12 +1026,17 @@ export const splitModule = contract({
     kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, KIND_ICONS.audit, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-mark-log", "record", 45, KIND_ICONS.record, "设为 Agent 日志", "Mark as Agent log"),
+    way("menu", openFolderPicker, {
+      id: "split.menu-move-to", at: ["file", "folder", "files-multi"], group: "change", order: 40, icon: "folder-input",
+      name: { zh: "移动到文件夹…", en: "Move to a folder…" },
+    }),
     menuNewFolder,
     menuNewNote,
     kindMenu("split.menu-ordinary", "ordinary", 47, "file", "取消标记，设为普通项目", "Clear mark and make ordinary"),
     visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
+    dialogMoveTo,
     command(switchSection, {
       id: "split.move-to-agent", name: { zh: "把这个文件换到 Agent 分区", en: "Put this file into the Agent file section" },
       input: { section: "agent" }, needs: "note", replaces: replaces("move-to-agent"),

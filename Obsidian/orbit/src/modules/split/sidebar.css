@@ -19,6 +19,15 @@
   display: none;
 }
 
+.orbit-split-waiting {
+  flex: none;
+  padding: 4px 8px;
+}
+
+.orbit-split-waiting:empty {
+  display: none;
+}
+
 .orbit-split-head {
   flex: none;
   min-width: 0;

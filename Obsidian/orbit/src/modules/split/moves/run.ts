@@ -262,6 +262,11 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     services();
     const { steps, left } = await plan(engine, caller, input.paths, input.into, copy, tell);
     if (!steps.length) return blank(null, left);
+    if (!copy) {
+      for (const prev of log()) {
+        if (prev.state === "stopped") await save({ ...prev, state: "done", rest: [] }, prev.move);
+      }
+    }
     const draft = newRecord("moved", input.into, steps);
     const result = await runSteps(caller, { ...draft, ...(input.section && { section: { to: input.section, choice: "" } }) }, tell, { copy, leave: input.links === "leave" });
     return { ...result, left: [...left, ...result.left] };

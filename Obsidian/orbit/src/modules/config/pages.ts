@@ -251,6 +251,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "split.member-folders"
+        ],
+        "zh": "成员文件夹",
+        "en": "member folders"
+      },
+      {
+        "of": [
           "document.watched-folders",
           "document.excluded-folders"
         ],

@@ -12,6 +12,7 @@ import { revealKey, visibilityOf } from "./hidden.ts";
 import { membership } from "./membership.ts";
 import { keyboardResizeDelta, moveBoundary, toPercentWeights } from "./panes.ts";
 import { foldersOf, PaneHead, sortMenu, type HeadShows } from "./strip.ts";
+import { WaitingMoves } from "./waiting.ts";
 
 type Layout = ReturnType<SplitEngine["readDeviceState"]>;
 type Lists = ReturnType<NativeLists["attach"]>;
@@ -101,6 +102,13 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
     };
     return { title, shows, bar, head, body, show, unfoldAll };
   });
+  const firstItem = items[0];
+  const waitingHost = firstItem ? firstItem.head.ownerDocument.createElement("div") : null;
+  if (waitingHost && firstItem) {
+    waitingHost.className = "orbit-split-waiting";
+    firstItem.bar.before(waitingHost);
+  }
+  const waiting = waitingHost ? mount(host, waitingHost, () => h(WaitingMoves, { stay: actor(), screens: ui })) : null;
   let folders: readonly (readonly IconChoice[])[] = [];
   return {
     update(layout: Layout, regroup: boolean) {
@@ -119,7 +127,7 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
       });
     },
     unfoldAll: (id: PaneId, open: boolean, breathe: () => Promise<boolean>) => items[panes.findIndex(p => p.id === id)]?.unfoldAll(open, breathe),
-    close() { for (const item of items) item.title.end(); lists.close(); },
+    close() { waiting?.end(); waitingHost?.remove(); for (const item of items) item.title.end(); lists.close(); },
   };
 }
 
@@ -139,7 +147,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
       paths === "all" || reason === "unified" ? [] : paths, reason === "kind"));
   context.defer(context.settings([settingLayout, settingHiddenExtensions, settingHiddenExceptions, settingHiddenSection,
     settingDeviceRules, settingNewestFirst, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
-  const hears = hearsOf(engine, person), unfolding = new Map<PaneId, object>();
+  const hears = hearsOf(engine, person, ui), unfolding = new Map<PaneId, object>();
   let active: ReturnType<typeof controls> | undefined;
   let flushDraw: (() => Promise<void>) | undefined;
   context.defer(explorer(source => {

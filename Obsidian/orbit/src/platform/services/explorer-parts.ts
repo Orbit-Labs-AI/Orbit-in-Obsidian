@@ -1,6 +1,7 @@
 import type { App, TAbstractFile } from "obsidian";
 import type { ListHears, ListHost, PaneId } from "../../contracts/split.ts";
 import { parentOf } from "../../shared/paths.ts";
+import { dragPart } from "./explorer-drag.ts";
 import { iconicPart } from "./explorer-icons.ts";
 import { oneActiveMark, revealOnlyListed } from "./explorer-reveal.ts";
 import type { Explorer } from "./obsidian-explorer.ts";
@@ -56,7 +57,7 @@ export function openPanes(app?: App, extraParts: readonly ListPart[] = []) {
   const open = new Map<PaneId, OpenPane>(), routes = new Set<(path: string) => Promise<boolean>>();
   const parts: readonly ListPart[] = [
     ...listParts,
-    ...(app ? [oneActiveMark(app), iconicPart(app)] : []),
+    ...(app ? [oneActiveMark(app), iconicPart(app), dragPart(app, open)] : []),
     ...extraParts,
   ];
   const host: ListHost = {
