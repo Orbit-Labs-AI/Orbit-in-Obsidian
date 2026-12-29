@@ -2,9 +2,9 @@ import { acts, addRow, blockDrafts, componentModule, type DraftKey, type FormDra
 import type { ManagedNotes } from "../../../src/contracts/docmodel.ts";
 import { collection, contract, give, implement, key, offer, operation, shape, text, writes, type Module, type NotePress, type Setup } from "../../../src/kernel/index.ts";
 import { Presses } from "../../../src/modules/component/press.ts";
+import { placeFor } from "../../../src/modules/component/world.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
-import type { Block } from "../../../src/shared/markdown/tree.ts";
+import { hash } from "../../../src/shared/markdown/units.ts";
 import { screens } from "../../../src/ui/host.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { World } from "../../kit/world/world.ts";
@@ -63,16 +63,16 @@ export class Bench extends Desk {
     await this.world.run();
     return given!;
   }
-  /** The table no. `nth` as a block names it when it is drawn. */
+  /** The table no. `nth` as the frame names it when it draws a block: short names, good for the text that it reckoned the version from. */
   async table(nth = 0, path = PAGE): Promise<TableAt & { head: NonNullable<TableAt["head"]>; columns: readonly string[] }> {
-    const { version } = await this.read({ file: path }), tree = parse(this.now(path)), table = [...tree.blocks()].filter(block => block.kind === "table")[nth]!, head = table.children[0]!;
-    return { file: path, since: version, at: at(tree, table), head: { at: at(tree, head), text: tree.source(head) }, columns: head.children.map(cell => tree.plainText(cell).trim()) };
+    const tree = parse(this.now(path)), table = [...tree.blocks()].filter(block => block.kind === "table")[nth]!, head = table.children[0]!;
+    return { file: path, since: hash(tree.text, 10), at: placeFor(tree, table), head: { at: placeFor(tree, head), text: tree.source(head) }, columns: head.children.map(cell => tree.plainText(cell).trim()) };
   }
   /** The form no. `nth` as the frame draws it, for the table no. `of`. A new `owner` is another drawing of the block. */
   async form(nth = 0, owner: object = {}, path = PAGE, of = nth): Promise<FormDraft> {
     const { drafts } = await this.ready(), tree = parse(this.now(path)), block = [...tree.blocks()].filter(one => one.kind === "code")[nth]!, table = await this.table(of, path);
     const asked = table.columns.map(name => ({ name, label: name, needed: false, as: "text" as const, most: 5_000 }));
-    return drafts.at(owner, { note: path, tree, block, at: at(tree, block), table: table.at, bound: { act: { does: addRow.id, with: {} }, name: addRow.name, asked, open: [], says: "" } });
+    return drafts.at(owner, { note: path, tree, block, table: table.at, bound: { act: { does: addRow.id, with: {} }, name: addRow.name, asked, open: [], says: "" } });
   }
   type(form: FormDraft, values: Cells = row): Promise<void> { form.keep(values); return this.world.run() as Promise<never>; }
   act(does: { readonly id: string }, input: object, more: Partial<ReadyAct> = {}): ReadyAct {
@@ -112,7 +112,6 @@ export class Bench extends Desk {
     }) as never;
   }
 }
-const at = (tree: ReturnType<typeof parse>, block: Block) => placeOf(tree, "file:x" as never, spotOf([block])).slice("file:x".length);
 
 export async function bench(note = TEXT): Promise<Bench> {
   const one = new Bench();

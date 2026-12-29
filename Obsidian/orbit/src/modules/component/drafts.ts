@@ -1,15 +1,18 @@
 import { blockDrafts, dropDraft, keepDraft, type Attempt, type BlockDraft, type Bound, type DraftKey, type FormDraft } from "../../contracts/component.ts";
 import { digest, files, same, type Caller, type Context, type FileChange, type Rec, type Stop } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { find, follow, spanOf, spotOf, type Found, type Place } from "../../shared/markdown/place.ts";
+import { find, follow, placeOf, spanOf, spotOf, type FileKey, type Found, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
+import { tableAt } from "./world.ts";
 
 type Typed = Readonly<Record<string, string>>;
 type Spot = FormDraft["spot"];
 type Row = Rec<typeof blockDrafts>;
-/** One form in its note as it stands now, with its place and that of the table which it fills. */
-export interface FormPlace { readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly at: string; readonly table: string | null; readonly bound: Bound }
+/** One form in its note as it stands now. `table` is the place of the table that it fills, in this very text. */
+export interface FormPlace { readonly note: string; readonly tree: MarkdownTree; readonly block: Block; readonly table: string | null; readonly bound: Bound }
 
+/** Places are kept without their note; the finder wants one in front. */
+const NOTE = "file:here" as FileKey;
 const KEPT_DAYS = 30, DAY = 86_400_000, WRITES = "drafts";
 
 type Kind = "code" | "table";
@@ -40,14 +43,14 @@ function followed(before: MarkdownTree, after: MarkdownTree, block: Block, kind:
   const now = meant(after, follow(before, after, spotOf([block]), null), kind), text = says(before, block, kind), was = now.sure ? [] : alike(before, kind, text);
   return now.sure || was.length < 2 ? now : ranked(alike(after, kind, text), was.indexOf(block), was.length);
 }
-/** A place that is kept, with the rank behind it where several blocks say the same. */
-function keptPlace(tree: MarkdownTree, block: Block, kind: Kind, place: string): string {
-  const all = alike(tree, kind, says(tree, block, kind));
+/** A place that outlives this text, with the rank behind it where several blocks say the same. */
+function keptPlace(tree: MarkdownTree, block: Block, kind: Kind): string {
+  const all = alike(tree, kind, says(tree, block, kind)), place = placeOf(tree, NOTE, spotOf([block])).slice(NOTE.length);
   return all.length > 1 ? `${place} ${all.indexOf(block)}/${all.length}` : place;
 }
 /** What a kept place means now. A form that says something else by now is another form; for the table it is enough that it can be the one, since nothing is written here. */
 function placed(tree: MarkdownTree, kept: string | null | undefined, kind: Kind): Meant {
-  const [place, rank] = kept?.split(" ") ?? [], found = place ? find(tree, `file:here${place}` as Place) : null;
+  const [place, rank] = kept?.split(" ") ?? [], found = place ? find(tree, `${NOTE}${place}` as Place) : null;
   if (!found || kind === "code" && found.state === "changed") return GONE;
   const now = meant(tree, found, kind), [at, of] = rank?.split("/").map(Number) ?? [];
   return !now.sure && of ? ranked(now.all, at!, of) : now;
@@ -79,9 +82,10 @@ export class Drafts {
   heard(tell: () => void): Stop { this.#hearers.add(tell); return () => { this.#hearers.delete(tell); }; }
 
   /** The draft of a form as it is drawn. `owner` is what lives as long as this drawing of the block. */
-  at(owner: object, { note, tree, block, at, table, bound }: FormPlace): FormDraft {
-    const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])])), target = placed(tree, table, "table").all[0];
-    const spot: Spot = { note, asks, block: keptPlace(tree, block, "code", at), table: table && target ? keptPlace(tree, target, "table", table) : table };
+  at(owner: object, { note, tree, block, table, bound }: FormPlace): FormDraft {
+    const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])]));
+    const target = table ? tableAt(tree, table) ?? undefined : undefined;
+    const spot: Spot = { note, asks, block: keptPlace(tree, block, "code"), table: target ? keptPlace(tree, target, "table") : null };
     const { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? this.#fresh(owner);
     if (mine && mine.asks === asks && (mine.block !== spot.block || (mine.table ?? null) !== spot.table)) this.#context.work.once(`place:${id}`, "soon", () => this.#replace(id, spot));
     const draft: BlockDraft = {

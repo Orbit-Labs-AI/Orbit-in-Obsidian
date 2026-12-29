@@ -22,7 +22,7 @@ import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
 import type { Presses } from "./press.ts";
 import {
-  blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableBlock, type BlockRegistry, type CodeBlock,
+  blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableAt, tableBlock, type BlockRegistry, type CodeBlock,
 } from "./world.ts";
 import { drawFailed, drawLoading, drawOffModule, drawWrong } from "./wrong.ts";
 
@@ -114,8 +114,8 @@ function buildSnap(
 }
 
 function relevantSignature(snap: NoteSnap, body: string, tableSource: Want["table"], wantsHeadings: boolean): string {
-  const { tree, block, archived } = snap;
-  if (!tree) return JSON.stringify([body, archived]);
+  const { path, tree, block, archived } = snap;
+  if (!tree) return JSON.stringify([path, body, archived]);
   const offset = block ? tree.locate(block).from : tree.text.length;
   const describe = (tbl: ReturnType<typeof tableBlock>) => {
     if (!tbl) return null;
@@ -127,7 +127,16 @@ function relevantSignature(snap: NoteSnap, body: string, tableSource: Want["tabl
   const below = describe(tableBlock(tree, offset, { table: "below" }));
   const linked = tableSource && "link" in tableSource ? describe(tableBlock(tree, offset, tableSource)) : null;
   const headings = wantsHeadings ? headingsOf(tree) : null;
-  return JSON.stringify([body, archived, above, below, linked, headings]);
+  return JSON.stringify([path, body, archived, above, below, linked, headings]);
+}
+
+/** The lines of the block, its table and all that stands between them. */
+function stretch({ tree, block }: NoteSnap, table: Placed["target"]): string | null {
+  if (!tree || !block) return null;
+  const spans = [tree.locate(block)], found = table ? tableAt(tree, table.table.at) : null;
+  if (table && !found) return null;
+  if (found) spans.push(tree.locate(found));
+  return tree.text.slice(Math.min(...spans.map(one => one.from)), Math.max(...spans.map(one => one.to)));
 }
 
 function lineSpan(text: string, line: number): { readonly from: number; readonly to: number } {
@@ -500,9 +509,20 @@ export function mountBlock(options: BlockMountOptions): void {
         text: body,
       };
 
+      /** What was drawn, in the note as it stands at this moment, so that a press aims at the table where it is now. Null once the block, its table or anything between them says something else. */
+      const placedNow = (): Placed | null => {
+        const around = stands?.around();
+        if (checkArchivedNow() !== archivedNow) return null;
+        if (!around) return placed;
+        const now = buildSnap(livePath(), around.text, { from: around.from, to: around.to }, archivedNow, body);
+        if (!now.tree || !now.block || blockBody(now.tree, now.block) !== body) return null;
+        const again = place(reading, here, registry.worldFor({ tree: now.tree, file: now.path, since: now.since, blockOffset: now.tree.locate(now.block).from, here }));
+        return again.target?.called === placed.target?.called && stretch(now, again.target) === stretch(currentSnap, placed.target) ? again : null;
+      };
+
       const { path: note, tree: noteTree, block: ownBlock } = currentSnap, { bound, target: table } = placed;
       const form = bound?.asked.length && note && noteTree && ownBlock
-        ? presses.drafts.at(screen.el, { note, tree: noteTree, block: ownBlock, at: blockPlace, table: table?.table.at ?? null, bound })
+        ? presses.drafts.at(screen.el, { note, tree: noteTree, block: ownBlock, table: table?.table.at ?? null, bound })
         : null;
       isForm = form !== null;
       const nameOf = (key: string) => table && key === table.table.at ? table.called : here.nameOf(key);
@@ -544,26 +564,21 @@ export function mountBlock(options: BlockMountOptions): void {
           if (readyAct.blocked) {
             return { done: false, why: "not-allowed", says: readyAct.blocked };
           }
-          let resolvedAct: ReadyAct = readyAct;
-          if (typed && placed.bound) {
-            const noteAct = registry.act(readyAct.does);
-            if (noteAct) {
-              const filled = fill(noteAct, placed.bound, typed, here);
-              if ("wrong" in filled) return { done: false, why: "failed", says: filled.wrong };
-              const { operation } = noteAct;
-              resolvedAct = { ...readyAct, with: filled.with, says: "says" in operation && operation.says ? operation.says(filled.with, lang, nameOf) : readyAct.says, ...(filled.agent ? { agent: true } : {}) };
-            }
+          const press = stands?.pressed(event), now = placedNow();
+          if (!now) {
+            void refreshSnap(true);
+            return { done: false, why: "stale", says: say(here, "This block has just changed. Nothing was done; look at it again.", "这一块刚刚改过，什么也没有做，请再看一眼。") };
           }
-          return presses.press(resolvedAct, stands?.pressed(event), form && typed ? { at: form, typed } : null, {
-            stands: async on => {
-              if (checkArchivedNow() !== archivedNow) return false;
-              const around = stands?.around();
-              if (!around) return on.text === body;
-              const freshTree = parse(new FileText(around.text).text);
-              const freshBlock = locateBlockInTree(freshTree, on.text, { from: around.from, to: around.to });
-              return freshBlock !== null && blockBody(freshTree, freshBlock) === on.text;
-            },
-            look: says => yesTo(says, registry.operation(resolvedAct.does)?.name, event),
+          const noteAct = registry.act(readyAct.does), isBound = now.bound && readyAct.with === placed.bound?.act.with;
+          let act: ReadyAct = isBound ? { ...readyAct, ...now.bound.act } : readyAct;
+          if (typed && noteAct && now.bound) {
+            const filled = fill(noteAct, now.bound, typed, here), { operation } = noteAct;
+            if ("wrong" in filled) return { done: false, why: "failed", says: filled.wrong };
+            act = { ...readyAct, ...filled, says: "says" in operation && operation.says ? operation.says(filled.with, lang, key => key === now.target?.table.at ? now.target.called : here.nameOf(key)) : readyAct.says };
+          }
+          return presses.press(act, press, form && typed ? { at: form, typed } : null, {
+            stands: async () => placedNow() !== null,
+            look: says => yesTo(says, registry.operation(act.does)?.name, event),
           });
         },
         go(act: Act, _event: Event) {

@@ -64,8 +64,13 @@ const steps: Parameters<typeof walk>[4] = [
     assert.deepEqual([await typed(0), await typed(1)], [["", ""], ["翻石鹬", "2"]]);
     await hand.picture("3-undone");
   }],
-  ["Live Preview: the same, while the note is open for writing, and one Ctrl+Z of the editor is one row", async () => {
+  ["Live Preview: a paragraph is typed above and the second form pressed at once, and the row goes to its own table; Undo works although the note was drawn anew", async () => {
     await open("Live.md", true);
+    await fillIn(1, "蛎鹬", "7");
+    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("潮水退得很低。\n\n风从东边来。\n\n", { line: 2, ch: 0 }); });
+    await hand.reach("the button of the second form", button, 1);
+    await has("Live.md", "| 大杓鹬 | 3 |\n| 蛎鹬 | 7 |", 1);
+    await has("Live.md", "蛎鹬", 1);
     await fillIn(0, "红颈滨鹬", "40");
     await hand.reach("the button of the first form", button, 0);
     await has("Live.md", "| 黑腹滨鹬 | 14 |\n| 红颈滨鹬 | 40 |", 1);

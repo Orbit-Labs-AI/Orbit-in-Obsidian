@@ -36,6 +36,19 @@ test("after a restart the words stand in their own form and in no other, also wh
   }
 });
 
+test("two forms below two empty tables that are alike to the letter: each keeps its own words, now and after a restart", drafts, async () => {
+  const day = (name: string) => `## ${name}\n\n| Species | Count |\n| --- | --- |\n\n${FORM}`, one = await bench(`# Week\n\n${day("Monday")}\n${day("Tuesday")}\n${day("Wednesday")}`);
+  await one.type(await one.form(1));
+  const all = async () => [(await one.form(0)).draft.values, (await one.form(1)).draft.values, (await one.form(2)).draft.values];
+  assert.deepEqual(await all(), [{}, row, {}]);
+  await one.submit(await one.form(0), await one.table(0), { Species: "Knot", Count: "7" });
+  assert.deepEqual([await all(), one.file.split("## Tuesday")[0]!.includes("| Knot | 7 |")], [[{}, row, {}], true]);
+  await one.world.run();
+  await one.reopen();
+  assert.deepEqual(await all(), [{}, row, {}]);
+  await one.close();
+});
+
 test("while the note is open, the words stay in their form whatever is changed around it", drafts, async () => {
   const one = await bench(), owner = {};
   await one.type(await one.form(0, owner));
