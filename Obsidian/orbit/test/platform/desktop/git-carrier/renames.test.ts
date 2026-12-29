@@ -54,6 +54,7 @@ for (const local of ["local", "one\n"]) {
     assert.equal(await again.read("Taken.md"), local);
     assert.equal(await again.read("Plan.md"), "one\n");
     assert.equal(again.carrier.place("Plan.md")?.at, "held-back");
+    assert.equal(again.carrier.place("Taken.md")?.why, "name");
   });
 }
 

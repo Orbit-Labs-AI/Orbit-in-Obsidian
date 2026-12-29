@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 export const orbit = resolve(import.meta.dirname, "../../..");
 const types: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".ts": "text/javascript", ".css": "text/css", ".json": "application/json" };
 const packages: Record<string, string> = {
-  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js",
+  preact: "dist/preact.mjs", "preact/hooks": "hooks/dist/hooks.mjs", "@preact/signals": "dist/signals.mjs", "@preact/signals-core": "dist/signals-core.mjs", yaml: "browser/index.js", docx: "dist/index.mjs", "docx/math": "dist/math.mjs",
 };
 /** Inside the real program its own module is already there; it is handed on by the window. */
 const given: Record<string, string> = { obsidian: "/test/ui/gallery/obsidian.js", yaml: "/npm/yaml/browser/index.js" };

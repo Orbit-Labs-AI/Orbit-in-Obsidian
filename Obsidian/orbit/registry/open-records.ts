@@ -32,5 +32,6 @@ export const openRecords = [
   { id: "review.reviews", zone: "work", why: "The review module lets only a person give or take back a verdict." },
   { id: "review.texts", zone: "work", why: "Written together with a verdict and never changed." },
   { id: "search.saved", zone: "agent", why: "Always written as private records, so nobody else receives them." },
+  { id: "sync.editing", zone: "core", why: "Each device writes its own editing presence keyed by device and agent, and readers verify the stamp matches the key." },
   { id: "transfer.devices", zone: "core", why: "Each device writes its own running Orbit version and format readiness; it changes no note or content." },
 ] as const satisfies readonly OpenRecords[];
