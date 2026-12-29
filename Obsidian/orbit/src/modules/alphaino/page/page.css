@@ -1,8 +1,6 @@
 @layer orbit.parts {
   .orbit-page:has(.orbit-thread[data-look="exchange"]) {
-    inline-size: 100%;
-    max-inline-size: calc(47em + 2 * var(--orbit-page-edge));
-    margin-inline: auto;
+    --orbit-page-width: 47em;
   }
 
   .orbit-page:has(.orbit-thread[data-look="exchange"]) > .orbit-page-top {
@@ -49,6 +47,11 @@
     grid-column: 1;
     grid-row: 4;
     min-inline-size: 0;
+  }
+
+  .orbit-chat-line .orbit-unfolding-action {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
   }
 
   .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {
