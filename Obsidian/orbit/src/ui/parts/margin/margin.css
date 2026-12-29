@@ -24,7 +24,7 @@
     z-index: 2;
     padding: 12px;
     background: var(--orbit-ground);
-    box-shadow: 0 0 0 1px var(--orbit-line), var(--shadow-s);
+    box-shadow: inset 1px 0 var(--orbit-here);
     user-select: text;
     outline: none;
   }
