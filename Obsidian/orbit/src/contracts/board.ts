@@ -1,6 +1,6 @@
-import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, shape, text, view, way, whole, writes } from "../kernel/index.ts"
-import type { Key, Language, Of, Rec, Type } from "../kernel/index.ts"
-import { detailModule } from "./detail.ts"
+import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
+import type { Draw, Key, Language, Of, Rec, Type } from "../kernel/index.ts"
+import { detailModule, type Act } from "./detail.ts"
 import { projects } from "./project.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
 
@@ -145,6 +145,32 @@ export type ViewField = keyof typeof parts
 export const viewFields = Object.keys(parts) as [ViewField, ...ViewField[]]
 export const boardView = shape(parts)
 export type BoardView = Of<typeof boardView>
+
+/** A layout that another module draws. A view names it in `layout`, beside the board's own: today, list, table and columns. */
+export interface LayoutData {
+  readonly layout: string
+  readonly name: Name
+  readonly of: readonly string[]
+  /** How it looks until somebody chooses otherwise. */
+  readonly begins: BoardView
+  /** What of a view has an effect in it; Display doesn't offer the rest. */
+  readonly takes: readonly ("group" | "order" | "levels" | "closed" | "fields")[]
+  /** Chosen under Advanced in Display instead of beside the others. */
+  readonly level?: "advanced"
+}
+/**
+ * What the board hands to such a layout as the `input` of its screen. A contract can't name the types of src/ui and src/shared,
+ * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
+ */
+export interface LayoutSeat<Rows, Read> {
+  /** What the view shows, as List, Table and Columns get it. */
+  readonly rows: Rows
+  /** The one reading of all tasks, also of those that the view leaves out. */
+  readonly read: Read
+  /** Makes a change as the board does: a refusal is said in words, and what was done has Undo, also by Mod+Z. False when nothing was written. */
+  does(about: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean>
+}
+export const boardLayouts = point<LayoutData, Draw>({ id: "board.layouts", feature: "board.layouts", name: { zh: "看板的其他布局", en: "Other layouts of the board" } })
 
 export const todayParts = {
   "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
@@ -395,6 +421,7 @@ export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
+  points: [boardLayouts],
   operations: { countWaiting, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),

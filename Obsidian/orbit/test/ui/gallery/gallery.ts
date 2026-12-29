@@ -1,6 +1,6 @@
 import { component, h, mount, s, type Host, type Mounted } from "../../../src/ui/index.ts";
 import type { Example } from "../../../src/ui/component.ts";
-import { stock } from "../../../src/ui/stock.ts";
+import { stock } from "../stock.ts";
 import { inLanguage, type Words } from "../../../src/ui/words.ts";
 import { codeOf } from "./code.ts";
 import { stillOf } from "./still.ts";

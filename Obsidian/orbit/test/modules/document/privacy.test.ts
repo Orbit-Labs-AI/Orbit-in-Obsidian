@@ -74,8 +74,39 @@ function words(device: VaultDevice, keys: readonly FileKey[]) {
   }).sort();
 }
 
+test("Opening the preview store restores discussions before a command, only for notes on this device, and only once", { tags: ["document.move-tracking"] }, async () => {
+  const world = new World(6653), device = new CommentDevice(world);
+  const path = "私有/Pay.md", old = "file:x07b32bd9g";
+  for (const [name, contents] of Object.entries(preview)) device.disk.put(name, contents);
+  const shared = log(device);
+  await device.open();
+  strictEqual((await device.register()).about(old).is, "deleted");
+  strictEqual(log(device, "private/log/"), "");
+  await device.close();
+  device.vault.seed(path, "Pay", 1000);
+  await device.open();
+  const register = await device.register();
+  const current = register.keyOf(path);
+  ok(current && current !== old);
+  deepStrictEqual(register.keysOf(path), [current, old]);
+  strictEqual(expectState(register.about(old), "here").private, true);
+  deepStrictEqual(words(device, register.keysOf(path)), ["Before the update"]);
+  strictEqual(log(device), shared);
+  const acts = await device.countActs();
+  const privateLog = log(device, "private/log/");
+  ok(privateLog.includes(old) && privateLog.includes(current));
+  await device.close();
+  await device.open();
+  deepStrictEqual((await device.register()).keysOf(path), [current, old]);
+  strictEqual(await device.countActs(), acts);
+  strictEqual(log(device, "private/log/"), privateLog);
+  strictEqual(log(device), shared);
+  strictEqual(device.orbit.problems.length, 0);
+  await device.close();
+});
+
 for (const scenario of ["preview a9fef3178", "move in", "move out", "make a folder private"] as const) {
-  test(`The owner can still read both discussions after ${scenario}, on restart and on another device`, async () => {
+  test(`The owner can still read both discussions after ${scenario}, on restart and on another device`, { tags: ["document.move-tracking"] }, async () => {
     const world = new World(6434), d = new CommentDevice(world);
     const mine = "私有/Pay.md", shared = "Work/Pay.md", out = scenario === "move out";
     const path = out ? shared : mine, start = out || scenario === "preview a9fef3178" ? mine : shared;
@@ -161,7 +192,7 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
   });
 }
 
-test("Repeated moves, even to different private paths, reuse the same two keys", async () => {
+test("Repeated moves, even to different private paths, reuse the same two keys", { tags: ["document.move-tracking"] }, async () => {
   const world = new World(6403), d = new CommentDevice(world);
   d.vault.seed("Plan.md", "Plans");
   await d.open();
