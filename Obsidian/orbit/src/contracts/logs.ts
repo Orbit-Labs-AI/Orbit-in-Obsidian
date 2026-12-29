@@ -217,7 +217,7 @@ export interface StateSource {
 }
 
 /** `changes`: the signals after which its entries are read again. Records that `read` looks at need none. */
-export const stateSources = point<{ readonly changes?: readonly Signal[] }, StateSource>({
+export const stateSources = point<{ readonly changes?: readonly Signal<never>[] }, StateSource>({
   id: "logs.state-sources",
   feature: "logs.state",
   name: { zh: "当前状态来源", en: "Live state sources" },
@@ -539,7 +539,7 @@ export const logsModule = contract({
   collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
   uses: [clipboard, runtimeDiagnostics],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, exportReport, getRun, getState, listEntries, openLogs, recordIncident, recordRun },
+  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, getState },
   points: [stateSources, runSources],
   gives: [
     give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),

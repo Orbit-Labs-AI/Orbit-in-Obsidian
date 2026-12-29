@@ -93,7 +93,7 @@ export const modules: readonly Module[] = [
     staged = input => context.use(screens).stay(context.signal).call(stage, { ...input, on: [...input.on] });
     settled = input => context.use(screens).stay(context.signal).call(settle, input);
     return {
-      gives: { "agent.here": { session: "here" }, "agent.requests-here": { draw: drawRequests(answeringHere as Answering, () => ({ host: context.use(screens).host, fields: context.use(fields) })) } },
+      gives: { "agent.here": { session: "here", askedByOwner: () => false }, "agent.requests-here": { draw: drawRequests(answeringHere as Answering, () => ({ host: context.use(screens).host, fields: context.use(fields) })) } },
       operations: {
         stage(tx, { request, on, state: is }) {
           if (!tx.get(requests, request)) tx.create(requests, { state: is, on, digest: "", session: "here", until: "2099-01-01T00:00:00Z", run: runOf(request) }, { key: request });

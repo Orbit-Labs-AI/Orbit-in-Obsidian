@@ -14,7 +14,7 @@ const byUrgency = (a: StateEntry, b: StateEntry) =>
   rank.get(a.bucket)! - rank.get(b.bucket)! || compare(a.since ?? "9", b.since ?? "9") || compare(a.id, b.id);
 
 export function createStateHandlers(context: Context) {
-  const known = Promise.withResolvers<void>(), heard = new Set<Signal>(), broken = new Set<string>();
+  const known = Promise.withResolvers<void>(), heard = new Set<Signal<never>>(), broken = new Set<string>();
   const changed = () => context.emit(stateChanged, null), modules = failedModules(context, changed);
   let given: readonly Item<unknown, StateSource>[] = [];
   context.defer(() => known.resolve());
