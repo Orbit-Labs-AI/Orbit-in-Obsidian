@@ -159,6 +159,13 @@ export const PAGES: readonly Page[] = [
     "advanced": [
       {
         "of": [
+          "guard.private-sort"
+        ],
+        "zh": "是否在这台设备上整理 Git 忽略文件",
+        "en": "whether to sort Git-ignored files on this device"
+      },
+      {
+        "of": [
           "git."
         ],
         "zh": "这台设备上 Git 的检查间隔、分支和程序",
