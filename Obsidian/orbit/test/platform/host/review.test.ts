@@ -702,7 +702,9 @@ test("a different target is never replaced and the conflict names both folders",
   const notes = { "Orbit/README.md": renderStoreReadme("team"), "Orbit-Ob/README.md": "already here" };
   const { files, open, notices } = await rootFixture(t, notes);
   await open();
-  assert.deepEqual(Object.fromEntries(files), notes);
+  for (const [name, bytes] of Object.entries(notes)) assert.equal(files.get(name), bytes);
+  assert.equal(files.size, Object.keys(notes).length + 1);
+  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
   assert.ok(notices.some(line => line.includes("Orbit/") && line.includes("Orbit-Ob/") && line.includes("README.md")));
 });
 
