@@ -546,3 +546,26 @@ test("only access guards, and each shared collection is accounted for by one own
   }
   assert.deepEqual(withoutRule.sort(), Object.keys(policies).sort());
 });
+
+test("every operation that can write files names its targets or explains where their rights are checked", () => {
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(g => g.to === touches && "data" in g ? [(g.data as NonNullable<typeof touches.data>).of.id] : [])));
+  const reads = "reads the text of a note and writes only records";
+  const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
+  const none: Record<string, string> = {
+    "search.copy": "reads matching notes and sends the selected text to the clipboard, without changing files",
+    "search.rebuild": "reads vault files to refresh the search index without modifying them",
+    "template.create": "managed.create checks the actual template path through docmodel.patch",
+    "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
+    "template.insert": "managed.write checks the target note through docmodel.patch",
+    "cite.list-candidates": "reads local citation files without writing to the vault",
+    "review.hand-in": "submits notes through review.submit and only writes review and message records",
+    "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
+    "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
+    ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
+    "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
+    ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
+  };
+  const silent = modules.flatMap(({ of }) => Object.values(of.operations ?? {})).filter(op => op.does !== "read" && op.uses?.some(one => one === files || one === pages) && !said.has(op.id)).map(op => op.id);
+  assert.deepEqual(silent.sort(), Object.keys(none).sort());
+});
