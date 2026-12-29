@@ -182,7 +182,7 @@ export async function unpackLinuxInstaller(installer, dir) {
   }
   await execFileAsync("dpkg-deb", ["--extract", installer, dir]);
   const binary = join(dir, "opt", "Obsidian", "obsidian");
-  if (!(await stat(binary)).then(info => info.isFile(), () => false)) {
+  if (!(await stat(binary).then(info => info.isFile(), () => false))) {
     throw new Error("Obsidian executable missing: " + binary);
   }
   return binary;
@@ -191,14 +191,16 @@ export async function unpackLinuxInstaller(installer, dir) {
 if (import.meta.main) {
   const { RUNNER_TEMP: work, GITHUB_ENV: env, STAGE_ARTIFACT: artifact } = process.env;
   if (!work || !env || !artifact) throw new Error("Expected a hosted package job");
-  const installer = desktopInstaller(process.platform, process.arch);
   await extractPackage(join(work, "orbit-next"), artifact, work);
-  const destFile = join(work, basename(installer.url));
-  const download = await downloadVerifiedInstaller({ ...installer, destFile });
-  console.log(`Verified Obsidian ${OBSIDIAN_VERSION}: ${download.sha256}`);
-  const dir = join(work, "obsidian-" + OBSIDIAN_VERSION);
-  const binary = process.platform === "win32"
-    ? (await unpackWindowsInstaller(destFile, dir)).binary
-    : await unpackLinuxInstaller(destFile, dir);
-  await appendFile(env, `ORBIT_E2E_OBSIDIAN_BIN=${binary}\n`);
+  if (!process.env.ORBIT_PACKAGE_ONLY) {
+    const installer = desktopInstaller(process.platform, process.arch);
+    const destFile = join(work, basename(installer.url));
+    const download = await downloadVerifiedInstaller({ ...installer, destFile });
+    console.log(`Verified Obsidian ${OBSIDIAN_VERSION}: ${download.sha256}`);
+    const dir = join(work, "obsidian-" + OBSIDIAN_VERSION);
+    const binary = process.platform === "win32"
+      ? (await unpackWindowsInstaller(destFile, dir)).binary
+      : await unpackLinuxInstaller(destFile, dir);
+    await appendFile(env, `ORBIT_E2E_OBSIDIAN_BIN=${binary}\n`);
+  }
 }

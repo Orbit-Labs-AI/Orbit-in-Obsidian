@@ -64,7 +64,7 @@ export type Mode = "package-try" | "package" | "package-all";
 type Labelled = { seconds?: number; windows?: true; rehearsal?: true };
 type Timing = number | Labelled;
 
-export const shareCounts: Record<System, number> = { linux: 12, windows: 3 };
+export const shareCounts: Record<System, number> = { linux: 13, windows: 4 };
 export const rehearsalShare = 4;
 export const defaultSeconds = 12.8;
 export const slowdown = 2.5;
@@ -74,15 +74,17 @@ const measuredSeconds: Record<string, Timing> = {
   "test/e2e/crash-reopen.app.check.ts": { seconds: 4.8, windows: true, rehearsal: true },
   "test/e2e/git-two.app.check.ts": { windows: true, rehearsal: true },
   "test/e2e/install-reopen.app.check.ts": { seconds: 7.8, windows: true, rehearsal: true },
+  "test/e2e/person.app.check.ts": { seconds: 125.3, windows: true },
   "test/modules/access/window.app.check.ts": { windows: true },
   "test/modules/agent/programs.app.check.ts": { windows: true, rehearsal: true },
   "test/modules/agent/seen.app.check.ts#decide": 12.4,
   "test/modules/agent/seen.app.check.ts#given": 6.8,
   "test/modules/agent/seen.app.check.ts#hidden": 10.8,
   "test/modules/agent/seen.app.check.ts#restart": { seconds: 9.2, windows: true, rehearsal: true },
+  "test/modules/agent/seen.app.check.ts#stop": { windows: true },
   "test/modules/agent/seen.app.check.ts#task": 7.2,
   "test/modules/alphaino/page.app.check.ts": 10.2,
-  "test/modules/alphaino/passage.app.check.ts": 6.1,
+  "test/modules/alphaino/passage.app.check.ts": { seconds: 6.1, windows: true },
   "test/modules/alphaino/shelf.app.check.ts": 10.8,
   "test/modules/anchor/anchor.app.check.ts": 7.0,
   "test/modules/auth/keychain.app.check.ts": { seconds: 4.6, windows: true, rehearsal: true },
@@ -119,7 +121,7 @@ const measuredSeconds: Record<string, Timing> = {
   "test/modules/docmodel/docmodel.app.check.ts#door": { seconds: 42.9, windows: true },
   "test/modules/docmodel/docmodel.app.check.ts#phone": { seconds: 10.0, windows: true },
   "test/modules/document/dialog.app.check.ts": { seconds: 9.1, windows: true },
-  "test/modules/editor/editor-notes.app.check.ts": 9.3,
+  "test/modules/editor/editor-notes.app.check.ts": { seconds: 9.3, windows: true },
   "test/modules/editor/kill.app.check.ts#phone": { windows: true },
   "test/modules/editor/kill.app.check.ts#tablet": { windows: true },
   "test/modules/editor/reading-marks.app.check.ts": 19.6,
@@ -140,12 +142,15 @@ const measuredSeconds: Record<string, Timing> = {
   "test/modules/layout/obsidian.app.check.ts": { windows: true },
   "test/modules/lifecycle/attachments.app.check.ts": { windows: true },
   "test/modules/lifecycle/marks.app.check.ts": 5.6,
-  "test/modules/lifecycle/menu.app.check.ts": 9.2,
+  "test/modules/lifecycle/menu.app.check.ts": { seconds: 9.2, windows: true },
   "test/modules/lint/lint.app.check.ts": 5.2,
   "test/modules/mention/buttons.app.check.ts": 4.6,
   "test/modules/mention/convert.app.check.ts": 5.9,
   "test/modules/mention/note.app.check.ts": 7.1,
   "test/modules/message/compose.app.check.ts": 14.6,
+  "test/modules/metrics/writing.app.check.ts": { windows: true },
+  "test/modules/model/page.app.check.ts": { windows: true },
+  "test/modules/notify/tell.app.check.ts": { windows: true },
   "test/modules/project/project.app.check.ts": 9.5,
   "test/modules/property/tidy.app.check.ts": { windows: true },
   "test/modules/search/door.app.check.ts#desktop": 6.8,
@@ -153,7 +158,7 @@ const measuredSeconds: Record<string, Timing> = {
   "test/modules/search/meaning.app.check.ts": 7.9,
   "test/modules/split/obsidian.app.check.ts": { seconds: 5.7, windows: true, rehearsal: true },
   "test/modules/sync/sync.app.check.ts": { seconds: 8.5, windows: true, rehearsal: true },
-  "test/modules/system/build/version.app.check.ts": 44.8,
+  "test/modules/system/build/version.app.check.ts": { seconds: 44.8, windows: true },
   "test/modules/system/care/device.app.check.ts": 6.5,
   "test/modules/system/guide/guide.app.check.ts": 19.9,
   "test/modules/system/reader/guide.app.check.ts": 9.0,
@@ -182,10 +187,11 @@ const measuredSeconds: Record<string, Timing> = {
   "test/ui/shell/obsidian.app.check.ts#links": 2.9,
   "test/ui/shell/obsidian.app.check.ts#note": 3.0,
   "test/ui/shell/obsidian.app.check.ts#offered": 4.0,
-  "test/ui/shell/obsidian.app.check.ts#restart": 9.9,
-  "test/ui/shell/obsidian.app.check.ts#states": 3.7,
+  "test/ui/shell/obsidian.app.check.ts#restart": { seconds: 9.9, windows: true },
+  "test/ui/shell/obsidian.app.check.ts#states": { seconds: 3.7, windows: true },
   "test/ui/shell/obsidian.app.check.ts#ways": 4.3,
-  "test/ui/shell/places.app.check.ts": 5.0,
+  "test/ui/shell/margin.app.check.ts": { windows: true },
+  "test/ui/shell/places.app.check.ts": { seconds: 5.0, windows: true },
 };
 
 function caseKey(one: AppCase) {
@@ -501,7 +507,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     };
     const person = selection ? [] : checks.filter(check => check.file === "Obsidian/orbit/" + walk);
     for (const check of person) await first(check);
-    await drain(checks.slice(person.length), atOnce, first);
+    await drain(checks.filter(check => !person.includes(check)), atOnce, first);
     await drain(checks.filter(check => retry.has(check)), packageDir ? atOnce : 1, attempt);
     stop.throwIfAborted();
     run.state = checks.some(check => check.state === "failed") ? "failed" : checks.some(check => check.state === "missing") ? "broken" : "passed";
