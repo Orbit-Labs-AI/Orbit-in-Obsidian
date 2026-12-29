@@ -5,7 +5,7 @@ import { beside, type Beside, type ContextPacket, type Reader } from "../../../s
 import { checkForget, createEntry, endCopy, entries, forgetEntries, getEntry, lendEntries, listEntries, listFitting, mergeEntries, shareEntry, unshareEntry, type MemoryKey } from "../../../src/contracts/memory.ts";
 import type { Ask } from "../../../src/contracts/mention.ts";
 import { agentEntry, agree, contract, give, implement, Orbit, questions, type AgentEntry, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { sentOf } from "../../../src/modules/alphaino/question.ts";
+import { sentOf } from "../../../src/shared/agent/question.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";

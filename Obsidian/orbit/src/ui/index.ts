@@ -38,7 +38,6 @@ export { EditableWord, type Change, type SlipAction } from "./parts/editable-wor
 export { EmptyState, type EmptyExit } from "./parts/empty-state/empty-state.ts";
 export { FailedState, formatFailureDetails, type FailedDetails, type FailedExit } from "./parts/failed-state/failed-state.ts";
 export { LoadingState } from "./parts/loading-state/loading-state.ts";
-export { Beside as LogBeside, Excerpt, Opened as LogOpened } from "./logs.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatInstead, type HeatPicked, type HeatSelected } from "./parts/heatmap/heatmap.ts";
