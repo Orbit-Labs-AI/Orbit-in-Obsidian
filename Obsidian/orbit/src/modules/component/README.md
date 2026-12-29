@@ -16,6 +16,7 @@ Declared in `Obsidian/orbit/src/contracts/component.ts`:
   - `listKinds` (`component.list-kinds`): lists active kinds, their lines, examples and open note acts; hides team-only kinds when working alone.
   - `checkBlocks` (`component.check`): checks every `orbit` block in a note or one standalone block, returning `docmodel` places and actionable repairs.
   - `getBlock` (`component.get`): reads one block in a note under the caller's own permissions and renders its current state as frozen Markdown with its day.
+  - `toText` (`component.to-text`): replaces an interactive block in a note with its current frozen Markdown in one undoable `docmodel.patch` step (refused in archived notes).
   - `addRow` (`component.add-row`): puts one row at the end of a table by one `docmodel.patch`. It succeeds only once the row is in the file, and its answer holds the edit that takes the row back.
   - `keepDraft` and `dropDraft` (`component.keep-draft`, `component.drop-draft`): keep and drop a half-filled form on this device. Only the module itself calls them; no agent and no tool list has them.
 - Surface:
