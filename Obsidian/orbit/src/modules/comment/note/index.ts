@@ -3,8 +3,8 @@ import type { SelectionRow } from "../selections.ts";
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Disclosure, fill, h, ItemLink, Native, UnfoldingAction,
-  type Child, type Fold, type Live, type Words,
+  ActionRow, AlertBar, fill, h, ItemLink, Native, Segmented, state, UnfoldingAction,
+  type Child, type Live, type Words,
 } from "../../../ui/index.ts";
 import { mayResolveAll } from "../items.ts";
 import { standingOf } from "../rules.ts";
@@ -29,23 +29,23 @@ export interface NoteViewOptions {
   onOpenDraft(selection: SelectionKey): void;
 }
 
-/** What stands about a whole note or item: the box for a new comment, its threads, and in one line each what isn't sent yet, what is resolved and what was deleted. */
+type Group = { readonly count: number; draw(): Child };
+
 export interface NoteDrawer {
   page(requested: Key): Child;
   /** The box for a comment on all of it, or why none can be written. */
   writer(requested: Key): Child;
   /** Words for that box that were written and not sent. */
   drafted(requested: Key): boolean;
-  /** The lines below the open threads; whoever has a list of the resolved ones of his own gives them. */
-  rest(requested: Key, resolved?: { readonly count: number; draw(): Child }): Child;
+  views(requested: Key, open: Group, resolved: Group): Child;
 }
 
 export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const { env, all, saved, picked, selected, removal, viewOf, quoteOf, onOpenThread, onOpenDraft } = options;
   const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
   const { about, same, privacy } = around, { whoOf } = env;
-  const fold = (id: string, label: Words, count: number, waits: boolean, draw: () => Child): readonly Fold[] =>
-    count > 0 ? [{ id, waits, says: fill(words.counted, { name: label, n: count }), draw }] : [];
+  const kind = (id: string, name: Words, count: number, draw: () => Child) =>
+    count > 0 ? [{ id, label: fill(words.counted, { name, n: count }), draw }] : [];
 
   const trashRow = (key: string, titleText: string, onOpen: () => void, onRestore?: () => void): Child =>
     h(
@@ -62,7 +62,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
     void saved.value;
     void picked.value;
     const kept = unsentOn(stay, env.around.picks, aboutKey, same);
-    return fold("unsent", words.unsent, kept.length, true, () =>
+    return kind("unsent", words.unsent, kept.length, () =>
       kept.map(({ selection, preview }) =>
         h(ItemLink, {
           key: selection,
@@ -97,7 +97,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   };
 
   const deleted = ({ goneThreads, goneComments }: ReturnType<typeof found>) =>
-    fold("deleted", words.deletedSection, goneThreads.length + goneComments.length, false, () => [
+    kind("deleted", words.deletedSection, goneThreads.length + goneComments.length, () => [
       ...goneThreads.map(({ row, first }) =>
         trashRow(
           "del-thread:" + row.thread,
@@ -118,11 +118,32 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const isResolved = ({ row }: { readonly row: Thread }) => standingOf(row).is === "resolved";
   const list = (id: string, label: Words, rows: readonly Talk[]) => talks({ id, label, rows, onOpen: ({ thread }) => onOpenThread(thread) });
 
-  const rest: NoteDrawer["rest"] = (requested, own) => {
-    const aboutKey = writeKey(about, requested), all = found(aboutKey), settled = all.live.filter(isResolved);
-    const resolved = own ?? { count: settled.length, draw: () => list("resolved", words.resolved, settled) };
-    const folds = [...unsent(aboutKey), ...fold("resolved", words.resolved, resolved.count, false, () => resolved.draw()), ...deleted(all)];
-    return folds.length > 0 && h(Disclosure, { key: "rest", label: words.back, place: "comment.rest", folds });
+  let at: Key | undefined, first = "", choice = state(first);
+  const kinds = (key: Key, all: ReturnType<typeof found>, open: Group, resolved: Group, close?: () => void) => {
+    const groups = [
+      ...kind("open", words.unresolved, open.count, open.draw),
+      ...unsent(key),
+      ...kind("resolved", words.resolved, resolved.count, resolved.draw),
+      ...deleted(all),
+    ];
+    const initial = groups[0]?.id ?? "";
+    if (key !== at || !groups.some(one => one.id === choice.peek()) || choice.peek() === first && first !== initial) {
+      at = key;
+      choice = state(first = initial);
+    }
+    const active = groups.find(one => one.id === choice.value);
+    if (!active) return null;
+    const several = groups.length > 1 || active.id !== "open";
+    const end = active.id === "open" && close && h(UnfoldingAction, { icon: "check-check", words: "shown", label: words.resolveAll, onPress: close });
+    return [
+      (several || end) && h(ActionRow, { key: "kinds", label: words.kinds, end },
+        several && h(Segmented, { label: words.kinds, options: groups, value: choice })),
+      active.draw(),
+    ];
+  };
+  const views: NoteDrawer["views"] = (requested, open, resolved) => {
+    const key = writeKey(about, requested);
+    return kinds(key, found(key), open, resolved);
   };
 
   const writer = (requested: Key): Child => {
@@ -154,17 +175,20 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   };
 
   const page = (requested: Key): Child => {
-    const open = found(writeKey(about, requested)).live.filter(one => !isResolved(one)), item = env.item.value;
+    const key = writeKey(about, requested), all = found(key), item = env.item.value;
+    const open = all.live.filter(one => !isResolved(one)), resolved = all.live.filter(isResolved);
     const ready = item?.is === "open" && mayResolveAll(stay, stay.by, item.resolveAll) ? open.map(({ row }) => row).filter(row => canWrite(row)) : [];
     const close = () => env.attempt(async () => {
       const [first, ...others] = ready;
       if (first) await stay.call(resolveThread, { thread: first.thread, also: others.map(row => row.thread) }, { expect: ready.map(row => row.$.revision) });
     });
     return [
-      env.trouble(), writer(requested), open.length > 0 && list("open", words.open, open),
-      ready.length > 1 && h(UnfoldingAction, { key: "resolve-all", icon: "check-check", words: "shown", label: words.resolveAll, onPress: close }),
-      rest(requested),
+      env.trouble(), writer(requested),
+      kinds(key, all,
+        { count: open.length, draw: () => list("open", words.open, open) },
+        { count: resolved.length, draw: () => list("resolved", words.resolved, resolved) },
+        ready.length > 1 ? close : undefined),
     ];
   };
-  return { page, writer, drafted, rest };
+  return { page, writer, drafted, views };
 }

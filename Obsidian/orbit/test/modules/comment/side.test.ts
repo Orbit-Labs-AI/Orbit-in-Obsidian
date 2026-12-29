@@ -112,7 +112,7 @@ test("a new comment is written in the list that can be seen, about this note and
   assert.equal(h.write.here.length, 1, "words that were not sent are found again");
 });
 
-test("resolved and deleted threads are one line each, and what a person resolves here can be taken back", { tags: ["comment.side-view", "comment.resolve"] }, async t => {
+test("thread views sit above one list, and changing views never mixes resolved or deleted threads with open ones", { tags: ["comment.side-view", "comment.resolve"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), fee = await h.say(a, "Is 40 right?"), year = await h.say(a, "Which year?"), gone = await h.say(a, "Never mind");
   await h.world.finish(h.me.call(deleteThread, { thread: gone }, { expect: h.me.get(threads, gone)!.$.revision }));
   await h.go(A);
@@ -124,6 +124,14 @@ test("resolved and deleted threads are one line each, and what a person resolves
   assert.equal(h.me.get(threads, fee)!.resolved, true);
   assert.deepEqual(view.rows(), [year]);
   assert.match(view.text(), /Resolved 1/);
+  assert.match(view.text(), /Open 1.*Resolved 1.*Deleted 1.*Which year\?/s);
+  await view.press("Resolved 1");
+  assert.deepEqual(view.rows(), [fee]);
+  await view.press("Deleted 1");
+  assert.match(view.text(), /Never mind/);
+  assert.deepEqual(view.rows(), []);
+  await view.press("Open 1");
+  assert.deepEqual(view.rows(), [year]);
   await view.key(view.row(year), "r");
   assert.deepEqual([h.write.here.length, h.write.here[0]?.focused], [1, 1], "R answers at once");
 });

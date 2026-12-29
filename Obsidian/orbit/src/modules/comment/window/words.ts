@@ -28,6 +28,8 @@ export const words = {
   back: ["全部讨论", "All threads"],
   doable: ["可以做的事", "What one can do"],
   open: ["未解决的讨论", "Open threads"],
+  unresolved: ["未解决", "Open"],
+  kinds: ["讨论状态", "Thread status"],
   resolved: ["已解决", "Resolved"],
   isResolved: ["这段讨论已解决，回复会重新打开它。", "This thread is resolved; a reply opens it again."],
   isResolvedPrivate: ["这段讨论已解决，回复会重新打开它。和你的私密笔记保存在一起。", "This thread is resolved; a reply opens it again. Kept with your private notes."],
