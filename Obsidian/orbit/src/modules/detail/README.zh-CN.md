@@ -17,6 +17,7 @@
 - `creates.anyway` 写明空白页上哪一种拒绝可以由本人决定仍然继续，以及那时一起带上什么。
 - 操作按下就做，连同 `along` 里的一切；`cameOf` 用一行话说出结果、一起变动的和留下的，“撤销”全部取回。只有话本身就是操作时才先问（`words.needed`，例如退回时写明还缺什么）；其余的话可以从“全部操作”里附上。会删除的操作（`destroys`）排在全部操作的最后，每个部分都可以在同一行里说明它有什么留下（`stays`）。
 - 设备存不下刚写的内容时，弹窗在关闭前先问一次。
+- `detail.copy-link`（当设备支持剪贴板时，在条目、任务行和条目评论菜单中提供“复制链接”）通过 `ui-links`（`link.ts`）返回包含 `obsidian://orbit?open=item&…` 地址的 `{ link }`，并可指向某个部分或评论（`at`）。仅本人调用时写入剪贴板并给出提示，Agent 调用只返回链接而绝不改动本地剪贴板。打开不存在、已删除或不可见的条目或评论时，只显示一句不透露任何信息的中性提示。
 - `detail.showing` 告诉后面的列表正在显示哪一条；`open: false` 时说明焦点回到哪一行。
 
 ## 模块怎样加入一种条目
@@ -34,6 +35,7 @@
 ```sh
 node --test Obsidian/orbit/test/modules/detail/rules.test.ts
 node --test Obsidian/orbit/test/modules/detail/desk.test.ts
+node --test Obsidian/orbit/test/modules/detail/link.test.ts
 node --test Obsidian/orbit/test/modules/detail/page.test.ts
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
 node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
