@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { affectedTests, namedTests, selectTests } from "../../scripts/test.ts";
 import { fixture } from "./fixture.ts";
 
-test("changed tests follow re-exports, type and dynamic imports, helper cycles, and deletions, never unrelated tests", t => {
+test("changed tests follow re-exports, type and dynamic imports, helper cycles, and deletions, never unrelated tests", { tags: ["system.test-runners"] }, t => {
   const first = "test/modules/a/read.test.ts", other = "test/modules/b/edit.test.ts";
   const root = fixture(t, {
     [first]: 'import "../../kit/clock.ts"',
@@ -257,7 +257,7 @@ test("a plugin entry, worker, or manifest change selects the bundle test without
   }
 });
 
-test("test filters select a filename fragment or one exact path and reject typos", t => {
+test("test filters select a filename fragment or one exact path and reject typos", { tags: ["system.test-runners"] }, t => {
   const root = fixture(t, { "test/a/unit.test.ts": "", "test/b/unit.test.ts": "", "test/b/extra.test.ts": "" });
   assert.deepEqual(namedTests(root, ["unit"]), ["test/a/unit.test.ts", "test/b/unit.test.ts"]);
   assert.deepEqual(namedTests(root, ["test/b/unit.test.ts", "extra"]), ["test/b/extra.test.ts", "test/b/unit.test.ts"]);

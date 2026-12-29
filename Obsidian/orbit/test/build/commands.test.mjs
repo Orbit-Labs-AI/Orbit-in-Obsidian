@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnvironment } from "../../../orbit-testkit/quiet-git.cjs";
-import { fixture } from "./fixture.ts";
+import { fixture, pluginManifest } from "./fixture.ts";
 
 test("the npm commands fail on broken inputs and only a successful default build replaces dist", t => {
   const root = fixture(t, {
@@ -76,7 +76,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   const all = npm("test", /first batch failed/);
   assert.match(all, /second batch ran/);
 
-  writeFileSync(join(dir, "manifest.json"), "{}");
+  writeFileSync(join(dir, "manifest.json"), pluginManifest);
   npm("build");
   const css = join(dir, "dist/styles.css");
   assert.match(readFileSync(css, "utf8"), /\.orbit/);
