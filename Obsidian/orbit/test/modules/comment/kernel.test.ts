@@ -1109,7 +1109,7 @@ test("delete and restore comment and thread keep replies under a deleted placeho
 
   const { one, two, meet, world } = await start(["gh-ann", "gh-bo"], {
     extraModules: [watchMod],
-    moduleOptions: index => index === 0 ? { myIds: by => [by.person, "legacy-ann"] } : {},
+    moduleOptions: index => index === 0 ? { identity: { author: wrote => wrote.by?.person ?? null, mine: () => ["gh-ann", "legacy-ann"] } } : {},
   });
 
   const first = await one.call(createComment, { on: { item: NOTE_A }, text: "First comment" });

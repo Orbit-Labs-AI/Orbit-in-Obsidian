@@ -13,8 +13,8 @@ import { commentRules } from "./access.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
-import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
-import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
+import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
+import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -33,9 +33,9 @@ export interface CommentOptions {
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
   readonly currentPrivacy?: CurrentPrivacy;
+  readonly checkTask?: TaskCheck;
   readonly same?: (a: Key, b: Key, eye?: Look) => boolean;
-  readonly myIds?: (by: By) => Iterable<string>;
-  readonly identity?: CommentIdentity | undefined;
+  readonly identity?: IdentitySource | undefined;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
   readonly marks?: NoteMarksCode;
@@ -76,9 +76,9 @@ export function createCommentModule(options: CommentOptions = {}) {
     return options.draw(screen, stay);
   };
   return implement(commentModule, context => {
-    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds, localRights(context, by).maintains);
-    const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
-    const visibility = destinations(options.privacy, options.currentPrivacy, "visibility");
+    const creditOf = (by: By) => creditFor(by, context.device, resolveIdentity(options.identity), localRights(context, by).maintains);
+    const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy, "content", options.checkTask);
+    const visibility = destinations(options.privacy, options.currentPrivacy, "visibility", options.checkTask);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];

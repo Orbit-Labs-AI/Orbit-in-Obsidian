@@ -58,8 +58,6 @@ const sameComment = (
   && comment.after === now.after
   && canonical(comment.said) === canonical(now.said);
 
-export const sameAgain = sameComment;
-
 export interface Sending {
   readonly thread: ThreadKey;
   readonly after: string | null;
@@ -109,11 +107,16 @@ export function myIdsFor(by: By, extra?: Iterable<string>): ReadonlySet<string> 
   return ids;
 }
 
-export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, extra?: (by: By) => Iterable<string>, maintains = false): AuthorCredit => ({
+export type IdentitySource = CommentIdentity | (() => CommentIdentity | undefined);
+
+export const resolveIdentity = (given: IdentitySource | undefined): CommentIdentity | undefined =>
+  typeof given === "function" ? given() : given;
+
+export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, maintains = false): AuthorCredit => ({
   maintains: maintains && !by.agent,
   device: device ?? null,
   ...(identity ? { author: wrote => identity.author(wrote) } : {}),
-  mine: identity?.mine ? identity.mine() : extra?.(by),
+  mine: identity?.mine?.(),
 });
 
 export function authorPerson(made: Wrote, credit?: AuthorCredit): string | null {
@@ -157,19 +160,6 @@ export function checkDeleteThreadRight(
   return null;
 }
 
-export function mayChange(
-  comment: { readonly $: { readonly made: MadeStamp } },
-  by: By,
-  known: (old: By, device: string) => boolean = () => false,
-  device?: string,
-): boolean {
-  const { made } = comment.$, raw = authorOf(made);
-  if (!raw || made.device === null || isOld(made)) return false;
-  if (raw.person === "me" && (device === undefined || made.device !== device)) {
-    return !by.agent && known(raw, made.device);
-  }
-  return checkAuthorRight(comment, by, { device: device ?? null }) === null;
-}
 
 export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): boolean {
   return !checkDeleteRight(row, by, credit) || !checkDeleteRight({ $: { made: row.$.last } }, by, credit);
