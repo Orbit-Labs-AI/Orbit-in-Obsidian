@@ -175,6 +175,20 @@ test("a cancelled file writer cannot change a queued path or take credit for ano
   assert.deepEqual(received[0]?.files[0]?.origin, { is: "orbit", by, module: "tasks" });
 });
 
+test("everybody who hears of one change that a carrier brought learns it, and the next change is asked anew", async () => {
+  const origins = new OriginTracker(new Device(new World(6), []).clock);
+  origins.markCarrier("a.md");
+  assert.equal(origins.carries("a.md"), true);
+  assert.deepEqual(origins.consume("a.md", "changed"), { is: "carrier" });
+  assert.equal(origins.carries("a.md"), true, "a second listener of the same change");
+  await Promise.resolve();
+  assert.deepEqual([origins.carries("a.md"), origins.consume("a.md", "changed")], [false, { is: "other" }]);
+  const end = origins.beginCarrier();
+  assert.equal(origins.carries("b.md"), true);
+  end();
+  assert.equal(origins.carries("b.md"), false);
+});
+
 test("origin is honest: unknown or carrier edits are never marked as typed", () => {
   const world = new World(5);
   const device = new Device(world, []);
