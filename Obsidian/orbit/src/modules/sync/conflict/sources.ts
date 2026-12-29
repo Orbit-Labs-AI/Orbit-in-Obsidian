@@ -5,7 +5,7 @@ import { filesChanged, Refusal, type Context, type Speaker } from "../../../kern
 import type { JoiningFiles } from "./join.ts";
 
 type Candidate = { from: string; path: string; moved?: FileKey };
-type Compare = (entry: Divergence, who: Speaker, current?: () => boolean) => Promise<Landing>;
+type Compare = (entry: Divergence, who: Speaker, current?: (created?: FileKey) => boolean) => Promise<Landing>;
 type Permit = (paths: readonly string[], signal: AbortSignal) => (() => boolean) | undefined;
 const encoder = new TextEncoder();
 
@@ -57,7 +57,7 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
 
   async function assess(candidate: Candidate, caller: Speaker) {
     const { from, path, moved } = candidate, { signal, by } = caller;
-    const key = register()?.keyOf(path);
+    let key = register()?.keyOf(path);
     const stillHere = () => {
       const index = register();
       if (!index || index.keyOf(path) !== key || pending.get(from) !== candidate) return false;
@@ -76,7 +76,10 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
     if (done.get(from) === fingerprint(ours.sum)) return;
     const trusted = !!moved || files.syncCopy?.(path) === true;
     const base = trusted ? await ancestor(context, candidate, caller) : null;
-    const valid = () => allowed() && stillHere();
+    const valid = (created?: FileKey) => {
+      key ??= created;
+      return allowed() && stillHere();
+    };
     const current = async (target: string, seen: ConflictVersion) => valid() && (await inspect(target)).sum === seen.sum;
     if (!await current(path, ours) || !await current(from, theirs)) return;
     const result = await compare({ path, generation: base?.id ?? "sync-copy", base: base?.bytes ?? null, ours, theirs }, caller, valid);

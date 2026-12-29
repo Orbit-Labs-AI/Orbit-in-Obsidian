@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, Landing } from "../../../../src/contracts/conflict.ts";
-import { fileRegister, registerChanged } from "../../../../src/contracts/document.ts";
+import { ensureFile, fileRegister, registerChanged } from "../../../../src/contracts/document.ts";
 import { transferGuard } from "../../../../src/contracts/guard.ts";
 import { getVersion, listVersions } from "../../../../src/contracts/history.ts";
-import { digest, filesChanged, type Context, type Speaker } from "../../../../src/kernel/index.ts";
+import { digest, files as vaultFiles, filesChanged, type Context, type Speaker } from "../../../../src/kernel/index.ts";
 import { join } from "../../../../src/modules/sync/conflict/join.ts";
 
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -45,6 +45,10 @@ function bench() {
   const caller = {
     signal, by: { person: "ada" }, may: () => ({ yes: true }),
     async call(op: unknown, input: { path: string; version?: string }) {
+      if (op === ensureFile) {
+        keys.set(input.path, "file:registered");
+        return { out: { file: "file:registered", created: true } };
+      }
       const items = history.get(input.path) ?? [];
       if (op === listVersions) return { out: { versions: items.map(({ id, path }) => ({ id, path, source: "obsidian-sync" })) } };
       if (op === getVersion) return { out: { text: items.find(item => item.id === input.version)!.text } };
@@ -52,7 +56,8 @@ function bench() {
     },
   } as unknown as Speaker;
   const ctx = {
-    signal, me: "ada", workspace: { kind: "solo" }, has: () => false, isOn: () => true,
+    signal, me: "ada", workspace: { kind: "solo" }, has: (service: unknown) => service === vaultFiles, isOn: () => true,
+    use: () => ({ get: (path: string) => disk.has(path) ? { path, folder: false } : undefined }),
     items(point: unknown, give: (items: unknown[]) => void) {
       if (point === transferGuard) give([{ module: "guard", code: permissions }]);
       if (point === fileRegister) give([{ module: "document", code: register }]);
@@ -230,4 +235,14 @@ test("only the generated area of Orbit/Tasks.md can come from either device; ord
   assert.equal(d.saves.size, 0);
   const tampered = side(new TextDecoder().decode(input.ours.bytes!).replace("First","Manual"),"a");
   assert.ok("hold" in await d.merge({ ...input, ours: tampered }));
+});
+
+test("a first conflict on an unregistered note gets a lasting key before recording evidence", { tags: ["sync.merge-text"] }, async () => {
+  const d = bench(), entry = row("Meet Monday", "Meet Wednesday", "Meet Tuesday", "Next.md");
+  d.disk.set(entry.path, entry.ours);
+  const result = await d.merge(entry);
+  assert.ok("records" in result);
+  const record = d.saves.get(result.records[0]!)!;
+  assert.ok("issue" in record);
+  assert.equal(record.issue.file, "file:registered");
 });

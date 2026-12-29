@@ -2,9 +2,9 @@ import {
   conflictLimits, type ConflictFiles, type ConflictIssue, type ConflictLedger, type ConflictVersion, type Divergence,
   type JoinConflicts, type Landing,
 } from "../../../contracts/conflict.ts";
-import { fileRegister, type FileRegister } from "../../../contracts/document.ts";
+import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
-import { Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
+import { files as vaultFiles, Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
 import { sources } from "./sources.ts";
 import { taskPage, taskVersions } from "./tasks.ts";
@@ -58,7 +58,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     return valid() ? valid : undefined;
   }
 
-  async function one(entry: Divergence, caller: Speaker, current?: () => boolean): Promise<Landing> {
+  async function one(entry: Divergence, caller: Speaker, current?: (created?: FileKey) => boolean): Promise<Landing> {
     const { path, generation, base, ours, theirs } = entry;
     const signal = caller.signal;
     signal.throwIfAborted();
@@ -84,7 +84,15 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     const joined = result?.origin === "given" ? result : null;
     const bytes = joined ? encoder.encode(joined.text) : a.bytes;
     if (joined && !joined.clashes.length) return ready(bytes);
-    const file = register?.keyOf(path) ?? null;
+    let file = register?.keyOf(path) ?? null;
+    if (!file && !store.test(path) && context.has(vaultFiles)) {
+      const target = context.use(vaultFiles, caller).get(path);
+      if (target && !target.folder) {
+        if (!register || !allowed() || current && !current()) return hold;
+        file = (await caller.call(ensureFile, { path })).out.file;
+        if (current && !current(file)) return hold;
+      }
+    }
     const stable = () => allowed() && (!current || current()) && (register?.keyOf(path) ?? null) === file;
     const group = [generation, file ?? path, common, a.sum, b.sum];
     const records: Key<"conflict">[] = [];
