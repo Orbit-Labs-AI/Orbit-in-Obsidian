@@ -71,11 +71,13 @@ export interface Offer {
 }
 export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk; readonly says?: Words };
 
+export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
+
 export type Known = "here" | "never" | "unsure";
 
 export interface Requests {
   offer(request: NewRequest): Promise<Offered>;
-  create(request: NewRequest, seal: string): Promise<null | "plan-changed" | CannotAsk>;
+  create(request: NewRequest, seal: string): Promise<null | "plan-changed" | CannotAsk | Refused>;
   known(request: RequestKey): Known;
   stop(request: RequestKey): Promise<void>;
 }
@@ -270,7 +272,8 @@ export interface Stopped {
 }
 export interface Unasked { readonly ask: Ask; readonly why: string; readonly says?: Words | undefined; readonly cause?: unknown }
 export interface Outcome { readonly asked: readonly RequestKey[]; readonly open: readonly Unasked[] }
-export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[] }
+/** `why`: what kept the last attempt back, as long as Orbit runs. */
+export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[]; readonly why: Unasked | Stopped | null }
 
 export interface Asker {
   send(from: Send): Promise<Outcome | Stopped>;
@@ -289,10 +292,10 @@ export const stops = {
   unsure: { zh: "还在确认之前的发送结果，请稍后再试", en: "Orbit is still checking what was sent before; try again in a moment" },
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
   dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
-  changed: { zh: "原文或讨论已有变化，没有发送", en: "The passage or its discussion changed; nothing was sent" },
-  "other-person": { zh: "这属于另一个人，没有发送", en: "This belongs to another person; nothing was sent" },
-  "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发送", en: "This agent may not read the passage; nothing was sent" },
-  unusable: { zh: "无法请求这个 Agent，没有发送", en: "This agent can’t be asked; nothing was sent" },
+  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its discussion changed; nothing was sent to the agent" },
+  "other-person": { zh: "这属于另一个人，没有发给 Agent", en: "This belongs to another person; nothing was sent to the agent" },
+  "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发给它", en: "This agent may not read the passage; nothing was sent to it" },
+  unusable: { zh: "无法请求这个 Agent，没有发给它", en: "This agent can’t be asked; nothing was sent to it" },
 } as const satisfies Record<Exclude<Stopped["stopped"], CannotAsk | "no" | "closed">, Words>;
 
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);

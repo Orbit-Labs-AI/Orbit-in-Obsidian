@@ -23,7 +23,7 @@ export const instruction: Instruction = {
 };
 
 export class Program implements Driver {
-  current: Terms = { model: "small-1", thinking: null, account: "account-1", destination: "models.example", seal: "seal-1", source: "v1" };
+  current: Terms = { model: "small-1", thinking: null, account: "account-1", destination: "models.example", seal: "seal-1" };
   readonly runs: Handoff[] = [];
   asked = 0;
   context!: Context;

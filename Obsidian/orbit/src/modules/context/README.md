@@ -6,7 +6,7 @@ When someone asks about a figure in a table, the agent gets the row and its colu
 
 ## Contract
 
-The [context contract](../../contracts/context.ts) exposes the `context.packer` contribution point. Load its `context.pack` contribution and call `pack(as, ask, limit)` with the read-only speaker of this preview or run. The packer never opens a speaker of its own. A malformed request or a digest mismatch is refused as `invalid`. If even the question and the packet that describes what is missing cannot fit, the refusal is `too-long`.
+The [context contract](../../contracts/context.ts) exposes the `context.packer` contribution point. Load its `context.pack` contribution and call `pack(as, ask, limit)` with the read-only speaker of this preview or run. The packer never opens a speaker of its own. An optional fourth input is asked about every line of a discussion that this speaker may read, and leaves out the lines it refuses. A malformed request or a digest mismatch is refused as `invalid`. If even the question and the packet that describes what is missing cannot fit, the refusal is `too-long`.
 
 - `ContextPacket` contains `request`, `words`, `limit`, `used`, `hasPrivate`, `sources` and `omitted`. The limit covers the whole serialized packet. `used` is the length of `JSON.stringify(packet)`, including titles, addresses, revisions, escaping and omissions.
 - Each source has a citation such as `S1`, a kind, an address, a plain title, the text and its character count. The reason is `here`, `chosen`, `parent` or `around`. Compare `revision` with a later packet for the same address. A changed source carries the current text, the earlier `seen` value and `changed: true`.

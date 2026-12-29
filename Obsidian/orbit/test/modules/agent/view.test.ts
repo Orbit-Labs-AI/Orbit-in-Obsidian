@@ -4,7 +4,7 @@ import { stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
-import { lineOf, pressOf, undoBeside } from "../../../src/modules/agent/view.ts";
+import { lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
 import { Desk, no, TEXT } from "./desk.ts";
 
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", seen: "1" } as const;
@@ -31,6 +31,10 @@ test("the line at a request says what became of the answer, apart from how the r
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
+});
+
+test("the line of an answer says in both languages how many newer replies it doesn't know", { tags: ["agent.progress"] }, () => {
+  assert.deepEqual([0, 1, 2].map(unreadSays), [null, ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"], ["有 2 条更新的回复没有读到", "2 newer replies weren’t read"]]);
 });
 
 /** What a window with these comments offers beside them, and for which requests it has asked. */

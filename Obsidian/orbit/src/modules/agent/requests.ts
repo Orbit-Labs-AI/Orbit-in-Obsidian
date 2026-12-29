@@ -21,6 +21,7 @@ interface Run {
   readonly deadline: number;
   why: Why | null;
   ended: boolean;
+  unread: number;
   written?: Promise<void>;
 }
 
@@ -54,13 +55,13 @@ export class Runs {
   /** A preview is planned after its own look. A save keeps the time of its preview, so it is older than its look or meets that preview here. Previews leave first: none pushes out a question that is being saved. */
   take(request: NewRequest, planned: number, looked: number): RunKey {
     const run = this.#runOf(request), had = this.#asked.get(run);
-    const sent = had?.sent || had?.planned === planned || planned < Math.floor(looked);
+    const saves = had?.planned === planned || planned < Math.floor(looked);
     this.#asked.delete(run);
     if (this.#asked.size === PLACES) {
       const all = [...this.#asked], [first] = all.find(([, one]) => !one.sent) ?? all[0]!;
       this.#asked.delete(first);
     }
-    this.#asked.set(run, { ask: request.ask, planned, sent });
+    this.#asked.set(run, { ask: (saves && had?.ask) || request.ask, planned, sent: saves || !!had?.sent });
     return run;
   }
 
@@ -84,20 +85,20 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
     if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, to === "publishing" ? { state: to } : { state: to, why, answer });
+    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
     return to === "publishing" ? [] : trim(tx);
   }
 
-  async #move({ request, run }: Pick<Run, "request" | "run">, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
   }
@@ -134,7 +135,7 @@ export class Runs {
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, ask: Ask | undefined): Promise<void> {
     const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
-    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false };
+    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
@@ -164,6 +165,7 @@ export class Runs {
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, bounds: () => ({ yes: true }) }));
       const handoff: Handoff = Object.freeze({
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
+        unread: (replies: number) => { live.unread = replies; },
         publish: (write: Write) => this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);

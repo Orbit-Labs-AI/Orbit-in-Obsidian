@@ -6,7 +6,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 ## What holds
 
-- A dry run of `agent.create-request` shows the terms: model, level, account, destination, and the versions of what will be read. The seal of that plan covers all of them, the words, the passage and the expiry. If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
+- A dry run of `agent.create-request` shows the terms: model, level, account and destination. The seal of that plan covers all of them, the words, the place and the expiry. What is read for the question is judged when it leaves, as described [there](../alphaino/README.md#what-holds). If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
 - Only a click of the person in the window sends, and one click sends one request. An agent, a paste, a restored draft or an automatic step can't. Only the person of this device may ask or stop, and that is checked before the program is asked for anything.
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.
 - A request's latest start is checked again right before the program runs, after everything has been saved.
