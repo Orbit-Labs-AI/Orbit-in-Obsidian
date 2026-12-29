@@ -430,6 +430,7 @@ test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve 
   const alice = await openDevice("alice", { "Notes/Big.md": bigNote });
   const bob = await openDevice("bob", { "Notes/Big.md": bigNote });
   const carol = await openDevice("carol", { "Notes/Big.md": bigNote });
+  alice.orbit.setRole("maintainer");
   await world.finish(alice.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
   await world.finish(hub.meet(alice.dev, "sync"));
   await world.finish(hub.meet(bob.dev, "sync"));
@@ -585,6 +586,7 @@ test("a review link checks team folder privacy before probing the vault", { tags
   const { world, openDevice } = await teamDesk(t, 68, path => shown.push(path));
   const path = "NotForSharing/Plan.md";
   const { orbit, vault } = await openDevice("alice", { [path]: "Personal", "Public.md": "Everyone" });
+  orbit.setRole("maintainer");
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "NotForSharing" } }));
   await world.run();
   let probes = 0;

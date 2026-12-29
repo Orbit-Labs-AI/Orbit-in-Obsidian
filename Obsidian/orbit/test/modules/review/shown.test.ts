@@ -70,6 +70,7 @@ test("the exact property allowlist determines standing, not the digest, the save
   assert.deepEqual(out.turn, []);
   assert.deepEqual(out.changedProperties, ["Status"]);
   assert.equal((await listed(a)).state, "approved");
+  a.orbit.setRole("maintainer");
   await a.call(updateSettings, { for: "team", set: { [freeProperties.id]: [] } });
   assert.equal((await check(a)).approved, false);
   assert.equal((await listed(a)).waiting, true);
