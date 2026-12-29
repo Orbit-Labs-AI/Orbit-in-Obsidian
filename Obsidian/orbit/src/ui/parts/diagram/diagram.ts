@@ -240,7 +240,8 @@ export const Diagram = component({
         place: `diagram-${ui.id("full")}`,
         width: "large",
         layer,
-      }, createElement(FullDiagram, { title, svg, onCopy })),
+        pages: [{ key: "full", body: createElement(FullDiagram, { title, svg, onCopy }), returns: null }],
+      }),
       onClose: () => { fullLayer = null; },
     });
   };

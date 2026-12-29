@@ -1,4 +1,5 @@
 import { Signal, batch, computed, signal, type ReadonlySignal } from "@preact/signals";
+import type { Words } from "./words.ts";
 
 /** What survives being kept as text. */
 export type Plain = string | number | boolean | null | readonly Plain[] | { readonly [key: string]: Plain };
@@ -17,11 +18,12 @@ type Edit<T = Plain> = {
   /** Words of his own that went out, in this order, and were not seen as stored yet. */
   readonly sent: readonly T[];
 };
-type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+export type Held = { readonly values: Record<string, Plain>; readonly since: Record<string, Plain>; readonly sent: Record<string, Plain> };
+export const isDraftField = (value: unknown): value is Field<Plain> => value instanceof Field;
 
 const KEEP_AFTER_MS = 400;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const sameEdit = (a: Edit | null | undefined, b: Edit | null | undefined) => same(a && [a.value, a.since, a.sent], b && [b.value, b.since, b.sent]);
+const sameEdit = (a: Edit | null | undefined, b: Edit | null | undefined) => same(a ? [a.value, a.since, a.sent] : null, b ? [b.value, b.since, b.sent] : null);
 const isIn = (values: readonly unknown[], one: unknown) => values.some(value => same(value, one));
 const isRecord = (value: unknown): value is Record<string, Plain> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -31,17 +33,19 @@ const isRecord = (value: unknown): value is Record<string, Plain> => typeof valu
  * His words go only when a write took exactly these, when he gives them up, or when he types what is stored while nothing
  * of his is on its way. That somebody else has stored the same words is no reason: the next news may bring others.
  */
-class Field<T extends Plain> extends Signal<T> {
+export class Field<T extends Plain> extends Signal<T> {
   readonly stored: Signal<T>;
   readonly edit: Signal<Edit<T> | null>;
   /** Somebody else has written since the member began, and something else than he. */
   readonly overtaken: ReadonlySignal<boolean>;
+  /** What the member sees it called: the label of the first control that writes into it. */
+  readonly called = signal<Words | null>(null);
   readonly #shown: ReadonlySignal<T>;
   readonly #touched: () => void;
   #sent: readonly T[] = [];
   #heard: T;
-  /** The words that a write is taking away now, and whether news came since it began. */
-  #out: { readonly value: T; news: boolean } | null = null;
+  /** The words that a write is taking away now, what they stand on, and whether news came since it began. */
+  #out: { readonly value: T; readonly since: T; news: boolean } | null = null;
 
   constructor(start: T, found: Edit<T> | null, touched: () => void) {
     super();
@@ -88,27 +92,37 @@ class Field<T extends Plain> extends Signal<T> {
     this.#touched();
   }
 
+  /** The member gives up his words and wants nothing written in their place. What is on its way still counts. */
+  drop() {
+    if (!this.edit.peek()) return;
+    this.edit.value = null;
+    this.#touched();
+  }
+
   leave() {
     const edit = this.edit.peek();
     if (!edit) return;
-    this.#out = { value: edit.value, news: false };
+    this.#out = { value: edit.value, since: edit.since, news: false };
     this.#sent = [...this.#sent, edit.value];
     this.#hold(edit.value, edit.since);
   }
 
   /** The write has ended. Without news since it began, its words are what is stored; with news nobody knows the order. */
   arrive(taken: boolean) {
-    const out = this.#out, edit = this.edit.peek();
+    const out = this.#out, edit = this.edit.peek(), stored = this.stored.peek();
     this.#out = null;
-    if (!out || !edit) return;
+    if (!out) return;
+    if (taken && !out.news) { this.stored.value = out.value; this.#sent = [out.value]; }
+    if (!taken && same(this.#sent.at(-1), out.value)) this.#sent = this.#sent.slice(0, -1);
+    if (!edit) return;
     const own = same(edit.value, out.value);
     if (!taken) {
-      if (same(this.#sent.at(-1), out.value)) this.#sent = this.#sent.slice(0, -1);
       if (own || out.news) this.edit.value = { ...edit, sent: this.#sent }; else this.#hold(edit.value, edit.since);
       return;
     }
-    if (!out.news) { this.stored.value = out.value; this.#sent = [out.value]; }
-    if (own) this.edit.value = null; else this.#hold(edit.value, out.news ? edit.since : out.value);
+    /** He has seen meanwhile what others wrote, and stayed with his words. */
+    const decided = same(edit.since, stored) && !same(stored, out.since) && !same(stored, out.value);
+    if (own) this.edit.value = null; else this.#hold(edit.value, decided ? edit.since : out.value);
   }
 
   #hold(value: T, since: T) {
@@ -175,6 +189,19 @@ export class Draft<V extends Values> {
     batch(() => { for (const name of this.#names) this.fields[name].hear(next[name]); });
   }
 
+  /** The member's words with what they began from, so that giving them up can be taken back. */
+  typed(): Held {
+    const held: Held = { values: {}, since: {}, sent: {} };
+    for (const name of this.#names) put(held, name, this.fields[name].edit.peek());
+    return held;
+  }
+
+  /** Takes back that he gave them up. What others have stored since is a conflict, as after any other pause. */
+  retype(held: Held) {
+    batch(() => { for (const name of this.#names) { const edit = editIn(held, name); if (edit) (this.fields[name].edit as Signal<Edit | null>).value = edit; } });
+    this.flush();
+  }
+
   discard() {
     batch(() => { for (const name of this.#names) this.fields[name].yield(); });
     this.flush();
@@ -219,6 +246,12 @@ export class Draft<V extends Values> {
     for (const { name, edit, known } of changed) if (edit && !same(edit.value, known?.value) || sameEdit(editIn(held, name), known)) put(held, name, edit);
     this.#refused.value = !this.#keep.write(this.#key, Object.keys(held.values).length ? held : null);
     if (!this.#refused.peek()) for (const { name, edit } of changed) if (edit) this.#known.set(name, edit); else this.#known.delete(name);
+  }
+
+  /** Whether the device still holds what this draft put there. */
+  kept() {
+    const held = this.#read();
+    return this.#names.every(name => sameEdit(editIn(held, name), this.#known.get(name)));
   }
 
   #later() {

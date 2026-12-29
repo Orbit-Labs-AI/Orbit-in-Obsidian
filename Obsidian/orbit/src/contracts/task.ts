@@ -1,0 +1,649 @@
+import { createProject, noPerson, projects } from "./project.ts";
+import {
+  collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
+} from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+
+export type TaskKey = Key<"task">;
+export type FileKey = Key<"file">;
+export type ThreadKey = Key<"thread">;
+export type RunKey = Key<"run">;
+
+export const statuses = {
+  backlog: { zh: "待规划", en: "Backlog" }, todo: { zh: "待处理", en: "Todo" }, "in-progress": { zh: "进行中", en: "In progress" },
+  "in-review": { zh: "待验收", en: "Awaiting acceptance" }, done: { zh: "已完成", en: "Done" }, canceled: { zh: "已取消", en: "Canceled" },
+} as const satisfies Record<string, Name>;
+export type Status = keyof typeof statuses;
+export const priorities = {
+  none: { zh: "无", en: "None" }, low: { zh: "低", en: "Low" }, medium: { zh: "中", en: "Medium" }, high: { zh: "高", en: "High" }, urgent: { zh: "紧急", en: "Urgent" },
+} as const satisfies Record<string, Name>;
+export type Priority = keyof typeof priorities;
+
+export const limits = { title: 300, description: 200_000, words: 20_000, passage: 2_000, members: 100, levels: 8, atOnce: 1_000, page: 10, trash: 5_000, places: 10_000, pageBytes: 4_000, firstWords: 4_000, profileBytes: 64_000 } as const;
+
+const person = text<By["person"]>(80);
+const agent = text<NonNullable<By["agent"]>["id"]>(80);
+const task = key("task"), file = key("file");
+const prerequisite = key(["task", "decision", "review", "github"]);
+const relative = key(["task", "decision", "github"]);
+export type Prerequisite = Of<typeof prerequisite>;
+export type Related = Of<typeof relative>;
+
+export const assignee = either(shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }));
+export type Assignee = Of<typeof assignee>;
+
+const device = maybe(text(100));
+const stored = either(shape({ to: one(["person"]), person, device }), shape({ to: one(["agent"]), person, agent, device }));
+export type StoredAssignee = Of<typeof stored>;
+export const nameOfAssignee = (one: StoredAssignee): string => {
+  const id = one.person === "me" ? `me:${one.device ?? ""}` : one.person;
+  return `${id.length}:${id}${one.to === "agent" ? "/" + one.agent : ""}`;
+};
+
+export const target = either(
+  shape({ to: one(["person"]), person }), shape({ to: one(["agent"]), person, agent }), shape({ to: one(["group"]), group: text(80) }), shape({ to: one(["everyone"]) }),
+  shape({ to: one(["file"]), file }), shape({ to: one(["place"]), place: text(400) }), shape({ to: one(["item"]), item: text(200) }), shape({ to: one(["tool"]), tool: text(200) }),
+);
+
+const home = shape({
+  file, as: one(["line", "note"]),
+  at: text(400, { zh: "那一行的位置；写上编号之前靠它找到", en: "Place of the line, by which it is found until it carries its ID" }),
+  words: text(limits.passage),
+});
+export type Home = Of<typeof home>;
+
+export const tasks = collection({
+  id: "task.tasks", feature: "task.record", name: { zh: "任务", en: "Tasks" },
+  key: { key: task }, shownAs: "title",
+  fields: {
+    title: text(limits.title, { zh: "要做什么", en: "What is to be done" }),
+    description: long(limits.description, { zh: "具体要求和完成的标准；其中的复选框就是清单", en: "What exactly, and how one knows that it is done; its checkboxes are the checklist" }),
+    names: named(target, 200, text(200), { zh: "标题和说明里每个 @ 指谁；按文字和对象共同记名", en: "Append only, keyed by mention.meantKey(words, target)" }),
+    status: one(statuses, { zh: "做到哪一步", en: "How far it is" }),
+    accepted: maybe(flag({ zh: "已由人验收", en: "Accepted by a person" })),
+    priority: one(priorities, { zh: "时间不够时先做哪个", en: "What comes first when there is not time for all" }),
+    tags: each(text(100), limits.members, { zh: "便于查找的词", en: "Words by which it is found" }),
+    parent: maybe(key("task", { zh: "它是哪项任务的一部分", en: "What it is a part of" })),
+    project: maybe(key("project", { zh: "自己的项目；不写就随父任务", en: "Its own project; without one it is in that of its parent" })),
+    beforeMove: maybe(key("project", { zh: "仅在离线移动成环时保留原项目", en: "Previous project, used only where concurrent moves close a circle" })),
+    rank: text(200, { zh: "手动顺序", en: "Order by hand" }),
+    prerequisites: each(prerequisite, limits.members, { zh: "要先完成什么", en: "What has to be finished before it can begin" }),
+    related: each(relative, limits.members, { zh: "还值得了解什么，不必等它", en: "What else one should know, without waiting for it" }),
+    files: each(file, limits.members, { zh: "涉及哪些笔记和附件，在哪里做", en: "Notes and files that it is about, or in which the work is done" }),
+    home: maybe(home),
+
+    start: maybe(day({ zh: "从哪天起可以做", en: "The day from which it can be done" })),
+    due: maybe(day({ zh: "最晚哪天完成；程序从不代填", en: "The day by which it should be done; never set by the program" })),
+    estimate: maybe(number(0, 1_000, { zh: "预计几个工作日", en: "Working days that it will take" })),
+
+    assignees: each(stored, limits.members, nameOfAssignee, { zh: "交给谁做", en: "Who does it" }),
+    askedBy: maybe(text<By["person"]>(80, { zh: "谁提出的；不能查证就留空", en: "Who asked; null when authorship is unknown" })),
+    acceptor: maybe(text<By["person"]>(80, { zh: "由谁验收；不写就是提出人，不详时由创建人验收", en: "Without one: who asked, or the maker if unknown" })),
+    editing: maybe(one(["participants", "asker"], { zh: "谁可以修改；不写就是整个团队", en: "Who may change it; without one the whole team" })),
+    editors: each(person, limits.members, { zh: "“仅参与者”之外还可以修改的人", en: "Others who may change it when only participants may" }),
+    archived: flag({ zh: "已收起", en: "Put out of sight" }),
+  },
+  countsFor: { accepted: ["title", "description", "due"] },
+  quiet: ["rank"],
+  replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
+});
+export type Task = Rec<typeof tasks>;
+export type TaskField = FieldOf<typeof tasks>;
+
+export const taskFields = {
+  title: { zh: "标题", en: "Title", shown: "always" }, description: { zh: "说明", en: "Description", shown: "always" }, names: { zh: "提及", en: "Mentions", shown: "apart" },
+  status: { zh: "状态", en: "Status", shown: "always" }, accepted: { zh: "验收", en: "Acceptance", shown: "apart" }, priority: { zh: "优先级", en: "Priority", shown: "set" },
+  tags: { zh: "标签", en: "Tags", shown: "set" }, parent: { zh: "父任务", en: "Parent task", shown: "always" }, project: { zh: "项目", en: "Project", shown: "always" },
+  beforeMove: { zh: "移动前的项目", en: "Project before moving", shown: "apart" }, rank: { zh: "顺序", en: "Order", shown: "apart" }, prerequisites: { zh: "前置", en: "Prerequisites", shown: "set" }, related: { zh: "相关", en: "Related", shown: "set" },
+  files: { zh: "笔记与附件", en: "Notes and files", shown: "set" }, home: { zh: "所在笔记", en: "Its note", shown: "set" },
+
+  start: { zh: "开始日期", en: "Start date", shown: "set" }, due: { zh: "截止日期", en: "Due date", shown: "set" }, estimate: { zh: "预计用时", en: "Estimate", shown: "set" },
+  assignees: { zh: "负责人", en: "Assignee", shown: "set" }, askedBy: { zh: "提出人", en: "Asked by", shown: "team" },
+  acceptor: { zh: "验收人", en: "Acceptor", shown: "team" }, editing: { zh: "权限", en: "Permission", shown: "advanced" }, editors: { zh: "编辑者", en: "Can edit", shown: "advanced" },
+  archived: { zh: "已归档", en: "Archived", shown: "apart" },
+} as const satisfies Record<TaskField, Name & { readonly shown: "always" | "set" | "team" | "advanced" | "apart" }>;
+
+export const solo = {
+  unavailable: { zh: "当前状态下不能执行此操作", en: "Not available in this state" },
+  "parent-closed": { zh: "请先重新打开上级任务“{parent}”。", en: "Reopen the parent “{parent}” first." },
+  "parent-archived": { zh: "上级任务“{parent}”已归档。请先取消归档。", en: "The parent “{parent}” is archived. Take it out of the archive first." },
+  assignees: { zh: "Agent", en: "Agent" }, assign: { zh: "交给 Agent", en: "Give to an agent" },
+  "waits-acceptance": { zh: "等待你验收", en: "Waiting for you to accept" }, "accepted-by": { zh: "你已验收", en: "You accepted" },
+  "accepted-for": null, askedBy: null, acceptor: null, editing: null, editors: null,
+} as const;
+export type Remainder = Pick<Task, "key" | "parent" | "project" | "beforeMove">;
+
+const count = shape({ done: whole(0, 1_000_000), all: whole(0, 1_000_000) });
+export type Count = Of<typeof count>;
+
+const through = orNull(task);
+export const waiting = either(
+  shape({ on: one(["prerequisite"]), key: prerequisite, title: text(limits.title), through }),
+  shape({ on: one(["start"]), day: day(), through }),
+
+  shape({ on: one(["not-here"]), through }),
+
+  shape({ on: one(["circle"]), tasks: list(task, 20) }),
+);
+export type Waiting = Of<typeof waiting>;
+export type RunState = "working" | "waiting" | "failed";
+
+export type TaskRole = "member" | "asked" | "made" | "has" | "accepts" | "editor" | "maintains" | "edits" | "self" | "submitted" | "solo";
+const open = ["backlog", "todo", "in-progress", "in-review"] as const, all = [...open, "done", "canceled"] as const;
+const rule = <const K extends string>(id: K, agent: "may" | "asks" | "never", roles: readonly TaskRole[], from: readonly (Status | "deleted" | "archived")[] = all) => ({ id, agent, roles, from });
+const owner = ["asked", "maintains"] as const, remove = [...owner, "made"] as const;
+export const taskRights = {
+  policy: { team: ["member"], participants: [...owner, "editor", "has", "accepts"], asker: owner },
+  create: rule("task.create", "may", ["member"]),
+  attach: rule("task.move", "may", ["edits"], open),
+  split: rule("task.split", "may", ["edits"], open),
+  move: rule("task.move", "may", ["edits"]),
+  update: rule("task.update", "may", ["edits"]),
+  assign: rule("task.assign", "may", ["edits"]),
+  giveBack: rule("task.assign", "may", ["self"], [...all, "archived"]),
+  plan: rule("task.update", "may", ["edits"], ["backlog"]),
+  pause: rule("task.update", "may", ["edits", "has"], ["in-progress"]),
+  start: rule("task.update", "may", ["edits", "has"], ["backlog", "todo"]),
+  submit: rule("task.submit", "may", ["edits", "has"], open),
+  "send-back": rule("task.update", "may", ["accepts", "submitted", "solo"], ["in-review"]),
+  "put-off": rule("task.update", "may", ["edits"], ["todo", "in-progress"]),
+  finish: rule("task.finish", "never", ["edits", "accepts"], ["backlog", "todo", "in-progress"]),
+  accept: rule("task.finish", "never", ["edits", "accepts"], ["in-review"]),
+  "accept-again": rule("task.finish", "never", ["edits", "accepts"], ["done"]),
+  cancel: rule("task.cancel", "asks", ["edits"], open),
+  reopen: rule("task.reopen", "asks", ["edits"], ["done", "canceled"]),
+
+  archive: rule("task.archive", "asks", ["edits"]),
+  unarchive: rule("task.restore", "asks", ["edits"], ["archived"]),
+  delete: rule("task.delete", "asks", remove, [...all, "archived"]),
+  restore: rule("task.restore", "asks", remove, ["deleted"]),
+  permission: rule("task.set-permission", "asks", owner),
+  acceptor: rule("task.set-acceptor", "never", owner),
+} as const;
+export type TaskAction = Exclude<keyof typeof taskRights, "policy">;
+const authority = <K extends TaskAction>(action: K) => ({ id: taskRights[action].id, agent: taskRights[action].agent });
+
+const which = list(key("task"), limits.atOnce, { zh: "哪些任务；没有写出来的不会跟着变", en: "Which tasks; nothing goes along that isn't named" });
+const reason = maybe(text(limits.words, { zh: "原因，留在历史里", en: "The reason, kept in the history" }));
+const written = shape({ stillRelated: maybe(list(task, limits.atOnce, { zh: "这些任务的另一端仍有关系", en: "These ends still hold the tie" })), tasks: list(task, limits.atOnce, { zh: "写入的任务，新建的在前", en: "The tasks that were written, new ones first" }) });
+export type Written = Of<typeof written>;
+
+type Said = { readonly tasks: readonly string[]; readonly reason?: string | undefined };
+const words = (value: unknown, language: Language, nameOf: (key: string) => string): string =>
+  value === null ? "–" : typeof value === "string" ? ({ ...statuses, ...priorities } as Record<string, Name>)[value]?.[language] ?? nameOf(value) : Array.isArray(value) ? value.map(one => words(one, language, nameOf)).join(", ")
+  : typeof value === "object" ? Object.entries(value).map(([name, one]) => `${label(name)[language]}: ${words(one, language, nameOf)}`).join("; ") : String(value);
+const says = (verb: Name) => <I extends Said>({ tasks: which, ...more }: I, language: Language, nameOf: (key: string) => string): string => {
+  const rest = Object.entries(more).filter(([, value]) => value !== undefined).map(([name, value]) => `${label(name)[language]}: ${words(value, language, nameOf)}`);
+  return [`${verb[language]}${language === "zh" ? "：" : ": "}${which.map(nameOf).join(language === "zh" ? "、" : ", ")}`, ...rest].join(language === "zh" ? "；" : "; ");
+};
+const other: Record<string, Name> = {
+  set: { zh: "改为", en: "Set" }, reason: { zh: "原因", en: "Reason" }, report: { zh: "说明", en: "Report" }, add: { zh: "加入", en: "Add" }, remove: { zh: "移除", en: "Remove" },
+  subtasks: { zh: "子任务", en: "Subtasks" }, into: { zh: "拆成", en: "Into" }, private: { zh: "仅自己可见", en: "Only for me" }, step: { zh: "清单中的一步", en: "Step" },
+};
+const label = (name: string): Name => (taskFields as Record<string, Name>)[name] ?? other[name] ?? { zh: name, en: name };
+
+const { title, status: _status, description: _description, names, priority, tags, project, prerequisites, related, files, start, due, estimate, editing, editors } = tasks.fields;
+const assignees = list(assignee, limits.members, tasks.fields.assignees.says);
+const draft = {
+  title, description: maybe(text(limits.description, _description.says)), names: maybe(names),
+  private: maybe(flag({ zh: "仅自己可见，之后不能改", en: "Only for me, for good" })),
+  status: maybe(one(["todo", "backlog", "in-progress", "done"], { zh: "不写就是待处理；直接写已完成的只能是人", en: "Without one it is Todo; only a person makes one that is done" })),
+  priority: maybe(priority), tags: maybe(tags), project, prerequisites: maybe(prerequisites), related: maybe(related), files: maybe(files),
+  start, due, estimate, assignees: maybe(assignees),
+  editing: maybe(one(["team", "participants", "asker"], editing.says)), editors: maybe(editors),
+};
+export const newTask = shape(draft);
+export type NewTask = Of<typeof newTask>;
+
+const circle: Name = { zh: "这样任务会等待自己", en: "The task would wait for itself" };
+const deep: Name = { zh: "最多八层", en: "Eight levels at most" };
+const closed: Name = { zh: "任务已结束，先重新打开", en: "The task is closed; reopen it first" };
+const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
+
+const openBelow: Name = { zh: "请先查看还有哪些子任务未完成。", en: "Review the open subtasks before finishing." };
+const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" };
+const untitled: Name = { zh: "请写标题", en: "It needs a title" };
+const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
+
+export const createTask = operation({
+  ...authority("create"), feature: "task.create", does: "write",
+
+  name: { zh: "创建任务", en: "Create a task" },
+  what: { zh: "新建一个任务，可以连同子任务。提出人是新建的人；由提及而来的，是写下提及的人。", en: "Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention, whoever wrote the mention has." },
+  input: shape({
+    ...draft, parent: tasks.fields.parent, rank: maybe(tasks.fields.rank), home: tasks.fields.home,
+
+    subtasks: maybe(list(newTask, limits.members, { zh: "权限不写就同这个任务", en: "Without a permission of their own they have that of this task" })),
+  }),
+  output: written,
+  writes: [writes(tasks, { create: true })],
+  refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
+  says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
+  replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
+  example: { input: { title: "Book the room", due: "2026-12-31" } },
+});
+
+export const splitTask = operation({
+  ...authority("split"), feature: "task.split", does: "write",
+  name: { zh: "拆成子任务", en: "Split into subtasks" },
+  what: { zh: "一次建好多个子任务。优先级、权限和唯一的负责人不写就同父任务。", en: "Makes several subtasks in one step. Priority, permission and a single assignee are those of the parent unless you say otherwise." },
+  input: shape({
+    task: key("task", { zh: "拆哪一个", en: "Which one" }),
+    into: list(shape({ ...draft, step: maybe(text(limits.passage, { zh: "由清单里的这一步而来；说明中的这一行随之去掉", en: "The step of the checklist that it is made from; its line leaves the description" })) }), limits.members, { zh: "子任务", en: "The subtasks" }),
+  }),
+  output: written,
+  writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],
+  refuses: { untitled, circle, hidden, "too-deep": deep, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
+  says: ({ task: parent, into }, language, nameOf) => says({ zh: "拆分任务", en: "Split the task" })({ tasks: [parent], ...{ into } }, language, nameOf),
+});
+
+const change = patch(tasks, ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
+
+      "start", "due", "estimate"], { zh: "只写要改的；列表写加入和移除", en: "Only what changes; of lists what is added and removed" });
+export const updateTask = operation({
+  ...authority("update"), feature: "task.edit", does: "write",
+  name: { zh: "修改任务", en: "Change a task" },
+  what: { zh: "修改字段，或安排、开始、放回、退回。Agent 不能开始还在等待的任务。", en: "Changes fields, or plans, starts, puts off or sends back. An agent can't start a task that still waits." },
+  input: shape({ tasks: which, set: maybe(change), status: maybe(one(["backlog", "todo", "in-progress"])), reason }),
+  output: written,
+  writes: [writes(tasks, {
+    fields: ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
+
+      "start", "due", "estimate"],
+    only: { status: ["backlog", "todo", "in-progress"] },
+  })],
+  refuses: { untitled, circle, closed, hidden, waiting: stillWaits },
+  says: says({ zh: "修改任务", en: "Change" }),
+  replaces: [
+    "team/orbit-identity/operation/task.update", "team/orbit-identity/operation/task.link", "team/orbit-identity/operation/task.unlink",
+    "personal/orbit-personal/operation/task.update", "personal/orbit-personal/operation/task.link", "personal/orbit-personal/operation/task.unlink",
+  ],
+});
+
+export const moveTask = operation({
+  ...authority("move"), feature: "task.parent", does: "write",
+  name: { zh: "移动任务", en: "Move a task" },
+  what: { zh: "换父任务、项目或顺序，下面的一切随之移动。放到父任务下面就随它的项目，除非同时写出项目。", en: "Changes parent, project or order; everything below goes along. Below a parent it takes that one's project unless you name one as well." },
+  input: shape({ tasks: which, parent: maybe(orNull(task)), project: maybe(orNull(key("project"))), rank: maybe(tasks.fields.rank) }),
+  output: written,
+  writes: [writes(tasks, { fields: ["parent", "project", "beforeMove", "rank"] })],
+  refuses: { circle, "too-deep": deep, hidden, closed },
+  says: says({ zh: "移动任务", en: "Move" }),
+});
+
+export const assignTask = operation({
+  ...authority("assign"), feature: "task.people", does: "write",
+  name: { zh: "交给谁做", en: "Give a task" },
+  what: { zh: "可以同时加入和移除，不会唤醒 Agent。Agent 只能移除自己。", en: "Adds and removes in one step. An agent can remove only itself. No agent wakes." },
+  input: shape({ tasks: which, add: maybe(list(assignee, limits.members)), remove: maybe(list(assignee, limits.members)), reason }),
+  output: written,
+  writes: [writes(tasks, { fields: ["assignees"] })],
+  refuses: { "unknown-person": noPerson },
+  says: says({ zh: "交给", en: "Give to" }),
+});
+
+export const submitTask = operation({
+  ...authority("submit"), feature: "task.acceptance", does: "write",
+  name: { zh: "提交验收", en: "Submit for acceptance" },
+  what: { zh: "说明已经做完，等验收人确认。Agent 做完也只到这一步。", en: "Says that the work is finished and may be accepted. This is as far as an agent can take it." },
+  input: shape({ tasks: which, report: maybe(text(limits.words, { zh: "做了什么，怎么核对", en: "What was done and how to check it" })), files: maybe(list(file, limits.members, { zh: "成果", en: "The results" })) }),
+  output: written,
+  writes: [writes(tasks, { fields: ["files"], only: { status: ["in-review"] } })],
+  refuses: { closed, "already-submitted": { zh: "任务已在等待验收，这份说明没有保存。请先退回，再重新提交。", en: "It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again." } },
+  says: says({ zh: "提交验收", en: "Submit for acceptance" }),
+});
+
+export const finishSeen = (shown: readonly Pick<Task, "key" | "$">[]) => ({
+  input: { tasks: shown.map(row => row.key) }, options: { expect: shown.map(row => row.$.revision) },
+});
+export const finishTask = operation({
+  ...authority("finish"), feature: "task.acceptance", does: "write",
+  name: { zh: "完成 / 验收", en: "Done / Accept" },
+  what: { zh: "只完成看过的任务，每项都要写明所见版本。还有未列出的子任务没完成就先列出来。", en: "Finish only the tasks shown, with expect for each. Other open subtasks are named for review first." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { fields: ["accepted"], only: { status: ["done"] } })],
+  refuses: { closed, "open-below": openBelow },
+  says: says({ zh: "完成并验收", en: "Done, accepted" }),
+  replaces: ["team/orbit-identity/operation/task.toggle", "personal/orbit-personal/operation/task.toggle"],
+});
+
+export const cancelTask = operation({
+  ...authority("cancel"), feature: "task.status", does: "write",
+  name: { zh: "取消任务", en: "Cancel a task" },
+  what: { zh: "决定不做了。", en: "We decided against it." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null] } })],
+  refuses: { closed },
+  says: says({ zh: "取消任务", en: "Cancel" }),
+});
+
+export const reopenTask = operation({
+  ...authority("reopen"), feature: "task.status", does: "write",
+  name: { zh: "重新打开任务", en: "Reopen a task" },
+  what: { zh: "已完成或已取消的任务回到待处理；之前的完成留在历史里。", en: "A done or canceled task is Todo again; the first completion stays in the history." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { only: { status: ["todo"], accepted: [null] }, takes: { status: ["done"], accepted: [true] } })],
+  says: says({ zh: "重新打开", en: "Reopen" }),
+});
+
+export const archiveTask = operation({
+  ...authority("archive"), feature: "task.archive", does: "write",
+  name: { zh: "归档任务", en: "Archive a task" },
+  what: { zh: "收起任务，其他不变；子任务要一起收起就一起写出来。", en: "Puts tasks out of sight and changes nothing else; name the subtasks that are to go along." },
+  input: shape({ tasks: which }),
+  output: written,
+  writes: [writes(tasks, { only: { archived: [true] } })],
+  says: says({ zh: "归档任务", en: "Archive" }),
+});
+
+export const deleteTask = operation({
+  ...authority("delete"), feature: "task.delete", does: "write",
+  name: { zh: "删除任务", en: "Delete a task" },
+  what: { zh: "只把列出的任务放进回收站，可以从那里恢复；写过的内容留在历史里。没有列出的子任务归到最近的上级，原记录不变。", en: "Moves only the named tasks to the trash, from where they can be restored; their words stay in the history. Subtasks that aren't named appear under the nearest remaining parent." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { delete: true })],
+  says: says({ zh: "删除任务", en: "Delete" }),
+});
+
+export const restoreTask = operation({
+  ...authority("restore"), feature: "task.delete", does: "write",
+  name: { zh: "恢复任务", en: "Restore a task" },
+  what: { zh: "从回收站取回；不在回收站的，从归档取回。", en: "Brings tasks back out of the trash, or out of the archive when they aren't in the trash." },
+  input: shape({ tasks: which }),
+  output: written,
+  writes: [writes(tasks, { delete: true, only: { archived: [false] } })],
+  refuses: { "parent-closed": { zh: "请先重新打开上级任务“{parent}”，或请有权限的人恢复这项子任务。", en: "Reopen the parent “{parent}” first, or ask someone with access to restore this subtask." }, "parent-archived": { zh: "上级任务“{parent}”已归档。请先取消归档，或请有权限的人恢复这项子任务。", en: "The parent “{parent}” is archived. Take it out of the archive first, or ask someone with access to restore this subtask." } },
+  says: says({ zh: "恢复任务", en: "Restore" }),
+});
+
+export const setPermission = operation({
+  ...authority("permission"), feature: "task.permission", does: "write", when: { workspace: "team" },
+  name: { zh: "设置任务的编辑权限", en: "Set who may change a task" },
+  what: { zh: "整个团队、仅参与者或仅提出人。编辑者只在“仅参与者”时有效。", en: "The whole team, participants only, or only who asked for it. Named editors count only with participants." },
+  input: shape({ tasks: which, editing: maybe(one(["team", "participants", "asker"])), add: maybe(list(person, limits.members)), remove: maybe(list(person, limits.members)) }),
+  output: written,
+  writes: [writes(tasks, { fields: ["editing", "editors"] })],
+  refuses: { "unknown-person": noPerson },
+  says: says({ zh: "设置编辑权限", en: "Set who may change" }),
+});
+
+export const setAcceptor = operation({
+  ...authority("acceptor"), feature: "task.acceptance", does: "write", when: { workspace: "team" },
+  name: { zh: "更换由谁验收", en: "Change who accepts" },
+  what: { zh: "请另一位成员验收；提出人不变。", en: "Asks another member to accept it; who asked for it stays." },
+  input: shape({ tasks: which, acceptor: orNull(person) }),
+  output: written,
+  writes: [writes(tasks, { fields: ["acceptor"] })],
+  refuses: { "unknown-person": noPerson },
+  says: says({ zh: "更换验收人", en: "Change the acceptor of" }),
+});
+
+const after = maybe(text(2_600, { zh: "从上次的回答继续", en: "Goes on from the last answer" }));
+const more = orNull(text(2_600));
+
+const page = <T>(row: Type<T>) => shape({ rows: list(row, limits.page), more });
+const line = shape({ key: task, title: text(limits.title), status: one(statuses), due: orNull(day()), ready: flag() });
+export type TaskLine = Of<typeof line>;
+const tie = shape({ key: text(200), title: text(limits.title), state: one(["open", "finished", "canceled"]) });
+export const parts = ["tags", "assignees", "subtasks", "waiting", "dependents", "related", "files", "threads", "runs"] as const;
+
+export const getTask = operation({
+  id: "task.get", feature: "task.profile", does: "read", agent: "may",
+  name: { zh: "查看任务", en: "Get a task" },
+  what: { zh: "一次给出任务的一切：字段、归属、关系、笔记、讨论，以及现在能做什么。笔记和讨论只给编号，用各自的操作读取。", en: "Everything about a task in one answer: fields, place, relations, notes, threads and what can be done now. Notes and threads come as keys, to be read with their own operations." },
+  input: shape({
+    task: key("task", { zh: "哪一个任务", en: "Which task" }),
+    part: maybe(one(parts, { zh: "只继续这一部分", en: "Go on with this part only" })), after,
+  }),
+  output: shape({
+    task, revision: text<Revision>(1_600, { zh: "看到的版本；修改时作为 expect 交回", en: "What was seen; give it back as expect with a change" }),
+
+    fields: orNull(shape({
+      title, description: shape({ text: text(limits.firstWords), more: flag({ zh: "还有，用 task.get-description", en: "There is more: task.get-description" }) }), status: one(statuses), priority,
+      start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000)), archived: flag(), created: orNull(moment()), private: flag(),
+    })),
+    project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
+    parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
+    facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),
+    tags: page(text(100)), assignees: page(assignee), subtasks: page(line), waiting: page(waiting), dependents: page(line), related: page(tie),
+    files: page(shape({ key: file, name: text(300) })),
+
+    threads: page(shape({ key: key("thread"), open: flag() })), runs: page(shape({ key: key("run"), state: one(["working", "waiting", "failed", "ended"]) })),
+    people: orNull(shape({ askedBy: orNull(person), acceptor: person, editing: one(["team", "participants", "asker"]) }, { zh: "个人空间里没有", en: "null in a personal workspace" })),
+    step: orNull(one(["start", "submit", "accept", "send-back"], { zh: "现在轮到调用者做的一步", en: "The step that is up to the caller now" })),
+    mayNot: named(text(100), 30, text(50), { zh: "当前不可用的操作编号与原因；实际修改时仍会检查", en: "Unavailable operation IDs and reasons now; changes are checked again" }),
+    partial: flag({ zh: "有内容没有给出：可能不在、不在这台设备上，或无权查看", en: "Something is left out: it is gone, not on this device or not for the caller" }),
+  }),
+  example: { input: { task: "task:it12bhwxblp5xmmv" } },
+});
+export type TaskProfile = Of<typeof getTask.output>;
+
+export const getDescription = operation({
+  id: "task.get-description", feature: "task.description", does: "read", agent: "may",
+  name: { zh: "读取任务的说明", en: "Read the description of a task" },
+  what: { zh: "给出说明全文；两人改了同一处时，两种写法都给出。", en: "The whole description; where two people changed the same words, both versions." },
+  input: shape({ task: key("task", { zh: "哪一个任务", en: "Which task" }) }),
+  output: shape({ text: text(limits.description), revision: text<Revision>(1_600), clashes: list(shape({ mine: text(limits.description), theirs: text(limits.description) }), 100) }),
+});
+
+const value = either(text(300), number(-1e9, 1e9), flag(), orNull(text(0)));
+
+export const filter = either(list(value, 200), shape({ not: list(value, 200) }), shape({ from: maybe(either(text(40), number(-1e9, 1e9))), to: maybe(either(text(40), number(-1e9, 1e9))) }));
+export type Filter = Of<typeof filter>;
+export const filterFields = [
+  "title", "status", "priority", "tags", "parent", "project", "prerequisites", "related", "files", "start", "due", "estimate", "assignees", "askedBy", "acceptor", "archived", "created", "finished",
+
+  "ready", "next", "waits", "overdue",
+  "acceptance", "concerns", "run",
+
+  "parents", "file",
+] as const;
+
+export const listTasks = operation({
+  id: "task.list", feature: "task.query", does: "read", agent: "may",
+  name: { zh: "查询任务", en: "List tasks" },
+  what: { zh: "按文字和任何字段查找任务。", en: "Finds tasks by words and by any field." },
+  input: shape({
+    search: maybe(text(200, { zh: "标题、标签或说明里的文字", en: "Words in title, tags or description" })),
+    in: maybe(one(["open", "closed", "archive", "all"], { zh: "不写就是未完成的", en: "Without it: those that are open" })),
+    filters: maybe(named<Filter, string>(filter, filterFields.length, one(filterFields), { zh: "每个字段要满足什么", en: "What each field has to be" })),
+    limit: maybe(whole(1, 500)), after,
+  }),
+  output: shape({
+    tasks: list(shape({
+      key: task, title, status: one(statuses), priority, due: orNull(day()), assignees, project: orNull(shape({ key: key("project"), name: text(100) })), parents: list(text(limits.title), limits.levels),
+      ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])), run: orNull(one(["working", "waiting", "failed"])),
+    }), 500),
+    more,
+  }),
+  replaces: ["team/orbit-identity/operation/workspace.query", "personal/orbit-personal/operation/workspace.query"],
+  example: { input: { filters: { next: [true] } } },
+});
+
+const deletedBy = shape({ person, agent: orNull(agent) });
+const inTrash = shape({
+  key: task, title: text(limits.title), status: one(statuses), revision: text<Revision>(1_600, { zh: "恢复时作为 expect 交回", en: "Give it back as expect when you restore it" }), at: orNull(moment({ zh: "删除的时间", en: "When it was deleted" })),
+  by: orNull(deletedBy, { zh: "谁删除的；个人空间里由本人删除的不写", en: "Who deleted it; null in a personal workspace unless it was an agent" }),
+  parent: orNull(task, { zh: "同一次删除的父任务", en: "Its parent, if that was deleted in the same step" }),
+  along: list(shape({ key: task, revision: text<Revision>(1_600) }), limits.atOnce, { zh: "同一次删除的子任务，可以一起恢复", en: "Subtasks deleted in the same step, which can come back with it" }),
+  stays: list(shape({ key: task, title: text(limits.title) }), limits.atOnce, { zh: "同一次删除、但不能一起恢复的子任务", en: "Subtasks deleted in the same step that can’t come back with it" }),
+  may: flag({ zh: "调用者可以恢复", en: "The caller may restore it" }),
+});
+export type InTrash = Of<typeof inTrash>;
+export const listDeleted = operation({
+  id: "task.list-deleted", feature: "task.delete", does: "read", agent: "may",
+  name: { zh: "查看回收站", en: "List deleted tasks" },
+  what: { zh: "列出已删除的任务，最近删除的在先，写明何时、由谁删除。一起删除的任务不会分到两页，所以一页可能多于或少于 limit。", en: "The deleted tasks, the latest first, with when and by whom. Tasks that were deleted together are never split between two pages, so a page may hold more or fewer than limit." },
+  input: shape({ limit: maybe(whole(1, limits.trash)), after }),
+  output: shape({ tasks: list(inTrash, limits.trash), more }),
+});
+const deletedPlace = shape({ key: task, title: text(limits.title), parent: orNull(task), project: orNull(key("project")), beforeMove: orNull(key("project")) });
+export type DeletedPlace = Of<typeof deletedPlace>;
+export const deletedPlaces = operation({
+  id: "task.deleted-places", feature: "task.delete", does: "read", agent: "may",
+  name: { zh: "已删除的任务原来在哪里", en: "Where deleted tasks stood" },
+  what: { zh: "回收站里有多少项，以及现有任务仍然指向的那些原来在哪里。", en: "How many are in the trash, and where those stood to which a remaining task still points." },
+  input: shape({}),
+  output: shape({ all: whole(0, 1_000_000), places: list(deletedPlace, limits.places) }),
+});
+
+const about = { of: tasks } as const;
+export const created = event({ id: "task.created", feature: "task.create", name: { zh: "新任务", en: "New task" }, ...about, is: "created" });
+export const updated = event({ id: "task.updated", feature: "task.edit", name: { zh: "任务已修改", en: "Task changed" }, ...about, is: "changed" });
+export const moved = event({ id: "task.moved", feature: "task.parent", name: { zh: "任务已移动", en: "Task moved" }, ...about, is: "changed", fields: ["parent"] });
+export const submitted = event({ id: "task.submitted", feature: "task.acceptance", name: { zh: "任务待验收", en: "Task awaits acceptance" }, ...about, is: "changed", to: { status: ["in-review"] } });
+export const finished = event({ id: "task.finished", feature: "task.status", name: { zh: "任务已完成", en: "Task finished" }, ...about, is: "changed", to: { status: ["done"] } });
+export const deleted = event({ id: "task.deleted", feature: "task.delete", name: { zh: "任务已删除", en: "Task deleted" }, ...about, is: "deleted" });
+export const restored = event({ id: "task.restored", feature: "task.delete", name: { zh: "任务已恢复", en: "Task restored" }, ...about, is: "restored" });
+
+export class TieSources {
+  readonly #sources = new Map<string, TieSource>();
+  readonly #changes = new Set<() => void>();
+
+  constructor(watch: Watch) {
+    watch.items(ties, items => {
+      this.#sources.clear();
+      for (const { data, code } of items) if (code) this.#sources.set(data.kind, code);
+      for (const changed of this.#changes) changed();
+    });
+  }
+
+  read(key: string, look: Look) { return this.#sources.get(key.split(":", 1)[0]!)?.read(key, look); }
+
+  reader(look: Look) {
+    const byKind = new Map([...this.#sources].map(([kind, source]) => [kind, source.forIndex?.(look) ?? ((key: string) => source.read(key, look))]));
+    return (key: string) => byKind.get(key.split(":", 1)[0]!)?.(key);
+  }
+
+  watch(stay: Stay, refresh: () => void): Stop {
+    let stops: Stop[] = [];
+    const bind = () => {
+      for (const stop of stops) stop();
+      stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
+      refresh();
+    };
+    this.#changes.add(bind);
+    bind();
+    return () => { this.#changes.delete(bind); for (const stop of stops) stop(); };
+  }
+}
+
+export interface TieSource {
+  read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
+  forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
+  /** Without this the source is read again only when a task changes. */
+  watch?(stay: Stay, refresh: () => void): Stop;
+}
+export const ties = point<{ readonly kind: "decision" | "review" | "github" }, TieSource>({ id: "task.ties", eager: true, feature: "task.prerequisites", name: { zh: "任务可以等待什么", en: "What a task can wait for" } });
+
+export interface Beside {
+  threads?(task: TaskKey, eye: Eye): Promise<readonly { readonly key: ThreadKey; readonly open: boolean }[]>;
+  runs?(tasks: readonly TaskKey[], look: Look): ReadonlyMap<TaskKey, readonly { readonly key: RunKey; readonly state: RunState | "ended" }[]>;
+  readable?(tasks: readonly TaskKey[], eye: Eye): Promise<ReadonlyMap<TaskKey, string>>;
+}
+export const beside = point<Record<never, never>, Beside>({ id: "task.beside", feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
+
+export const steps = {
+  plan: { zh: "安排", en: "Plan", from: taskRights["plan"].from, by: updateTask }, start: { zh: "开始", en: "Start", from: taskRights["start"].from, by: updateTask },
+  pause: { zh: "暂停", en: "Pause", from: taskRights.pause.from, by: updateTask },
+  submit: { zh: "提交验收", en: "Submit for acceptance", from: taskRights["submit"].from, by: submitTask }, finish: { zh: "完成", en: "Done", from: taskRights["finish"].from, by: finishTask },
+  accept: { zh: "验收通过", en: "Accept", from: taskRights["accept"].from, by: finishTask }, "accept-again": { zh: "再次验收", en: "Accept again", from: taskRights["accept-again"].from, by: finishTask },
+  "send-back": { zh: "退回", en: "Send back", from: taskRights["send-back"].from, by: updateTask }, "put-off": { zh: "放回待规划", en: "Put off", from: taskRights["put-off"].from, by: updateTask },
+  cancel: { zh: "取消任务", en: "Cancel task", from: taskRights["cancel"].from, by: cancelTask }, reopen: { zh: "重新打开", en: "Reopen", from: taskRights["reopen"].from, by: reopenTask },
+} as const satisfies Record<string, Name & { readonly from: readonly (Status | "archived" | "deleted")[]; readonly by: { readonly id: string } }>;
+
+const on = itemKind("task");
+const f = tasks.fields, givenTo = each(assignee, limits.members, one => one.person + (one.to === "agent" ? "/" + one.agent : ""), f.assignees.says);
+export const taskItem = on.item({
+  name: { zh: "任务", en: "Task" }, icon: "circle-check",
+  fields: {
+    title: on.field(f.title, { name: taskFields.title, in: "title", write: ({ key, revision }, title) => act(updateTask, { tasks: [key], set: { title: title ?? "" } }, [revision]) }),
+    project: on.field(f.project, { name: taskFields.project, in: "path", make: { act: name => act(createProject, { name }, []), made: ({ project }: Of<typeof createProject.output>) => project }, write: ({ key, revision }, project) => act(moveTask, { tasks: [key], project }, [revision]) }),
+    parent: on.field(f.parent, { name: taskFields.parent, in: "path", write: ({ key, revision }, parent) => act(moveTask, { tasks: [key], parent }, [revision]) }),
+    assignees: on.field(givenTo, { name: taskFields.assignees, alone: solo.assignees, in: "sentence", empty: { zh: "还没有人", en: "nobody yet" }, fits: (all, workspace) => workspace === "team" || all.every(one => one.to === "agent"), write: ({ key }, { add, remove }) => act(assignTask, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+    due: on.field(f.due, { name: taskFields.due, in: "sentence", empty: { zh: "没有截止日期", en: "no due date" }, write: ({ key, revision }, due) => act(updateTask, { tasks: [key], set: { due } }, [revision]) }),
+    priority: on.field(f.priority, { name: taskFields.priority, in: "facts", write: ({ key, revision }, priority) => act(updateTask, { tasks: [key], set: { priority: priority ?? "none" } }, [revision]) }),
+    tags: on.field(f.tags, { name: taskFields.tags, in: "facts", write: ({ key }, tags) => act(updateTask, { tasks: [key], set: { tags } }, []) }),
+    start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
+    estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
+    acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
+    askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
+    description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
+    prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
+    related: on.field(f.related, { name: taskFields.related, in: "rows" }),
+    editing: on.field(f.editing, { name: taskFields.editing, in: "advanced", for: "team", empty: { zh: "整个团队", en: "The whole team" }, write: ({ key, revision }, editing) => act(setPermission, { tasks: [key], editing: editing ?? "team" }, [revision]) }),
+    editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+  },
+  sentences: [
+    { for: "team", has: ["due"], words: { zh: "{state}，{assignees}负责，{due}截止。", en: "{state}, done by {assignees}, due {due}." } },
+    { for: "team", words: { zh: "{state}，{assignees}负责，{due}。", en: "{state}, done by {assignees}, {due}." } },
+    { has: ["assignees", "due"], words: { zh: "{state}，交给 {assignees}，{due}截止。", en: "{state}, given to {assignees}, due {due}." } },
+    { has: ["assignees"], words: { zh: "{state}，交给 {assignees}，{due}。", en: "{state}, given to {assignees}, {due}." } },
+    { has: ["due"], words: { zh: "{state}，{due}截止。", en: "{state}, due {due}." } },
+    { words: { zh: "{state}，{due}。", en: "{state}, {due}." } },
+  ],
+  parts: {
+    description: on.part({ name: taskFields.description, place: "main", order: 100, as: "text", empty: { zh: "写下具体要求，以及怎样算完成", en: "Say what exactly, and how one knows that it is done" } }),
+    subtasks: on.part({
+      name: other["subtasks"]!, place: "main", order: 200, as: "rows",
+      add: {
+        name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
+        chosen: ({ key }, one, rank) => act(moveTask, { tasks: [one.key], parent: key, rank }, [one.revision]),
+      },
+      move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
+    }),
+    prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
+      name: { zh: "它在等", en: "It waits for" }, place: "beside", order: 100, as: "rows",
+      add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { prerequisites: { add: [one.key] } } }, []) },
+      move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
+    }),
+    dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "beside", order: 110, as: "rows" }),
+    related: on.part<Related extends Key<infer K> ? K : never>({
+      name: taskFields.related, place: "beside", order: 120, as: "rows",
+      add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { related: { add: [one.key] } } }, []) },
+    }),
+  },
+  creates: {
+    by: createTask, name: { zh: "新任务", en: "New task" }, needs: ["title"], missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
+    states: { field: "status", options: { todo: statuses.todo, backlog: statuses.backlog, "in-progress": statuses["in-progress"] }, normal: "todo" },
+    act: (values: Of<typeof createTask.input>) => act(createTask, values, []), made: ({ tasks }: Written) => tasks[0]!,
+  },
+});
+
+export const taskModule = contract({
+  id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
+
+  needs: [detailModule], collections: [tasks], reads: [projects],
+  operations: {
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
+    updateTask,
+  },
+  events: [created, deleted, finished, moved, restored, submitted, updated],
+  points: [
+
+    beside, ties,
+  ],
+  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  labels: {
+    ...taskFields, ...other,
+    askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },
+    editing: { ...taskFields.editing, feature: "task.permission" }, editors: { ...taskFields.editors, feature: "task.permission" },
+    assignees: solo.assignees, "team-assignees": { ...taskFields.assignees, feature: "task.permission" }, "solo-assign": solo.assign,
+    ready: { zh: "可开始", en: "Ready" }, overdue: { zh: "逾期", en: "Overdue" }, dependents: { zh: "后续", en: "Dependents" }, checklist: { zh: "清单", en: "Checklist" }, belongs: { zh: "归属", en: "Belongs to" },
+    "waits-for": { zh: "等待“{title}”完成", en: "Waits for {title}" }, "waits-until": { zh: "等到 {day}", en: "Waits until {day}" }, "waits-not-here": { zh: "等待还没到这台设备的内容", en: "Waits for something that isn't here yet" },
+    "waits-circle": { zh: "互相放到了对方下面，请选择", en: "Each was put below the other: choose" }, "waits-acceptance": { zh: "等待 {person} 验收", en: "Waits for {person} to accept" },
+    "accepted-by": { zh: "{person} 已验收", en: "Accepted by {person}" }, "accepted-for": { zh: "{person} 代 {other} 验收", en: "Accepted by {person} for {other}" },
+    "changed-since": { zh: "验收后又改了{fields}", en: "Changed since it was accepted: {fields}" }, "undo-kept": { zh: "说明后来又改过，所以保留了子任务“{title}”，步骤没有丢。", en: "The description was changed since, so the subtask “{title}” stays and its step isn't lost." }, "made-task": { zh: "已转为任务", en: "Now a task" },
+  },
+  skill: {
+    zh: "先用 task.get 看任务全貌，修改时把 revision 作为 expect 交回。自己计划的步骤写成说明里的复选框，不要建成任务；只有需要别人单独负责或等待的部分才用 task.split。做完用 task.submit，由人验收。取消、重新打开、归档、删除和恢复要先得到同意。",
+    en: "Read the whole task with task.get and give its revision back as expect when you change it. Write the steps that you plan for yourself as checkboxes in the description, not as tasks; use task.split only for parts that somebody else does or something waits for. When you are finished use task.submit; a person accepts. Canceling, reopening, archiving, deleting and restoring need a yes first.",
+  },
+});
+
+export type TaskPatch = Patch<typeof tasks>;

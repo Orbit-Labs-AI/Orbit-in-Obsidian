@@ -1,0 +1,38 @@
+# 模块 `detail`
+
+[English](README.md) | 简体中文
+
+不论从哪里点开，条目都在同一个弹窗里打开。新条目用的是同一页，只是空白。模块要给出什么，它的条目才能在这里打开，写在[契约](../../contracts/detail.ts)里；任务是[第一个例子](../../contracts/task.ts)（`taskItem`），代码在 [`task/page.ts`](../task/page.ts)。
+
+## 它做什么
+
+- `detail.open` 显示一个条目；给出某个部分时停在那里，并带上它在列表里的前后各条，供上一条、下一条使用。使用者正在看别的内容时，Agent 只能提示，不能替他打开。
+- `detail.open-new` 显示某个操作的空白页，例如 `task.create`。它只接受空白页会显示、该操作也接受的内容，其余的会指名拒绝。每张空白页把自己的文字和发送用的键保存在这台设备上，归作者和工作区所有，直到条目建好。设置 `creates.stays` 后，弹窗会停在刚保存的条目上，新建提示里有**撤销**。不设置时，空白页会关闭。
+- 两台设备互不知情时写下的两个版本会一起显示在页面上，并说明是谁、什么时候写的。选择通过 `ops.resolve-conflict` 提交，依据的是当时显示的版本。对于结构化字段，`ItemCode.version` 可以提供各个版本的文字。无法显示的值不能选择。
+- 一直开着的小窗保留打开时的值和版本。中途有变化会说明，并重新询问。
+- 带有 `says` 或 `along` 的步骤总是先询问。带 `destroys` 的步骤排在全部操作的最后，按钮为红色。已删除的条目打开后显示最后的内容、何时由谁删除，以及用来恢复的步骤。
+- 设备存不下刚写的内容时，弹窗在关闭前先问一次。
+- `detail.showing` 告诉后面的列表正在显示哪一条；`open: false` 时说明焦点回到哪一行。
+
+## 模块怎样加入一种条目
+
+1. 在模块的契约里用 `itemKind("lamp")` 描述页面：`field`、`part`、`item`。控件由记录的类型决定。用 `addLabel` 为补充信息的菜单命名。画不出来的页面在加载模块时就会被拒绝。
+2. 把它交出去：`give(items, { id: "lamp.item", feature: "detail.item", data: lampItem })`。
+3. 代码用 `ItemNow` 回答：字段的值、文字、路径、状态、提示，以及这个人现在能做的步骤。
+4. 每一处修改都用 `act(operation, input, expect)` 完成。`expect` 是页面上显示过的版本。权限和状态仍由记录的所有者决定。
+5. 在测试里把每个字段设一次、清一次，再读记录核对。
+
+模块也可以通过 `detail.parts` 给别的条目加上一个部分。
+
+## 测试
+
+```sh
+node --test Obsidian/orbit/test/modules/detail/rules.test.ts
+node --test Obsidian/orbit/test/modules/detail/desk.test.ts
+node --test Obsidian/orbit/test/modules/detail/page.test.ts
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES judged
+node Obsidian/orbit/test/modules/detail/detail.app.check.ts PICTURES phone
+```
+
+第三个在 Chrome 里打开页面，用的是真实内核和普通输入框。最后三个需要 Obsidian 桌面版和隔离的库：真实的输入框，包括 Obsidian 被强行结束之后；交给 Agent、退回、验收和在两个版本之间选择；以及模拟手机上的页面。

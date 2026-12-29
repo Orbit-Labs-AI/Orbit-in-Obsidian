@@ -1,0 +1,145 @@
+@layer orbit.parts {
+  .orbit-plain-field {
+    min-inline-size: 0;
+  }
+
+  .orbit-plain-field-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-plain-field-row[data-kind="slider"] {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .orbit-plain-field-lead {
+    flex: none;
+    display: inline-flex;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-plain-field-input {
+    flex: 1 1 6em;
+    min-inline-size: 0;
+    min-block-size: var(--orbit-target);
+    padding-block: 4px;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    line-height: 1.5;
+  }
+
+  .orbit-plain-field-input:focus-visible {
+    outline: none;
+  }
+
+  .orbit-plain-field-input::placeholder,
+  .orbit-plain-field-area::placeholder {
+    color: var(--orbit-soft);
+    opacity: 1;
+  }
+
+  .orbit-plain-field-row[data-mono] > .orbit-plain-field-input {
+    font-family: var(--font-monospace);
+    font-size: max(16px, calc(var(--orbit-text) * 0.9375));
+  }
+
+  .orbit-plain-field-row[data-numeric] > .orbit-plain-field-input {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input {
+    flex: 0 0 4.5em;
+    text-align: end;
+    border-block-end: 1px solid var(--orbit-edge);
+  }
+
+  .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input:focus-visible {
+    border-block-end-color: var(--orbit-here);
+    box-shadow: 0 1px 0 var(--orbit-here);
+  }
+
+  .orbit-plain-field-range-wrap {
+    flex: 1 1 8em;
+    display: flex;
+    align-items: center;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-plain-field-range {
+    inline-size: 100%;
+    block-size: var(--orbit-target);
+    accent-color: var(--orbit-here);
+    cursor: pointer;
+    appearance: auto;
+  }
+
+  .orbit-plain-field-clear {
+    flex: none;
+    display: inline-flex;
+  }
+
+  .orbit-plain-field-unit {
+    flex: none;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-plain-field-keychain {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-block-start: 4px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+  }
+
+  .orbit-plain-field-keychain > .orbit-icon {
+    align-self: center;
+    font-size: 0.9em;
+  }
+
+  .orbit-plain-field-code-wrap {
+    display: grid;
+    gap: 4px;
+    border: 1px solid var(--orbit-edge);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+  }
+
+  .orbit-plain-field-code-wrap:focus-within {
+    border-color: var(--orbit-here);
+  }
+
+  .orbit-plain-field-code-bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 2px;
+    padding: 2px 6px 0;
+    border-block-end: 1px solid var(--orbit-line);
+  }
+
+  .orbit-plain-field-area {
+    inline-size: 100%;
+    min-block-size: 6em;
+    max-block-size: 16em;
+    padding: 6px 10px;
+    font-family: var(--font-monospace);
+    font-size: max(16px, calc(var(--orbit-text) * 0.9));
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .orbit-plain-field-area:focus-visible {
+    outline: none;
+  }
+
+  .orbit-plain-field-code-wrap:not([data-wrap]) > .orbit-plain-field-area {
+    white-space: pre;
+    overflow-x: auto;
+  }
+}

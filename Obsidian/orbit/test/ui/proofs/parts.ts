@@ -6,6 +6,19 @@ import { openIt, view } from "./dialog.ts";
 
 declare const orbit: Bench;
 
+/** Groups that share nothing, so that they run side by side: all examples at rest, each part of the stock in one quarter however many come, and what each press opens. */
+const FIFTY: readonly { readonly name: string; readonly parts: readonly string[]; readonly half: 0 | 1 | null; readonly quarter?: number }[] = [
+  ...[0, 1, 2, 3].map(quarter => ({ name: `at rest, part ${quarter + 1} of 4`, parts: [], half: null, quarter })),
+  { name: "dialogs, one half", parts: ["dialog"], half: 0 },
+  { name: "dialogs, the other half", parts: ["dialog"], half: 1 },
+  { name: "menus, one half", parts: ["menu"], half: 0 },
+  { name: "menus, the other half", parts: ["menu"], half: 1 },
+  { name: "slips", parts: ["popover", "tooltip", "button", "unfolding-action"], half: null },
+  { name: "fields that open a list", parts: ["picker", "date-field"], half: null },
+  { name: "questions and messages", parts: ["confirm", "toast", "foot-line"], half: null },
+  { name: "states that offer a way on", parts: ["empty-state", "failed-state"], half: null },
+];
+
 export const parts: readonly Proof[] = [
   { name: "the Close label leaves the Move control reachable", async run({ screen }) {
     await screen.run(view);
@@ -139,10 +152,11 @@ export const parts: readonly Proof[] = [
     assert.equal(seen.errors.length, 3);
     assert.ok(seen.errors.every(msg => /must not be empty/.test(msg)), JSON.stringify(seen.errors));
   } },
-  { name: "every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language", async run({ screen }) {
-    const check = await screen.run(async () => {
+  ...[0, 1, 2, 3].map((part): Proof => ({ name: `every example in stock renders non-empty accessible names, non-empty disabled reasons, and changes text with language, part ${part + 1} of 4`, async run({ screen }) {
+    const count = await screen.run(() => orbit.stock.length), check: string[] = [];
+    for (let index = part; index < count; index += 4) check.push(...await screen.run(async (at: number) => {
       const problems: string[] = [];
-      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
+      const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       const accessibleName = (el: Element): string => {
         const labelled = el.getAttribute("aria-labelledby");
         if (labelled) return labelled.split(/\s+/).map(id => el.ownerDocument.getElementById(id)?.textContent ?? "").join(" ").trim();
@@ -166,7 +180,7 @@ export const parts: readonly Proof[] = [
         }
       };
       const snapshot = (root: Element) => (root.textContent ?? "").replace(/\s+/g, " ").trim();
-      for (const { declaration, examples } of orbit.stock) {
+      for (const { declaration, examples } of orbit.stock.slice(at, at + 1)) {
         let changedForPart = false;
         for (let index = 0; index < examples.length; index += 1) {
           const example = examples[index]!;
@@ -192,9 +206,9 @@ export const parts: readonly Proof[] = [
       }
       orbit.speak("zh");
       return problems;
-    });
+    }, index));
     assert.deepEqual(check, []);
-  } },
+  } })),
   { name: "mount takes kernel (screen, stay) for views, dialogs and settings parts, updates by subscription, and ends with its module", async run({ screen }) {
     const result = await screen.run(async () => {
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 20)));
@@ -332,15 +346,45 @@ export const parts: readonly Proof[] = [
     assert.deepEqual(result.afterSettingsStop, [0, 0]);
     assert.deepEqual(result.abortedState, [0, 0, 0]);
   } },
-  { name: "after fifty times open and closed the engine holds nothing more, for every example", async run({ screen }) {
-    const once = () => screen.run(async () => {
-      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"));
+  ...FIFTY.map(({ name, parts, half, quarter = null }): Proof => ({ name: `after fifty times open and closed the engine holds nothing more, for every example: ${name}`, async run({ screen }) {
+    const once = () => screen.run(async (groups: readonly (readonly string[])[], parts: readonly string[], half: number | null, quarter: number | null) => {
+      const pressed = [...new Set(orbit.stock.filter(({ declaration, examples }) => declaration.id === "tooltip" || examples.some(({ press }) => press)).map(({ declaration }) => declaration.id))];
+      if (pressed.some(id => !groups.flat().includes(id))) throw new Error(`no group opens ${pressed.filter(id => !groups.flat().includes(id))}`);
+      const gallery = orbit.openGallery(orbit.host, orbit.box("all", "width:800px"), quarter === null ? parts : orbit.stock.filter((_, index) => index % 4 === quarter).map(({ declaration }) => declaration.id));
       const frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
       await frame();
-      for (const shelf of gallery.shelves) if (shelf.example.press && shelf.part === "dialog") { shelf.element.querySelector("button")!.click(); await frame(); document.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action:last-of-type")!.click(); await frame(); }
+      for (const shelf of quarter === null ? gallery.shelves : []) if ((shelf.example.press || shelf.part === "tooltip") && (half === null || shelf.index % 2 === half)) {
+        shelf.element.querySelector<HTMLElement>("button, [role=button], [role=note]")!.click();
+        await frame();
+        for (let turn = 0; turn < 3 && document.querySelector(".orbit-layer:not([data-kind=message])"); turn += 1) { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })); await frame(); }
+      }
       gallery.end();
       orbit.clear();
-    });
+    }, FIFTY.map(({ parts }) => parts), parts, half, quarter);
     assert.deepEqual(await remains(screen, once), []);
+  } })),
+  { name: "Tooltip meets the 44 px touch target on a touch screen without overlapping neighbors", async run({ screen }) {
+    await screen.size(360, 760, true);
+    await screen.run(() => {
+      document.body.style.setProperty("--font-text-size", "20px");
+      orbit.stand("tip-touch", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", alignItems: "center", gap: "8px" } },
+        orbit.createElement(orbit.Tooltip, { says: ["说明文字", "Explanation text"] }, orbit.createElement(orbit.Chip, { label: ["详情", "Details"] })),
+        orbit.createElement(orbit.Chip, { label: ["相邻", "Neighbor"] }),
+      ), "width:328px;padding:8px");
+    });
+    await screen.rest(50);
+    const geo = await screen.run(() => {
+      const tip = document.querySelector<HTMLElement>("#tip-touch .orbit-tooltip")!;
+      const chips = document.querySelectorAll<HTMLElement>("#tip-touch .orbit-chip");
+      const tr = tip.getBoundingClientRect(), nr = chips[1]!.getBoundingClientRect();
+      return {
+        w: Math.round(tr.width),
+        h: Math.round(tr.height),
+        overlapsNeighbor: tr.right > nr.left + 0.5,
+      };
+    });
+    await screen.run(() => { document.body.style.removeProperty("--font-text-size"); });
+    assert.ok(geo.h >= 44 && geo.w >= 44, `Tooltip touch target must be >= 44 px: ${JSON.stringify(geo)}`);
+    assert.equal(geo.overlapsNeighbor, false, `Tooltip must not overlap neighbor: ${JSON.stringify(geo)}`);
   } },
 ];

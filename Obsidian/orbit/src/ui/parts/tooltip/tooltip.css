@@ -1,0 +1,15 @@
+@layer orbit.parts {
+  .orbit-tooltip {
+    cursor: help;
+  }
+
+  @media (hover: none) {
+    .orbit-tooltip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: var(--orbit-target);
+      min-block-size: var(--orbit-target);
+    }
+  }
+}

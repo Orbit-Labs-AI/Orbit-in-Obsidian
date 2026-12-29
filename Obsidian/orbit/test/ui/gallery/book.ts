@@ -48,7 +48,7 @@ export const Book = component({
             e("h1", "title", ui.say(["从引入到显示，整段可以照抄", "From the import to the page, ready to copy"])),
             e("p", "purpose", ui.say(["这一段就是下面显示的东西，项目每次检查类型时都会查它。在模块里把最后一行换成 mount(screen, stay, surface => …)，状态就来自 surface.live 和 surface.setting。", "This is the source of what stands below it, and every type check of the project covers it. In a module the last line is mount(screen, stay, surface => …), and the state comes from surface.live and surface.setting."])),
             createElement(Native, { key: language.value, mount: (element, life) => { const shown = openWhole(ui.host, element); life.own(shown.end); } }),
-            createElement("pre", { class: "orbit gallery-code gallery-code-whole" }, whole)) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(",")); life.own(() => shown.end()); } }))));
+            createElement("pre", { class: "orbit gallery-code gallery-code-whole" }, whole)) : createElement(Native, { key: `${page.value} ${language.value}`, mount: (element, life) => { const shown = openGallery(ui.host, element, page.peek().split(","), true); life.own(() => shown.end()); } }))));
   };
 });
 /** The looks without their two modes, which are a word of their own. */

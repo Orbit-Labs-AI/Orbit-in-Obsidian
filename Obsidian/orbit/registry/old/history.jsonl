@@ -1,0 +1,11 @@
+{"old":"discuss/history.comment-markers","to":"history.comment-versions"}
+{"old":"discuss/history.highlight-diff","to":"history.highlight-diff"}
+{"old":"discuss/history.late-edits","to":"history.since-last-look"}
+{"old":"discuss/history.note-changes","to":"history.note-timeline","why":"Team Changes view and Personal Note history command merge into one Edit history view across all available sources."}
+{"old":"settings/history.personal-history-entry","to":"history.note-timeline","why":"Team Changes view and Personal Note history command merge into one Edit history view across all available sources."}
+{"old":"store/history.comment-versions","to":"history.comment-versions"}
+{"old":"store/history.git","to":"history.git-source","why":"Separate Team and Personal Git history readers become one."}
+{"old":"store/history.page","to":"history.note-timeline","why":"Team Changes view and Personal Note history command merge into one Edit history view across all available sources."}
+{"old":"store/history.sync-and-recovery","to":"history.sync-and-recovery-source"}
+{"old":"store/history.task-changes","to":"history.task-changes","why":"Event-sourced tasks record their own history directly while manual edits to note mentions continue to be observed."}
+{"old":"sync/history.sync-versions","to":"history.sync-and-recovery-source"}

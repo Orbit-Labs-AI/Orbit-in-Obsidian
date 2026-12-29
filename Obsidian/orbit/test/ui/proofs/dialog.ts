@@ -21,6 +21,8 @@ const there = () => document.querySelector(".orbit-dialog") !== null;
 const title = () => document.querySelector<HTMLInputElement>(".orbit-dialog input")?.value;
 const news = () => document.querySelector(".orbit-dialog-news")?.textContent ?? null;
 const frame = () => { const { left, top, width, height } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [left, top, width, height].map(Math.round) as [number, number, number, number]; };
+const SIGN = ".orbit-dialog-move .orbit-unfolding-action";
+const keysTold = () => [...document.querySelectorAll(".orbit-layer[data-kind=hint]:not([data-leaving])")].filter(hint => hint.textContent!.includes("Shift")).length;
 /** A place on the cover, beside every dialog. */
 const beside = (screen: Screen) => screen.run(() => ({ x: 5, y: innerHeight - 10 }));
 const write = async (screen: Screen, text: string) => { await screen.run(() => { const input = document.querySelector<HTMLInputElement>(".orbit-dialog input")!; input.focus(); input.select(); }); await screen.type(text); };
@@ -34,7 +36,7 @@ export const dialog: readonly Proof[] = [
     await screen.run(view);
     await openIt(screen);
     assert.equal(await screen.run(title), "Mine");
-    assert.match(await screen.run(news) ?? "", /somebody has changed/i);
+    assert.match(await screen.run(news) ?? "", /Somebody has also changed “Title”/);
   } },
   { name: "what was typed survives Escape, a press outside and the end of its view", async run({ screen }) {
     const ways: Record<string, () => Promise<unknown>> = {
@@ -83,8 +85,8 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([await screen.run(there), await screen.run(() => writes.sent.length)], [false, 1]);
     await screen.run(() => { writes.fail!(new Error("offline")); });
     await screen.rest(50);
-    assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=message]")?.textContent), "没有保存成功：offline。输入的内容还留着。 重新打开");
-    await screen.click(await screen.at(".orbit-layer[data-kind=message] .orbit-button"));
+    assert.equal(await screen.run(() => document.querySelector(".orbit-toast-text")?.textContent), "没有保存成功：offline。输入的内容还留着。");
+    await screen.click(await screen.at(".orbit-toast .orbit-button"));
     await screen.rest(60);
     assert.equal(await screen.run(title), "Closed while writing");
     await screen.key("Meta+Enter");
@@ -128,14 +130,14 @@ export const dialog: readonly Proof[] = [
     await other("Old", "Lin", "By Ada");
     assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], []]);
     await other("Theirs", "Ada", "By Ada");
-    const both = (text: string) => `别人也改了你正在写的内容，现在是：${text}用我的用对方的`;
-    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("Theirs"), both("Ada")]]);
+    const both = (name: string, text: string) => `别人也改了“${name}”，现在是：${text}用我的用对方的`;
+    assert.deepEqual([await fields(), await lines()], [["Mine", "Me", "By Ada"], [both("title", "Theirs"), both("owner", "Ada")]]);
     await screen.key("Meta+Enter");
     await screen.rest(30);
     assert.deepEqual([await written(), (await lines())[0], await screen.run(there)], [[], "先选好用哪一份，再保存。", true]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 0));
     await screen.rest(30);
-    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("Ada")]);
+    assert.deepEqual(await lines(), ["先选好用哪一份，再保存。", both("owner", "Ada")]);
     await screen.click(await screen.at(".orbit-dialog-choice .orbit-button", 1));
     await screen.rest(30);
     assert.deepEqual([await fields(), await lines()], [["Mine", "Ada", "By Ada"], []]);
@@ -147,7 +149,7 @@ export const dialog: readonly Proof[] = [
     await screen.run(view);
     await openIt(screen);
     await write(screen, "First");
-    await screen.click(await screen.at(".orbit-dialog-foot .orbit-button"));
+    await screen.click(await screen.at(".orbit-dialog-foot [data-tone=main]"));
     await write(screen, "Second");
     await screen.run(() => { writes.finish!(); });
     await screen.rest(50);
@@ -192,6 +194,47 @@ export const dialog: readonly Proof[] = [
     assert.ok(small[0] >= 0 && small[1] >= 0 && small[0] + small[2] <= 700 && small[1] + small[3] <= 420, JSON.stringify(small));
     await screen.key("Escape");
   } },
+  { name: "the sign with four arrows moves the dialog when it is dragged, the arrow keys move it too, and a press alone explains the keys", async run({ screen }) {
+    await screen.run(view);
+    await openIt(screen);
+    const start = await screen.run(frame), sign = await screen.at(SIGN), moved = async () => (await screen.run(frame)).map((value, index) => value - start[index]!);
+    await screen.drag(sign, { x: sign.x - 90, y: sign.y + 60 });
+    assert.deepEqual([await moved(), await screen.run(keysTold)], [[-90, 60, 0, 0], 0]);
+    await screen.drag(await screen.at(SIGN), { x: sign.x, y: sign.y }, { drop: false });
+    await screen.key("Escape");
+    await screen.mouse("mouseReleased", sign);
+    assert.deepEqual([await moved(), await screen.run(there)], [[-90, 60, 0, 0], true], "Escape takes back only the drag");
+    for (const told of [1, 0]) { await screen.click(await screen.at(SIGN)); await screen.rest(60); assert.deepEqual([await screen.run(keysTold), await moved()], [told, [-90, 60, 0, 0]]); }
+    await screen.run((sign: string) => { document.querySelector<HTMLElement>(sign)!.focus(); }, SIGN);
+    await screen.key("ArrowRight"); await screen.key("Shift+ArrowDown");
+    assert.deepEqual(await moved(), [-74, 60, 0, 16]);
+    await screen.key("Enter");
+    assert.equal(await screen.run(keysTold), 1);
+    await screen.key("Escape"); await screen.key("Escape");
+    assert.equal(await screen.run(there), false);
+  } },
+  { name: "the sign and the head are dragged by a finger, and a tap on the sign explains the keys", async run({ screen }) {
+    await screen.size(1100, 800, true);
+    await screen.run(view);
+    await screen.run(() => { document.querySelector<HTMLElement>("#view .orbit-unfolding-action")!.click(); });
+    await screen.rest(80);
+    const pull = async (from: { x: number; y: number }) => {
+      const before = await screen.run(frame);
+      await screen.touch("touchStart", from);
+      for (let step = 1; step <= 5; step += 1) await screen.touch("touchMove", { x: from.x - 8 * step, y: from.y + 6 * step });
+      await screen.touch("touchEnd");
+      await screen.rest(60);
+      return (await screen.run(frame)).map((value, index) => value - before[index]!);
+    };
+    const [left, top] = await screen.run(frame);
+    assert.deepEqual([await pull({ x: left + 160, y: top + 20 }), await pull(await screen.at(`${SIGN} .orbit-icon`)), await screen.run(keysTold)], [[-40, 30, 0, 0], [-40, 30, 0, 0], 0]);
+    const at = await screen.at(`${SIGN} .orbit-icon`);
+    await screen.touch("touchStart", at);
+    await screen.touch("touchEnd");
+    await screen.rest(60);
+    assert.equal(await screen.run(keysTold), 1);
+    await screen.key("Escape"); await screen.key("Escape");
+  } },
   { name: "a text selected with the pointer beyond the edge does not close the dialog, a press on the cover does", async run({ screen }) {
     await screen.run(view);
     await openIt(screen);
@@ -219,9 +262,9 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { document.body.style.setProperty("--font-text-size", "24px"); });
       await screen.run(view);
       await openIt(screen);
-      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-title")!).fontSize), "24px");
+      assert.equal(await screen.run(() => getComputedStyle(document.querySelector(".orbit-dialog-text")!).fontSize), "24px");
       await write(screen, "Mine");
-      await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot .orbit-button")!.click(); });
+      await screen.run(() => { document.querySelector(".orbit-dialog-inside")!.scrollTop = 9999; document.querySelector<HTMLElement>(".orbit-dialog-foot [data-tone=main]")!.click(); });
       await screen.run(() => { writes.fail!(new Error("the connection to the shared folder was lost while the task was written")); });
       await screen.rest(60);
       const seen = (selector: string, index = 0) => screen.run((selector: string, index: number) => {
@@ -229,20 +272,20 @@ export const dialog: readonly Proof[] = [
         return { inside: left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight, hit: element.contains(hit) };
       }, selector, index);
       const size = `${width} by ${height}`;
-      assert.deepEqual(await seen(".orbit-dialog-foot .orbit-button"), { inside: true, hit: true }, size);
+      assert.deepEqual(await seen(".orbit-dialog-foot [data-tone=main]"), { inside: true, hit: true }, size);
       assert.equal(await screen.run(() => { const line = document.querySelector(".orbit-dialog-news[data-tone=danger]")!.getBoundingClientRect(), view = document.querySelector(".orbit-dialog-inside")!.getBoundingClientRect(); return line.bottom > view.top + 20 && line.top < view.bottom - 20; }), true, `the error is seen, ${size}`);
       for (const index of [0, 1, 2]) {
         await screen.at(".orbit-dialog input", index);
         assert.deepEqual(await seen(".orbit-dialog input", index), { inside: true, hit: true }, `field ${index}, ${size}`);
       }
-      assert.deepEqual(await seen(".orbit-dialog-foot .orbit-button"), { inside: true, hit: true }, `Save after scrolling, ${size}`);
+      assert.deepEqual(await seen(".orbit-dialog-foot [data-tone=main]"), { inside: true, hit: true }, `Save after scrolling, ${size}`);
       await screen.key("Escape");
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); orbit.errors.splice(0); });
     }
   } },
-  { name: "a theme that hides and moves bare elements takes nothing away from any example, open dialogs included", async run({ screen }) {
+  ...[0, 1, 2, 3].map((part): Proof => ({ name: `a theme that hides and moves bare elements takes nothing away from any example, open dialogs included, part ${part + 1} of 4`, async run({ screen }) {
     const count = await screen.run(() => orbit.stock.flatMap(({ examples }) => examples).length);
-    for (let index = 0; index < count; index += 1) {
+    for (let index = part; index < count; index += 4) {
       const pressed = await screen.run((index: number) => {
         const example = orbit.stock.flatMap(({ examples }) => examples)[index]!;
         orbit.stand("one", (ground, life) => example.draw(ground, life), "width:700px;height:300px");
@@ -262,6 +305,180 @@ export const dialog: readonly Proof[] = [
       assert.deepEqual(after, before, `example ${index}`);
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
+  } })),
+  { name: "a long thread inside a mounted root scrolls its own stream while keeping actions and composer in view at each size", async run({ screen }) {
+    const check = async (label: string) => {
+      const state = await screen.run(() => {
+        const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+        const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
+        const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
+        const actions = dialog.querySelector<HTMLElement>(".orbit-action-row")!;
+        const stream = dialog.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const foot = dialog.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const dr = dialog.getBoundingClientRect(), ar = actions.getBoundingClientRect(), fr = foot.getBoundingClientRect();
+        return {
+          streamScrollable: stream.scrollHeight > stream.clientHeight + 20,
+          bodyScrollable: body.scrollHeight > body.clientHeight + 2,
+          insideScrollable: inside.scrollHeight > inside.clientHeight + 2,
+          actionsInView: ar.top >= dr.top - 1 && ar.bottom <= dr.bottom + 1 && ar.top >= 0 && ar.bottom <= innerHeight,
+          footInView: fr.top >= dr.top - 1 && fr.bottom <= dr.bottom + 1 && fr.top >= 0 && fr.bottom <= innerHeight,
+          streamH: Math.round(stream.clientHeight),
+          streamScrollH: Math.round(stream.scrollHeight),
+          bodyH: Math.round(body.clientHeight),
+          bodyScrollH: Math.round(body.scrollHeight),
+        };
+      });
+      assert.equal(state.streamScrollable, true, `${label}: stream must scroll (${JSON.stringify(state)})`);
+      assert.equal(state.bodyScrollable, false, `${label}: dialog body must not scroll (${JSON.stringify(state)})`);
+      assert.equal(state.insideScrollable, false, `${label}: dialog inside must not scroll (${JSON.stringify(state)})`);
+      assert.equal(state.actionsInView, true, `${label}: actions must stay in view (${JSON.stringify(state)})`);
+      assert.equal(state.footInView, true, `${label}: composer must stay in view (${JSON.stringify(state)})`);
+      const pinned = await screen.run(() => {
+        const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const actions = document.querySelector<HTMLElement>(".orbit-action-row")!;
+        const foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const beforeA = Math.round(actions.getBoundingClientRect().top), beforeF = Math.round(foot.getBoundingClientRect().bottom);
+        stream.scrollTop = 0;
+        return {
+          scrolled: stream.scrollTop === 0,
+          aMoved: Math.abs(Math.round(actions.getBoundingClientRect().top) - beforeA),
+          fMoved: Math.abs(Math.round(foot.getBoundingClientRect().bottom) - beforeF),
+        };
+      });
+      assert.deepEqual(pinned, { scrolled: true, aMoved: 0, fMoved: 0 }, `${label}: head and composer stay pinned`);
+    };
+    for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(() => {
+        orbit.stand("thread-dlg", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
+          icon: "message-square", label: ["评论", "Comments"], words: "shown",
+          onPress: () => {
+            const entries = Array.from({ length: 16 }, (_, i) => ({
+              id: `c${i}`,
+              author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
+              at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
+              body: {
+                key: `c${i}`,
+                draw: (el: HTMLElement) => { el.textContent = `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll inside their stream while head and composer remain pinned.`; },
+              },
+            }));
+            orbit.openDialog(ground, life, {
+              key: "proof-thread-root",
+              title: ["讨论", "Discussion"],
+              start: {},
+              width: "medium",
+              draw: () => orbit.createElement("div", { class: "orbit orbit-root" },
+                orbit.createElement(orbit.ActionRow, {
+                  label: ["操作", "Actions"],
+                  end: orbit.createElement(orbit.Button, { icon: "check", label: ["解决", "Resolve"], onPress: () => {} }),
+                }, orbit.createElement(orbit.Button, { icon: "arrow-left", label: ["全部讨论", "All threads"], onPress: () => {} })),
+                orbit.createElement(orbit.Thread, {
+                  label: ["讨论", "Discussion"],
+                  entries,
+                  composer: {
+                    key: "reply",
+                    mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
+                      const area = el.ownerDocument.createElement("textarea");
+                      area.className = "orbit";
+                      area.rows = 2;
+                      el.append(area);
+                      own.own(() => el.replaceChildren());
+                    },
+                  },
+                }),
+              ),
+            });
+          },
+        }), "padding:20px");
+      });
+      await screen.click(await screen.at("#thread-dlg .orbit-unfolding-action"));
+      await screen.rest(120);
+      await check(`${width}x${height}`);
+      if (touch) {
+        const composerAt = await screen.at(".orbit-thread-foot textarea");
+        await screen.touch("touchStart", composerAt);
+        await screen.touch("touchEnd");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: finger tap reaches pinned composer`);
+      } else {
+        await screen.run(() => { document.querySelector<HTMLElement>(".orbit-thread-stream [data-entry]")!.focus(); });
+        await screen.key("r");
+        await screen.rest(40);
+        assert.equal(await screen.run(() => document.activeElement?.tagName), "TEXTAREA", `${width}x${height}: keyboard r reaches pinned composer`);
+      }
+      await screen.key("Escape");
+      await screen.rest(50);
+      await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
+    }
+    await screen.size(360, 780, true);
+    for (const count of [2, 200] as const) {
+      await screen.run((n: number) => {
+        orbit.stand("disc-thread", (ground, life) => orbit.createElement(orbit.UnfoldingAction, {
+          icon: "message-square", label: ["任务", "Task"], words: "shown",
+          onPress: () => {
+            const entries = Array.from({ length: n }, (_, i) => ({
+              id: `t${i}`,
+              author: { kind: "person" as const, name: "林澈" },
+              at: new Date(Date.UTC(2026, 9, 10, 9, i % 60)).toISOString(),
+              body: { key: `t${i}`, draw: (el: HTMLElement) => { el.textContent = `Task comment ${i + 1}`; } },
+            }));
+            orbit.openDialog(ground, life, {
+              key: `proof-disc-thread-${n}`,
+              title: ["任务详情", "Task detail"],
+              start: {},
+              width: "medium",
+              draw: () => orbit.createElement(orbit.Disclosure, { title: ["讨论", "Discussion"], open: orbit.state(true) },
+                orbit.createElement("div", { class: "orbit orbit-native" },
+                  orbit.createElement("div", { class: "orbit orbit-root" },
+                    orbit.createElement(orbit.Thread, {
+                      label: ["讨论", "Discussion"],
+                      entries,
+                      composer: {
+                        key: "reply",
+                        mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
+                          const area = el.ownerDocument.createElement("textarea");
+                          area.className = "orbit";
+                          area.rows = 2;
+                          el.append(area);
+                          own.own(() => el.replaceChildren());
+                        },
+                      },
+                    }),
+                  ),
+                ),
+              ),
+            });
+          },
+        }), "padding:20px");
+      }, count);
+      await screen.click(await screen.at("#disc-thread .orbit-unfolding-action"));
+      await screen.rest(120);
+      const info = await screen.run(() => {
+        const thread = document.querySelector<HTMLElement>(".orbit-dialog .orbit-thread")!;
+        const stream = thread.querySelector<HTMLElement>(".orbit-thread-stream")!;
+        const foot = thread.querySelector<HTMLElement>(".orbit-thread-foot")!;
+        const tr = thread.getBoundingClientRect(), fr = foot.getBoundingClientRect();
+        return {
+          threadH: Math.round(tr.height),
+          streamScrollable: stream.scrollHeight > stream.clientHeight + 4,
+          drawn: stream.querySelectorAll("[data-entry]").length,
+          footPinned: fr.bottom <= tr.bottom + 2 && fr.top >= tr.top,
+        };
+      });
+      if (count === 2) {
+        assert.equal(info.streamScrollable, false, `short thread in Disclosure should not scroll: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH < 360, `short thread should shrink-wrap: ${JSON.stringify(info)}`);
+      } else {
+        assert.equal(info.streamScrollable, true, `long thread in Disclosure must scroll: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH <= Math.round(780 * 0.6) + 2, `long thread bounded to ~60% viewport: ${JSON.stringify(info)}`);
+        assert.ok(info.drawn < 40, `200-entry thread in Disclosure must virtualize: ${JSON.stringify(info)}`);
+        assert.equal(info.footPinned, true, `composer pinned inside bounded thread: ${JSON.stringify(info)}`);
+      }
+      await screen.key("Escape");
+      await screen.rest(50);
+      await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
+    }
+    await screen.size(1100, 800, false);
   } },
   { name: "an open dialog that comes along into another window takes the room of that one", async run({ screen, popout }) {
     await screen.run(view);

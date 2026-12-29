@@ -18,7 +18,11 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
     "Obsidian/orbit/src/ui/styles.css": ".orbit {color: red}",
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
+    "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
+    "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
+    "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
@@ -40,11 +44,18 @@ test("the npm commands fail on broken inputs and only a successful default build
   };
 
   npm("typecheck", /Cannot find name 'process'/);
-  npm("check:boundaries", /probe\.ts: .*port\.ts: ui permits/);
+  const boundaries = npm("check:boundaries", /probe\.ts: .*port\.ts: ui permits/);
+  assert.match(boundaries, /builtin\.ts: fs: use an ES module import/);
   npm("check:budgets", /manifest\.json: .*exceed/);
   npm("build", /manifest\.json: .*exceed/);
   assert.ok(!existsSync(join(dir, "dist")));
   npm("check:docs", /broken docs/);
+
+  writeFileSync(join(dir, "src/orphan.ts"), "export const orphan = 1");
+  const unread = npm("test:changed", null, "--base", "HEAD");
+  assert.match(unread, /src\/orphan\.ts/);
+  assert.match(unread, /No Orbit tests affected/);
+  rmSync(join(dir, "src/orphan.ts"));
 
   writeFileSync(join(dir, "test/untracked.test.js"), 'throw new Error("untracked test failed")');
   const changed = npm("test:changed", /untracked test failed/, "--base", "HEAD");

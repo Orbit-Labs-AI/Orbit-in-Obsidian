@@ -1,8 +1,8 @@
-import { createElement, createRef } from "preact";
-import { component, state } from "../../component.ts";
-import { openLayer, type Layer } from "../../layers.ts";
-import { pressing } from "../../press.ts";
+import { createElement } from "preact";
+import { component } from "../../component.ts";
+import { pressing, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
+import { popover } from "../popover/popover.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
 export const Metric = component({
@@ -23,7 +23,7 @@ export const Metric = component({
     /** A part of a whole, from 0 to 1. */
     share: s.optional(s.number({ min: 0, max: 1 })),
     /** Opens the items behind this number. */
-    onPress: s.optional(s.act()),
+    onPress: s.optional(s.act<[from: From]>()),
   },
   words: { how: ["怎样算的", "How it is counted"], none: ["没有数据", "No data"] },
   role: "group",
@@ -35,19 +35,12 @@ export const Metric = component({
     none: ["还没有可算的", "Nothing to count yet"],
   },
 }, ui => {
-  const root = createRef<HTMLElement>(), open = state(false);
-  const act = pressing(ui, () => ({ onPress: () => ui.props.peek().onPress?.(), blocked: undefined }));
-  let slip: Layer | null = null;
-  const tell = () => {
-    if (slip?.open) return slip.close("closed");
-    open.value = true;
-    slip = openLayer(ui.ground, ui.life, { kind: "popover", anchor: root.current!.querySelector("button")!, draw: () => createElement("p", ui.at("how"), ui.say(ui.props.peek().how)), onClose: () => { open.value = false; } });
-    return undefined;
-  };
-  return ({ label, value, unit, change, tone, share, onPress }) => createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },
-    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: [ui.say("how"), ui.say("how")], open: open.value, onPress: tell })),
+  const tell = popover({ title: ui.words("how"), head: "heard", draw: () => createElement("p", ui.at("how"), ui.say(ui.props.value.how)) });
+  const act = pressing(ui, () => ({ onPress: from => ui.props.peek().onPress?.(from), blocked: undefined }));
+  return ({ label, value, unit, change, tone, share, onPress }) => createElement("div", { ...ui.at(), role: "group", "aria-labelledby": ui.id("label") },
+    createElement("div", ui.at("head"), createElement("span", { ...ui.at("label"), id: ui.id("label") }, ui.say(label)), createElement(UnfoldingAction, { icon: "info", label: ui.words("how"), onPress: tell })),
     value && onPress
-      ? createElement("button", { type: "button", ...ui.at("open", { busy: act.busy.value }), "aria-busy": act.busy.value ? "true" : undefined, "aria-labelledby": `${ui.id("label")} ${ui.id("value")}`, onClick: act.press },
+      ? createElement("button", { type: "button", ...ui.at("open", { busy: act.busy.value }), ...act.popup(), "aria-busy": act.busy.value ? "true" : undefined, "aria-labelledby": `${ui.id("label")} ${ui.id("value")}`, onClick: act.press },
           createElement("span", { ...ui.at("value"), id: ui.id("value") }, ui.say(value), unit && createElement("span", ui.at("unit"), " ", ui.say(unit))))
       : createElement("p", ui.at("value", { none: !value }), value ? ui.say(value) : ui.say("none"), value && unit && createElement("span", ui.at("unit"), " ", ui.say(unit))),
     share !== undefined && createElement("span", { ...ui.at("share"), role: "none" }, createElement("i", { ...ui.at("part"), style: { inlineSize: `${share * 100}%` } })),

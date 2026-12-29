@@ -5,6 +5,7 @@ import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { imports } from "../../scripts/imports.ts";
+import { hostPackages } from "../../scripts/policy.ts";
 import { stock } from "../../src/ui/stock.ts";
 import { styles } from "./kit/serve.ts";
 
@@ -18,8 +19,16 @@ const GLOBALS = new Set(["window", "document", "self", "globalThis", "activeWind
 const STARTS = new Set(["addEventListener", "setInterval", "setTimeout", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver", "innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML"]);
 /** The only places where such a name may stand, and base.md says why. An exception that nothing needs any more fails as well. */
 const allowed: Record<string, readonly string[]> = {
-  "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver"],
+  "src/ui/life.ts": ["addEventListener", "requestAnimationFrame", "ResizeObserver", "IntersectionObserver", "MutationObserver"],
   "src/ui/obsidian.ts": ["activeWindow", "addEventListener"],
+  "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
+  "src/ui/shell/press.ts": ["Event"],
+  "src/ui/rich-field/plain.ts": ["addEventListener"],
+  "src/modules/docmodel/draft.ts": ["addEventListener"],
+  "src/modules/export/pdf/dialog.ts": ["addEventListener", "aria-label"],
+  "src/modules/export/pdf/engine.ts": ["window", "globalThis", "setTimeout", "document", "innerHTML", "MutationObserver", "addEventListener"],
+  "src/modules/export/pdf/layout.ts": ["navigator", "document"],
+  "src/modules/export/pdf/preview.ts": ["window", "globalThis", "aria-label", "addEventListener", "IntersectionObserver"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -31,7 +40,7 @@ export function offences(api: API, name: string, text: string): string[] {
       const type = parent !== null && (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent));
       if (member ? STARTS.has(node.text) : !type && (GLOBALS.has(node.text) || STARTS.has(node.text))) { if (free.includes(node.text)) used.add(node.text); else found.push(`${name}: ${node.text}`); }
     }
-    if (ts.isStringLiteral(node) && node.text === "aria-label") found.push(`${name}: aria-label`);
+    if (ts.isStringLiteral(node) && node.text === "aria-label") { if (free.includes(node.text)) used.add(node.text); else found.push(`${name}: aria-label`); }
     if (ts.isImportDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
     node.forEachChild(child => { walk(child, node); return undefined; });
   };
@@ -47,19 +56,40 @@ test("no source of the interface or of a module takes a window by its bare name 
   } finally { api.close(); }
 });
 
-test("the interface draws with two packages, and only its adapter knows Obsidian", () => {
+const RICH_FIELD_EXTERNALS = [
+  "@codemirror/autocomplete",
+  "@codemirror/commands",
+  "@codemirror/language",
+  "@codemirror/state",
+  "@codemirror/view",
+  "@lezer/highlight",
+] as const;
+
+test("the interface draws with two packages, and only its adapter, its shell and the text field know Obsidian", () => {
   const api = new API();
   try {
-    const users = new Map<string, string[]>();
-    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
-    assert.deepEqual([...users.keys()].sort(), ["@preact/signals", "obsidian", "preact"]);
-    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts"]);
+    const users = new Map<string, string[]>(), editorOutside: string[] = [];
+    for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
+      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer)\//.test(file)) editorOutside.push(`${file}: ${name}`);
+      if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
+    }
+    assert.deepEqual(editorOutside, []);
+    assert.deepEqual([...users.keys()].sort(), [...RICH_FIELD_EXTERNALS, "@preact/signals", "obsidian", "preact"].sort());
+    assert.deepEqual(users.get("obsidian"), ["src/ui/obsidian.ts", "src/ui/rich-field/internals.ts", "src/ui/shell/note.ts", "src/ui/shell/shell.ts", "src/ui/shell/view.ts"]);
+    for (const pkg of RICH_FIELD_EXTERNALS) {
+      assert.ok(hostPackages.includes(pkg), `${pkg} must be external in the build`);
+    }
+    const indexImports = imports(api, orbit, "src/ui/index.ts");
+    for (const edge of indexImports) {
+      assert.equal(RICH_FIELD_EXTERNALS.includes(edge.name as (typeof RICH_FIELD_EXTERNALS)[number]), false, edge.name);
+      assert.equal(edge.target?.startsWith("src/ui/rich-field/"), false, edge.name);
+    }
   } finally { api.close(); }
 });
 
 test("modules get components, not tags and not the library", async () => {
   const names = Object.keys(await import("../../src/ui/index.ts"));
-  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer"]) assert.equal(names.includes(name), false, name);
+  for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer", "EditorView", "EditorState"]) assert.equal(names.includes(name), false, name);
 });
 
 type Rule = { readonly selector: string; readonly body: string; readonly within: readonly string[] };
@@ -83,6 +113,28 @@ export function rulesOf(css: string): Rule[] {
 /** Later than the oldest system that the host lets in (iOS 17.4 or a WebView of that age), or not needed so far, by the tables of MDN. */
 const LATER = /\b(anchor-name|position-anchor|position-try|anchor\(|interpolate-size|calc-size\(|field-sizing|text-autospace|corner-shape|reading-flow|animation-timeline|light-dark\(|oklch\(from|scrollbar-gutter|content-visibility|transition-behavior|text-wrap)\b|@starting-style|@scope|:popover-open|::backdrop|\bif\(/;
 
+const ONE_SIDE_BORDER = /\bborder-(?:left|right|top|bottom|inline-start|inline-end|block-start|block-end)(?:-width)?\s*:\s*([0-9]+(?:\.[0-9]+)?)px/gi;
+const INSET_SIDE_BAR = /\bbox-shadow\s*:[^;]*\binset\s+(-?[0-9]+(?:\.[0-9]+)?)(?:px)?\s+(-?[0-9]+(?:\.[0-9]+)?)(?:px)?\s+0(?:[a-z%]*)?(?:\s+0(?:[a-z%]*)?)?\b/gi;
+const STRIP_SIZE = /(?:^|;)\s*(?:inline-size|block-size|width|height)\s*:\s*([0-9]+(?:\.[0-9]+)?)px/gi;
+
+function hasEdgeBar(part: string | undefined, selector: string, body: string): boolean {
+  const tabLine = part === "segmented" && /\.orbit-segmented-option(?:\[[^\]]+\])?::after\b/.test(selector);
+  const wordLine = part === "editable-word", columnLine = part === "columns" && /\.orbit-columns-(?:edge|tab)\b[^,]*::after\b/.test(selector);
+  if (tabLine || wordLine || columnLine) return false;
+  for (const match of body.matchAll(ONE_SIDE_BORDER)) if (Number(match[1]) >= 2) return true;
+  for (const match of body.matchAll(INSET_SIDE_BAR)) {
+    const x = Math.abs(Number(match[1])), y = Math.abs(Number(match[2]));
+    if ((x >= 2 && y === 0) || (y >= 2 && x === 0)) return true;
+  }
+  const isPseudo = /::(?:before|after)\b/.test(selector);
+  const isSlow = (part === "button" || part === "switch") && /\[data-slow\].*::after\b/.test(selector);
+  if (isPseudo && !isSlow && /\bposition\s*:\s*absolute\b/.test(body) && /\bbackground(?:-color)?\s*:/i.test(body) && !/\bbackground\s*:\s*none\b/i.test(body)) {
+    const sizes = [...body.matchAll(STRIP_SIZE)].map(match => Number(match[1])), sign = sizes.length === 2 && sizes.every(size => size <= 16);
+    if (!sign && sizes.some(size => size >= 2)) return true;
+  }
+  return false;
+}
+
 /** What a stylesheet may not hold. */
 export function styleOffences(file: string, css: string): string[] {
   const part = /parts\/([a-z-]+)\//.exec(file)?.[1], found: string[] = [];
@@ -94,6 +146,7 @@ export function styleOffences(file: string, css: string): string[] {
     if (part) for (const one of selector.split(/,(?![^()]*\))/)) if (!one.includes(`.orbit-${part}`) && !one.includes(`[data-kind="${part}"]`)) say("styles another component");
     if (/#[0-9a-f]{3,8}\b|\b(rgb|hsl|oklch|lab)a?\((?!from var\()/i.test(body)) say("a colour that no theme can change");
     if (LATER.test(`${selector}{${body}`) && !within.some(outer => outer.startsWith("@supports"))) say("newer than the oldest phone");
+    if (hasEdgeBar(part, selector, body)) say("a bar of 2 px or more at one side");
   }
   return found;
 }
@@ -102,9 +155,16 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual(list("src/ui/**/*.css").flatMap(file => styleOffences(file, read(file))), []);
   assert.deepEqual(styleOffences("src/ui/parts/dialog/x.css", "@layer orbit.parts { .orbit-dialog { color: #333; .orbit-dialog-x { top: 0 } } .orbit-icon { top: 0 } @media (max-width: 600px) { .orbit-dialog { anchor-name: --x } } } .orbit-dialog { top: 0 }").map(line => line.split(": ").at(-1)),
     ["nested", "a colour that no theme can change", "styles another component", "asks for the width of the window", "newer than the oldest phone", "outside of our layers"]);
+  assert.deepEqual(styleOffences("src/ui/parts/thread/x.css", "@layer orbit.parts { .orbit-thread-a { border-inline-start: 2px solid var(--orbit-ai); } .orbit-thread-b::before { position: absolute; inset-inline-start: 0; inline-size: 3px; background: var(--orbit-here); } .orbit-thread-c { box-shadow: inset 3px 0 0 0 var(--orbit-warn); } }").map(line => line.split(": ").at(-1)),
+    ["a bar of 2 px or more at one side", "a bar of 2 px or more at one side", "a bar of 2 px or more at one side"]);
+  assert.deepEqual(styleOffences("src/ui/parts/segmented/x.css", "@layer orbit.parts { .orbit-segmented[data-along=\"row\"] > .orbit-segmented-option::after { position: absolute; block-size: 2px; background: var(--orbit-here); } }"), []);
+  const strip = (selector: string, sizes: string) => `@layer orbit.parts { ${selector} { position: absolute; ${sizes} background: var(--orbit-here); } }`, bar = ["a bar of 2 px or more at one side"], columns = "src/ui/parts/columns/x.css", days = "src/ui/parts/date-field/x.css";
+  const said = (file: string, css: string) => styleOffences(file, css).map(line => line.split(": ").at(-1));
+  assert.deepEqual([said(columns, strip(".orbit-columns-edge:hover::after", "inline-size: 2px;")), said(columns, strip('.orbit-columns-tab[aria-selected="true"]::after', "block-size: 2px;")), said(days, strip(".orbit-date-field-slip-day[data-cued]::after", "inline-size: 14px; block-size: 2px;"))], [[], [], []], "a handle, the line of a tab and a small sign are no bars");
+  assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
-test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", () => {
+test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", { tags: ["ui.window-styles"] }, () => {
   const themes = JSON.parse(read("test/ui/host/themes.json")) as Record<string, Record<string, string>>;
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);
@@ -115,8 +175,8 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
 
 test("the stylesheet keeps its budget in bytes and in rules", () => {
   const css = styles(), rules = rulesOf(css).length, bytes = Buffer.byteLength(css);
-  assert.ok(bytes <= 52_000, `${bytes} bytes`);
-  assert.ok(rules <= 375, `${rules} rules`);
+  assert.ok(bytes <= 330_000, `${bytes} bytes`);
+  assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
 test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {

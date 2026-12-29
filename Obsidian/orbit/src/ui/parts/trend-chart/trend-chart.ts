@@ -239,7 +239,7 @@ export const TrendChart = component({
           createElement(UnfoldingAction, {
             icon: "table-2",
             label: tableMode.value ? WORDS.asChart : WORDS.asTable,
-            open: tableMode.value,
+            pressed: tableMode.value,
             onPress: () => { tableMode.value = !tableMode.value; },
           }))),
       loading

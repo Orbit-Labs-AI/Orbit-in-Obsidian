@@ -1,0 +1,130 @@
+import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import { test } from "node:test";
+import { act, amongOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen } from "../../../src/contracts/detail.ts";
+import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
+import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
+import { seeded } from "../../kit/world/world.ts";
+
+const chance = seeded(7), pick = <T>(from: readonly T[]): T => from[Math.floor(chance() * from.length)]!;
+const words = (en: string) => ({ zh: "中" + en.replace(/[^{}a-z]|\b[a-z]+\b(?![^{]*\})/g, ""), en });
+const name = (en: string) => ({ zh: "名", en });
+const lamp = itemKind("lamp");
+const set = operation({ id: "lamp.update", feature: "lamp.edit", does: "read", agent: "may", name: name("Change"), what: name("Change"), input: shape({ lamp: key("lamp"), title: maybe(text(80)) }) });
+const write = ({ key, revision }: Seen<Key<"lamp">>) => act(set, { lamp: key }, [revision]);
+const field = (where: FieldData["in"], more: Partial<FieldData> = {}): FieldData => lamp.field(text(80), { name: name(where), in: where, write, ...more } as never);
+const spec: Omit<ItemData, "kind"> = {
+  name: name("Lamp"), icon: "lamp",
+  fields: {
+    title: field("title"), room: field("path"), due: field("sentence"), who: field("sentence", { name: name("Keeper"), alone: name("Agent") }), color: field("facts"), size: field("facts", { shown: "always" }),
+    asked: field("facts", { for: "team" }), text: field("text"), parts: field("rows"), rule: field("advanced", { for: "team" }),
+  },
+  sentences: [{ for: "team", has: ["due"], words: words("{state}, kept by {who}, due {due}.") }, { has: ["due"], words: words("{state}, due {due}.") }, { words: words("{state}.") }],
+  parts: {
+    text: lamp.part({ name: name("Text"), place: "main", order: 100, as: "text", empty: name("Say more") }),
+    parts: lamp.part({ name: name("Parts"), place: "main", order: 200, as: "rows", add: { name: name("Add a part"), chosen: write } }),
+    talk: lamp.part({ name: name("Talk"), place: "beside", order: 900, as: "own" }),
+  },
+};
+const data = lamp.item(spec);
+
+test("a page that could not be drawn is refused where it is declared", () => {
+  const without = (fields: Record<string, FieldData>) => () => lamp.item({ ...spec, fields });
+  const { title: _title, text: _text, ...rest } = spec.fields;
+  throws(without(rest), /one title/);
+  throws(without({ ...rest, title: spec.fields["title"]! }), /the part text is no text/);
+  throws(without({ ...spec.fields, more: field("rows") }), /the field more has no part/);
+  throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{state}", en: "{state}, {due}" } }] }), /other places in Chinese/);
+  throws(() => lamp.item({ ...spec, sentences: [{ words: { zh: "{color}", en: "{color}" } }] }), /no word of a sentence/);
+  throws(() => lamp.item({ ...spec, sentences: [{ has: ["due"], words: { zh: "{due}", en: "{due}" } }] }), /no sentence without values/);
+  throws(() => lamp.item({ ...spec, creates: { by: set, name: name("New lamp"), needs: ["shade"], missing: name("Shade"), made: () => "lamp:a", act: () => act(set, { lamp: "lamp:a" }, []) } }), /a new one needs shade/);
+});
+
+test("every field stands in exactly one place or is offered, whatever has a value, and only what he may change is offered", () => {
+  for (let round = 0; round < 4_000; round++) {
+    const workspace = pick(["solo", "team"] as const), names = Object.keys(data.fields);
+    const parts: Record<string, PartData> = data.parts, values = Object.fromEntries(names.filter(() => chance() < 0.5).map(name => [name, "x"]));
+    const filled = new Set(Object.keys(parts).filter(() => chance() < 0.4)), allowed = new Set([...names, ...Object.keys(parts)].filter(() => chance() < 0.7));
+    const seen = arrange(data, parts, values, filled, name => allowed.has(name), workspace), said = placesOf(seen.sentence.words.en);
+    for (const [name, one] of Object.entries(data.fields)) {
+      if (["title", "path", "text", "rows"].includes(one.in)) continue;
+      const places = [said, seen.facts, seen.advanced, seen.add].flat().filter(place => place === name).length;
+      strictEqual(places, one.for && one.for !== workspace ? 0 : hasValue(values[name]) || one.shown || one.in === "advanced" || allowed.has(name) || said.includes(name) ? 1 : 0, `${workspace}: ${name}`);
+    }
+    for (const part of filled) strictEqual([...seen.main, ...seen.beside].filter(name => name === part).length, 1);
+    for (const offered of seen.add) ok(allowed.has(offered), `${offered} is offered, and he may not`);
+  }
+});
+
+test("a person alone reads his own words for a field, and the sentence for one person", () => {
+  strictEqual(nameOfField(data.fields["who"]!, "solo").en, "Agent");
+  strictEqual(nameOfField(data.fields["who"]!, "team").en, "Keeper");
+  strictEqual(sentenceOf(data, { due: "2027-01-01" }, "solo").words.en, "{state}, due {due}.");
+  strictEqual(sentenceOf(data, { due: "2027-01-01" }, "team").words.en, "{state}, kept by {who}, due {due}.");
+});
+
+test("the control follows from the type, also of a value that may be missing", () => {
+  const all = { line: text(9), long: long(9), choice: one({ a: name("A"), b: name("B") }), switch: flag(), number: number(0, 9), day: maybe(day()), one: maybe(key("task")), many: each(key("task"), 9), words: each(text(9), 9) };
+  deepStrictEqual(Object.values(all).map(controlOf), Object.keys(all));
+  strictEqual(controlOf(maybe(one({ a: name("A") }))), "choice");
+  strictEqual(controlOf(each(shape({ to: text(9) }), 9, member => member.to)), "many");
+  throws(() => controlOf(shape({ a: flag() })), /no control/);
+});
+
+test("next and previous follow the list as it was when one opened the item, and end where it ends", () => {
+  const among = ["task:a", "task:b", "task:c"] as const;
+  deepStrictEqual([along({ among, anchor: "task:b" }, 1), along({ among, anchor: "task:b" }, -1), along({ among, anchor: "task:c" }, 1), along({ among, anchor: "task:a" }, -1), along({ among: [], anchor: "task:b" }, 1)], ["task:c", "task:a", null, null, null]);
+});
+
+test("a list on an empty page takes and gives back whole members, each once", () => {
+  const writer = { to: "agent", agent: "writer" }, critic = { to: "agent", agent: "critic" };
+  deepStrictEqual(changed([writer], { add: [{ ...writer }, critic] }), [writer, critic]);
+  deepStrictEqual(changed([writer, critic], { remove: [{ ...writer }] }), [critic]);
+});
+
+test("a list of any length hands over the neighbours of its item, and that is always taken", () => {
+  const all = Array.from({ length: 2_000 }, (_, n): Key => `task:${n}`);
+  for (const at of [0, 1, 500, 1_998, 1_999]) {
+    const among = amongOf(all, all[at]!);
+    ok(among.includes(all[at]!) && among.length <= 401 && openItem.input.check({ item: all[at]!, among }).ok);
+    if (at < 1_999) strictEqual(along({ among, anchor: all[at]! }, 1), all[at + 1]);
+  }
+  deepStrictEqual(amongOf(all, "task:other"), []);
+  ok(openNew.input.check({ by: "task.create", with: { title: "Large", description: "字".repeat(200_000) } }).ok);
+});
+
+test("a key belongs to the input method first, then to the text, then to the row that is moved with it, then to the page", () => {
+  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "z", mod: true }, "undo"]] as const;
+  for (const [press, command] of keys) {
+    strictEqual(commandOf(press, "page"), command);
+    strictEqual(commandOf(press, "row"), command === "next" ? "down" : command === "previous" ? "up" : command);
+    strictEqual(commandOf(press, "text"), null);
+    strictEqual(commandOf({ ...press, composing: true }, "page"), null);
+  }
+  strictEqual(commandOf({ key: "ArrowDown" }, "page"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true }, "blank"), "step");
+  strictEqual(commandOf({ key: "Enter", mod: true, shift: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, alt: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, prevented: true }, "blank"), null);
+  strictEqual(commandOf({ key: "Enter", mod: true, prevented: true }, "page"), null);
+});
+
+test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
+  ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
+  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["write", "write", "read", "read"]);
+  // @ts-expect-error an input of another operation
+  act(set, { decision: "decision:wrong" }, []);
+  // @ts-expect-error the revision is missing
+  act(set, { lamp: "lamp:a" });
+  // @ts-expect-error a field of another kind of item
+  itemKind("file").field(text(80), { name: name("x"), in: "facts", write: ({ key }) => act(set, { lamp: key }, []) });
+  deepStrictEqual(act(set, { lamp: "lamp:a" }, ["r" as Revision]).expect, ["r"]);
+});
+
+test("a box in the text is ticked in the line that was shown, and in no other", () => {
+  const text = "# Why\r\n- [ ] draw it\r\n  - [x] again\n1. [ ] draw it\n> - [ ] quoted\nno box [ ] here";
+  strictEqual(ticked(text, { line: 1, words: "draw it", checked: true }), text.replace("- [ ] draw", "- [x] draw"));
+  strictEqual(ticked(text, { line: 2, words: "again", checked: false }), text.replace("[x]", "[ ]"));
+  strictEqual(ticked(text, { line: 3, words: "draw it", checked: true }), text.replace("1. [ ]", "1. [x]"));
+  strictEqual(ticked(text, { line: 4, words: "quoted", checked: true }), text.replace("> - [ ]", "> - [x]"));
+  deepStrictEqual([ticked(text, { line: 1, words: "other", checked: true }), ticked(text, { line: 5, words: "here", checked: true }), ticked(text, { line: 9, words: "", checked: true })], [null, null, null]);
+});

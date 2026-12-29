@@ -1,4 +1,4 @@
-import { Button, EditableWord, TextField, Toolbar, UnfoldingAction, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, LoadingState, TextField, Thread, Toolbar, UnfoldingAction, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -76,6 +76,24 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   component({ ...more, id: "right", props: { size: s.preset(s.number(), 1) }, words }, ui => ({ size }) => ui.say("hello") + size.toFixed());
   // @ts-expect-error words that were not declared
   component({ ...more, id: "wrong", props: {}, words }, ui => () => ui.say("goodbye"));
+  h(EmptyState, { reason: label, primary: { label, onPress } });
+  // @ts-expect-error an empty state without a reason in both languages
+  h(EmptyState, { reason: "Nothing here" });
+  h(FailedState, { cause: label, retry: { label, onPress } });
+  // @ts-expect-error a failed state without a cause
+  h(FailedState, { retry: { label, onPress } });
+  h(LoadingState, { kind: "line", progress: 0.5 });
+  // @ts-expect-error an unknown loading kind
+  h(LoadingState, { kind: "spinner" });
+  h(Thread, { label, entries: [{ id: "e1", author: { name: "A", kind: "person" }, at: "2026-12-29T00:00:00Z", body: { key: "k", draw: () => {} } }], composer: { mount: () => {} } });
+  // @ts-expect-error an entry body is a place drawn by a function, not a string
+  h(Thread, { label, entries: [{ id: "e1", author: { name: "A", kind: "person" }, at: "2026-12-29T00:00:00Z", body: "raw text" }] });
+  // @ts-expect-error a thread with an unknown status
+  h(Thread, { label, entries: [], status: "closed" });
+  h(InteractiveBlock, { kind: "approval", title: label });
+  // @ts-expect-error interactive block with an unknown kind
+  h(InteractiveBlock, { kind: "iframe", title: label });
+
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());
 }

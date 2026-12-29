@@ -1,0 +1,21 @@
+{"old":"discuss/detail.inbox-object","to":"detail.item"}
+{"old":"discuss/detail.notify-navigation","to":"detail.place"}
+{"old":"discuss/detail.notify-open-mode","to":"detail.open-mode"}
+{"old":"kernel/detail.internal-navigation","to":"detail.item"}
+{"old":"work/detail.dialog","to":"detail.item"}
+{"old":"work/detail.discussion","to":"detail.thread"}
+{"old":"work/detail.focus-comment","to":"detail.place"}
+{"old":"work/detail.from-notice","to":"detail.item"}
+{"old":"work/detail.old-dialog","why":"It has not existed since Personal 0.0.10; the one dialog does what it did."}
+{"old":"work/detail.open-mode","to":"detail.open-mode"}
+{"old":"work/detail.pane","to":"detail.side"}
+{"old":"work/detail.router","to":"detail.item"}
+{"old":"work/detail.show-place","to":"detail.place"}
+{"old":"work/detail.task","to":"detail.item"}
+{"old":"work/graph.order-lists","to":"detail.order"}
+{"old":"work/graph.subtask-inline","to":"detail.subtasks"}
+{"old":"work/graph.tick-subtask","to":"detail.subtasks"}
+{"old":"work/task.draft-author","to":"detail.draft"}
+{"old":"work/task.draft-undo","to":"detail.draft"}
+{"old":"work/task.latest-values","to":"detail.draft"}
+{"old":"work/task.unconfirmed-words","to":"detail.draft"}

@@ -19,6 +19,10 @@
     margin-inline-start: calc(-1 * var(--orbit-inset));
   }
 
+  .orbit-unfolding-action[data-words="icon"] {
+    padding-inline: var(--orbit-inset);
+  }
+
   .orbit-unfolding-action > .orbit-icon {
     inline-size: calc(var(--orbit-text) * 1.125);
     block-size: calc(var(--orbit-text) * 1.125);
@@ -52,6 +56,10 @@
 
   @keyframes orbit-turn {
     to { rotate: 1turn; }
+  }
+
+  .orbit-unfolding-action[data-words="icon"] {
+    padding-inline: var(--orbit-inset);
   }
 
   .orbit-unfolding-action[data-words="folded"] {

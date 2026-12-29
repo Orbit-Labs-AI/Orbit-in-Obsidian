@@ -24,5 +24,5 @@ export const examples: readonly Example[] = [
   ] })) },
   { name: ["只有 200 像素宽", "Only 200 pixels wide"], shows: ["folded"], draw: () => wide("200px", createElement(Toolbar, { label, edge: "start", actions: taskActions() })) },
   { name: ["任务旁边的一列", "The column beside a task"], shows: ["column"], draw: () => createElement("div", { class: "orbit", style: { display: "flex", justifyContent: "flex-end", width: "min(320px, 100%)" } }, createElement(Toolbar, { label, along: "column", actions: taskActions() })) },
-  { name: ["菜单里的一列", "The column in a menu"], shows: ["shown"], draw: () => createElement(Toolbar, { label, along: "column", edge: "start", words: "shown", actions: taskActions() }) },
+  { name: ["旁边有地方时，文字一直在", "Where there is room, the words always stand there"], shows: ["shown"], draw: () => createElement(Toolbar, { label, along: "column", edge: "start", words: "shown", actions: taskActions() }) },
 ];

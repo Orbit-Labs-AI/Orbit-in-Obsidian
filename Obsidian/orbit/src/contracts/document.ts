@@ -1,0 +1,236 @@
+import {
+  collection,
+  contract,
+  either,
+  files,
+  flag,
+  give,
+  key,
+  list,
+  maybe,
+  one,
+  operation,
+  orNull,
+  point,
+  shape,
+  signal,
+  text,
+  whole,
+  writes,
+} from "../kernel/index.ts";
+import type { FileInfo, Key, Of } from "../kernel/index.ts";
+
+export type FileKey = Key<"file">;
+
+export const fileKey = key("file", {
+  en: "Lasting file key (file:…)",
+  zh: "持久文件编号（file:…）",
+});
+
+const filePath = text(1_000, {
+  en: "Vault-relative file path using forward slashes",
+  zh: "以斜杠分隔的仓库内相对路径",
+});
+
+export type FileState =
+  | { readonly is: "here"; readonly key: FileKey; readonly path: string; readonly file: FileInfo; readonly keys: readonly FileKey[] }
+  | { readonly is: "on-its-way"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
+  | { readonly is: "deleted"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
+  | { readonly is: "unknown"; readonly key: FileKey };
+
+export interface RegisterChange {
+  readonly moved: readonly { readonly key: FileKey; readonly from: string; readonly to: string }[];
+  readonly keys: readonly FileKey[];
+}
+
+export interface FileRegister {
+  keyOf(path: string): FileKey | undefined;
+  about(key: FileKey): FileState;
+  canonical(key: FileKey): FileKey;
+  keysOf(target: FileKey | string): readonly FileKey[];
+  same(a: FileKey, b: FileKey): boolean;
+  watch(listener: () => void): () => void;
+}
+
+export const registeredFiles = collection({
+  id: "document.files",
+  feature: "document.move-tracking",
+  name: { en: "Registered files", zh: "已登记的文件" },
+  key: { file: fileKey },
+  shownAs: "path",
+  fields: {
+    path: filePath,
+    gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
+    sameAs: maybe(fileKey),
+    missingAt: maybe(filePath),
+    replaces: maybe(fileKey),
+  },
+  quiet: ["path", "gone", "missingAt", "sameAs"],
+});
+
+export const fileSnapshot = collection({
+  id: "document.snapshot",
+  feature: "document.move-tracking",
+  name: { en: "Device file snapshot", zh: "本机文件快照" },
+  place: "device",
+  key: { slot: text(40) },
+  fields: {
+    entries: text(5_000_000),
+  },
+});
+
+export const fileRegister = point<Record<string, never>, FileRegister>({
+  id: "document.register",
+  feature: "document.move-tracking",
+  name: { en: "File register", zh: "文件登记" },
+  eager: true,
+});
+
+export const registerChanged = signal<RegisterChange>({
+  id: "document.changed",
+  feature: "document.move-tracking",
+  name: { en: "File register changed", zh: "文件登记已更新" },
+});
+
+const fileAnswer = either(
+  shape({
+    is: one(["here"]),
+    key: fileKey,
+    path: filePath,
+    keys: list(fileKey, 100),
+    bytes: whole(0, 1_000_000_000_000),
+    changed: whole(0, 10_000_000_000_000),
+  }),
+  shape({
+    is: one(["on-its-way"]),
+    key: fileKey,
+    path: orNull(filePath),
+    keys: list(fileKey, 100),
+  }),
+  shape({
+    is: one(["deleted"]),
+    key: fileKey,
+    path: orNull(filePath),
+    keys: list(fileKey, 100),
+  }),
+  shape({
+    is: one(["unknown"]),
+    key: orNull(fileKey),
+    path: orNull(filePath),
+  }),
+);
+export type FileAnswer = Of<typeof fileAnswer>;
+
+export const ensureFile = operation({
+  id: "document.ensure-key",
+  feature: "document.move-tracking",
+  does: "write",
+  agent: "may",
+  name: { en: "Ensure file key", zh: "获取或分配文件编号" },
+  what: {
+    en: "Returns the lasting key of a vault file, creating one in the store on first need or restoring its old key if the file returned.",
+    zh: "返回仓库文件的持久编号；首次需要时在存储中分配，文件回到原处时恢复原编号。",
+  },
+  input: shape({
+    path: filePath,
+  }),
+  output: shape({
+    file: fileKey,
+    created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
+  }),
+  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
+  says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
+  example: { input: { path: "Notes/Plan.md" } },
+});
+
+export const getFile = operation({
+  id: "document.get-key",
+  feature: "document.move-tracking",
+  does: "read",
+  agent: "may",
+  name: { en: "Resolve file key or path", zh: "查询文件编号或路径" },
+  what: {
+    en: "Resolves a file key to its current path and state, or looks up the key of a vault path without creating one.",
+    zh: "根据文件编号查询当前路径与状态，或按路径查找已有编号而不新建。",
+  },
+  input: either(
+    shape({ file: fileKey }),
+    shape({ path: filePath }),
+  ),
+  output: fileAnswer,
+  example: { input: { path: "Notes/Plan.md" } },
+});
+
+export const updateRegister = operation({
+  id: "document.update-register",
+  feature: "document.move-tracking",
+  does: "write",
+  agent: "may",
+  name: { en: "Change file register entries", zh: "修改文件登记" },
+  what: {
+    en: "Updates registered file paths after renames, folder moves, deletions, returns, or merged duplicate keys in one act.",
+    zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
+  },
+  input: shape({
+    moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
+    deleted: maybe(list(filePath, 5_000)),
+    missing: maybe(list(filePath, 5_000)),
+    restored: maybe(list(filePath, 5_000)),
+    merged: maybe(list(shape({ alias: fileKey, into: fileKey }), 5_000)),
+  }),
+  output: shape({
+    moved: whole(0, 5_000),
+    deleted: whole(0, 5_000),
+    restored: whole(0, 5_000),
+    merged: whole(0, 5_000),
+  }),
+  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
+  says: ({ moved, deleted, missing, restored, merged }, language) => {
+    const count = (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+    return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
+  },
+});
+
+export const saveSnapshot = operation({
+  id: "document.save-snapshot",
+  feature: "document.move-tracking",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { en: "Save device file snapshot", zh: "保存本机文件快照" },
+  what: {
+    en: "Stores this device's last-seen file sizes and timestamps so offline moves can be detected on next start.",
+    zh: "仅在本机保存已登记文件的大小与修改时间，以便下次启动时识别离线移动。",
+  },
+  input: shape({
+    entries: text(5_000_000),
+  }),
+  writes: [writes(fileSnapshot, { create: true, fields: ["entries"] })],
+});
+
+export const documentModule = contract({
+  id: "document",
+  fixed: true,
+  name: { en: "File register", zh: "文件登记" },
+  what: {
+    en: "Gives every vault file a lasting key that survives renames, folder moves, restarts, and offline devices.",
+    zh: "为仓库中的每个文件提供跨改名、移动、重启与多设备保持不变的持久编号。",
+  },
+  collections: [registeredFiles, fileSnapshot],
+  operations: { ensureFile, getFile, saveSnapshot, updateRegister },
+  signals: [registerChanged],
+  points: [fileRegister],
+  gives: [
+    give(fileRegister, {
+      id: "document.register",
+      feature: "document.move-tracking",
+      data: {},
+    }),
+  ],
+  skill: {
+    en: "Use document.get-key to look up a file key or resolve a key to its current path. Use document.ensure-key (or include ensureFile in with) when attaching a comment, task, or anchor to a file that does not have a key yet.",
+    zh: "查询文件编号或由编号解析当前路径时使用 document.get-key；为尚无编号的文件挂载评论、任务或锚点时使用 document.ensure-key（或在 with 中组合 ensureFile）。",
+  },
+});
+
+export { files };

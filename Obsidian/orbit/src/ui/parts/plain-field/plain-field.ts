@@ -1,0 +1,442 @@
+import { createElement, createRef } from "preact";
+import { component, state } from "../../component.ts";
+import { isDraftField, type Keep } from "../../draft.ts";
+import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
+import { Icon } from "../../icon.ts";
+import { claimKeys, composing } from "../../layers.ts";
+import { clamp } from "../../place.ts";
+import { s } from "../../schema.ts";
+import { asWritten, fill, type Words } from "../../words.ts";
+import { Writer, type Unsaved } from "../../writer.ts";
+import { toast, untoast } from "../toast/toast.ts";
+import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+
+/** Where the buttons of the field stand whose press gives up what is typed. */
+const DECIDES = ".orbit-field-frame-reset, .orbit-field-frame-changed-acts, .orbit-field-frame-trouble, .orbit-plain-field-clear";
+/** So much of the words that were not stored stands in the message about them; Copy gives them all. */
+const QUOTED = 60;
+
+export type PlainKind = "words" | "literal" | "url" | "path" | "secret" | "number" | "slider" | "code";
+
+const decimalsOf = (step: number) => {
+  const parts = String(step).split(".");
+  return parts[1]?.length ?? 0;
+};
+
+const formatStep = (value: number, step: number) => {
+  const d = decimalsOf(step);
+  return d > 0 ? Number(value.toFixed(d)).toString() : String(Math.round(value));
+};
+
+/** Where a secret is kept while it is typed. */
+const NOWHERE: Keep = { read: () => null, write: () => true };
+
+/** What a refusal says for people. */
+const saysOf = (error: unknown): Words | undefined => {
+  const { says } = (error ?? {}) as { readonly says?: { readonly zh: string; readonly en: string } };
+  return says && [says.zh, says.en];
+};
+
+export const PlainField = component({
+  id: "plain-field",
+  name: ["纯文本输入", "Plain field"],
+  purpose: ["输入数字、滑块、路径、网址、正则、密钥或代码片段等机器值；人类正文用富文本输入。", "Structured input for machine literals — numbers, sliders, paths, URLs, regexes, masked secrets, or raw code — never human prose."],
+  props: {
+    label: s.words(),
+    value: s.bound(s.text()),
+    kind: s.preset(s.choice("words", "literal", "url", "path", "secret", "number", "slider", "code"), "literal"),
+    place: s.preset(s.choice("dialog", "settings", "cell", "slip"), "dialog"),
+    note: s.optional(s.words()),
+    placeholder: s.optional(s.words()),
+    problem: s.optional(s.words()),
+    validate: s.optional(s.own<(value: string) => Words | undefined>()),
+    onCommit: s.optional(s.act<[value: string]>()),
+    debounceMs: s.preset(s.number({ min: 0 }), 0),
+    locked: s.optional(s.words()),
+    icon: s.optional(s.icon()),
+    unit: s.optional(s.words()),
+    min: s.optional(s.number()),
+    max: s.optional(s.number()),
+    step: s.preset(s.number({ min: 0 }), 1),
+    clearable: s.preset(s.flag(), false),
+    keychain: s.optional(s.words()),
+    scope: s.optional(s.choice("team", "person", "device")),
+    onReset: s.optional(s.act()),
+    changed: s.optional(s.own<ForeignEdit>()),
+    /** Who wrote what is stored now, named when it stands against what is typed. */
+    changedBy: s.optional(s.words()),
+    /** Where words wait that were typed and not saved, when the field has gone. Without it they wait as long as `value` is there. */
+    keep: s.optional(s.own<Keep>()),
+    /** What was taken goes elsewhere, such as into a list, and the field is empty again. */
+    clears: s.preset(s.flag(), false),
+    first: s.preset(s.flag(), false),
+  },
+  words: {
+    clear: ["清除", "Clear"],
+    reveal: ["临时显示密钥", "Reveal secret"],
+    hide: ["隐藏密钥", "Hide secret"],
+    wrap: ["自动换行", "Wrap lines"],
+    nowrap: ["不换行", "No line wrap"],
+    copy: ["复制", "Copy"],
+    copied: ["已复制", "Copied"],
+    copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
+    saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
+    noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
+    refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
+    refusedFor: ["{says}“{label}”里输入的“{typed}”还没有存下。", "{says} “{typed}” for “{label}” is not stored yet."],
+    silent: ["保存“{label}”一直没有回应，输入的“{typed}”可能还没有存下。", "The save of “{label}” has not answered; “{typed}” may not be stored yet."],
+    overtaken: ["“{label}”刚被别人改过，输入的“{typed}”没有存下。", "Somebody else has just changed “{label}”; “{typed}” is not stored."],
+    unfit: ["输入的“{typed}”不能存为“{label}”。", "“{typed}” can’t be stored as “{label}”."],
+    nothing: ["空白", "nothing"],
+    slider: ["{label}滑块", "{label} slider"],
+    notNumber: ["请输入有效数字。", "Enter a valid number."],
+    tooSmall: ["不能小于 {min}。", "Must be at least {min}."],
+    tooLarge: ["不能大于 {max}。", "Must be at most {max}."],
+  },
+  role: "textbox",
+  keys: [
+    { press: "Enter", does: ["确认输入并保存", "Commits the value"] },
+    { press: "Escape", does: ["撤销本次未提交的修改", "Reverts uncommitted edit before closing"] },
+    { press: "ArrowUp", does: ["数值递增一步", "Steps number up"] },
+    { press: "ArrowDown", does: ["数值递减一步", "Steps number down"] },
+  ],
+  states: {
+    words: ["一行普通文字，如搜索词或标题", "One line of ordinary words, such as a search or a title"],
+    literal: ["路径与机器值", "Path or literal value"],
+    url: ["网址，带图标与清除", "URL with icon and clear"],
+    secret: ["掩码密钥与钥匙串提示", "Masked secret with reveal and keychain cue"],
+    number: ["带单位的数字输入", "Numeric input with unit"],
+    slider: ["滑块与精确数值联动", "Synced range slider and numeric input"],
+    code: ["等宽代码片段与换行复制", "Monospace code literal with wrap and copy"],
+    wrong: ["输入有误，显示纠错且不移动邻居", "Invalid with proofreader wavy line"],
+    locked: ["只读锁定，可复制内容", "Locked read-only, selectable for copying"],
+    changed: ["编辑期间收到他人改动", "Foreign edit while typing"],
+    settings: ["设置行布局", "Settings row alignment"],
+    cell: ["表格单元格紧凑布局", "Compact table cell alignment"],
+    slip: ["浮卡里，纠错写在字段下面", "In a slip, with what is wrong below it"],
+  },
+}, ui => {
+  type Shown = ReturnType<typeof ui.props.peek>;
+  const ids = fieldIds(ui);
+  const inputRef = createRef<HTMLInputElement>();
+  const areaRef = createRef<HTMLTextAreaElement>();
+  const wrapBox = createRef<HTMLDivElement>();
+  const revealed = state(false);
+  const wrapped = state(true);
+  /** A field of a draft is stored with its dialog; every other value has its writer. */
+  const isDrafted = () => { const { onCommit, value } = ui.props.peek(); return !onCommit && isDraftField(value); };
+
+  const localCheck = (raw: string, { kind, min, max, validate } = ui.props.peek()): Words | undefined => {
+    if (validate) return validate(raw);
+    if (kind === "number" || kind === "slider") {
+      if (!raw.trim()) return undefined;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return ui.words("notNumber");
+      if (min !== undefined && num < min) return fill(ui.words("tooSmall"), { min });
+      if (max !== undefined && num > max) return fill(ui.words("tooLarge"), { max });
+    }
+    return undefined;
+  };
+
+  const about = ({ id }: Writer) => `plain-field:${id}`;
+  /** Nobody sees these words in the field any more, so they are said where the person is now. */
+  const left = (why: Unsaved | null, writer: Writer, { label, keep, kind }: Shown) => {
+    const secret = kind === "secret", { home } = ui.host, at = ui.ground.win.peek().closed ? home : ui.ground, key = about(writer), text = writer.words.peek(), says = why === "refused" && saysOf(writer.failure.peek()?.error);
+    if (!why || why === "unfit" && !text.trim()) return untoast(ui.host, key);
+    const typed = !text.trim() ? ui.words("nothing") : asWritten(secret ? "••••••" : text.length > QUOTED ? `${text.slice(0, QUOTED)}…` : text);
+    toast(at, {
+      key, tone: "warn", lasting: !keep, text: fill(ui.words(says ? "refusedFor" : why), { label, typed, ...says && { says } }),
+      ...!secret && { action: { label: ui.words("copy"), onPress: () => at.win.peek().navigator.clipboard.writeText(text) } },
+    });
+    if (secret && why !== "silent") writer.giveUp();
+  };
+  /** What is typed belongs to the value that it was typed for, with all that was last drawn for that one: `own` stays behind when the field is drawn for another. */
+  const begin = (own: { props: Shown }): Writer | null => {
+    if (isDrafted()) return null;
+    const { value, keep, kind, onCommit, clears } = own.props, { clock, life } = ui.host;
+    const save = async (raw: string) => {
+      await own.props.onCommit!(raw);
+      const { problem } = own.props;
+      if (problem && !clears && value.peek() !== raw) throw new Error(problem[1]);
+    };
+    return Writer.open(value, {
+      ...onCommit && { save }, clears,
+      may: raw => { const { locked, changed } = own.props; return !locked && !changed && !localCheck(raw, own.props); },
+      left: (why, writer) => { left(why, writer, own.props); },
+    }, kind === "secret" ? NOWHERE : keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
+  };
+  let own = { props: ui.props.peek() }, writer = begin(own);
+  /** An input method composes; or the window has lost the focus meanwhile, which ends that with the bare letters in the field: they are no words before the person has come back to them. */
+  let composes: "now" | "cut" | null = null;
+  const whole = () => { composes = null; writer?.whole(); };
+  ui.life.effect(() => {
+    const props = ui.props.value;
+    if (own.props.value === props.value) { own.props = props; return; }
+    writer?.close();
+    composes = null;
+    revealed.value = false;
+    writer = begin(own = { props });
+  });
+  ui.life.own(() => writer?.close());
+
+  const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
+  const type = (next: string, composing = false) => {
+    const { value, debounceMs } = ui.props.peek();
+    if (composing) writer?.compose();
+    if (writer) writer.type(next, debounceMs); else value.value = next;
+    if (composes === "cut" && !composing) whole();
+  };
+  const revertToStored = (): boolean => {
+    if (!writer?.words.edit.peek()) return false;
+    writer.giveUp();
+    return true;
+  };
+
+  claimKeys(ui.ground, ui.life, event => {
+    if (event.key !== "Escape" || composing(event)) return false;
+    const active = ui.ground.win.peek().document.activeElement;
+    if (!active || !wrapBox.current?.contains(active)) return false;
+    return revertToStored();
+  });
+
+  /** The button at this place whose press decides about the field: one of its own, or one beside it in its slip, such as "Use default". */
+  const deciding = (target: EventTarget | null): Element | null => {
+    const button = (target as Element | null)?.closest("button:not([aria-disabled])");
+    return button?.closest(wrapBox.current?.contains(button) ? DECIDES : "[data-decides]") ? button : null;
+  };
+  const beside = (target: EventTarget | null) => wrapBox.current?.contains(target as Node | null) ? null : deciding(target);
+  const onFocusOut = (event: FocusEvent) => {
+    const next = event.relatedTarget as Node | null, control = event.target as Element;
+    if (composes && control === control.ownerDocument.activeElement) { composes = "cut"; return; }
+    if (ui.life.ended || next && (wrapBox.current?.contains(next) || deciding(next))) return;
+    if (revealed.peek()) revealed.value = false;
+    whole();
+    writer?.ask();
+  };
+
+  let ground: HTMLElement | null = null, shown: Writer | null = null;
+  ui.drawn(() => {
+    if (writer && writer !== shown) untoast(ui.host, about(writer));
+    shown = writer;
+    if (ground || !wrapBox.current) return;
+    ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
+    let pressed: Element | null = null;
+    const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(); else writer?.release(); };
+    const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(); pressed = null; };
+    ui.life.on(ground, "pointerdown", event => { down(event.target); }, { capture: true });
+    ui.life.on(ground, "keydown", event => { if (event.key === " ") down(event.target); }, { capture: true });
+    for (const type of ["pointerup", "pointercancel"] as const) ui.life.on(ground.ownerDocument, type, up, { capture: true });
+    ui.life.on(ground.ownerDocument, "keyup", event => { if (event.key === " ") up(event); }, { capture: true });
+    ui.life.on(ground, "click", event => { if (beside(event.target)) writer?.giveUp(); }, { capture: true });
+    ui.life.on(ground, "focusout", event => { if (beside(event.target)) onFocusOut(event); });
+  });
+
+  const stepNumber = (delta: number) => {
+    const { min, max, step, locked } = ui.props.peek();
+    if (locked) return;
+    const base = Number(currentText());
+    const current = Number.isFinite(base) ? base : (min ?? 0);
+    const next = clamp(current + delta * (step || 1), min ?? -Infinity, max ?? Infinity);
+    type(formatStep(next, step || 1));
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (composing(event)) return;
+    const { kind, locked } = ui.props.peek();
+    if (event.key === "Escape") {
+      if (revertToStored()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (locked) return;
+    if (event.key === "Enter" && kind !== "code") {
+      event.preventDefault();
+      whole();
+      writer?.ask(true);
+      return;
+    }
+    if ((kind === "number" || kind === "slider") && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      stepNumber((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1));
+    }
+  };
+
+  const copyCode = () => {
+    const text = currentText();
+    const win = ui.ground.win.peek();
+    const done = () => toast(ui.ground, { text: ui.words("copied") });
+    const fallback = () => {
+      areaRef.current?.select();
+      toast(ui.ground, { text: ui.words("copyFallback") });
+    };
+    if (win.navigator.clipboard?.writeText) {
+      void win.navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  };
+
+  return props => {
+    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
+    const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
+    const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
+    const shownChanged: ForeignEdit | undefined = changed
+      ? { ...changed, keep: () => { writer?.insist(); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
+      : writer?.words.overtaken.value
+        ? { who: props.changedBy, value: kind === "secret" ? "••••••" : writer.words.stored.value, keep: () => { writer?.insist(); back(); }, take: () => { writer?.giveUp(); back(); } }
+        : undefined;
+    const described = describedOf(ids, { note, locked, problem: err });
+    const isNum = kind === "number" || kind === "slider";
+    const isMono = kind === "literal" || kind === "url" || kind === "path" || kind === "secret" || kind === "code";
+    const isSecret = kind === "secret";
+    const inputType = isSecret ? (revealed.value ? "text" : "password") : kind === "url" ? "url" : "text";
+    const inputMode = isNum ? (decimalsOf(step) > 0 ? "decimal" : "numeric") : kind === "url" ? "url" : undefined;
+    const unitText = unit ? ui.say(unit) : "";
+    const parsed = Number(raw);
+    const sliderMin = min ?? 0, sliderMax = max ?? 100;
+    const sliderVal = Number.isFinite(parsed) ? clamp(parsed, sliderMin, sliderMax) : sliderMin;
+    const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);
+
+    const inputEl = kind === "code"
+      ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
+        createElement("div", ui.at("code-bar"),
+          createElement(UnfoldingAction, {
+            icon: "wrap-text",
+            label: ui.words(wrapped.value ? "nowrap" : "wrap"),
+            toward: "start",
+            onPress: () => { wrapped.value = !wrapped.peek(); },
+          }),
+          createElement(UnfoldingAction, {
+            icon: "copy",
+            label: ui.words("copy"),
+            toward: "start",
+            onPress: copyCode,
+          })),
+        createElement("textarea", {
+          ...ui.at("area"),
+          ref: areaRef,
+          id: ids.control,
+          rows: 4,
+          wrap: wrapped.value ? "soft" : "off",
+          value: raw,
+          readOnly: Boolean(locked),
+          spellcheck: false,
+          autocomplete: "off",
+          placeholder: placeholder && ui.say(placeholder),
+          "aria-labelledby": ids.label,
+          "aria-describedby": described,
+          "aria-invalid": err ? true : undefined,
+          "aria-errormessage": err ? ids.problem : undefined,
+          "aria-readonly": locked ? true : undefined,
+          "data-first": first ? "" : undefined,
+          onInput: (event: InputEvent) => {
+            if (locked) return;
+            type((event.currentTarget as HTMLTextAreaElement).value, event.isComposing);
+          },
+          onKeyDown,
+        }))
+      : createElement("div", ui.at("row", { kind, mono: isMono, numeric: isNum }),
+        icon && createElement("span", ui.at("lead"), createElement(Icon, { name: icon })),
+        kind === "slider" && createElement("div", ui.at("range-wrap"),
+          createElement("span", { class: "orbit", id: ui.id("slider-name"), "data-unseen": "" }, ui.say(fill(ui.words("slider"), { label }))),
+          createElement("input", {
+            ...ui.at("range"),
+            type: "range",
+            min: sliderMin,
+            max: sliderMax,
+            step: step || 1,
+            value: sliderVal,
+            disabled: Boolean(locked),
+            "aria-labelledby": ui.id("slider-name"),
+            "aria-valuetext": sliderText,
+            onInput: (event: InputEvent) => {
+              if (locked) return;
+              type((event.currentTarget as HTMLInputElement).value);
+            },
+            onChange: (event: Event) => {
+              if (locked) return;
+              type((event.currentTarget as HTMLInputElement).value);
+              writer?.ask();
+            },
+          })),
+        createElement("input", {
+          ...ui.at("input"),
+          ref: inputRef,
+          id: ids.control,
+          type: inputType,
+          inputMode,
+          value: raw,
+          readOnly: Boolean(locked),
+          spellcheck: false,
+          autocomplete: isSecret ? "new-password" : "off",
+          placeholder: placeholder && ui.say(placeholder),
+          "aria-labelledby": ids.label,
+          "aria-describedby": described,
+          "aria-invalid": err ? true : undefined,
+          "aria-errormessage": err ? ids.problem : undefined,
+          "aria-readonly": locked ? true : undefined,
+          "data-first": first ? "" : undefined,
+          onInput: (event: InputEvent) => {
+            if (locked) return;
+            type((event.currentTarget as HTMLInputElement).value, event.isComposing);
+          },
+          onKeyDown,
+        }),
+        unit && createElement("span", ui.at("unit"), unitText),
+        clearable && !locked && raw.length > 0 && createElement("span", ui.at("clear"), createElement(UnfoldingAction, {
+          icon: "x",
+          label: ui.words("clear"),
+          words: "icon",
+          toward: "start",
+          onPress: () => {
+            type("");
+            writer?.release();
+            writer?.ask();
+            inputRef.current?.focus();
+          },
+        })),
+        isSecret && !locked && createElement(UnfoldingAction, {
+          icon: revealed.value ? "eye-off" : "eye",
+          label: ui.words(revealed.value ? "hide" : "reveal"),
+          words: "icon",
+          toward: "start",
+          onPress: () => {
+            revealed.value = !revealed.peek();
+            inputRef.current?.focus();
+          },
+        }));
+
+    return createElement("div", {
+      ...ui.at(undefined, { kind }),
+      ref: wrapBox,
+      onFocusOut,
+      onCompositionStart: () => { composes = "now"; writer?.compose(); },
+      onCompositionEnd: () => { if (composes === "now") whole(); },
+    },
+    createElement(Field, {
+      label, place, note, problem: err, locked, scope, changed: shownChanged,
+      onReset: onReset && (() => {
+        writer?.giveUp();
+        const work = onReset();
+        back();
+        return work;
+      }),
+      framed: kind !== "code" && kind !== "slider",
+      invalid: Boolean(err),
+      controlId: ids.control,
+      labelId: ids.label,
+      noteId: ids.note,
+      lockedId: ids.locked,
+      problemId: ids.problem,
+      below: isSecret && keychain && place !== "cell"
+        ? createElement("p", ui.at("keychain"),
+          createElement(Icon, { name: "key-round" }),
+          createElement("span", { class: "orbit" }, ui.say(keychain)))
+        : undefined,
+    },
+    inputEl));
+  };
+});

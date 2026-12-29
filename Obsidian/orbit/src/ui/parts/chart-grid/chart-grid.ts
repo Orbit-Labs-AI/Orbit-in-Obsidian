@@ -243,7 +243,7 @@ export const ChartGrid = component({
             customizable && createElement(UnfoldingAction, {
               icon: "settings-2",
               label: customizing.value ? WORDS.done : WORDS.customize,
-              open: customizing.value,
+              pressed: customizing.value,
               onPress: () => { customizing.value = !customizing.value; },
             }),
             customizing.value && hasCustom && createElement(UnfoldingAction, {

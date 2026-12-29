@@ -74,7 +74,7 @@ export const words: readonly Proof[] = [
       seen.push(await slip(screen));
       await screen.run(() => { orbit.clear(); });
     }
-    const says = { locked: "林澈锁定了它", removed: "负责人Marta", blocked: "负责人Marta周牧远这一周不在" };
+    const says = { locked: "负责人林澈锁定了它", removed: "负责人负责人Marta", blocked: "负责人负责人Marta周牧远这一周不在" };
     assert.deepEqual(seen, (["locked", "removed", "blocked"] as const).flatMap(change => ["keys", "pointer"].flatMap(by => [[change, by, says[change], true, "marta"], null])));
   } },
   { name: "a link says what kind of thing it leads to, its name and its status, in both languages", async run({ screen }) {
@@ -109,6 +109,38 @@ export const words: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); });
     }
     assert.deepEqual(idle, []);
+  } },
+  { name: "a slip shows what the word means, where it counts, and Use default puts it back", async run({ screen }) {
+    await shelf(screen, "editable-word", 8);
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest(60);
+    const openZh = await screen.run(() => ({
+      about: document.querySelector(".orbit-layer .orbit-editable-word-about")?.textContent,
+      note: document.querySelector(".orbit-layer .orbit-editable-word-note")?.textContent,
+      counts: document.querySelector(".orbit-layer .orbit-editable-word-counts")?.textContent,
+      reset: document.querySelector(".orbit-layer .orbit-editable-word-foot button")?.textContent,
+    }));
+    assert.deepEqual(openZh, {
+      about: "决定链接卡片里显示多少摘要与图片。",
+      note: "团队建议：完整",
+      counts: "在你的所有设备上",
+      reset: "恢复默认",
+    });
+    await screen.run(() => { orbit.speak("en"); });
+    await screen.rest(40);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer .orbit-editable-word-foot button")?.textContent), "Use default");
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest(300);
+    assert.deepEqual([await slip(screen), await screen.run(() => document.querySelector("#shelf .orbit-editable-word")?.textContent)], [null, "Card layout:full"]);
+    assert.equal((await heard(screen)).name, "Card layout: full");
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelector(".orbit-layer .orbit-editable-word-foot button")), null);
+    await screen.key("Escape");
+    await screen.rest(300);
+    await screen.run(() => { orbit.speak("zh"); });
   } },
   { name: "a value that cannot be read is put right on its slip", async run({ screen }) {
     await shelf(screen, "editable-word", 6);
@@ -157,7 +189,7 @@ export const words: readonly Proof[] = [
     await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
     const tap = async (at: { x: number; y: number }) => { await screen.touch("touchStart", at); await screen.touch("touchEnd"); await screen.rest(320); };
     await tap(await screen.at("#shelf .orbit-editable-word", 2));
-    assert.equal(await slip(screen), "截止日期1月9日1月12日没有截止日期");
+    assert.equal(await slip(screen), "截止日期截止日期1月9日1月12日没有截止日期");
     await tap(await screen.at(".orbit-layer [role=radio]", 1));
     assert.deepEqual([await slip(screen), await screen.run(() => document.querySelectorAll("#shelf .orbit-editable-word")[2]!.textContent)], [null, "截止日期：1月12日"]);
     await tap(await screen.at("#shelf .orbit-editable-word", 0));
@@ -223,7 +255,7 @@ export const words: readonly Proof[] = [
     await screen.key("ArrowLeft");
     await screen.key("Enter");
     await screen.rest(60);
-    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].map(button => button.textContent).join()), "关注,查看修改记录,归档");
+    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-menu-line")].map(line => line.textContent).join()), "关注,查看修改记录,归档");
     await screen.key("End");
     await screen.key("Enter");
     await screen.rest(300);

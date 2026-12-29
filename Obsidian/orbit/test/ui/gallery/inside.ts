@@ -9,12 +9,13 @@ declare global { interface Window { orbitProof: { readonly app: App; readonly ob
 /** The same bench as on the page, but on the real program: its icons, its memory, its keys, its windows. */
 export function start() {
   const { app } = window.orbitProof, language = signal<Language>("zh"), errors: string[] = [], waiting = new Set<number>(), used = new Set<string>();
-  const host = obsidianHost(app, {
-    language, report: error => { errors.push(error instanceof Error ? error.message : String(error)); },
-    clock: { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } },
-  });
+  const around = {
+    language, report: (error: unknown) => { errors.push(error instanceof Error ? error.message : String(error)); },
+    clock: { now: () => Date.now(), after(ms: number, run: () => void) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } },
+  };
+  const hostUntil = (leaving: AbortSignal) => obsidianHost(app, { ...around, leaving }), host = hostUntil(new AbortController().signal);
   const keep = { read: host.keep.read, write(key: string, value: unknown) { used.add(key); return host.keep.write(key, value); } };
-  Object.assign(window, { orbit: bench({
+  Object.assign(window, { hostUntil, orbit: bench({
     host: { ...host, keep }, errors, waiting, speak: next => { language.value = next; },
     stage(view) {
       let stage = view.querySelector<HTMLElement>(".orbit-proof-stage");

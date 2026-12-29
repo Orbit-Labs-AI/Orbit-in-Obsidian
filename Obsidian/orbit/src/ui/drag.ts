@@ -4,7 +4,8 @@ import type { End, Life } from "./life.ts";
 
 export type Drag = {
   move(dx: number, dy: number, event: PointerEvent): void;
-  drop(): void;
+  /** With the event that let go: it proves that a person did it. */
+  drop(event: PointerEvent): void;
   /** Escape, a lost pointer or the end of the owner: everything goes back. */
   cancel(): void;
 };
@@ -32,7 +33,8 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       drag = start(down, one);
       if (!drag) return one.end();
       handle.setPointerCapture(down.pointerId);
-      one.on(handle, "lostpointercapture", event => { if (event.pointerId === down.pointerId) one.end(); });
+      /** A finger is held by the part it came down on: that one losing it to the handle bubbles up to here as well. */
+      one.on(handle, "lostpointercapture", event => { if (event.target === handle && event.pointerId === down.pointerId) one.end(); });
       one.own(() => { if (handle.hasPointerCapture(down.pointerId)) handle.releasePointerCapture(down.pointerId); });
       claimKeys(ground, one, event => { if (event.key === "Escape") one.end(); return event.key === "Escape"; });
     };
@@ -55,7 +57,7 @@ export function drag(ground: Ground, life: Life, handle: HTMLElement, start: (ev
       one.end();
       if (!ended) return;
       swallowClick(own, view);
-      ended.drop();
+      ended.drop(event);
     });
     one.on(view, "pointercancel", event => { if (event.pointerId === down.pointerId) one.end(); });
     one.on(view, "touchmove", event => { if (drag) event.preventDefault(); }, { passive: false });

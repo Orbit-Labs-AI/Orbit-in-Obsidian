@@ -213,6 +213,28 @@ export const layers: readonly Proof[] = [
     await screen.rest(150);
     assert.equal(await screen.run(open, ".follows"), false, "gone");
   } },
+  { name: "a layer at a spot, as after a right click, stands there and moves with its anchor", async run({ screen }) {
+    await screen.run(() => { orbit.stand("row", () => orbit.createElement("div", { id: "long-row", style: { height: "60px", width: "600px" } }, "a row"), "position:absolute;left:0;top:0"); });
+    const at = () => screen.run(() => { const { left, top } = document.querySelector(".orbit-layer")!.getBoundingClientRect(); return [Math.round(left), Math.round(top)]; });
+    await screen.run(() => { orbit.openLayer(orbit.grounds.get("row")!, orbit.lives.get("row")!, { kind: "menu", anchor: document.querySelector("#long-row")!, spot: { x: 300, y: 25 }, draw: () => "choices" }); });
+    assert.deepEqual(await at(), [300, 29]);
+    await screen.run(() => { document.querySelector<HTMLElement>("#row")!.style.top = "100px"; });
+    await screen.rest(100);
+    assert.deepEqual(await at(), [300, 129]);
+    await screen.key("Escape");
+  } },
+  { name: "what belongs to the program outlives the view that opened it and ends when the program lets go", async run({ screen }) {
+    const layers = () => screen.run(() => document.querySelectorAll(".orbit-layer").length);
+    await screen.run(() => {
+      const mounted = orbit.stand("short", () => null), { host } = orbit;
+      Object.assign(window, { lent: new orbit.Life(host.home) });
+      orbit.openLayer(host.home, (window as unknown as { lent: InstanceType<typeof orbit.Life> }).lent, { kind: "message", draw: () => "kept" });
+      mounted.end();
+    });
+    assert.equal(await layers(), 1);
+    await screen.run(() => { (window as unknown as { lent: InstanceType<typeof orbit.Life> }).lent.end(); });
+    assert.equal(await layers(), 0);
+  } },
   { name: "layers stay inside what can be seen, also when the seen part is smaller than the page, as above a keyboard", async run({ screen }) {
     await screen.size(390, 700, true);
     await screen.run(() => {
@@ -242,11 +264,80 @@ export const layers: readonly Proof[] = [
     assert.equal(await screen.run(() => (document.activeElement as HTMLInputElement).value), "把旧的任务页迁移到新的存储格式", "a dialog begins in its first field");
     const seen = new Set<string>();
     for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
-    assert.equal(seen.size, 6, "three fields and three buttons");
+    assert.equal(seen.size, 7, "three fields and four buttons");
     await screen.run(() => document.querySelector<HTMLElement>("#aside-button")!.focus());
     await screen.rest(30);
     assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);
     await screen.key("Escape");
+  } },
+  { name: "Tab continues past a scrollable formula inside a dialog in both directions and still wraps at the ends", async run({ screen }) {
+    for (const [width, height, touch] of [[1100, 800, false], [360, 760, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(nest);
+      await screen.run(() => {
+        orbit.openDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+          key: "dialog:scrollable-formula",
+          title: ["公式讨论", "Formula thread"],
+          start: {},
+          draw: () => orbit.createElement("div", { class: "orbit" },
+            orbit.createElement("button", { id: "top-btn", type: "button", "data-first": "" }, "Top"),
+            orbit.createElement("article", { id: "entry-1", tabIndex: 0 },
+              orbit.createElement("div", { id: "formula", style: { overflowX: "auto", width: "160px" } },
+                orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "integral from zero to one x dx = 1/2 plus long terms"))),
+            orbit.createElement("article", { id: "entry-2", tabIndex: 0 }, "Later reply"),
+            orbit.createElement("textarea", { id: "composer", rows: 2 })),
+        });
+      });
+      await screen.rest(80);
+      if (touch) {
+        const at = await screen.at("#top-btn");
+        await screen.touch("touchStart", at);
+        await screen.touch("touchEnd");
+        await screen.rest(40);
+        await screen.run(() => { document.querySelector<HTMLElement>("#top-btn")!.focus(); });
+      }
+      assert.equal(await screen.run(active), "top-btn", `${width}x${height}: starts on top-btn`);
+      const forward: string[] = [];
+      for (let step = 0; step < 8; step += 1) {
+        await screen.key("Tab");
+        forward.push(await screen.run(active) ?? "");
+      }
+      assert.equal(forward.includes("formula"), true, `${width}x${height}: formula should receive keyboard focus: ${JSON.stringify(forward)}`);
+      assert.equal(forward.includes("entry-2"), true, `${width}x${height}: forward Tab must reach entry-2 past formula: ${JSON.stringify(forward)}`);
+      assert.equal(forward.includes("composer"), true, `${width}x${height}: forward Tab must reach composer past formula: ${JSON.stringify(forward)}`);
+      assert.ok(forward.indexOf("formula") < forward.indexOf("composer"), `${width}x${height}: composer must follow formula: ${JSON.stringify(forward)}`);
+
+      await screen.run(() => { document.querySelector<HTMLElement>("#composer")!.focus(); });
+      const backward: string[] = [];
+      for (let step = 0; step < 5; step += 1) {
+        await screen.key("Shift+Tab");
+        backward.push(await screen.run(active) ?? "");
+      }
+      assert.equal(backward.includes("entry-2"), true, `${width}x${height}: Shift+Tab must reach entry-2: ${JSON.stringify(backward)}`);
+      assert.equal(backward.includes("top-btn"), true, `${width}x${height}: Shift+Tab must continue past formula to top-btn: ${JSON.stringify(backward)}`);
+      await screen.key("Escape");
+      await screen.rest(50);
+
+      await screen.run(() => {
+        orbit.openDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+          key: "dialog:tail-formula",
+          title: ["末尾公式", "Tail formula"],
+          start: {},
+          draw: () => orbit.createElement("div", { class: "orbit" },
+            orbit.createElement("button", { id: "only-btn", type: "button", "data-first": "" }, "Only"),
+            orbit.createElement("div", { id: "tail-formula", style: { overflowX: "auto", width: "160px" } },
+              orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "trailing scrollable formula without composer"))),
+        });
+      });
+      await screen.rest(80);
+      await screen.run(() => { document.querySelector<HTMLElement>("#tail-formula")!.focus(); });
+      await screen.key("Tab");
+      assert.equal(await screen.run(() => document.activeElement?.closest(".orbit-dialog") !== null), true, `${width}x${height}: forward Tab from trailing scrollable formula stays inside dialog`);
+      await screen.key("Escape");
+      await screen.rest(50);
+      await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
+    }
+    await screen.size(1100, 800, false);
   } },
   { name: "the Escape of a Chinese input method never closes a dialog, a plain one does", async run({ screen }) {
     await screen.run(nest);
