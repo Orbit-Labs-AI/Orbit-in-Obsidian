@@ -170,7 +170,7 @@ export default implement(lifecycleModule, async context => {
             await save(state, destination);
             if (await proof(vault, path) !== evidence) return "changed";
           }
-          if (await vault.move(path, destination)) noteDone = true;
+          if (await vault.move(path, destination, { links: "stay" })) noteDone = true;
         }
       }
       if (!noteDone) return "blocked";
@@ -191,7 +191,7 @@ export default implement(lifecycleModule, async context => {
               ? att.to
               : uniqueArchivePath(att.path, archive, vault, takenDest);
             takenDest.add(pathKey(dest));
-            const moved = await vault.move(att.path, dest);
+            const moved = await vault.move(att.path, dest, { links: "stay" });
             if (!moved) leftAttachments.push(att.path);
           }
         } catch {
