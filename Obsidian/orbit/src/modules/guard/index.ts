@@ -271,7 +271,7 @@ export default implement(guardModule, (context, caller) => {
       counts.set(why, (counts.get(why) ?? 0) + 1);
       if (prior?.why !== why && why !== "private" && why !== "excluded" && why !== "restore") added.push(item);
     };
-    const pieces = logs && await preserved(context, logs, signal), covered = pieces?.covered;
+    const covered = logs && await preserved(context, logs, signal);
     const reverse = direction === "coming" ? reviews.get("going") : undefined;
     const moves = new Moves(), pending: Moving[] = [];
     const batch = rules.team ? team.batch(direction === "coming", signal) : null;
@@ -282,7 +282,6 @@ export default implement(guardModule, (context, caller) => {
         context.signal.throwIfAborted();
       }
       let reason = checkPrivacy(file, direction, privacy);
-      if (!reason && direction === "going" && pieces?.held.has(file.path)) reason = "old-tabs";
       if (batch && (!reason || reason === "unknown" && file.ignored === false)) {
         const check = batch.check(file);
         if (check instanceof Promise) {

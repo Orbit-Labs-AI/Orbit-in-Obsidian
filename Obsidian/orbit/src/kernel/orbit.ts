@@ -144,7 +144,6 @@ export interface Context extends Watch {
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   preservesLog(original: Act, candidate: Act): boolean;
-  holdsNeverShared(raw: string): boolean;
   acceptedErases(): ReadonlyMap<ActId, string>;
   unbackedErases(): Promise<ReadonlyMap<ActId, string>>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -1004,9 +1003,8 @@ export class Orbit {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
       },
-      inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      inspectLog: (name, raw) => this.store.log.decode(name, raw, false, true),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
-      holdsNeverShared: raw => this.store.holdsNeverShared(raw),
       acceptedErases: () => this.store.acceptedErases(),
       unbackedErases: () => this.store.unbackedErases(),
       work: this.work.jobs(prefix, signal, named => {

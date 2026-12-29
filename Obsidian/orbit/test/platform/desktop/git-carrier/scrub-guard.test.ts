@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { guardModule, transferGuard, type Guard } from "../../../../src/contracts/guard.ts";
-import { layoutHost, layoutModule, saveTabHandoff, setStartupViews, startupConfig, tabHandoff } from "../../../../src/contracts/layout.ts";
+import { layoutHost, layoutModule, saveTabHandoff, setStartupViews, tabHandoff } from "../../../../src/contracts/layout.ts";
 import { offer, Orbit, type Module } from "../../../../src/kernel/index.ts";
 import guard from "../../../../src/modules/guard/index.ts";
 import layout from "../../../../src/modules/layout/index.ts";
@@ -15,7 +14,6 @@ const modules: readonly Module[] = [
 ];
 const first = "Notes/Salary review.md", deviceName = "Studio laptop";
 const tabDetails = /Salary review|Studio laptop|layout\.(?:save-tab-handoff|tab-handoff)/;
-const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
 
 async function desk(t: TestContext) {
   const world = new World(940), device = new Device(world, modules);
@@ -82,35 +80,4 @@ test("the file that replaces a scrubbed log covers the removal in the real excha
   assert.ok(scrubbed, JSON.stringify({ state, tree }));
   assert.doesNotMatch(scrubbed, tabDetails);
   assert.match(scrubbed, /Welcome\.md/);
-});
-
-test("a colleague's signed file with tabs is left out of the real batch while my own file goes", { tags: ["layout.account-tabs"] }, async t => {
-  const { world, device, orbit, mark, pieces, guard, copy, close } = await desk(t);
-  await world.finish(mark("Fresh.md"));
-  await world.finish(orbit.still());
-  const [mineName] = [...pieces().keys()];
-  const at = new Date(0).toISOString(), by = { person: "bob" }, base = { v: 1, at, by, device: "otherdev01", via: "sync" };
-  const lines = [
-    { ...base, act: "otherwriter.1", n: 1, op: saveTabHandoff.id, do: [{ in: tabHandoff.id, id: "bob--oldphone", made: true, seen: [], set: {
-      key: "bob--oldphone", person: "bob", device: "oldphone", deviceName, form: "computer", paths: [first], active: first, savedAt: at } }] },
-    { ...base, act: "otherwriter.2", n: 2, op: setStartupViews.id, do: [{ in: startupConfig.id, id: "person:bob", made: true, seen: [], set: {
-      entries: [{ kind: "note", target: "Plan.md", place: "tab" }] } }] },
-  ].map(act => JSON.stringify(act) + "\n").join("");
-  const text = lines + JSON.stringify({ seal: "k9", of: 2, sum: short(lines), sig: "other" }) + "\n";
-  const theirs = "log/otherdev01/otherwriter-1-2." + short(text) + ".jsonl";
-  device.disk.put(theirs, text);
-  await world.finish(device.disk.leave());
-  assert.equal(device.disk.peek(theirs), text, "the group of the other key keeps its bytes");
-  const s = await shared(t);
-  const side = await s.add("Ann", { guard });
-  t.after(close);
-  await side.now();
-  await copy(side, pieces());
-  const state = await side.now();
-  const tree = await s.at(s.server, "ls-tree", "-r", "--name-only", "main");
-  assert.equal(await s.there("Orbit-Ob/" + theirs), null, JSON.stringify({ state, tree, held: [...side.carrier.held()] }));
-  const sent = await s.there("Orbit-Ob/" + mineName);
-  assert.ok(sent, JSON.stringify({ state, tree }));
-  assert.match(sent, /Fresh\.md/);
-  assert.equal(new Map(side.carrier.held()).get("Orbit-Ob/" + theirs), "old-tabs");
 });

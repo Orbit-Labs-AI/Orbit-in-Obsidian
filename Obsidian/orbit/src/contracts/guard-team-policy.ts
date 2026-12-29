@@ -40,7 +40,6 @@ export const guardReasons = {
   unknown: { zh: "无法确定这个文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
   many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Check the files and confirm or restore." },
   unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Check the deletions and confirm or restore the files." },
-  "old-tabs": { zh: "这个文件里有早期版本保存的已打开标签页，只有写它的设备能移除，所以暂不发送。", en: "This file holds open tabs that an earlier build saved. Only the device that wrote it can remove them, so it is not sent." },
   restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
 
