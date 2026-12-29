@@ -14,6 +14,8 @@ export interface Waiting {
   readonly why?: Said;
 }
 type Turn = Eye & Speaker;
+type Move = { from: string; to: string };
+export type ObservedMove = (person: PersonId, which: WhichFolder, from: string | null, to: string | null) => boolean;
 
 const theirs = (look: Pick<Look, "all">, me: PersonId) =>
   [...look.all(memberFolders)].flatMap(row => row.person === me ? [] : KINDS.flatMap(which => row[which] ?? []));
@@ -134,16 +136,25 @@ export function folders(context: Context, me: () => Member | undefined, changed:
   context.defer(context.items(fileRegister, ([item]) => { register = item?.code; }));
   const has = context.has(files);
   const again = () => { if (has && me()) context.work.once("folders", "soon", turn => turn.call(keepFolders, {}).then(() => undefined)); };
-  const seen = new Map<PersonId, Partial<Record<WhichFolder, string>>>();
+  let seen = new Map<PersonId, Partial<Record<WhichFolder, Move>>>(), writing: typeof seen | undefined;
+  const observed: ObservedMove = (person, which, from, to) => {
+    const move = writing?.get(person)?.[which];
+    return !!move && move.from === from && move.to === to;
+  };
   const follow = (moved: readonly { readonly from: string; readonly to: string }[], path: (path: string) => string | null) => {
     if (moved.length) for (const row of context.all(memberFolders)) for (const which of KINDS) {
-      const now = seen.get(row.person)?.[which] ?? row[which], next = now && path(now);
-      if (next && next !== now) seen.set(row.person, { ...seen.get(row.person), [which]: next });
+      const from = row[which];
+      if (!from) continue;
+      const before = seen.get(row.person)?.[which], now = before?.from === from ? before.to : from, to = path(now);
+      if (to && to !== now) seen.set(row.person, { ...seen.get(row.person), [which]: { from, to } });
     }
     if (seen.size) context.work.once("folders-moved", "now", async turn => {
-      const folders = [...seen].map(([person, places]) => ({ person, ...places }));
-      seen.clear();
-      if (folders.length) await turn.call(updateFolders, { folders });
+      if (!seen.size) return;
+      writing = seen;
+      seen = new Map();
+      const folders = [...writing].map(([person, moves]) => ({ person, ...moves.own && { own: moves.own.to }, ...moves.weekly && { weekly: moves.weekly.to } }));
+      try { await turn.call(updateFolders, { folders }); }
+      finally { writing = undefined; }
     });
   };
   context.defer(context.live(memberFolders, {}, again));
@@ -158,7 +169,7 @@ export function folders(context: Context, me: () => Member | undefined, changed:
     follow(moved, path => { const next = vault?.get(path) ? null : followed(path, moved); return next && vault?.get(next) ? next : null; });
   });
   return {
-    again,
+    again, observed,
     waits: () => waits,
     async run(turn: Turn) {
       const mine = me(), next = mine?.name ? await keep(turn, context.use(files, turn), mine, { root: context.setting(memberFolder), weekly: context.setting(weeklyFolder) }, register) : null;

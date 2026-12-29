@@ -1,3 +1,4 @@
+import type { MayChange } from "../../contracts/access.ts";
 import {
   confirmDevice,
   devices,
@@ -114,6 +115,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const keyNow = () => host.key ?? rules.unsignedKey(host.id);
     const me: Me = { key: keyNow(), device: host.id, person: context.me };
     const over = () => keyNow() !== me.key;
+    const mayPublish: MayChange<typeof devices> = (change, by) =>
+      change.key === host.key && !over() && by.person === me.person
+        ? { yes: true }
+        : { yes: false, code: "other-device", says: { en: "Only that device can change its signed record.", zh: "只有设备本身可以修改自己的签名记录。" } };
     const listOf = (look: Pick<Eye, "all">, home = me.key): Map<Source, Row> =>
       new Map([...look.all(known)]
         .filter(row => (row.home ?? rules.unsignedKey(me.device)) === home && row.$.last.by?.person === me.person)
@@ -194,8 +199,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
       if (team) {
-        const own = list.get(me.key)!, called = roster.list().find(member => member.me)?.name ?? first.called;
-        if (own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
+        const own = list.get(me.key)!, called = myself()?.name;
+        if (called !== undefined && own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
       }
       const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
       save(tx, list.set(me.key, { ...list.get(me.key)!, card }).values());
@@ -446,7 +451,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of }), verifiedRole),
       },
       gives: {
-        ...teamRules(context, now, me, maintains),
+        [devices.id]: mayPublish,
+        ...teamRules(context, now, me, maintains, places?.observed),
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,

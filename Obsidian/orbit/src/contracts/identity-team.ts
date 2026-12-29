@@ -93,7 +93,7 @@ export const planFolder = operation({
 export const updateFolders = operation({
   ...byOrbit, id: "identity.update-folders", does: "write",
   name: { zh: "记下文件夹的位置", en: "Note where folders are" },
-  what: { zh: "由 Orbit 自己调用：文件夹移动之后记下新的位置。只记位置，不移动文件。", en: "Called by Orbit itself after a folder has moved. It notes the place and moves no file." },
+  what: { zh: "记录自己的文件夹位置，或跟踪已观察到的成员文件夹移动，不移动文件。", en: "Record your own folder paths or follow an observed move of a member’s folder. This moves no files." },
   input: shape({ folders: list(shape({ person: who, own: maybe(folderAt), weekly: maybe(folderAt) }), teamLimits.people) }),
   writes: [writes(memberFolders, { create: true, fields: ["own", "weekly"] })],
   says: (_, language) => language === "zh" ? "记下成员文件夹的位置" : "Note where the folders of members are",
