@@ -1,11 +1,12 @@
 import {
-  cancelTask, createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  cancelTask, createTask, editDescription, finishTask, getDescription, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
+import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
 import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -209,7 +210,28 @@ export function writes(work: Work): Writes {
         return { tasks: keys };
       },
     },
-    updateTask(tx, { tasks: keys, set = {}, status, reason }) {
+    editDescription: {
+      async checkUndo(act, eye) { for (const { id } of act.do) need(eye, id as TaskKey); },
+      async look({ task, edits }, eye) {
+        if (!edits.length) throw new Refusal("invalid", { zh: "请至少写出一处说明修改", en: "Provide at least one description edit." });
+        need(eye, task);
+        return eye.text(tasks, task, "description");
+      },
+      do(tx, { task, edits, reason }, read: { text: string; revision: string }) {
+        const row = needVisible(tx, task);
+        check(tx, row, "editDescription");
+        if (read.revision !== row.$.revision) throw changed();
+        const edited = applyTextEdits(read.text, edits, limits.description);
+        if (!edited.ok) {
+          if (edited.code === "invalid") throw new Refusal("invalid", { zh: "说明修改内容无效或超出长度上限", en: "Invalid description edit or description exceeds the length limit." });
+          throw new Refusal(edited.code, editDescription.refuses![edited.code]!);
+        }
+        tx.change(tasks, task, { description: edited.text });
+        if (reason) tx.say(reason);
+        return { tasks: [task] };
+      },
+    },
+    updateTask(tx, { tasks: keys, set = {}, descriptionDigest, status, reason }) {
       unique(keys);
       if (set.title !== undefined && !set.title.trim()) refuse("untitled");
       const added = new Map<TaskKey, readonly string[]>();
@@ -218,6 +240,10 @@ export function writes(work: Work): Writes {
         const row = needVisible(tx, key);
         const transition = status && status !== row.status;
         if (!transition || Object.keys(set).length) check(tx, row, "update");
+        if (set.description !== undefined) {
+          const checkRead = checkWholeRead(row.description.length, row.description.digest, limits.firstWords, descriptionDigest);
+          if (checkRead !== "ok") throw new Refusal(checkRead, wholeTextRefusal(checkRead, row.description.length, limits.firstWords, getDescription.id, editDescription.id));
+        }
         if (transition) {
           if (closed(row)) refuse("closed");
           const action = stepBetween(row.status, status)!;

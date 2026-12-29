@@ -3,7 +3,7 @@ import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
-export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
+export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }

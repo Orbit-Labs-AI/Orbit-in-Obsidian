@@ -100,6 +100,7 @@ export class Page {
   readonly #home: Home | undefined;
   readonly #end = new AbortController();
   readonly #newer = new Map<Revision, Revision>();
+  readonly #ownTexts = new Map<string, string>();
   readonly #waiting = new Set<() => void>();
   readonly #texts = new Set<Writing>();
   mayLeave = false;
@@ -165,7 +166,11 @@ export class Page {
   async save(name: string, text: string, base: Text): Promise<Saved> {
     const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
     try {
-      await this.#do(write({ key: this.key, title: this.title, revision: base.revision }, text), [name]);
+      await this.#do(() => {
+        const revision = this.#newest(base.revision);
+        const was = revision === base.revision ? base.text : (this.#ownTexts.get(`${name}:${revision}`) ?? base.text);
+        return write({ key: this.key, title: this.title, revision, was }, text);
+      }, [name]);
       const now = this.text(name);
       return { done: true, ...(now?.text === text && { base: now }) };
     } catch (error) {
@@ -296,8 +301,9 @@ export class Page {
     try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
-  #do(act: Act, writes: readonly string[], event?: unknown): Promise<Undoing | null> {
+  #do(make: Act | (() => Act), writes: readonly string[], event?: unknown): Promise<Undoing | null> {
     return this.#inTurn(writes, async () => {
+      const act = typeof make === "function" ? make() : make;
       const { act: id } = await this.#send({ ...act, expect: act.expect.map(revision => this.#newest(revision)) }, event);
       return !id ? null : this.#last = event => this.#inTurn(writes, () => undoWrite(this.#send, id, event, this.#ports, this.key, this.title));
     });
@@ -338,7 +344,10 @@ export class Page {
     if (next) this.#settled = next;
     if (was && next) {
       const own = new Set(this.#writing), foreign = namesOfChanges(this.data, was, next).filter(name => !own.has(name));
-      if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) this.#newer.set(was.item.revision, next.item.revision);
+      if (was.item.revision !== next.item.revision && !foreign.length && disputesThatChanged(was, next).every(field => own.has(field))) {
+        this.#newer.set(was.item.revision, next.item.revision);
+        for (const name of own) if (next.texts[name]) this.#ownTexts.set(`${name}:${next.item.revision}`, next.texts[name]!.text);
+      }
       if (foreign.length) this.news.value = [...new Set([...this.news.peek(), ...foreign])];
     }
     this.#findRivals(now).catch(error => { this.#ports.report(error); });
