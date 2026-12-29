@@ -1,36 +1,133 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { phone } from "../../../src/platform/host/disk.ts";
+import { turn } from "../../kernel/store/disk.ts";
+import { guarded } from "../../../src/platform/host/storage.ts";
+import { partial, phone } from "../../../src/platform/host/disk.ts";
 
-test("a phone only publishes by rename and never claims to have flushed a file", { tags: ["host.atomic-write"] }, async () => {
+function vault() {
   const dirs = new Set<string>(), files = new Map<string, string>();
-  let refuse = false;
-  const disk = phone({
-    async stat(name) {
+  return {
+    dirs, files,
+    async stat(name: string) {
       if (!dirs.has(name) && !files.has(name)) return null;
-      return { type: dirs.has(name) ? "folder" : "file", size: files.get(name)?.length ?? 0, mtime: 9, ctime: 2 };
+      return { type: dirs.has(name) ? "folder" as const : "file" as const, size: files.get(name)?.length ?? 0, mtime: 9, ctime: 2 };
     },
-    async list(dir) {
+    async list(dir: string) {
       const within = (path: string) => path.slice(0, path.lastIndexOf("/")) === dir;
       return { files: [...files.keys()].filter(within), folders: [...dirs].filter(within) };
     },
-    async mkdir(dir) { dirs.add(dir); },
-    async write(path, text) { assert.match(path, /^Orbit\/log\/me\/\..+\.part$/); files.set(path, text); },
-    async read(path) { return files.get(path)!; },
-    async rename(from, to) {
-      if (refuse) throw new Error("ENOSPC");
+    async mkdir(dir: string) { dirs.add(dir); },
+    async write(path: string, text: string) { assert.match(path, /^Orbit\/log\/me\/\..+\.part$/); files.set(path, text); },
+    async read(path: string) { return files.get(path)!; },
+    async rename(from: string, to: string) {
+      if (!files.has(from) || files.has(to)) throw new Error("Not a free destination");
       files.set(to, files.get(from)!);
       files.delete(from);
     },
-    async remove(path) { files.delete(path); },
-  });
-  const path = "log/me/a.jsonl";
+    async remove(path: string) { files.delete(path); },
+  };
+}
+
+const path = "log/me/a.jsonl", target = "Orbit/" + path;
+const backup = "Orbit/log/me/" + partial().replace(/\.part$/, ".old.a.jsonl");
+
+test("a phone only publishes by rename and never claims to have flushed a file", { tags: ["host.atomic-write"] }, async () => {
+  const adapter = vault(), { files } = adapter, disk = phone(adapter);
   assert.equal(disk.keeps, "app");
   await disk.write(path, "old");
-  refuse = true;
+  adapter.rename = async () => { throw new Error("ENOSPC"); };
   await assert.rejects(disk.write(path, "new"), /ENOSPC/);
   assert.equal(await disk.read(path), "old");
   assert.deepEqual([...files.keys()], ["Orbit/" + path]);
   assert.deepEqual(await disk.list("log"), [{ path, bytes: 3, changed: 9 }]);
   await assert.rejects(disk.write("../outside", "new"));
+});
+
+test("the last readable copy survives an aged cloud stub, then retires only after the replacement opens", { tags: ["host.atomic-write", "store.busy-retry"] }, async () => {
+  const adapter = vault(), { files, read } = adapter, skipped: string[] = [];
+  const disk = phone(adapter, name => skipped.push(name));
+  await disk.write(path, "synced");
+  files.set(backup, "last readable copy");
+  adapter.read = async file => { if (file === target) throw new Error("offline"); return read(file); };
+  await disk.list("log", 10);
+  assert.equal(files.get(backup), "last readable copy");
+  assert.equal(skipped.length, 1);
+  await assert.rejects(disk.read(path), /offline/);
+  adapter.read = read;
+  await disk.list("log", 10);
+  assert.equal(files.has(backup), false);
+  assert.equal(await disk.read(path), "synced");
+});
+
+test("the read-only view of a crash exposes the displaced record without changing the vault", { tags: ["host.atomic-write"] }, async () => {
+  const adapter = vault(), { files } = adapter;
+  await phone(adapter).write(path, "uninterrupted");
+  await adapter.rename(target, backup);
+  const reader = guarded(phone(adapter), () => false, () => assert.fail("no writes"));
+  assert.deepEqual((await reader.list("log")).map(entry => entry.path), [path]);
+  assert.equal(await reader.read(path), "uninterrupted");
+  assert.deepEqual([...files.keys()], [backup]);
+  const writer = phone(adapter);
+  await writer.list("log", 10);
+  assert.equal(await writer.read(path), "uninterrupted");
+  assert.deepEqual([...files.keys()], [target]);
+});
+
+test("a missing stat during an outage does not turn a read failure into a deletion", { tags: ["store.busy-retry"] }, async () => {
+  const adapter = vault(), disk = phone(adapter);
+  adapter.read = async () => { throw Object.assign(new Error("offline"), { code: "EIO" }); };
+  await assert.rejects(disk.read(path), /offline/);
+  adapter.read = async () => { throw Object.assign(new Error("absent"), { code: "ENOENT" }); };
+  assert.equal(await disk.read(path), undefined);
+});
+
+for (const cut of ["displacement", "publication", "cleanup"]) test("a phone interrupted after " + cut + " never reports a published save as failed", { tags: ["store.atomic-staging"] }, async () => {
+  const adapter = vault(), { files, rename, remove } = adapter;
+  const disk = phone(adapter);
+  await disk.write(path, "old");
+  adapter.rename = async (from, to) => {
+    await rename(from, to);
+    if (cut === (from === target ? "displacement" : "publication")) throw new Error("interrupted");
+  };
+  adapter.remove = async name => {
+    if (cut === "cleanup" && name.includes(".old.")) throw new Error("interrupted");
+    await remove(name);
+  };
+  if (cut === "displacement") await assert.rejects(disk.write(path, "new"), /interrupted/);
+  else await disk.write(path, "new");
+  adapter.rename = rename;
+  adapter.remove = remove;
+  const next = phone(adapter);
+  await next.list("log", 10);
+  assert.equal(await next.read(path), cut === "displacement" ? "old" : "new");
+  assert.deepEqual([...files.keys()], [target]);
+});
+
+test("a phone never replaces an edit that arrived during staging, even with the same length and time", { tags: ["store.atomic-staging"] }, async () => {
+  const adapter = vault(), { files, write } = adapter, disk = phone(adapter);
+  await disk.write(path, "old");
+  adapter.write = async (file, text) => { await write(file, text); files.set(target, "新稿件"); };
+  await assert.rejects(disk.write(path, "stale"));
+  assert.equal(files.get(target), "新稿件");
+  assert.deepEqual([...files.keys()], [target]);
+});
+
+test("two writes to the same phone record stage and publish in order", { tags: ["host.atomic-write"] }, async () => {
+  const adapter = vault(), { files, write } = adapter, disk = phone(adapter);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), staged: string[] = [];
+  adapter.write = async (file, text) => {
+    staged.push(text);
+    if (text === "first") { entered.resolve(); await release.promise; }
+    await write(file, text);
+  };
+  const first = disk.write(path, "first");
+  await entered.promise;
+  const second = disk.write(path, "second");
+  await turn();
+  const before = staged.slice();
+  release.resolve();
+  const results = await Promise.allSettled([first, second]);
+  assert.deepEqual(before, ["first"]);
+  assert.deepEqual(results.map(item => item.status), ["fulfilled", "fulfilled"]);
+  assert.equal(files.get(target), "second");
 });
