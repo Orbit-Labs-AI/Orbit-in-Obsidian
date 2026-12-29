@@ -3,6 +3,7 @@ import { docmodelModule, growingAnswers, intents, managedNotes, noteRegions, pat
 import type { GrowingAnswer, GrowingAnswers, GrowingRequest, ManagedNotes, NoteText } from "../../../src/contracts/docmodel.ts"
 import { documentModule } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
+import { guardModule } from "../../../src/contracts/guard.ts"
 import { agentEntry, contract, flag, give, implement, operation, shape, text } from "../../../src/kernel/index.ts"
 import type { AgentEntry, Module, Of, Orbit, Speaker } from "../../../src/kernel/index.ts"
 import { closing } from "../../../src/shared/markdown/close.ts"
@@ -87,6 +88,7 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
   { of: keeperModule, load: async () => ({ default: implement(keeperModule, () => ({
     operations: { keep: { run: async () => ({ done: true }) } },
     gives: {

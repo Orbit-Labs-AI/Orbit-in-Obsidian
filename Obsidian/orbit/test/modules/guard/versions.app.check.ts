@@ -61,6 +61,7 @@ try {
     }
   }
   assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors.slice(0, 3).join("\n"));
+  console.log("✔ guard versions: kept, shown, restored and excluded");
 } catch (error) {
   await hand.picture("failed");
   throw error;
