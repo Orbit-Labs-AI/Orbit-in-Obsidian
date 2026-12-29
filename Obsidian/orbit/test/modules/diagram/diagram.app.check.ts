@@ -125,20 +125,20 @@ await walk(session, hand, "diagram-app-check", ready, [
     assert.ok(bodyClasses.svgs >= 4, JSON.stringify(bodyClasses));
     assert.ok(bodyClasses.copyBtns >= 2, JSON.stringify(bodyClasses));
     assert.ok(bodyClasses.fullBtns >= 2, JSON.stringify(bodyClasses));
+    const heat = await hand.run(() => [...document.querySelectorAll<SVGRectElement>(".markdown-preview-view .orbit-diagrams-heat-cell")].map(cell => { const probe = document.createElement("i"); probe.style.color = cell.getAttribute("fill")!; document.body.append(probe); const { color } = getComputedStyle(probe); probe.remove(); return getComputedStyle(cell).fill === color; }));
+    assert.ok(heat.length >= 6 && heat.every(Boolean), "every cell of a heatmap shows its own color: " + JSON.stringify(heat));
     await hand.picture("1-light-diagrams");
   }],
-  ["open full view in Orbit Dialog with mouse, verify quiet bar auto-hide, six distinct icons, zoom, pan, copy and dark theme", async () => {
+  ["a press on a diagram shows it large, named after its heading, with a quiet bar that hides, its scale, zoom, pan, copy and dark theme", async () => {
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 });
-    await hand.run(() => {
-      const btn = document.querySelector<HTMLButtonElement>('.markdown-preview-view [data-action="full"]');
-      btn?.click();
-    });
-    await hand.until("Orbit Dialog full view opens with SVG stage and six controls", () => {
+    await hand.reach("the picture itself", () => document.querySelector(".markdown-preview-view .mermaid > svg"));
+    await hand.until("the full view stands with the picture and its controls", () => {
       const dialog = document.querySelector(".orbit-dialog");
       const svg = dialog?.querySelector(".orbit-diagrams-stage > svg");
-      const btns = dialog?.querySelectorAll(".orbit-diagrams-zoombar button.orbit-unfolding-action").length ?? 0;
-      return Boolean(dialog && svg && btns === 6);
+      const btns = dialog?.querySelectorAll(".orbit-diagrams-zoombar button").length ?? 0;
+      return Boolean(dialog && svg && btns === 5);
     });
+    assert.equal(await hand.run(() => document.querySelector(".orbit-dialog-title")!.textContent), "Diagrams Verification");
     assert.equal(await hand.run(() => Boolean(document.querySelector(".modal.orbit-diagrams-modal"))), false);
 
     await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 10 });
@@ -148,15 +148,14 @@ await walk(session, hand, "diagram-app-check", ready, [
       const dialog = document.querySelector(".orbit-dialog")!;
       const bar = dialog.querySelector(".orbit-diagrams-zoombar")!;
       const barOpacity = Number(getComputedStyle(bar).opacity);
-      const btns = [...bar.querySelectorAll("button.orbit-unfolding-action")];
-      const iconPaths = btns.map(b => b.querySelector("svg")?.innerHTML ?? "");
+      const iconPaths = [...bar.querySelectorAll("button.orbit-unfolding-action")].map(b => b.querySelector("svg")?.innerHTML ?? "");
       const measure = new Function("return (" + measureSrc + ")")() as typeof measureCentre;
       const centre = measure(dialog, { kind: "dialog", viewportWidth: 1100, viewportHeight: 800 });
       return {
         barOpacity,
         iconCount: iconPaths.length,
         uniqueIcons: new Set(iconPaths).size,
-        fitDiffersFromActual: iconPaths[1] !== iconPaths[2],
+        scale: bar.querySelector(".orbit-button")?.textContent ?? "",
         excesses: centre.excesses,
         counts: {
           levels: centre.metrics.levels.count,
@@ -178,9 +177,8 @@ await walk(session, hand, "diagram-app-check", ready, [
     });
     console.log("desktop-rest:", JSON.stringify({ counts: restInfo.counts, barOpacity: restInfo.barOpacity, stageH: Math.round(geom1100.stage.height), svgW: Math.round(geom1100.svg.width), svgH: Math.round(geom1100.svg.height) }));
     assert.equal(restInfo.barOpacity, 0, "quiet control row must hide at desktop rest when nobody points at it: " + JSON.stringify(geom1100));
-    assert.equal(restInfo.iconCount, 6);
-    assert.equal(restInfo.uniqueIcons, 6, "all six controls must render distinct icons");
-    assert.equal(restInfo.fitDiffersFromActual, true, "fit and actual size must have distinct icons");
+    assert.deepEqual([restInfo.iconCount, restInfo.uniqueIcons], [4, 4]);
+    assert.match(restInfo.scale, /^\d+%$/);
     assert.ok(geom1100.stage.height >= 450, JSON.stringify(geom1100));
     assert.ok(geom1100.bar.width >= 180 && geom1100.bar.height <= 64, "zoombar must be one horizontal row: " + JSON.stringify(geom1100.bar));
     assert.ok(geom1100.svg.width > 100 && geom1100.svg.height > 40, JSON.stringify(geom1100));
@@ -222,7 +220,7 @@ await walk(session, hand, "diagram-app-check", ready, [
     assert.ok(Math.abs(afterKeyZero.scale - beforeWheel.scale) < 0.05);
 
     await hand.run(() => {
-      const copyBtn = document.querySelectorAll<HTMLButtonElement>(".orbit-dialog .orbit-diagrams-zoombar button.orbit-unfolding-action")[4];
+      const copyBtn = document.querySelectorAll<HTMLButtonElement>(".orbit-dialog .orbit-diagrams-zoombar button.orbit-unfolding-action")[2];
       copyBtn?.click();
     });
     await hand.until("copy shows Orbit toast", () => Boolean(document.querySelector(".orbit-toast")));

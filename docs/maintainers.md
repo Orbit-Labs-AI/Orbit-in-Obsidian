@@ -14,6 +14,7 @@ Guide pages for maintainers of the unified plugin will appear here as their modu
 | Page | Question |
 | --- | --- |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
+| [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 <!-- guide:end -->
 
 ## Governance and project rules
