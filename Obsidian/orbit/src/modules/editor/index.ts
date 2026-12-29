@@ -1,5 +1,4 @@
 import {
-  DRAFTS_KEPT,
   deleteDraft,
   drafts,
   editorHost,
@@ -7,13 +6,14 @@ import {
   setDraft,
   triggers,
   type ContributedTrigger,
+  type DraftKey,
   type EditorClockPort,
   type EditorMountedHost,
   type TriggerCode,
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
-import { createKernelDraftPort, draftPartsOf } from "./drafts.ts";
+import { createKernelDraftPort, oldestClosed } from "./drafts.ts";
 
 export default implement(editorModule, context => {
   const liveTriggers = new Map<string, ContributedTrigger>();
@@ -38,7 +38,8 @@ export default implement(editorModule, context => {
   const actor = () => ({ id: context.me, name: context.nameOf(context.me) });
 
   let mounted: EditorMountedHost | undefined;
-  const store = createKernelDraftPort(context, key => mounted?.isOpen(key) ?? false);
+  const isOpen = (key: DraftKey) => mounted?.isOpen(key) ?? false;
+  const store = createKernelDraftPort(context, isOpen);
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
       store,
@@ -72,8 +73,13 @@ export default implement(editorModule, context => {
     syncTriggerItems(items);
   });
 
-  context.hear(leaving, async () => {
-    await mounted?.flush();
+  context.hear(leaving, async ({ until }, from) => {
+    try {
+      await mounted?.flush();
+    } catch (error) {
+      if (from.signal.aborted || context.now() >= Date.parse(until)) throw error;
+      await mounted?.flush();
+    }
   });
 
   context.defer(() => {
@@ -92,45 +98,24 @@ export default implement(editorModule, context => {
     operations: {
       setDraft(tx, input) {
         const existing = tx.get(drafts, input.draft);
-        const parts = input.parts ? [...input.parts] : existing?.parts.length ? [...existing.parts] : [input.module, input.draft];
-        const at = input.at ?? new Date(context.now()).toISOString();
-        const picks = input.picks ? [...input.picks] : existing?.picks ? [...existing.picks] : [];
-        const lapsed = input.lapsed ? [...input.lapsed] : existing?.lapsed ? [...existing.lapsed] : undefined;
-        const base = input.base === undefined ? existing?.base ?? null : input.base;
-        const sending = input.sending === undefined ? existing?.sending ?? null : input.sending;
-        const question = input.question === undefined ? existing?.question ?? null : input.question;
-        if (existing) {
-          tx.change(drafts, input.draft, {
-            module: input.module,
-            parts,
-            preview: input.preview,
-            text: input.text,
-            picks,
-            lapsed: lapsed?.length ? lapsed : null,
-            base,
-            sending,
-            question,
-            at,
-          });
-        } else {
-          if ([...tx.all(drafts)].length >= DRAFTS_KEPT) throw new Refusal("full", setDraft.refuses.full);
-          tx.create(
-            drafts,
-            {
-              module: input.module,
-              parts,
-              preview: input.preview,
-              text: input.text,
-              picks,
-              ...(lapsed?.length ? { lapsed } : {}),
-              base,
-              sending,
-              question,
-              at,
-            },
-            { key: input.draft },
-          );
-        }
+        const oldest = existing ? undefined : oldestClosed(tx.all(drafts), isOpen);
+        if (oldest?.key !== input.replace) throw new Refusal("full", setDraft.refuses.full);
+        const lapsed = input.lapsed ?? existing?.lapsed;
+        const values = {
+          module: input.module,
+          parts: input.parts ?? (existing?.parts.length ? existing.parts : [input.module, input.draft]),
+          preview: input.preview,
+          text: input.text,
+          picks: input.picks ?? existing?.picks ?? [],
+          lapsed: lapsed?.length ? lapsed : null,
+          base: input.base === undefined ? existing?.base ?? null : input.base,
+          sending: input.sending === undefined ? existing?.sending ?? null : input.sending,
+          question: input.question === undefined ? existing?.question ?? null : input.question,
+          at: input.at ?? new Date(context.now()).toISOString(),
+        };
+        if (existing) tx.change(drafts, input.draft, values);
+        else tx.create(drafts, values, { key: input.draft });
+        if (oldest) tx.do(deleteDraft, { draft: oldest.key });
       },
       deleteDraft(tx, { draft }) {
         const existing = tx.get(drafts, draft);

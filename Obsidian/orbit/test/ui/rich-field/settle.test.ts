@@ -1072,6 +1072,29 @@ function senders(store: MemoryDraftStore, clock: FakeClock, triggers: readonly T
   return { writings, open };
 }
 
+for (const earlier of ["", "Earlier"]) {
+  test(`editor.composer: timeout never acknowledges a blocked edit after "${earlier}"`, { tags: ["editor.composer"] }, async () => {
+    const clock = new FakeClock(), store = new MemoryDraftStore();
+    const key: DraftKey = ["comment", "blocked"];
+    const { box, close } = await senders(store, clock, [], async () => ({ done: true })).open(key);
+    if (earlier) {
+      box.headlessField.type(earlier);
+      await clock.flushMicrotasks();
+    }
+    const held = store.holdNextPut();
+    box.headlessField.type("New");
+    const result = box.settle();
+    await clock.advance(SETTLE_TIMEOUT_MS + 1);
+    assert.equal(await result, "only here");
+    assert.equal((await store.get(key))?.text, earlier || undefined);
+    held.resolve();
+    assert.equal(await box.settle(), "kept");
+    assert.equal((await store.get(key))?.text, earlier + "New");
+    close();
+    await clock.flushMicrotasks();
+  });
+}
+
 const mentions = (id: string, before: NonNullable<Trigger["before"]>): Trigger => ({
   id,
   opens: "@",
@@ -1156,7 +1179,7 @@ test("what the disk gives back while a sending is on its way waits until it has 
   assert.deepEqual(calls, ["New"]);
 
   store.failGets(null);
-  await writings.flush();
+  await assert.rejects(writings.flush(), /Unwritten drafts: 1/);
   const two = await open(key);
   assert.equal(two.box.headlessField.text, "New");
   arrived.resolve({ done: true });

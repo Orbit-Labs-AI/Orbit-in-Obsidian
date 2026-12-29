@@ -377,7 +377,7 @@ export const drafts = collection({
     base: maybe(baseSchema),
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
-    at: maybe(moment({ zh: "最后保存时间", en: "Last saved time" })),
+    at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
   },
 });
 
@@ -438,7 +438,7 @@ export const listDrafts = operation({
         module: text(60, { zh: "所属模块", en: "Owning module" }),
         preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
         length: whole(0, 200_000, { zh: "草稿字数", en: "Draft length in characters" }),
-        updatedAt: moment({ zh: "最后保存时间", en: "Last saved time" }),
+        updatedAt: moment({ zh: "最后编辑时间", en: "Last edit time" }),
         sending: orNull(text(120, { zh: "正在发送的请求键", en: "In-flight send key" })),
       }),
       200,
@@ -456,10 +456,12 @@ export const setDraft = operation({
   does: "write",
   silent: true,
   agent: "may",
+  with: [deleteDraft],
   name: { zh: "保存草稿", en: "Save draft" },
   what: { zh: "把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。", en: "Save unsent composer text, explicit picks and editing base on this device." },
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
+    replace: maybe(text(240, { zh: "仅在已满时替换的最久未编辑且已关闭的草稿键", en: "Oldest closed draft to replace only at capacity" })),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
     parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
@@ -469,7 +471,7 @@ export const setDraft = operation({
     base: maybe(orNull(baseSchema)),
     sending: maybe(orNull(text(120, { zh: "发送幂等键", en: "Send idempotency key" }))),
     question: maybe(orNull(questionSchema)),
-    at: maybe(moment({ zh: "保存时间", en: "Saved time" })),
+    at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
   }),
   writes: [
     writes(drafts, {

@@ -41,6 +41,50 @@ test("Writing writes the first touch immediately, coalesces within 250ms, and fl
   assert.equal(clock.pendingCount, 0);
 });
 
+test("editor.composer: late acknowledgement never confirms later typing, even on the same clock tick", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore();
+  const writings = new Writings(store, clock), key: DraftKey = ["comment", "slow"];
+  const { writing, leave } = writings.take(key);
+  const held = store.holdNextPut();
+  writing.text = "First";
+  writing.touch();
+  await clock.flushMicrotasks();
+  writing.text = "Later";
+  writing.touch();
+  const edited = clock.now();
+  held.resolve();
+  await clock.flushMicrotasks();
+  assert.notEqual(writing.kept, "kept");
+  assert.equal((await store.get(key))?.text, "First");
+  store.failPuts("device full");
+  await clock.advance(300);
+  await assert.rejects(writings.flush());
+  assert.equal(writing.kept, "only here");
+  store.failPuts(null);
+  await writings.flush();
+  assert.equal((await store.get(key))?.at, new Date(edited).toISOString());
+  assert.equal((await store.get(key))?.text, "Later");
+  await leave();
+  assert.equal(store.events.filter(e => e.startsWith("put:end")).length, 2, "close is not another edit");
+});
+
+test("editor.composer: a refused deletion is retried, not reported as a clean flush", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "clear"];
+  const writings = new Writings(store, clock);
+  const { writing, leave } = writings.take(key);
+  writing.text = "To be discarded";
+  writing.touch();
+  await clock.flushMicrotasks();
+  store.failDeletes("device full");
+  await writing.forget();
+  await assert.rejects(writings.flush());
+  assert.equal((await store.get(key))?.text, "To be discarded");
+  store.failDeletes(null);
+  await writings.flush();
+  assert.equal(await store.get(key), null);
+  await leave();
+});
+
 test("B2.11: slow store.put cannot resurrect a draft after forget() and kept settles to nothing", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();

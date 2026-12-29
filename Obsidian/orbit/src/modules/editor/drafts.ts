@@ -52,12 +52,21 @@ export function rowToDraftRecord(row: Rec<typeof drafts>, text: string): DraftRe
 
 const editedAt = (row: Rec<typeof drafts>) => Date.parse(row.at ?? row.$.last.at);
 
+export function oldestClosed(rows: Iterable<Rec<typeof drafts>>, isOpen: (key: DraftKey) => boolean) {
+  const all = [...rows];
+  if (all.length < DRAFTS_KEPT) return;
+  let oldest: Rec<typeof drafts> | undefined;
+  for (const row of all) {
+    if ((!oldest || editedAt(row) < editedAt(oldest)) && !isOpen(draftPartsOf(row))) oldest = row;
+  }
+  if (!oldest) throw new Refusal("full", setDraft.refuses.full);
+  return oldest;
+}
+
 export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) => boolean): EditorDraftPort {
   const mustRun = () => {
     if (context.signal.aborted) throw new Refusal("off", fields.missing);
   };
-  const oldestClosed = () =>
-    [...context.all(drafts)].filter(row => !isOpen(draftPartsOf(row))).sort((a, b) => editedAt(a) - editedAt(b))[0];
   return {
     async get(key) {
       if (context.signal.aborted) return undefined;
@@ -72,14 +81,10 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
       const id = draftKeyToId(draft.key);
       const module = draft.key[0];
       await context.work.run({ keys: ["drafts"], lane: "now" }, async caller => {
-        const isFull = !context.get(drafts, id) && [...context.all(drafts)].length >= DRAFTS_KEPT;
-        const oldest = isFull ? oldestClosed() : undefined;
-        if (oldest) {
-          await caller.call(deleteDraft, { draft: oldest.key }, { expect: oldest.$.revision });
-          context.emit(draftChanged, { draft: oldest.key, module: oldest.module, kind: "deleted" });
-        }
+        const oldest = context.get(drafts, id) ? undefined : oldestClosed(context.all(drafts), isOpen);
         await caller.call(setDraft, {
           draft: id,
+          ...(oldest ? { replace: oldest.key } : {}),
           module,
           parts: [...draft.key],
           preview: draftPreview(draft.text),
@@ -90,7 +95,10 @@ export function createKernelDraftPort(context: Context, isOpen: (key: DraftKey) 
           sending: draft.sending ?? null,
           question: draft.question ?? null,
           at: draft.at,
-        });
+        }, oldest ? { expect: oldest.$.revision } : {});
+        if (oldest && !context.signal.aborted) {
+          context.emit(draftChanged, { draft: oldest.key, module: oldest.module, kind: "deleted" });
+        }
       });
       if (!context.signal.aborted) {
         context.emit(draftChanged, { draft: id, module, kind: "saved" });
