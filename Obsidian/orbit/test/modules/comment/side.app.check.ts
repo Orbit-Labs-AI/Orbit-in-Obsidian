@@ -29,6 +29,14 @@ const reply = (thread: string, text: string) => hand.run(async (thread, text) =>
 const inBox = () => hand.run(view => { const at = document.activeElement?.closest<HTMLElement>(view + " .orbit-composer"); return at ? at.querySelector<HTMLElement>(".cm-content")!.innerText.trim() : null; }, VIEW);
 const same = (label: string, now: unknown, wanted: unknown) => { if (JSON.stringify(now) !== JSON.stringify(wanted)) throw new Error(`${label}: ${JSON.stringify(now)}`); };
 
+const mobile = async (kind: "tablet" | "phone", width: number, height: number) => {
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+  await hand.run(() => { setTimeout(() => { const { app } = window as any; if (app.isMobile) location.reload(); else app.emulateMobile(true); }); }).catch(() => {});
+  await new Promise(done => setTimeout(done, 1500));
+  await until("the kernel runs", kind => !!(window as any).app?.plugins?.plugins?.orbit?.running && document.body.classList.contains("is-" + kind), kind);
+  await pastFirstPage(hand);
+};
+
 let fee = "";
 await walk(session, hand, "comment-side", async () => { await until("Obsidian stands", () => !!(window as any).app?.workspace?.layoutReady); }, [
   ["the sidebar lists the threads of the open note in the order of its text", async () => {
@@ -108,7 +116,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
     await size(1100);
     await shows("the same list", "All comments");
-    await hand.reach("the menu", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-page-top button")].find(one => one.getAttribute("aria-label") === "More" && one.getClientRects().length), VIEW);
+    await hand.reach("the menu", view => document.querySelector(view + " .orbit-page-more > button"), VIEW);
     await hand.press("this note again", "This note");
     await shows("the note", "Harbour");
     await hand.reach("clear the search", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "Clear the filter"), VIEW);
@@ -119,13 +127,67 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await until("the words", view => document.querySelector<HTMLElement>(view + " .orbit-composer .cm-content")?.innerText.trim() === "Half a reply more", VIEW);
     await hand.picture("7-after-restart");
   }],
+  ["forty threads and a long one stand at once, and the list keeps its place while others write", async () => {
+    const page = await comment(C, null, "Question 1");
+    for (let at = 2; at <= 39; at += 1) await comment(C, null, "Question " + at);
+    await comment(C, null, "A long talk", ...Array.from({ length: 100 }, (_, at) => "Answer " + (at + 1) + " of a hundred, long enough to take more than one line in the sidebar"));
+    await note(A);
+    await shows("another note", "Harbour");
+    const begun = Date.now();
+    await note(C);
+    await shows("all of them", "Question 1", "Question 39", "A long talk");
+    console.log("    forty threads after " + (Date.now() - begun) + " ms");
+    same("each has its row", await hand.run(view => document.querySelectorAll(view + " [role=row][data-id]").length, VIEW), 40);
+    const first = () => hand.run(view => {
+      const rows = [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")], top = document.querySelector(view + " .orbit-page-top")!.getBoundingClientRect().bottom;
+      const at = rows.find(one => one.getBoundingClientRect().top >= top)!;
+      return { id: at.dataset["id"], top: Math.round(at.getBoundingClientRect().top) };
+    }, VIEW);
+    await hand.run(view => { [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")][20]!.scrollIntoView({ block: "center" }); }, VIEW);
+    await new Promise(done => setTimeout(done, 300));
+    const before = await first();
+    await reply(page, "An answer that arrives meanwhile, long enough to take more than one line in the sidebar");
+    await new Promise(done => setTimeout(done, 600));
+    same("its place", await first(), before);
+    await hand.picture("11-forty");
+    await hand.run(view => { document.querySelector<HTMLElement>(view + " [role=row]")!.scrollIntoView({ block: "center" }); }, VIEW);
+    const opened = Date.now();
+    await row("A long talk");
+    await until("the last answer", view => [...document.querySelectorAll<HTMLElement>(view + " [data-entry]")].some(one => one.innerText.includes("Answer 100 of")), VIEW);
+    console.log("    a hundred answers after " + (Date.now() - opened) + " ms");
+    await hand.picture("12-long");
+    await hand.key("Escape", "Escape", 27);
+  }],
+  ["in a narrow sidebar nothing is cut off at the side", async () => {
+    await hand.run(() => { (window as any).app.workspace.rightSplit.setSize(220); });
+    await note(A);
+    await shows("the list", "Harbour", "Who checks the cargo?");
+    const wide = () => hand.run(view => {
+      const at = document.querySelector<HTMLElement>(view)!, edge = at.getBoundingClientRect().right + 1;
+      return { width: Math.round(at.getBoundingClientRect().width), over: [...at.querySelectorAll<HTMLElement>("button, [role=row], .orbit-composer, .orbit-page-title")].filter(one => one.getClientRects().length && one.getBoundingClientRect().right > edge).map(one => one.className) };
+    }, VIEW);
+    same("the list", (await wide()).over, []);
+    await hand.picture("13-narrow-list");
+    await row("Who checks the cargo?");
+    await shows("the thread", "Skippers report cargo");
+    const { width, over } = await wide();
+    console.log("    the sidebar is " + width + " px wide");
+    same("the thread", over, []);
+    await hand.picture("14-narrow-thread");
+  }],
+  ["on a tablet the list stands in the right drawer", async () => {
+    await mobile("tablet", 820, 1180);
+    await hand.press("the device is another one", "Keep as copy");
+    await note(A);
+    await command("comment.open-list");
+    await shows("the list", "Harbour", "Who checks the cargo?");
+    await hand.picture("15-tablet-list");
+    await row("Who checks the cargo?");
+    await shows("the thread", "Skippers report cargo");
+    await hand.picture("16-tablet-thread");
+  }],
   ["on a phone it is the right drawer", async () => {
-    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true)); }).catch(() => {});
-    await new Promise(done => setTimeout(done, 1500));
-    await until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && document.body.classList.contains("is-phone"));
-    await pastFirstPage(hand);
-    await hand.press("the device is another one", "Keep as copy").catch(() => {});
+    await mobile("phone", 390, 844);
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "Who checks the cargo?");

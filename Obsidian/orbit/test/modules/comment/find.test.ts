@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
-import { A, B, side } from "./side-stand.ts";
+import { A, B, side, TEAM } from "./side-stand.ts";
 
 const SEARCH = ".orbit-page-find input";
 
@@ -72,6 +72,24 @@ test("whoever works alone is asked for no member, and a team can choose one", { 
   const slip = alone.dom.win.document.body.textContent!;
   assert.match(slip, /With agents/);
   assert.doesNotMatch(slip, /Member/);
+
+  const h = await side(t, TEAM);
+  await h.share("");
+  const page = await h.keyOf(A), mine = await h.say(page, "Is 40 right?"), hers = await h.fromLin(page, "Who keeps this page?");
+  await h.go(A);
+  const together = await h.open();
+  assert.deepEqual(new Set(together.rows()), new Set([mine, hers]));
+  assert.match(together.row(hers).textContent!, /Lin Qiao/);
+  await together.press("More");
+  assert.match(h.dom.win.document.body.textContent!, /Member/);
+  const { kept } = together;
+  await together.close();
+  const withHer = await h.open({ ...kept.at(-1) as object, person: "lin" });
+  assert.deepEqual(withHer.rows(), [hers]);
+  assert.match(withHer.text(), /With Lin Qiao/);
+  assert.doesNotMatch(withHer.text(), /\blin\b/, "an ID is no name");
+  await withHer.press("Clear the filter");
+  assert.deepEqual(new Set(withHer.rows()), new Set([mine, hers]));
 });
 
 test("the threads of a deleted note are found everywhere and say so", { tags: ["comment.follow-note", "comment.all-threads"] }, async t => {

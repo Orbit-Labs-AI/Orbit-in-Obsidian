@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { setDraft } from "../../../src/contracts/editor.ts";
-import { A, B, C, side, TEXTS } from "./side-stand.ts";
+import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
 
 test("the list follows the note from one to the next, and a note without comments says what to do", { tags: ["comment.side-view"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), b = await h.keyOf(B);
@@ -139,4 +139,33 @@ test("the command opens the sidebar with this note or with all of them, and an a
   await h.world.finish(h.me.call(openList, { path: B }));
   await h.settle();
   assert.deepEqual([h.shownPlaces.at(-1)?.path, view.title(), view.rows()], [B, "Tide", [tide]]);
+});
+
+test("the threads of a private note stay with it, and what was said before a note became private is read and not answered", { tags: ["comment.side-view"] }, async t => {
+  const h = await side(t, TEAM), diary = "Private/Diary.md", moved = "Private/Harbour.md";
+  await h.share("");
+  h.services.files.put(diary, "# Diary\n\nOnly for me.\n");
+  h.services.files.flush();
+  await h.settle();
+  const said = await h.say(await h.keyOf(A), "Is 40 right?"), mine = await h.say(await h.keyOf(diary), "Ask the doctor");
+  await h.go(diary);
+  const view = await h.open();
+  assert.deepEqual([view.title(), view.rows()], ["Diary", [mine]]);
+  view.row(mine).click();
+  await h.settle();
+  assert.match(view.text(), /stays on this device/);
+  assert.equal(h.write.here.length, 1, "it can be answered here");
+  const shared = Object.entries(await h.commonLog()).filter(([name]) => !name.startsWith("private/")).map(([, text]) => text).join("\n");
+  assert.ok(shared.includes("Is 40 right?"));
+  for (const word of ["Ask the doctor", mine, "Diary"]) assert.ok(!shared.includes(word), word);
+  await view.press("All threads");
+  h.services.files.rename(A, moved);
+  h.services.files.flush();
+  await h.settle();
+  await h.go(moved);
+  assert.deepEqual([view.title(), view.rows()], ["Harbour", [said]]);
+  view.row(said).click();
+  await h.settle();
+  assert.match(view.text(), /still shared\. You can’t reply to it or resolve it/);
+  assert.equal(h.write.here.length, 0);
 });
