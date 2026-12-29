@@ -7,7 +7,7 @@ import { contract, implement, operation, shape, type Setup } from "../../../../s
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
-import { module as task, project } from "../../task/fixture.ts";
+import { taskModules } from "../../task/fixture.ts";
 import { listAvailableStores, oldStore } from "./source.ts";
 
 const name = { en: "Bring tasks over", zh: "接管任务" };
@@ -18,7 +18,7 @@ const keyOf = (id: string): TaskKey => `task:${id}`;
 async function setup(store: string, world = new World(), person = "keeper") {
   const state = oldStore(store), { host, expected } = state;
   let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
-  const device = new Device(world, [project, task, { of, load: async () => ({ default: implement(of, context => {
+  const device = new Device(world, [...taskModules, { of, load: async () => ({ default: implement(of, context => {
     const readers = Promise.withResolvers<readonly OldKind[]>();
     context.items(oldKinds, items => readers.resolve(Promise.all(items.map(item => item.load()))));
     return { operations: { read: { async run(_, turn) {
