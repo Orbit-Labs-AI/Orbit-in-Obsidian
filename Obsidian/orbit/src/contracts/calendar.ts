@@ -127,7 +127,7 @@ export const remindersIn = setting({
   id: "calendar.reminders-in", feature: "calendar.dialog", for: "person", level: "advanced", agent: "may", at: "notify/tuning", order: 30, normal: "inbox",
   type: one({ inbox: { zh: "收件箱", en: "Inbox" }, dialog: { zh: "状态栏和弹窗", en: "Status bar and a dialog" } }),
   name: { zh: "我的提醒", en: "My reminders" }, what: { zh: "在收件箱里处理，或在状态栏显示数量、点击后在弹窗里处理。", en: "Dealt with in the Inbox, or counted in the status bar and dealt with in a dialog." },
-  says: { inbox: { zh: "我的提醒放在{收件箱}里。", en: "My reminders appear in the {Inbox}." }, dialog: { zh: "我的提醒放在{状态栏和弹窗}里。", en: "My reminders appear in the {status bar and a dialog}." } },
+  says: { inbox: { zh: "我的提醒放在{收件箱}里。", en: "My reminders appear in the {inbox}." }, dialog: { zh: "我的提醒放在{状态栏和弹窗}里。", en: "My reminders appear in the {status bar and a dialog}." } },
   words: [{ zh: "提醒数量 状态栏 弹窗 我的提醒", en: "number of reminders status bar dialog my reminders" }],
 });
 
