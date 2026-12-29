@@ -4,7 +4,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { assertVaultPath } from "../host/names.ts";
 import type { Protection } from "../host/protection.ts";
-import { keepVersion, readVersion } from "../host/versions.ts";
+import { keepVersion, readVersion, versionCapacity } from "../host/versions.ts";
 import { readVaultBytes } from "./files.ts";
 
 const MOBILE_LIMIT = 20 * 1024 * 1024;
@@ -18,13 +18,26 @@ export interface ObsidianCopiesOptions {
   readonly desktop: boolean;
 }
 
-export function createObsidianCopies(options: ObsidianCopiesOptions): Copies {
+export function createObsidianCopies(options: ObsidianCopiesOptions): Copies & { readDeletion(id: string, path: string): Promise<Uint8Array> } {
   const { app, storage, now, protection, desktop } = options;
   const { vault } = app;
   const configDir = vault.configDir || ".obsidian";
   const maxBytes = desktop ? DESKTOP_LIMIT : MOBILE_LIMIT;
 
   return {
+    async capacity() {
+      const store = storage();
+      return store ? versionCapacity(store, now(), maxBytes) : { bytes: 0, slots: 0 };
+    },
+    async readDeletion(id, path) {
+      const store = storage();
+      if (!store) throw new Refusal("off", { en: "The saved copy is unavailable.", zh: "无法读取已保存的副本。" });
+      const saved = await readVersion(store, id, now());
+      if (saved.info.path !== path || saved.info.reason !== "deletion") {
+        throw new Refusal("changed", { en: "This copy belongs to another file.", zh: "这份副本属于其他文件。" });
+      }
+      return saved.bytes;
+    },
     async keep(path: string): Promise<string | null> {
       const store = storage();
       if (!store) return null;
@@ -44,7 +57,7 @@ export function createObsidianCopies(options: ObsidianCopiesOptions): Copies {
       }
     },
 
-    async restore(id: string, signal: AbortSignal): Promise<"back" | "taken" | "missing"> {
+    async restore(id: string, signal: AbortSignal, expectedPath: string): Promise<"back" | "taken" | "missing"> {
       const store = storage();
       if (!store) return "missing";
       return navigator.locks.request("orbit:restore", { signal }, async () => {
@@ -56,6 +69,7 @@ export function createObsidianCopies(options: ObsidianCopiesOptions): Copies {
           if (error instanceof Refusal && error.code === "missing") return "missing";
           throw error;
         }
+        if (loaded.info.path !== expectedPath || loaded.info.reason !== "deletion") return "missing";
         const path = assertVaultPath(loaded.info.path, { configDir });
         protection.check(path);
         const { adapter } = vault;

@@ -6,6 +6,7 @@ import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
 import { contextLimits } from "./context.ts";
 import { noteMarks } from "./editor.ts";
+import { eraseCopies, eraseDependents } from "./erase.ts";
 import { asked, type RequestKey } from "./mention.ts";
 import { workers } from "./services.ts";
 
@@ -317,7 +318,16 @@ export const alphainoModule = contract({
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
   },
   settings: [answerLength, instructions],
-  gives: [driverGift],
+  gives: [
+    driverGift,
+    give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
+    give(eraseCopies, {
+      id: "alphaino.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [nexts.id], label: { en: "Next question attachments", zh: "下一个问题的附件" } },
+    }),
+    give(eraseDependents, { id: "alphaino.erase-turn-dependents", feature: "store.erase-private", data: { of: turns.id } }),
+  ],
 });
 
 /**

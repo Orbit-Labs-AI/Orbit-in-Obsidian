@@ -31,7 +31,7 @@ export default implement(templateModule, context => {
           now: context.now(),
           ...(input.title ? { title: input.title } : {}),
           ...(input.answers ? { answers: input.answers } : {}),
-          loadInclude: target => loaded.includes.get(target) ?? null,
+          loadInclude: loaded.loadInclude,
         });
         return {
           template: loaded.path,
@@ -43,7 +43,7 @@ export default implement(templateModule, context => {
           blanks: [...filled.blanks],
           tasks: [...filled.tasks],
           left: [...filled.left],
-          ...(input.answers !== undefined || input.title !== undefined ? { text: filled.text } : {}),
+          ...(!filled.tooLarge && (input.answers !== undefined || input.title !== undefined) ? { text: filled.text } : {}),
         };
       },
       createNote: { run: (input, turn) => maker.makeNote(input, turn) },
@@ -60,7 +60,7 @@ export default implement(templateModule, context => {
         }
         toast(ui.here, {
           key: "template.open",
-          text: ["Agent 想为你打开模板窗口", "Your agent wants to open the templates dialog"],
+          text: ["Agent 想为你打开模板弹窗", "Your agent wants to open the templates dialog"],
           action: { label: ["打开模板", "Open templates"], onPress: open },
           lasting: true,
         });

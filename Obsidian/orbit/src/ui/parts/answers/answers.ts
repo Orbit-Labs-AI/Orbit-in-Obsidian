@@ -24,7 +24,7 @@ export type Answer = Writing & {
 export const Answers = component({
   id: "answers",
   name: ["选项", "Answers"],
-  purpose: ["一个问题的各个答案，选一个或几个，按一下就算数；每一项都能写明多少人选、占多大比例、是谁。不能再选以后原样留着，并标出结果。", "The answers to a question, of which one or several can be chosen; a press counts at once. Each can say how many gave it, which part of all that is, and who. When nothing can be chosen any more they stay as they are, with the outcome marked."],
+  purpose: ["一个问题的各个答案，选一个或几个，按一下就算数；每一项都能写明多少人选、占多大比例、是谁。不能再选以后原样留着，并标出结果。", "The answers to a question, of which one or several can be chosen; a press counts at once. Each can say how many gave it, which part of all that is, and who. When nothing can be chosen anymore they stay as they are, with the outcome marked."],
   props: {
     label: s.words(),
     answers: s.own<readonly Answer[]>(),
@@ -45,7 +45,7 @@ export const Answers = component({
     several: ["可以选几个", "Several can be chosen"],
     shown: ["只显示，结果带勾", "Only shown; a check marks the outcome"],
     hidden: ["还不能知道票数，什么也不透露", "Nobody may know the count yet, and nothing gives it away"],
-    out: ["有的已经不能选", "Some can't be chosen any more"],
+    out: ["有的已经不能选", "Some can no longer be chosen"],
     long: ["很长的选项和很多姓名", "Long answers and many names"],
   },
 }, ui => {
