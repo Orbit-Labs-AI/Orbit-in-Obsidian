@@ -37,9 +37,10 @@ export function decisionReferences(context: Context): References {
   return (keys, look, action) => {
     const found: Reference[] = [];
     if (!keys.length) return found;
-    const actor = { ...look.by, ...localRights(context, look.by), now: context.now(), restores: false };
-    const known = (before: Decision): Known<typeof decisions> => ({
-      before, wrote: (field, member) => look.wrote(decisions, before.key, field, member),
+    const actorFor = (eye: Look) => ({ ...eye.by, ...localRights(context, eye.by), now: context.now(), restores: false });
+    const actor = actorFor(look);
+    const known = (before: Decision, eye = look): Known<typeof decisions> => ({
+      before, wrote: (field, member) => eye.wrote(decisions, before.key, field, member),
     });
     const matches = new Set<string>(keys);
 
@@ -101,6 +102,10 @@ export function decisionReferences(context: Context): References {
         },
         attach(tx, from, to) {
           if (tx.need(decisions, row.key).$.revision !== row.$.revision) throw changed();
+          const permission = mayChangeDecision({
+            is: "change", ...known(row, tx.visible), field: "related", new: row.related.map(key => key === from ? to : key), other,
+          }, actorFor(tx.visible));
+          if (!permission.yes) throw new Refusal(permission.code, permission.says);
           tx.do(updateDecision, { decision: row.key, set: { related: { remove: [from], add: [to] } } });
         },
       });
