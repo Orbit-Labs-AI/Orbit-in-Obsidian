@@ -67,7 +67,7 @@ test("all seven kinds and absence versus an empty version survive import, withou
 test("a private target stays private and damaged, duplicated or unsupported evidence remains recoverable verbatim", { tags: ["sync.conflict-records"] }, async () => {
   const damaged = { path: layout2 + "broken.json", text: "{not-json" };
   const other = item({ theirs: "Thu" }, layout1);
-  const bad = [damaged, item({ id: "bad" }), item({ kind: "newer" }), item({ copyPath: "Private/elsewhere.md" }), item({ ours: "你".repeat(7000) })];
+  const bad = [damaged, item({ ours: undefined }), item({ id: "bad" }), item({ kind: "newer" }), item({ copyPath: "Private/elsewhere.md" }), item({ ours: "你".repeat(7000) })];
   for (const file of bad) {
     const [entry] = await read([file]);
     assert.ok(entry && "remark" in entry && entry.unread);

@@ -26,7 +26,7 @@ export function legacyConflict(text: string, source?: OldSource) {
   if (!plain(value) || value.schema !== 1 || typeof value.id !== "string" || !UUID.test(value.id)) return;
   const { path, id, kind, deletedBy, copyPath = "", oursLogin, theirsLogin, at: time } = value;
   if (typeof path !== "string" || !path || !conflicts.fields.path.check(path).ok || typeof copyPath !== "string" || copyPath && !isCopy(copyPath, path)) return;
-  const { base = "", ours = "", theirs = "", quote = "", prefix = "", suffix = "", line = 0, from = 0, to = from, pointer } = value;
+  const { base, ours, theirs, quote, prefix = "", suffix = "", line = 0, from = 0, to = from, pointer } = value;
   if (![base, ours, theirs, quote].every(s => typeof s === "string" && s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage)) return;
   if (typeof from !== "number" || typeof to !== "number" || from > to) return;
   const at = typeof time === "number" && time > 0 && Number.isFinite(new Date(time).getTime()) ? new Date(time).toISOString() : null;
