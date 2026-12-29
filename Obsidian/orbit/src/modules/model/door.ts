@@ -225,7 +225,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
               if (refused) {
                 left = false;
                 if (doubtsKey.has(answer.status)) context.work.once(`check:${payer.account}`, "now", async caller => { await caller.call(checkAccount, { account: payer.account }); });
-                if (answer.status === 400 && handle.api === "google-generative-ai" && await invalidKey(answer.out)) throw ended("key-refused");
+                if (answer.status === 400 && api === "google-generative-ai" && await invalidKey(answer.out)) throw ended("key-refused");
                 throw ended(refused);
               }
               if (answer.status >= 500 && answer.status < 600) throw ended("service");
