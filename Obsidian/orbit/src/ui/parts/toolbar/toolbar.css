@@ -31,8 +31,8 @@
     min-inline-size: 100%;
   }
 
-  /* Words that always stand there belong to the text around them, so their icons share its edge. */
-  .orbit-toolbar[data-along="column"][data-edge="start"][data-words="shown"] .orbit-unfolding-action {
+  /* Actions that follow a sentence belong to it, so their icons share its edge. */
+  .orbit-sentence-pattern + .orbit-toolbar[data-along="column"][data-edge="start"][data-words="shown"] .orbit-unfolding-action {
     margin-inline-start: calc(-1 * var(--orbit-inset));
   }
 
