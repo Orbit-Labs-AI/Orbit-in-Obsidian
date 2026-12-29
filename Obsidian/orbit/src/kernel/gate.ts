@@ -705,12 +705,7 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of), undefined, shared);
       }, this.look(by, call.signal, observe, () => true, "internal", shared), shared);
-    this.#expect(options.expect, tx, by);
-    const revisions: readonly Revision[] = typeof options.expect === "string" ? [options.expect] : Array.isArray(options.expect) ? options.expect : [];
-    const hasSeen = (name: string, key?: string) => revisions.some(rev => {
-      const [of, id] = JSON.parse(rev);
-      return of === name && (key === undefined || key === id);
-    });
+    const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
       const collection = this.#find(of);
@@ -871,16 +866,16 @@ export class Gate {
     }
   }
 
-  #expect(expect: Options["expect"], tx: Tx, by: By): void {
-    if (typeof expect === "string") return tx.expect(expect);
-    if (Array.isArray(expect)) { for (const revision of expect) tx.expect(revision); return; }
-    for (const [ref, saw] of Object.entries(expect ?? {})) {
+  #expect(expect: Options["expect"], tx: Tx, by: By): (name: string, key?: string) => boolean {
+    const revisions = typeof expect === "string" ? [tx.expect(expect)] : Array.isArray(expect) ? expect.map(rev => tx.expect(rev)) : [];
+    if (expect && typeof expect === "object" && !Array.isArray(expect)) for (const [ref, saw] of Object.entries(expect)) {
       const cut = ref.indexOf("/"), table = this.#store.table({ id: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
       if (!this.sees(by, table.of, id)) throw privateRead();
-      const now = tx.get(table.of, id) as Record<string, unknown> | undefined;
-      const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now?.[field] ?? null, saw[field] ?? null))
-        .map(field => ({ field, saw: saw[field], now: now?.[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
+      const now = tx.need(table.of, id) as Record<string, unknown>;
+      const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now[field] ?? null, saw[field] ?? null))
+        .map(field => ({ field, saw: saw[field], now: now[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
       if (changed.length) throw new Refusal("stale", `${changed.map(one => one.field).join(", ")} of ${ref} changed meanwhile`, changed);
     }
+    return (name, key) => revisions.some(([of, id]) => of === name && (key === undefined || key === id));
   }
 }
