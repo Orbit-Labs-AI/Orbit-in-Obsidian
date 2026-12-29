@@ -5,7 +5,7 @@ import {
   type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import type { MayChange } from "../../contracts/access.ts";
+import { accessReads, type MayChange } from "../../contracts/access.ts";
 import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
 import { policyChanged, transferGuard } from "../../contracts/guard.ts";
@@ -103,6 +103,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   if (team) context.defer(context.rights(caller => {
     if (movesWait || (retryOnGrant && gate.canManage(caller.by))) context.work.once("legacy", "soon", resume);
   }));
+  if (team) context.defer(context.items(accessReads, () => {
+    if (movesWait) context.work.once("legacy", "soon", resume);
+  }));
   if (team) context.defer(context.items(transferGuard, () => {
     if (movesWait && !gate.waitingForRights) context.work.once("legacy", "soon", resume);
   }));
@@ -147,21 +150,27 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   };
   const placeScope = (tx: Parameters<typeof engine.readDeviceRules>[0], paths: readonly string[], field: "section" | "kind") =>
     paths.every(path => Boolean(engine.readDeviceRules(tx).places[path]?.[field])) ? "device" : engine.defaultMoveScope();
-  const mayShare = (by: Parameters<typeof gate.canManage>[0]) => gate.canManage(by);
-  const askSection = (caller: Speaker, steps: readonly { readonly from: string; readonly to: string; readonly folder: boolean }[], section: Of<typeof switchSection.input>["section"]) => {
+  const askSection = (caller: Speaker, steps: readonly { readonly from: string; readonly to: string; readonly folder: boolean; readonly section: Of<typeof switchSection.input>["section"] }[]) => {
     engine.syncClassifier(context);
-    const reasonOf = (path: string, folder: boolean) => engine.classifier.explainSection(path, folder).reason;
-    const wanted = steps.filter(step => {
-      const reason = reasonOf(step.from, step.folder);
-      return reason.by === "property" ? reason.value !== section : engine.classifier.sectionOf(step.to, step.folder) !== section;
-    });
-    if (wanted.length) {
-      const paths = wanted.map(step => step.to), scope = placeScope(context, paths, "section");
-      if (scope !== "device" && !mayShare(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
-      for (const step of wanted) {
-        const reason = reasonOf(step.from, step.folder);
-        sectionBlocked(step.to, reason.by === "property" ? reason : reasonOf(step.to, step.folder), scope);
-      }
+    const devicePlaces = engine.readDeviceRules(context).places;
+    const after = (step: (typeof steps)[number]) => {
+      const at = engine.classifier.explainSection(step.to, step.folder), from = engine.classifier.explainSection(step.from, step.folder);
+      if (at.reason.by === "store-root") return at;
+      const device = devicePlaces[step.from]?.section ?? devicePlaces[step.to]?.section;
+      if (device) return { section: device, reason: { by: "place", scope: "device", path: step.to } as SectionReason };
+      if (at.reason.by === "glob" && at.reason.scope === "device") return at;
+      const vault = context.get(places, sharedKey(step.from))?.section ?? context.get(places, sharedKey(step.to))?.section;
+      if (vault) return { section: vault, reason: { by: "place", scope: "vault", path: step.to } as SectionReason };
+      if (at.reason.by === "glob") return at;
+      return from.reason.by === "property" ? from : at;
+    };
+    const wanted = steps.filter(step => after(step).section !== step.section);
+    for (const section of new Set(wanted.map(step => step.section))) {
+      const group = wanted.filter(step => step.section === section);
+      const own = group.every(step => Boolean(devicePlaces[step.to]?.section ?? devicePlaces[step.from]?.section));
+      const scope = own ? "device" : engine.defaultMoveScope();
+      if (scope !== "device" && !gate.canManage(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
+      for (const step of group) sectionBlocked(step.to, after(step).reason, scope);
     }
     engine.classifier.invalidate();
   };
@@ -169,6 +178,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const moving = fileMoves(engine, followChanges, actions, askSection);
 
   if (team) context.hear(policyChanged, async (_, caller) => {
+    if (movesWait) context.work.once("legacy", "soon", resume);
     await followChanges(caller, [], [], true);
   });
   context.hear(filesChanged, async (change, caller) => {
@@ -254,7 +264,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         movesWait = false;
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        movesWait = error.code === "rights-unknown";
+        movesWait = error.code === "rights-unknown" || error.code === "not-ready";
       }
       if (team && gate.canManage(caller.by) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
@@ -263,8 +273,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   }
 
   const mayChangeShared = <C extends typeof panes | typeof places | typeof vaultRules>(col: C): MayChange<C> => (change, by) => {
-    if (!mayShare(by)) return { yes: false, ...maintainerRefusal };
     if (!team) return { yes: true };
+    if (!by.maintains) return { yes: false, ...maintainerRefusal };
     const blocked = change.is === "create" ? gate.blockedRecord(col, change.key, change.set)
       : change.is === "restore" ? gate.blockedRecord(col, change.key, change.before)
       : change.is === "change" ? gate.blockedField(col, change.key, change.before, change.field, change.new)
