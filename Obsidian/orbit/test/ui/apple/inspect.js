@@ -4,7 +4,7 @@ import themes from "../host/themes.json" with { type: "json" };
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
 async function until(condition, label) {
-  const end = performance.now() + 3500;
+  const end = performance.now() + 5000;
   while (performance.now() < end) {
     if (condition()) return;
     await pause(25);

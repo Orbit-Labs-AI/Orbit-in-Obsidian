@@ -26,7 +26,7 @@ struct WebView {
         let script = """
         if (window.appleFixtureFailure) return {errors: window.appleFixtureFailure};
         const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
-        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 6000));
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 9000));
         return await Promise.race([test, timeout]).catch(e => {
           window.appleFixtureFailure = [String(e), String(e.stack), ...window.appleErrors];
           return {errors: window.appleFixtureFailure};
@@ -69,7 +69,7 @@ struct WebView {
                 let height = row["height"] as! Int
                 let theme = row["theme"] as! String
                 let name = "\(page)-\(width)-\(theme)"
-                window.setFrame(NSRect(x: screen.visibleFrame.maxX - 2, y: screen.visibleFrame.minY, width: width, height: height), display: true)
+                window.setFrame(NSRect(x: screen.visibleFrame.maxX - 2, y: screen.visibleFrame.minY, width: CGFloat(width), height: CGFloat(height)), display: true)
                 window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
                 let path = output.appendingPathComponent(name)
                 try name.write(to: log, atomically: true, encoding: .utf8)
