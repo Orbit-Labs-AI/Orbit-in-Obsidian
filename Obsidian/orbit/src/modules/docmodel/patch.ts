@@ -1,3 +1,4 @@
+import { conflictsIn } from "../../shared/markdown/conflict.ts"
 import { Edits } from "../../shared/markdown/edits.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { between, climbQuotes, limitOf, placeOf, siblings, spanOf, spotOf } from "../../shared/markdown/place.ts"
@@ -358,6 +359,8 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   if (refused[0]) return { refused: refused as [Refusal, ...Refusal[]] }
 
   const moves = Edits.of(sorted), after = reparse(tree, sorted)
+  const conflicts = extra.skipBackCheck ? 0 : conflictsIn(tree.text, tree).length
+  if (conflicts && conflictsIn(after.text, after).length >= conflicts) return { refused: [{ edit: 0, why: "in-conflict" }] }
   const beforeIssues = new Map<string, number>(), afterIssues = new Map<string, number>()
   for (const { kind } of tree.issues) beforeIssues.set(kind, (beforeIssues.get(kind) ?? 0) + 1)
   for (const { kind } of after.issues) afterIssues.set(kind, (afterIssues.get(kind) ?? 0) + 1)
@@ -433,7 +436,7 @@ function planInternal(tree: MarkdownTree, edits: readonly Edit[], resolve: (plac
     const changes = steps.flatMap(s => s.changes), editOf = steps.flatMap((s, edit) => s.changes.map(() => edit))
     const verified = verify(tree, changes, guards, { named: steps.flatMap(s => s.named), steps, editOf, ...(prepareRaw && { prepareRaw }), ...(skipBackCheck && { skipBackCheck }) })
     if (!("refused" in verified)) return verified
-    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed")) return verified
+    if (verified.refused.some(r => r.why === "overlap" || r.why === "managed" || r.why === "in-conflict")) return verified
     failure = verified.refused[0]!
   }
   return { refused: [failure] }
