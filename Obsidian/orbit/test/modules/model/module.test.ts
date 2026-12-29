@@ -166,9 +166,16 @@ test("choice, payer and yes stay on this device over a restart, and a taken back
   strictEqual(first.here.disk.names("").some(path => first.here.disk.peek(path)?.includes(work.account)), false);
 });
 
-test("on a phone no operation answers as if a model could be used", { tags: ["model.why-not"] }, async () => {
-  const { ask } = await open({ device: "phone" });
-  await rejects(ask(), code("off"));
+test("on a phone the payer, consent and both limits govern the next request", { tags: ["model.why-not", "model.disclosure", "model.cost-limit", "model.longest-answer"] }, async () => {
+  const { orbit, world, press, ask, terms } = await agreed({ device: "phone" });
+  const { out } = await world.finish(orbit.me.call(listAccounts, { provider: "google" }));
+  deepStrictEqual(out.accounts.filter(one => one.inUse).map(one => one.account), [terms.account]);
+  await press(updateSettings, { for: "device", set: { "model.month-limit": 3 } });
+  await press(updateSettings, { for: "person", set: { "model.longest-answer": 2_000 } });
+  const now = await ask();
+  deepStrictEqual([now.terms?.month.limit, now.terms?.answer, why(now)], [3, 2_000, null]);
+  await press(deleteConsent, { account: terms.account });
+  strictEqual(why(await ask()), "consent");
 });
 
 const supplyModule = (id: string, load: () => Promise<Supply>, role: SupplyRole = {}): Module => {

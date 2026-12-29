@@ -113,8 +113,8 @@ async function open({ device = "computer", keychain = true, seed = 7 }: Setting 
 const code = (wanted: string) => (error: unknown) => error instanceof Refusal && error.code === wanted;
 const holds = (text: string) => everyKey.some(key => text.includes(key));
 
-test("a key goes into the keychain and to its own provider, and nowhere else", { tags: ["auth.api-key"] }, async () => {
-  const it = await open(), told: unknown[] = [];
+for (const device of ["computer", "phone"] as const) test(`on a ${device} a key goes into the keychain and to its own provider, and nowhere else`, { tags: ["auth.api-key"] }, async () => {
+  const it = await open({ device }), told: unknown[] = [];
   told.push(await it.connect(), await it.connect(sampleKeys.openai, "Own", "openai"), await it.connect(sampleKeys.google, "Free", "google"));
   deepStrictEqual(it.providers.asked, [
     { provider: "anthropic", key: sampleKeys.anthropic }, { provider: "openai", key: sampleKeys.openai }, { provider: "google", key: sampleKeys.google },
@@ -433,13 +433,13 @@ test("a keychain that can't be read now blocks the account and comes back with a
   strictEqual((await it.call(checkAccount, { account })).state, "ready");
 });
 
-test("a device without a keychain connects nothing and says so", { tags: ["auth.ways"] }, async () => {
-  const it = await open({ keychain: false });
+for (const device of ["computer", "phone"] as const) test(`a ${device} without a keychain connects nothing and says so`, { tags: ["auth.ways"] }, async () => {
+  const it = await open({ device, keychain: false });
   await rejects(it.connect(), code("off"));
   const { ways, blocked } = await it.call(listWays, {});
   strictEqual(blocked?.why, "no-keychain");
   ok(ways.every(one => one.blocked));
-  deepStrictEqual([await it.list(), it.providers.asked.length], [[], 0]);
+  deepStrictEqual([await it.list(), it.kept(), it.providers.asked.length], [[], "", 0]);
 });
 
 test("the ways say which are open, and a subscription is not one of them", { tags: ["auth.ways"] }, async () => {
@@ -449,14 +449,14 @@ test("the ways say which are open, and a subscription is not one of them", { tag
   ]]);
 });
 
-test("accounts survive a restart, and a phone is told that they work on a computer", { tags: ["auth.api-key"] }, async () => {
-  const it = await open(), { account } = await it.connect(), before = await it.list();
+for (const device of ["computer", "phone"] as const) test(`an account on a ${device} survives restart, can change keys and can be removed`, { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
+  const it = await open({ device }), { account } = await it.connect(), before = await it.list();
   await it.restart();
   deepStrictEqual(await it.list(), before);
   deepStrictEqual(await it.world.finish((await it.keys()).use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async headers => headers, new AbortController().signal)), { "x-api-key": sampleKeys.anthropic });
-  const phone = await open({ device: "phone" });
-  await rejects(phone.connect(), code("off"));
-  await rejects(phone.call(listAccounts, {}), code("off"));
+  strictEqual((await it.replace(account, other)).state, "ready");
+  await it.remove(account);
+  deepStrictEqual([await it.list(), it.kept()], [[], ""]);
 });
 
 test("a check never sends the old key after the account leaves or gets another key while the keychain is read", { tags: ["auth.key-check", "auth.remove-account"] }, async () => {

@@ -25,7 +25,7 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0 } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
@@ -37,7 +37,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     async set(name, value) { await world.pause(1); if (value === null) raw.delete(name); else raw.set(name, value); },
   };
   const begin = async () => {
-    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: "computer" }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] }));
+    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] }));
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }),
@@ -99,8 +99,8 @@ async function answered(it: Opened, { answer, send }: { readonly answer: ModelAn
   return asking;
 }
 
-test("the program's own request goes to the address that was agreed, with the key, and its words come back while they are written", { tags: ["model.disclosure", "model.usage", "alphaino.live-answer"] }, async t => {
-  const it = await open(t), events: WorkerEvent[] = [], request = "request:whales" as const;
+for (const device of ["computer", "phone"] as const) test(`on a ${device} the request goes to the agreed address with the key, and words come back while they are written`, { tags: ["model.disclosure", "model.usage", "alphaino.live-answer"] }, async t => {
+  const it = await open(t, { device }), events: WorkerEvent[] = [], request = "request:whales" as const;
   let post: (command: Command) => void;
   const answer = await it.world.finish(it.got.door!.open({ request, model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: message => post(message) }));
   post = createWorker({
@@ -143,9 +143,9 @@ test("nothing is opened on terms that no longer hold, and a provider that the pr
   deepStrictEqual([silent, it].map(one => one.providers.answers.length), [0, 0]);
 });
 
-test("status, the list and the door agree on what this build can send, and a yes leads to an open door at every provider", { tags: ["model.why-not", "model.disclosure"] }, async t => {
+for (const device of ["computer", "phone"] as const) test(`on a ${device} status, list and door agree and only a yes opens the door at each provider`, { tags: ["model.why-not", "model.disclosure"] }, async t => {
   for (const [provider, model] of [["anthropic", "anthropic/claude-opus-5-6"], ["google", NEON.model], ["openai", "openai/gpt-6.3-astra"]] as const) {
-    const it = await open(t, { provider, model, consent: false });
+    const it = await open(t, { device, provider, model, consent: false });
     const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {})), state = await it.ask(), door = () => it.world.finish(it.got.door!.terms({}, new AbortController().signal));
     const listed = out.models.find(one => one.model === model)!;
     deepStrictEqual([listed.blocked, state.blocked?.why], [null, "consent"], model);
