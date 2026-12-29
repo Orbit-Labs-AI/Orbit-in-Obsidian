@@ -29,7 +29,7 @@ export function reviewTies(context: Context, reads: Reviews): TieSource {
     warm(now.path, look);
     const archived = Boolean(now.path && inArchive(now.path, context.setting(archiveFolder)));
     const unknownVersion = Boolean(target.path && now.fileState === "here" && peeked === undefined);
-    const state = now.fileState === "deleted" || archived || now.state === "withdrawn" ? "canceled" : !unknownVersion && now.state === "approved" ? "finished" : "open";
+    const state = now.fileState === "deleted" || archived || now.state === "withdrawn" ? "canceled" : !unknownVersion && now.state === "approved" && now.approvedVersion !== null ? "finished" : "open";
     return { title: now.title, state };
   };
 

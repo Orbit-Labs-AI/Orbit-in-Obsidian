@@ -2,7 +2,7 @@ import type { OldFile, OldSource } from "../contracts/old-records.ts";
 import { login } from "./old-discussion.ts";
 import { compare, plain, timeOf, UUID, type Remark } from "./old.ts";
 
-export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl$/i;
+export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl?$/i;
 
 export interface DocumentLine {
   at: string; file: string; document: string; event: string;
@@ -10,16 +10,24 @@ export interface DocumentLine {
   note: string; op: string; actor: string; patch: Record<string, unknown>;
 }
 
+function policyRows(path: string, text: string): string[] {
+  const body = text.replace(/^\uFEFF/, "");
+  if (/\.jsonl$/i.test(path)) return body.split(/\r?\n/);
+  let page: unknown;
+  try { page = JSON.parse(body); } catch { return [body]; }
+  return Array.isArray(page) ? page.map(row => JSON.stringify(row)) : [body];
+}
+
 export function *readPolicyDocuments(files: OldFile[], source: OldSource, remarks: Remark[], unread: Remark["says"], sha256: (text: string) => string) {
   const entries = new Map<string, DocumentLine>(), docs = new Map<string, DocumentLine[]>();
-  for (const { path, text } of files) for (const [line, words] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
+  for (const { path, text } of files) for (const [line, words] of policyRows(path, text).entries()) {
     yield;
     if (!words.trim()) continue;
     const invalid = () => remarks.push({ is: "damaged", says: unread, path, line, words });
     let row: unknown;
     try { row = JSON.parse(words); } catch { invalid(); continue; }
     if (!plain(row) || row.schema !== 1 || row.kind !== "doc-meta" || typeof row.path !== "string" || !row.path || row.path.length > 1_000 || typeof row.at !== "string" ||
-      !Number.isFinite(timeOf(row.at)) || !plain(row.patch) || !login(row.actor) || row.actor !== /\/([^/]+?)--[^/]+\.jsonl$/.exec(path)?.[1] ||
+      !Number.isFinite(timeOf(row.at)) || !plain(row.patch) || !login(row.actor) || row.actor !== /\/([^/]+?)--[^/]+\.jsonl?$/i.exec(path)?.[1] ||
       typeof row.op !== "string" || !["update", "move", "delete", "restore", "owner"].includes(row.op)) { invalid(); continue; }
     const sign = sha256(JSON.stringify(row)).slice(0, 32);
     if (entries.has(sign)) continue;

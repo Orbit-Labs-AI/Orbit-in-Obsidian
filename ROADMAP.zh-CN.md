@@ -11,17 +11,17 @@ updated: 2026-12-29
 
 ## 当前
 
-- 将其余已实现、正等待并入安装包的功能落地：分栏文件列表、链接卡片、笔记属性、导出窗口中的 Markdown 导出、完整的日历与统计页面、动态记录、内置使用指南阅读器，以及清理与诊断工具（[#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)、[#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)、[#32](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/32)、[#40](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/40)）。
-- 补齐剩余的协作与安全接线：团队笔记归档/删除/恢复的路径规则、跨传输通道的受保护与锁定笔记编辑器只读限制、弹窗内自动切换旧插件、未明确指定私有目录的团队防护加固，以及编辑已发评论、评论回应、页边评论与选区原文并排对比（[#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)、[#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)、[#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)）。
+- 在建议用户升级前，核对导入后是否保留了讨论、设置和指向改名笔记的链接（[#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)、[#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)、[#32](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/32)、[#40](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/40)）。
+- 核实谁能管理团队仓库和修改规则，共享仓库时如何处理私人路径，以及移除记录后还留下哪些副本（[#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)、[#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)、[#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)）。
 - 在 Windows 与 Linux 电脑端验证统一插件，完成 macOS 与双设备走查（AlphainO 真实云端服务商测试、共享团队对话、跨设备 Agent 唤醒、笔记历史及旧版迁移），并修复其余高优先级缺陷（[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)、[#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44)、[#45](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/45)、[#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)、[#116](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/116)）。
 - 对比 `0.1.0-dev.23` 实测启动速度、内存和空闲开销，并完成公开发布前核查（[#30](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/30)、[#31](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/31)、[#49](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/49)）。
 
 ## 下一步
 
 - 完成 iPhone 与 iPad 真机测试（[#116](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/116)）。
-- 在服务商登记与政策允许后，通过 Pi Durable 及受支持的 Pi 模型与登录集成支持每位成员配置多个本地订阅与 API 登录账号，所有密钥与凭据始终保存在仓库、提示词、日志与同步之外（[#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38)、[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)）。
-- 新增自动工作流规则（`flow`），并扩展 Agent 工具与多 Agent 协作走查（[#37](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/37)、[#43](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/43)、[#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44)）。
-- 面向直接下载的构建启用可关闭、不含任何笔记内容的使用情况上报服务，同时保持社区目录构建完全不含该代码（[#46](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/46)）。
+- 在服务商允许的范围内评估 AlphainO 订阅登录，和已有的 Pi 订阅账号分开处理（[#38](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/38)、[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)）。
+- 测试更多使用 Agent 工具和多个 Agent 协作的场景（[#37](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/37)、[#43](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/43)、[#44](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/44)）。
+- 核对直发版是否只在展示说明并征得同意后统计使用数据，以及社区版是否完全不含发送模块（[#46](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/46)）。
 
 ## 后续
 

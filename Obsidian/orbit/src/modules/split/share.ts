@@ -92,8 +92,8 @@ export class ShareGate {
     this.#privacy = privacy;
     this.team = engine.context.workspace.kind !== "solo";
     if (this.team) {
-      engine.context.items(accessReads, items => { this.#accessReady = items.some(item => item.module === "access" && !!item.code); });
-      engine.context.items(transferGuard, items => { this.#guard = items.find(item => item.module === guardModule.id)?.code; });
+      engine.context.defer(engine.context.items(accessReads, items => { this.#accessReady = items.some(item => item.module === "access" && !!item.code); }));
+      engine.context.defer(engine.context.items(transferGuard, items => { this.#guard = items.find(item => item.module === guardModule.id)?.code; }));
     }
   }
 

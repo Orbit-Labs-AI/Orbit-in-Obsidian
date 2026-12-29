@@ -16,10 +16,21 @@ interface DesktopAdapter {
   fsPromises: { readdir(path: string): Promise<string[]> };
 }
 
+function isDesktopAdapter(adapter: unknown): adapter is DesktopAdapter {
+  if (typeof adapter !== "object" || adapter === null) return false;
+  const calls = ["reconcileDeletion", "reconcileFileInternal", "reconcileInternalFile", "queue", "getFullPath", "getRealPath"];
+  if (!calls.every(name => typeof Reflect.get(adapter, name) === "function")) return false;
+  const promises: unknown = Reflect.get(adapter, "fsPromises");
+  return typeof promises === "object" && promises !== null && typeof Reflect.get(promises, "readdir") === "function";
+}
+
 export function desktopFolders(app: App): SplitHostAdapter["dots"] {
-  const a = app.vault.adapter as unknown as DesktopAdapter;
-  if (![a.reconcileDeletion, a.reconcileFileInternal, a.reconcileInternalFile, a.queue, a.getFullPath,
-    a.getRealPath, a.fsPromises?.readdir].every(fn => typeof fn === "function")) return;
+  const adapter: unknown = app.vault.adapter;
+  if (!isDesktopAdapter(adapter)) return;
+  return dotsOf(app, adapter);
+}
+
+function dotsOf(app: App, a: DesktopAdapter): NonNullable<SplitHostAdapter["dots"]> {
   return (show, report) => {
     const original = a.reconcileDeletion, added = new Set<string>();
     let active = true;
