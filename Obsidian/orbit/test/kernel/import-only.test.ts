@@ -4,7 +4,7 @@ import { collection, contract, implement, operation, shape, text, writes, type C
 import { Device, World } from "../kit/world/world.ts";
 
 const name = { en: "Import", zh: "导入" }, feature = "transfer.import-records";
-const rows = collection({ id: "old.rows", feature, key: { key: text(20) }, fields: { title: text(50) } });
+const rows = collection({ id: "old.rows", feature, oldRights: {}, key: { key: text(20) }, fields: { title: text(50) } });
 const base = { name, what: name, feature, agent: "never", says: () => "import", input: shape({ key: text(20) }) } as const;
 const take = operation({ ...base, id: "old.take", does: "write", imports: true, writes: [writes(rows, {})] });
 const human = operation({ ...base, id: "old.human", does: "write", writes: [writes(rows, { create: true })] });

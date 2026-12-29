@@ -188,6 +188,9 @@ export class Gate {
       this.#homes.set(operation.id, { operation, home });
       if ("imports" in operation && operation.imports) {
         if (operation.agent !== "never" || operation.inNotes) throw new TypeError("an import needs a person in the window");
+        if (operation.does === "write") for (const rule of operation.writes) {
+          if (!contract.collections?.find(of => of.id === rule.in)?.oldRights) throw new TypeError(`${rule.in} must declare oldRights`);
+        }
       } else if (operation.does === "write") for (const rule of operation.writes ?? []) {
         const rules = this.#rules.get(rule.in) ?? [];
         rules.push([operation, rule]);

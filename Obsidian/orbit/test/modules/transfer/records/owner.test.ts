@@ -5,11 +5,16 @@ import { collection, contract, implement, key, text } from "../../../../src/kern
 import { Device, World } from "../../../kit/world/world.ts";
 
 const feature = "transfer.import-records";
-const tasks = collection({ id: "test.rows", feature, key: { key: key("task") }, fields: { title: text(50) } });
+const tasks = collection({ id: "test.rows", feature, oldRights: {}, key: { key: key("task") }, fields: { title: text(50) } });
 const writer = oldWriter(tasks, feature);
 const of = contract({ id: "test", name: { en: "Test", zh: "测试" }, collections: [tasks], operations: { solo: writer.solo, team: writer.team } });
 const module = { of, load: async () => ({ default: implement(of, () => ({ operations: { solo: writer.take, team: writer.take } })) }) };
 const item = { key: "task:one", sum: "1".repeat(20), record: { values: { title: "First" }, from: "dev23", place: "Tasks.md" } };
+
+test("a record reader must declare the fields that give rights, even if there are none", { tags: ["transfer.import-records"] }, () => {
+  const incomplete = collection({ id: "test.incomplete", feature, key: { key: key("thing") }, fields: { title: text(50) } });
+  assert.throws(() => oldWriter(incomplete, feature), /oldRights/);
+});
 
 test("a team store needs a maintainer, and the solo route is not a way around it", { tags: ["transfer.import-records"] }, async () => {
   const world = new World();

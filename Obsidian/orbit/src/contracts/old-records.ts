@@ -66,6 +66,7 @@ const output = either(outcome, shape({ key: text(200), outcome }));
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
+  if (!of.oldRights) throw new TypeError(`${of.id} must declare oldRights before importing records`);
   const name = of.name ?? { en: of.id, zh: of.id };
   const id = of.id.replace(".", ".import-"), type = Object.values(of.key)[0]!;
   const find = (view: Look, key: KeyOf<C>) => view.get(of, key) ?? view.deleted(of, key);
