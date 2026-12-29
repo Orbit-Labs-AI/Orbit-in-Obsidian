@@ -117,6 +117,6 @@ test("whoever has to wait for the tour hears it begin and end, also when no plac
   await world.finish(orbit.part("ear").start());
   assert.deepEqual((await world.finish(orbit.me.call(startTour, {}))).out, { active: false, seen: 0, total: 4 });
   await world.run();
-  assert.deepEqual([heard, looked], [[true, false], ["Open the board"]]);
+  assert.deepEqual([heard, looked], [[true, false], [openBoard.name.zh]]);
   await device.close();
 });
