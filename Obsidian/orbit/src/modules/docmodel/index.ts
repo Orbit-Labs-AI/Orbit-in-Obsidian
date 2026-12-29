@@ -57,7 +57,7 @@ export default implement(docmodelModule, context => {
     intents: {
       get(key) {
         const row = context.own.get(intents, key)
-        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], state: row.state }
+        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], ...(row.rawBack && { rawBack: row.rawBack }), state: row.state }
       },
       /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
       async set(key, intent) { await context.work.run({ lane: "now", from: context.own }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
@@ -213,7 +213,7 @@ export default implement(docmodelModule, context => {
         },
       },
       keepIntent(tx, { key, ...intent }) {
-        const row = { ...intent, file: intent.file ?? undefined }
+        const row = { ...intent, file: intent.file ?? null, rawBack: intent.rawBack ?? null }
         if (tx.get(intents, key)) tx.change(intents, key, row)
         else tx.create(intents, row, { key })
       },

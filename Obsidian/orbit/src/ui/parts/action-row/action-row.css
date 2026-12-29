@@ -13,6 +13,19 @@
     min-inline-size: 0;
   }
 
+  /* The row hangs, not its first button: so each line of it begins with a sign at the edge. */
+  .orbit-action-row:has(> .orbit-button:first-child) {
+    margin-inline-start: -10px;
+  }
+
+  .orbit-action-row > .orbit-button[data-tone="quiet"]:first-child {
+    margin-inline-start: 0;
+  }
+
+  .orbit-action-row > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
+    margin-inline-start: 10px;
+  }
+
   .orbit-action-row-end {
     display: flex;
     align-items: center;
@@ -26,5 +39,9 @@
 
   .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {
     margin-inline-end: -10px;
+  }
+
+  .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+    margin-inline-end: var(--orbit-hang);
   }
 }

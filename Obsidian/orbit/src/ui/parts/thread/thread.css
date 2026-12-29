@@ -252,7 +252,7 @@
 
   .orbit-thread-entry-actions {
     align-self: center;
-    margin-inline-start: auto;
+    margin-inline: auto var(--orbit-hang);
     margin-block: calc((1.6em - var(--orbit-target)) / 2);
     gap: 2px;
   }
