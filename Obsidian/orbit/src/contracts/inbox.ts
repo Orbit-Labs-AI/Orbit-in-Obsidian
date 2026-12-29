@@ -241,7 +241,7 @@ export const openInbox = operation({
 });
 
 export const inboxView = view({
-  id: "inbox.main", feature: "inbox.open", name: { zh: "收件箱", en: "Inbox" }, icon: "inbox", place: "side", type: "orbit-notify-inbox", rank: 10,
+  id: "inbox.main", feature: "inbox.open", name: { zh: "收件箱", en: "Inbox" }, icon: "inbox", place: "side", type: "orbit-notify-inbox", rank: 10, picture: true,
   replaces: ["team/orbit-notify/view/orbit-notify-inbox", "personal/orbit-notify/view/orbit-notify-inbox"],
 });
 
