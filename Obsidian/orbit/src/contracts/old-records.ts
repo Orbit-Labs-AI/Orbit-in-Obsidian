@@ -29,6 +29,7 @@ export interface OldSource {
   files(accepts?: (path: string, event?: string) => boolean, missing?: (path: string) => void): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   retained?(key: string, place: string): boolean;
+  ensure?(path: string, at: string): Promise<void>;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
   project(text: string): Key<"project"> | null;

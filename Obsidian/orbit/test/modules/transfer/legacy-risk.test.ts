@@ -182,6 +182,40 @@ test("transfer.start must ensure FileKeys for never-moved notes so comments, thr
   );
 });
 
+test("a shared decision keeps its public content without a private file key or unrelated vault notes", { tags: ["transfer.import-records"] }, async t => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", event = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const { orbit, runTransfer } = await openTeamTransfer(t, {
+    "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
+    "Private/Secret.md": "Private", "Unrelated.md": "Old notes", "Tools/obsidian/README.md": "Not a note",
+    [`Collaboration/log/events/${event}.json`]: JSON.stringify({ schema: 1, id: event, actor: "ada", at: "2026-09-01T12:00:00Z", entity: "decision", entityId: id, parents: [],
+      patch: { owner: "ada", title: "Keep the shared decision?", status: "open", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }], links: { notes: ["Private/Secret.md"] } },
+    }),
+  }, "Private");
+  await runTransfer();
+  const row = orbit.me.get(decisions, `decision:${id}`);
+  ok(row);
+  equal(row.$.private, false);
+  equal(row.related.length, 0);
+  equal([...orbit.me.all(registeredFiles)].length, 0);
+});
+
+test("in a mixed vault Personal archive keys exist before any note lookup can assign a new key", { tags: ["transfer.import-records"] }, async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: {}, configurable: true });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, "localStorage", previous); else Reflect.deleteProperty(globalThis, "localStorage"); });
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", from = "Docs/Old.md", to = "Archive/Old.md";
+  const { orbit, runTransfer } = await openTeamTransfer(t, {
+    "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
+    "Orbit/store.json": JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" }),
+    "Orbit/data/state/lifecycle-ops.json": JSON.stringify([{ id, at: "2026-09-01T00:00:00Z", action: "archive", moves: [{ from, to }] }]),
+    [to]: "Earlier", "Docs/Unrelated.md": "Unrelated",
+  }, "Private");
+  await runTransfer();
+  const row = [...orbit.me.all(registeredFiles)].find(one => one.path === to);
+  equal(row?.file, "file:" + digest(JSON.stringify(["personal", id, from, to])));
+  equal([...orbit.me.all(registeredFiles)].some(one => one.path === "Docs/Unrelated.md"), false);
+});
+
 test("transfer.start must import protection.json before prepare() and early writers so shared team records are not trapped as private and hit private-collision on re-run", { tags: ["transfer.import-records"] }, async t => {
   const commit = "a".repeat(40);
   const h = sha256(JSON.stringify([commit, "moved", "Docs/Old.md"]));

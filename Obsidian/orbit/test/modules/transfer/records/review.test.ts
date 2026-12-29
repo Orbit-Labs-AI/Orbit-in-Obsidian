@@ -1,6 +1,7 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { ensureFile, fileRegister, type FileRegister } from "../../../../src/contracts/document.ts";
+import { createMember } from "../../../../src/contracts/identity.ts";
 import { privateFolder } from "../../../../src/contracts/guard.ts";
 import { approveReview, checkReview, evaluateReview, reopenReview, reviews, reviewKeyOf, reviseReview, sendBackReview, submitReview, versionOf, type Review } from "../../../../src/contracts/review.ts";
 import { files as vaultFiles, offer, updateSettings, type Operation } from "../../../../src/kernel/index.ts";
@@ -15,7 +16,7 @@ const start = "2026-09-03T11:00:00.000Z", at = "2026-09-04T12:00:00.000Z";
 const all = ["document", "review"];
 
 test("a review follows the decision's page, not its copied green line; each vote is its reviewer's, never a confirmation of today's text", { tags: ["review.legacy"] }, async () => {
-  const { files, device, orbit, run, tied } = await setup("team-dev23", undefined, "linwei", false, all);
+  const { files, device, orbit, run } = await setup("team-dev23", undefined, "linwei", false, all);
   const page = "Docs/Book.md";
   files.set(page, Buffer.from(tagged));
   files.set("Docs/Copy.md", Buffer.from(tagged));
@@ -34,7 +35,6 @@ test("a review follows the decision's page, not its copied green line; each vote
   ok(row); equal(rows().length, 1); equal(row.file, "file:" + page);
   const state = evaluateReview(row, "current");
   deepStrictEqual([state.state, state.round, state.holding?.by, state.holding?.at, state.holding?.version, state.approvedVersion], ["approved", 3, "bob", at, "", null]);
-  equal(tied(row.review), "open", "earlier approval cannot satisfy a prerequisite on today’s version");
   await run(); equal(rows()[0]!.decisions.length, 1);
   await device.close();
 });
@@ -43,7 +43,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
   const world = new World(), vault = new VaultFiles(() => world.now, () => {});
   for (const [path, text] of Object.entries(notes)) vault.seed(path, text);
   const person = team ? "gh-ada" : "owner";
-  const { files, host, request, orbit, device, run } = await setup(team ? "team-dev23" : "personal-0.0.12", world, person, false, team ? [...all, "guard"] : all, [offer(vaultFiles, vault.service)]);
+  const { files, host, request, orbit, device, run, tied } = await setup(team ? "team-dev23" : "personal-0.0.12", world, person, false, team ? [...all, "guard", "identity"] : all, [offer(vaultFiles, vault.service)]);
   t.after(() => device.close());
   files.clear();
   const call = async <I, O>(op: Operation<I, O>, input: NoInfer<I>) => (await world.finish(orbit.me.call(op, input, { press: orbit.press() }))).out;
@@ -51,6 +51,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
     request.edition = "mixed";
     await world.finish(orbit.part("guard").start());
     await call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } });
+    await call(createMember, { members: [{ name: "Ada", username: "ada" }] });
   }
   await world.finish(orbit.part("document").start());
   let register!: FileRegister;
@@ -66,7 +67,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
   host.person = login => login === "me" ? person : login;
   await run();
   const row = (path: string) => orbit.me.get(reviews, reviewKeyOf(host.file(path, "")!))!;
-  return { call, row, count: () => [...orbit.me.all(reviews)].length };
+  return { call, row, tied, count: () => [...orbit.me.all(reviews)].length };
 }
 
 test("a solo vault can act on each imported Personal review without creating another review", { tags: ["review.legacy"] }, async t => {
@@ -76,9 +77,10 @@ test("a solo vault can act on each imported Personal review without creating ano
     [sent]: "---\nstatus: review\norbit_review: changes-requested\n---\nReturned",
     [approved]: "---\norbit_review: approved\norbit_reviewed: 2026-09-04\n---\nEarlier version",
   };
-  const { call, row, count } = await importNotes(t, false, notes);
+  const { call, row, count, tied } = await importNotes(t, false, notes);
   equal(count(), 3);
   deepStrictEqual([waiting, sent, approved].map(path => evaluateReview(row(path)).state), ["waiting", "sent-back", "approved"]);
+  equal(tied(row(approved).review), "open", "earlier approval cannot satisfy a prerequisite on today’s version");
   const version = versionOf(notes[waiting]);
   await t.test("approve", async () => {
     equal((await call(approveReview, { path: waiting, version })).state, "approved");
@@ -105,7 +107,7 @@ test("with private storage enabled in a team, shared Personal notes keep live sh
   equal(count(), 2);
   equal(row(hidden).$.private, true);
   const key = row(path).review;
-  equal((await call(submitReview, { path })).review, key);
+  equal((await call(submitReview, { path, people: ["gh-ada"] })).review, key);
   equal((await call(approveReview, { path, version: versionOf(text) })).review, key);
   equal(row(path).$.private, false);
   equal((await call(checkReview, { path })).approved, true);

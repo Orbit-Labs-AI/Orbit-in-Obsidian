@@ -1,5 +1,6 @@
 import { talk } from "./talk.ts";
 import { watchPoint } from "../../shared/points.ts";
+import { members as teamMembers } from "../../contracts/identity.ts";
 import { oldReviews, takeReview } from "./old.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
@@ -25,13 +26,15 @@ import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
-const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewModule, context => {
+const makeReview = (members?: Roster, roster?: MemberRoster) => implement(reviewModule, context => {
+  const live = members ? undefined : watchPoint(context, teamMembers);
+  const people: Roster = members ?? (() => live?.now?.list().filter(one => one.stands !== "disputed") ?? []);
   const register = watchPoint(context, fileRegister);
   const getRegister = async (): Promise<FileRegister | undefined> => {
     await register.ready;
     return register.now;
   };
-  const reads = new Reviews(context, getRegister, members), names = new Names(context), opener = createReviewDraftOpener(), panes = createPaneController();
+  const reads = new Reviews(context, getRegister, people), names = new Names(context), opener = createReviewDraftOpener(), panes = createPaneController();
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -53,7 +56,7 @@ const makeReview = (members: Roster, roster: MemberRoster) => implement(reviewMo
     },
     gives: {
       "review.talk": talk,
-      "review.ask": askDialogDraw(context, reads, names, roster),
+      "review.ask": askDialogDraw(context, reads, names, roster ?? people),
       "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),
       "review.draft-place": reviewDraftPlace(context, names, () => register.now, opener),
@@ -73,4 +76,4 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => makeReview(
   roster,
 );
 
-export default reviewWithRoster();
+export default makeReview();

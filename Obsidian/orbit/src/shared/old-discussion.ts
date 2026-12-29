@@ -314,6 +314,7 @@ export async function discussions(
         continue;
       }
       place = path;
+      await source.ensure?.(path, root!.state.heads[0]!.at);
       const file = source.file(path, root!.state.heads[0]!.at);
       hidden = isPrivatePath(source, path, root!.state.heads[0]!.at);
       on = file;

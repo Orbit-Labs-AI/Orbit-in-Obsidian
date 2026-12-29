@@ -18,7 +18,7 @@ Open the device list in the switch dialog to check versions and format compatibi
 
 ## Operations and tests
 
-Before preparing tasks, comments and access rules, the import reads the earlier protection rules, registers file moves and assigns keys to notes without one. A preview does not create keys.
+Before preparing tasks, comments and access rules, the import reads the earlier protection rules, registers file moves in both stores and assigns keys only to notes those records reference. A preview does not create keys.
 
 When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running, and `transfer.open` opens the dialog. There is no switch-back operation, automatic recovery operation or shared transition record.
 

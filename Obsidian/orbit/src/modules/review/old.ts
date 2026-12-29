@@ -94,6 +94,8 @@ function fromNote(source: OldSource, props: Record<string, unknown>, line: strin
 export const takeReview: typeof oldReviewWriter.take = (tx, item) => {
   const key = reviews.key.review.check(item.key, "key"), here = tx.visible.get(reviews, key) ?? tx.visible.deleted(reviews, key);
   if (here && (!here.$.made.old || !here.$.last.old)) return "review";
+  const values = item.record.values;
+  if (!plain(values) || [values.requests, values.decisions].some(steps => !Array.isArray(steps) || steps.some(step => !plain(step) || step.version !== "" || step.versionAt !== 0))) return "review";
   return oldReviewWriter.take(tx, item);
 };
 
@@ -118,6 +120,7 @@ export const oldReviews: OldKind<typeof reviews> = {
       if (solo ? !props.orbit_review && props.status !== "review" : !legacy && !line) continue;
       const asked = solo ? [] : people(source, props.Reviewer ?? props.orbit_reviewers);
       const id = /\|orbit-review-([0-9a-f-]+)/i.exec(line)?.[1] ?? (legacy ? props.orbit_review_decision : undefined);
+      await source.ensure?.(path, "");
       const file = source.file(path, "");
       if (!file || !solo && !asked.length || asked.length > reviewLimits.people) { yield problem; continue; }
       const steps = id ? typeof id === "string" && UUID.test(id) && journal(source, file, decisions.get(id) ?? [], ballots)

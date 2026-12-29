@@ -163,6 +163,7 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
       const counted = new Set<string>();
       for (const task of all.tasks) {
         if (++checked % 64 === 0) await source.pause();
+        for (const path of [task.home?.path, task.note, ...task.links]) if (path) await source.ensure?.(path, task.updatedAt || task.createdAt);
         counted.add(task.id);
         if (mention && !mine && task.project.trim()) mention(task.project);
       }
