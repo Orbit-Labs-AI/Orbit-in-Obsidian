@@ -98,7 +98,7 @@ export const PAGES: readonly Page[] = [
     },
     "what": [
       {
-        "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着",
+        "zh": "停用功能不会删除笔记和记录",
         "en": "Switch off what you don't use; notes and records stay"
       }
     ],
