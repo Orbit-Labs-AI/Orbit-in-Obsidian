@@ -183,9 +183,19 @@ test("an agent cannot change a decision or use it to settle another question", {
   assert.equal((await a.get(other)).reason, "Before summer");
 });
 
+test("an agent cannot mark a person's answer replaced from another question", { tags: ["decision.edit","decision.create"] }, async () => {
+  const { a, decision, world } = await desk();
+  await a.decide(decision, 0, "Sooner");
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(world.finish(agent.call(createDecision, { question: "Another printer?", replaces: [decision] })), only("decided"));
+  const other = (await a.call(createDecision, { question: "When?" })).out.decisions[0]!;
+  await assert.rejects(world.finish(agent.call(updateDecision, { decision: other, set: { replaces: { add: [decision] } } }, { expect: a.me.get(decisions, other)!.$.revision })), only("decided"));
+  assert.equal((await a.get(decision)).state, "decided");
+});
+
 test("the rule for Undo and conflict resolution reserves corrections and an existing answer for the person", { tags: ["decision.outcome"] }, async () => {
   const { a, decision } = await desk(), agent = { person: a.me.me, agent: { id: "alphaino" } };
-  const may = (field: keyof typeof decisions.fields) => mayChangeDecision({ is: "change", before: a.me.get(decisions, decision)!, field }, agent).yes;
+  const may = (field: keyof typeof decisions.fields) => mayChangeDecision({ is: "change", before: a.me.get(decisions, decision)!, field, other: () => null }, agent).yes;
   assert.equal(may("options"), true);
   assert.equal(may("same"), false);
   await a.decide(decision, 0, "Now");

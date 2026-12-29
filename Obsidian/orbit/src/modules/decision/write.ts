@@ -12,12 +12,36 @@ const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refus
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
 
-type DecisionChange = { is: "create" | "delete" | "restore" } | { is: "change"; before: Decision; field: keyof typeof decisions.fields };
+type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } | "new" | null;
+type DecisionChange =
+  | { is: "delete" | "restore" }
+  | { is: "create"; set: { replaces?: readonly DecisionKey[] }; other: Earlier }
+  | { is: "change"; before: Decision; field: keyof typeof decisions.fields; new?: unknown; other: Earlier };
 
 export function mayChangeDecision(change: DecisionChange, by: By): May {
-  if (!by.agent || change.is !== "change" || change.field === "archived") return { yes: true };
-  if (change.field === "same" || change.field === "outcome" || change.before.outcome) return { yes: false, code: "decided", says: decisionRefusals.decided };
+  const no = { yes: false, code: "decided", says: decisionRefusals.decided } as const;
+  if (!by.agent || change.is !== "change" && change.is !== "create") return { yes: true };
+  if (change.is === "change" && change.field !== "archived" && (change.field === "same" || change.field === "outcome" || change.before.outcome)) return no;
+  const earlier = change.is === "create" ? change.set.replaces : change.field === "replaces" ? change.new : undefined;
+  if (Array.isArray(earlier)) for (const key of earlier) {
+    const row = change.other(decisions, key);
+    if (row && row !== "new" && row.before.outcome) return no;
+  }
   return { yes: true };
+}
+
+function authorize(tx: Tx, row: Decision, edit?: { before: Decision; patch: object }) {
+  if (!tx.by.agent) return;
+  const other: Earlier = (of, key) => {
+    const before = tx.get(of, key);
+    return before ? { before } : null;
+  };
+  const check = (change: DecisionChange) => {
+    const may = mayChangeDecision(change, tx.by);
+    if (!may.yes) throw new Refusal(may.code, may.says);
+  };
+  if (!edit) return check({ is: "create", set: row, other });
+  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, field, new: row[field], other });
 }
 
 function clean(tx: Tx, row: Decision) {
@@ -72,7 +96,9 @@ export function writes(device: string): Writes {
     createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
       const added = alternatives(device, options ? { options: { add: options } } : {});
       const key = tx.create(decisions, { ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
-      check(tx.need(decisions, key), added);
+      const row = tx.need(decisions, key);
+      authorize(tx, row);
+      check(row, added);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
     },
@@ -80,12 +106,9 @@ export function writes(device: string): Writes {
       const row = editable(tx, key);
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
       const patch = { ...set, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
-      for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
-        const may = mayChangeDecision({ is: "change", before: row, field }, tx.by);
-        if (!may.yes) throw new Refusal(may.code, may.says);
-      }
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
+      authorize(tx, next, { before: row, patch });
       check(next, change);
       if (set?.replaces?.add) {
         const seen = new Set(next.replaces);

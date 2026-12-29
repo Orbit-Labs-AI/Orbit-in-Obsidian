@@ -113,7 +113,7 @@ export const createDecision = operation({
   }),
   output: written,
   writes: [writes(decisions, { create: true })], with: [updateTask],
-  refuses: refuses("untitled", "same-option"),
+  refuses: refuses("untitled", "same-option", "decided"),
   says: ({ question }, language) => language === "zh" ? `新建决策“${question}”` : `New decision "${question}"`,
   replaces: ["team/orbit-decisions/operation/decision.create", "team/orbit-decisions/operation/decision.propose", "personal/orbit-personal/operation/choice.create"],
   example: { input: { question: "Which printer do we order from?", options: [{ words: "North Press", for: ["Two days faster"] }, { words: "Lotus Print" }] } },
