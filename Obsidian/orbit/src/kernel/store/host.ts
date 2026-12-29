@@ -46,8 +46,7 @@ export function decoded(raw?: string) {
 export const profilePrefix = (person: string) => "people/p-" + encodeURIComponent(person) + "/";
 
 export async function profile(local: Disk, person: string, solo: boolean, assigned: boolean, hasDevice = false): Promise<Profile> {
-  const key = "owner.json", raw = await local.read(key), saved = decoded(raw);
-  const prefix = profilePrefix(person);
+  const prefix = profilePrefix(person), key = "owner.json", raw = await local.read(key), saved = decoded(raw);
   if (saved?.person === person && (saved.prefix === "" || saved.prefix === prefix)) return saved;
   const head = !saved?.person || anonymous(saved.person) ? decoded(await local.read("kernel/head.json")) : null;
   const prior = saved?.person ?? head?.owner ?? head?.personal?.owner ?? head?.more?.soloPerson;

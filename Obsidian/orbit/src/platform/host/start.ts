@@ -122,7 +122,6 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const who = await person(memory.local, userName, options.language);
     const id = setup.person ?? who.id;
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, (await memory.local.read(["device"])).has("device"));
-    if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
@@ -139,6 +138,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       }
     }, { root: memory.local, account });
+    if (id !== who.id) await memory.local.write(new Map([["person", id]]));
     await memory.registration?.remember(identity.id);
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {

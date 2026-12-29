@@ -26,9 +26,9 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
       const check = () => {
         if (signal.aborted || id !== device.id) throw new Refusal("over", thisDevice.missing);
       };
-      return Object.freeze<DeviceService>({
-        id, key, name: first.name, form: first.form,
-        ...(module === "identity" && previous && { previous }),
+      const handle: DeviceService = {
+        id, name: first.name, form: first.form,
+        get key() { return module === "identity" && id !== device.id ? null : key; },
         async sign(purpose, line) {
           check();
           if (purpose !== module || (purpose !== "identity" && purpose !== "delivery") || typeof line !== "string") throw new Refusal("forbidden", thisDevice.missing);
@@ -45,7 +45,9 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
             throw new Refusal("failed", { en: "Orbit could not restart this device.", zh: "Orbit 无法让这台设备重新开始。" });
           });
         },
-      });
+      };
+      if (module === "identity" && previous) Object.defineProperty(handle, "previous", { get: () => id === device.id ? previous : undefined });
+      return Object.freeze(handle);
     },
   });
   return [provider, offer(identitySeed, Object.freeze(first))];

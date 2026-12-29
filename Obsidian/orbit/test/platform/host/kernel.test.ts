@@ -111,7 +111,11 @@ test("only identity and delivery can sign for themselves, not for the log or bey
   await orbit.part("delivery").start();
   const resumed = contexts.get("delivery")!.use(thisDevice);
   assert.equal((await resumed.sign("delivery", "next")).key, mine.key);
-  await mine.renew("removed");
+  await host.device.renew("copied");
+  assert.equal(mine.key, null);
+  assert.notEqual(mine.id, host.device.id);
+  assert.equal(Reflect.get(mine, "previous"), undefined);
+  assert.notEqual(resumed.key, mine.key);
   await assert.rejects(resumed.sign("delivery", "stale"), { code: "over" });
   await assert.rejects(mine.renew("person"), { code: "over" });
   await orbit.close();
