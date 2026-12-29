@@ -49,6 +49,13 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-alert-bar-text[data-brief] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
   .orbit-alert-bar-exits {
     display: flex;
     flex-wrap: wrap;

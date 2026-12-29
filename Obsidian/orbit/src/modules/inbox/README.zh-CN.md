@@ -9,7 +9,7 @@
 | `entries.ts` | 询问每个来源，叠加标记，按截止日期与等待时长排成单一列表，搜索，管理本机缓存与离开前落盘，并为下一个会改变列表的时刻设一个提醒 |
 | `index.ts` | 操作 `inbox.list`、`inbox.count-waiting`、`inbox.count-panels`、`inbox.update`、`inbox.save-snapshot`、`inbox.ring` 和 `inbox.open`（附带命令、侧栏图标和 `inbox.link`） |
 | `mentions.ts` | 在**更多**里筛选按笔记排列的提及和待决事项，团队还可排除通知所有人的条目。转换失败的原因保留在对应轮次上，直到手动忽略。打开提及不会标为已读 |
-| `page.ts` | 单一列表视图：每行以一个词标明类型，支持行内设置截止日期、缓存先行渲染与离开前冲刷待保存写入 |
+| `page.ts` | 单一列表支持展开原文、在“已收起”旁显示数量和行内设置截止日期。优先显示最紧急的提示，在标题旁说明正在更新，离开时保存待写入的更改。 |
 | [`task/waiting.ts`](../task/waiting.ts)、[`comment/waiting.ts`](../comment/waiting.ts) | 任务（含 `deadline` 与感知实质编辑的轮次）和讨论中有什么在等 |
 
 要让一个模块加入，就给出一个 `WaitingSource`。`read` 返回完整的列表，不写入任何内容，每条都标明 `private`。`round` 说明条目因什么而重新开始等待：标记只对一轮有效，所以新的回复或任务标题、说明、截止日期的修改都会让它以未读状态再次出现，而仅调整排序不会。`next` 是仅因时间推移就会改变列表的时刻。`countForBoard` 与 `inbox.count-panels` 和看板共用同一套分类计数规则（`task`、`decision`、含 `revise` 的 `review`、`mentions`、`discussions`、`notices`）。
