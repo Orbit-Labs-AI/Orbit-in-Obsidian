@@ -61,4 +61,10 @@
   .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
     margin-inline-end: var(--orbit-hang);
   }
+
+  @media (hover: none) {
+    .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+      margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+    }
+  }
 }
