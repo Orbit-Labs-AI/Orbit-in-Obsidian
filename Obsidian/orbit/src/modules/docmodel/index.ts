@@ -9,6 +9,7 @@ import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
 import { Draft } from "./draft.ts"
+import { excerptOf } from "./excerpt.ts"
 import { answered, doorFor, mustBeAllowed } from "./door.ts"
 import type { House } from "./door.ts"
 import { Notes } from "./notes.ts"
@@ -164,6 +165,11 @@ export default implement(docmodelModule, context => {
         const note = await noteAt(file, eye), { path } = note
         const { tree, version } = reading(note, await notes!.now(path, eye.by, note.check))
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
+      },
+      async getExcerpt({ file, line, endLine, budget }, eye) {
+        const note = await noteAt(file, eye)
+        const { tree, version } = reading(note, await notes!.now(note.path, eye.by, note.check))
+        return { path: note.path, version, passage: excerptOf(tree, line, endLine, budget) }
       },
       async getBlocks({ file, at, since, words, budget, after }, eye) {
         const note = await noteAt(file, eye), { path } = note

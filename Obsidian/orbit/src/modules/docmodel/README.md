@@ -9,6 +9,7 @@ Reads a note as blocks and is the only module that writes into notes. Whoever wa
 Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 
 - `getOutline` (`docmodel.get-outline`): the headings of a note with the size of each section.
+- `getExcerpt` (`docmodel.excerpt`): pass `file`, `line` and optionally `endLine` (inclusive, counting from zero) and `budget` (default 4,000). `passage` is null between blocks. Otherwise its offsets cover the full blocks in the editor, even when `cut` is true. The quotation hides Orbit markers and closes fences and formulas. It does not give a place for writing.
 - `getBlocks` (`docmodel.get`): blocks with their places, page by page from one version. Text that is not saved yet counts. If `cut` is present, use `words` for text you saw or read that block alone with a larger `budget`. To replace or remove a whole section, read it by its outline place and pass the returned `section` as `at`. An outline alone or a single page of a longer section does not suffice.
 - `patchNote` (`docmodel.patch`): `replace`, `remove`, `words`, `insert` and `move`, all edits or none, one step of undo. It returns the new version and the edits that take the change back.
 - `growingAnswers` (`docmodel.growing`): an answer that is shown beside its block while it grows and enters the text once, with `push`, `finish` and `drop`.

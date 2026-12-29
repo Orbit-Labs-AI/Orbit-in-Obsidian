@@ -62,6 +62,39 @@ export const getOutline = operation({
   example: { input: { file: "Projects/Delta.md" } },
 });
 
+const lineNumber = whole(0, 100_000_000, { en: "Line number, counting from zero", zh: "行号，从零开始" });
+export const getExcerpt = operation({
+  id: "docmodel.excerpt",
+  feature: "docmodel.excerpt",
+  does: "read",
+  agent: "may",
+  uses: [pages],
+  name: { en: "Quote a passage of a note", zh: "摘录笔记片段" },
+  what: {
+    en: "Quote the whole blocks touching the requested lines. A shortened quotation closes its code and formulas. Read with docmodel.get before editing.",
+    zh: "摘录指定行涉及的完整块。缩短摘录时会闭合代码和公式。要修改原文，请先用 docmodel.get 读取。",
+  },
+  input: shape({
+    file: noteAt,
+    line: lineNumber,
+    endLine: maybe(lineNumber),
+    budget: maybe(whole(32, 200_000, { en: "Characters in the quotation, normally 4,000", zh: "摘录字数上限，默认为 4000" })),
+  }),
+  output: shape({
+    path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
+    version: version(),
+    passage: orNull(shape({
+      line: lineNumber, endLine: lineNumber,
+      from: whole(0, 100_000_000, { en: "Start in the editor text", zh: "在编辑器原文中的起点" }),
+      to: whole(0, 100_000_000, { en: "End in the editor text, exclusive", zh: "在编辑器原文中的终点，不含该处" }),
+      markdown: text(200_000, { en: "The passage without Orbit markers", zh: "去掉 Orbit 标记的摘录" }),
+      cut: flag({ en: "Only part fits", zh: "只显示了部分原文" }),
+    })),
+  }),
+  refuses: { "no-note": absentNote },
+  example: { input: { file: "Projects/Delta.md", line: 2, endLine: 4 } },
+});
+
 export const getBlocks = operation({
   id: "docmodel.get",
   feature: "docmodel.read-by-places",
@@ -353,7 +386,7 @@ export const docmodelModule = contract({
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
-  operations: { dropIntent, getBlocks, getOutline, patchNote, keepIntent },
+  operations: { dropIntent, getBlocks, getExcerpt, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),

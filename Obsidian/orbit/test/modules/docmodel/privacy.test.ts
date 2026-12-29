@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getBlocks, getOutline, intents, patchNote } from "../../../src/contracts/docmodel.ts"
+import { getBlocks, getExcerpt, getOutline, intents, patchNote } from "../../../src/contracts/docmodel.ts"
 import { noNote } from "../../../src/modules/docmodel/words.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import { DELTA, deskWithRuns, registered, TEXT } from "./desk.ts"
@@ -63,6 +63,7 @@ test("a shared answer cannot read a private note by key, spelling, place or sugg
   for (const file of [key, diary, "[[Private/Diary]]", hidden, "Diary", "Never/Existed.md"]) {
     await assert.rejects(one.finish(reader.call(getBlocks, { file })), missing())
     await assert.rejects(one.finish(reader.call(getOutline, { file })), missing())
+    await assert.rejects(one.finish(reader.call(getExcerpt, { file, line: 0 })), missing())
   }
   assert.equal(one.pages.origins.length, 0)
   for (const file of [key, "Diary"]) {
