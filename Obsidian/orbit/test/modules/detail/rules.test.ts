@@ -113,7 +113,9 @@ test("a key belongs to the input method first, then to the text, then to the row
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
   ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
-  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["write", "write", "read", "read"]);
+  const { dropBlank, keepBlank, listChanges } = detailModule.operations;
+  deepStrictEqual([dropBlank.does, keepBlank.does, openItem.does, openNew.does, listChanges.does], ["write", "write", "read", "read", "read"]);
+  ok(listChanges.input.check(listChanges.example.input).ok && !listChanges.input.check({ ...listChanges.example.input, limit: 101 }).ok);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing

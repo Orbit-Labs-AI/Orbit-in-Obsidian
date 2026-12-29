@@ -514,6 +514,8 @@ export const getTask = operation({
       status: one(statuses), priority,
       start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000, tasks.fields.estimate.says)), repeat: orNull(repeat), archived: flag(), created: orNull(moment()), private: flag(),
     })),
+    said: orNull(shape({ did: text(200), by: orNull(shape({ person, agent: orNull(agent) })), at: moment(), words: text(limits.words) },
+      { zh: "当前状态附带的提交说明或原因。个人空间只标明 Agent。", en: "The report or reason for the current status. In a personal workspace only agents are named." })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
     facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),

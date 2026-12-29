@@ -98,7 +98,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
   const all = () => store.table(tasks);
   const discussion = () => store.table(comments);
   return {
-    store, disk, local, clock, person, files, file, receive, load, loadTasks: () => store.load(tasks),
+    store, me, disk, local, clock, person, files, file, receive, load, loadTasks: () => store.load(tasks),
     id: store.device, problems: orbit.problems, status: () => store.check(), counts: () => orbit.count(),
     still: () => orbit.still(), save: () => store.saveNow(), close: () => orbit.close(), pack: () => store.log.tidy(),
     start: (module: string) => orbit.part(module).start(), enabled: (module: string) => orbit.part(module).on,
