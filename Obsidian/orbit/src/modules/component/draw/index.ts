@@ -3,6 +3,9 @@ import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
 import { still } from "../../../shared/block/still.ts";
 import { h, Native, type Child } from "../../../ui/index.ts";
 import { drawEmpty, drawSkipped } from "../wrong.ts";
+import { drawChart } from "./chart.ts";
+import { drawNumbers } from "./numbers.ts";
+import { drawOutline } from "./outline.ts";
 import { drawList } from "./list.ts";
 
 export interface DrawOptions {
@@ -12,6 +15,9 @@ export interface DrawOptions {
 
 export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, options: DrawOptions): Child {
   switch (part.part) {
+    case "numbers": return drawNumbers(part, shown.title);
+    case "chart": return drawChart(part, shown.title);
+    case "outline": return drawOutline(part, frame, options.placeKey);
     case "list": return drawList(part, frame, options.placeKey, options.onOutcome);
     default: {
       const fallback = still({ ...shown, parts: [part], title: "", notes: [] }, frame.here) || shown.says;
@@ -38,7 +44,7 @@ export interface BlockViewProps {
 }
 
 export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome }: BlockViewProps): Child {
-  const titleNode = shown.title
+  const titleNode = shown.title && shown.parts[0]?.part !== "chart"
     ? h(Native, {
       key: `title:${shown.title}`,
       mount(root: HTMLElement) {
