@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { asks } from "../../../src/contracts/mention.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -66,7 +67,12 @@ const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => 
 const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
 const connect = async (typed: string) => {
   await press("connect", t("连接账号", "Connect an account"));
+  await pane.until("the provider choice", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="radio"]')].some(one => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return one.innerText.trim() === "Google" && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }));
   await press("the provider", "Google");
+  await pane.until("Google chosen", () => document.querySelector<HTMLElement>('.orbit-dialog [role="radio"][aria-checked="true"]')?.innerText.trim() === "Google");
   await into(secret, typed);
 };
 /** On a computer the actions stand side by side, on a phone behind More. */
@@ -78,7 +84,7 @@ const act = async (row: string, name: string) => {
     const named = (words: string) => [...line.querySelectorAll<HTMLElement>("button")].find(one => one.getAttribute("aria-label") === words || one.textContent?.trim() === words), found = named(name) ?? named(more);
     if (!found) throw new Error(row + " offers neither " + name + " nor " + more);
     found.dataset.hand = "";
-    return found === named(more);
+    return !named(name);
   }, row, name, t("更多", "More"));
   const where = () => pane.run(() => document.querySelector("[data-hand]")!.getBoundingClientRect().toJSON()) as Promise<DOMRect>;
   let box = await where();
@@ -138,6 +144,29 @@ const flow: [string, () => Promise<void>][] = [
     await agree();
     await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
     await pane.picture("done");
+    if (scenario === "phone") {
+      const room = await pane.run(() => {
+        const item = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(row => row.innerText.includes("Google"))!;
+        const status = item.querySelector<HTMLElement>(".orbit-setting-item-beside")!, box = status.getBoundingClientRect();
+        const bounds = item.getBoundingClientRect();
+        const controls = [...item.querySelectorAll("button")].map(button => {
+          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
+          if (!words || getComputedStyle(words).visibility !== "visible" || !words.getClientRects().length) return rect;
+          const range = document.createRange();
+          range.selectNodeContents(words);
+          const text = range.getBoundingClientRect();
+          return { left: Math.min(rect.left, text.left), right: Math.max(rect.right, text.right), top: rect.top, bottom: rect.bottom };
+        }).filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+        const overlap = controls.some((a, index) => [box, ...controls.slice(index + 1)].some(b => Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) && Math.min(a.right, b.right) > Math.max(a.left, b.left)));
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(status).lineHeight)), overlap, outside: controls.some(rect => rect.right > bounds.right + 1 || rect.left < bounds.left - 1) };
+      });
+      assert.deepEqual(room, { lines: 1, overlap: false, outside: false });
+      await act("Google", "More");
+      await pane.until("all account actions in one menu", () => document.querySelectorAll(".orbit-menu-line").length === 4);
+      const labels = await pane.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].map(line => line.innerText.trim()));
+      assert.deepEqual(labels, ["Check again", "Enter another key", "Rename", "Remove"]);
+      await pane.key("Escape", "Escape", 27);
+    }
   }],
   ["another model and another level, by the words of the sentence", async () => {
     await press("the level", t("中", "Medium"));
@@ -261,7 +290,7 @@ const everywhere = async (name: string, frame: string) => {
         const place = document.querySelector<HTMLElement>(selector);
         if (!place) return ["it is not there"];
         const { left, right } = place.getBoundingClientRect();
-        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && (box.left < left - 1 || box.right > right + 1 || one.matches("p") && one.scrollWidth > one.clientWidth + 1); }).map(one => one.className).slice(0, 5);
+        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(), style = getComputedStyle(one); return box.width > 1 && style.visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && !(one.matches(".orbit-unfolding-action:not([data-named]) > .orbit-unfolding-action-words") && style.position === "absolute") && (box.left < left - 1 || box.right > right + 1 || one.matches("p") && one.scrollWidth > one.clientWidth + 1); }).map(one => one.className).slice(0, 5);
       }, frame);
       await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
       assert.deepEqual(leaves, [], `${name} at ${width}`);
@@ -293,21 +322,42 @@ const looks: [string, () => Promise<void>][] = [
     await everywhere("done", page);
   }],
   ["what the month has cost, by model and account, and a question that was turned away for want of credit", async () => {
-    const ask = (name: string, used: object | null, refused?: string) => hand.run(async (name, used, refused) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running, call = async (id: string, input: object) => (await orbit.me.call(orbit.named(id), input)).out;
-      const { terms: { model, level, seal } } = await call("model.status", {}), request = "request:" + name;
-      await call("model.reserve-request", { request, exchange: name, model, level, seal, bytes: 9_000, asked: 4_000 });
-      await call("model.settle-request", { request, exchange: name, used, ...refused && { refused } });
-    }, name, used, refused);
-    await ask("one", { read: 48_200, reread: 0, cacheWrite: 0, written: 2_310, cost: 179_250 });
-    await ask("two", { read: 1_200, reread: 0, cacheWrite: 0, written: 900, cost: 17_100 });
+    const ask = async (key: string, used: { read: number; written: number } | null) => {
+      const words = "@{AlphainO} How much is left?";
+      const { asker, item } = await hand.run(async words => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out: { tasks } } = await orbit.me.call(orbit.named("task.create"), { title: "Check the bill" });
+        const { out: { comment } } = await orbit.me.call(orbit.named("comment.create"), { on: { item: tasks[0] }, text: words });
+        return { asker: orbit.me.me, item: comment };
+      }, words);
+      const [question] = asks({ key, asker, words, names: [], to: [{ agent: { person: asker, agent: "alphaino" }, wish: null }],
+        about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }], answer: "reply" });
+      if (!used) providers.refuse(402);
+      await hand.run(async request => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running, send = orbit.named("agent.create-request");
+        const { plan } = await orbit.me.call(send, request, { dry: true });
+        await orbit.me.call(send, request, { plan: plan.seal, press: orbit.press() });
+      }, { ask: question!, until: new Date(Date.now() + 60_000).toISOString() });
+      if (used) {
+        const sent = await Promise.race([providers.next(), wait(9_000).then(() => assert.fail("the request never arrived"))]);
+        sent.say("Two items.");
+        sent.end(used);
+      }
+      await hand.until("the request ended", id => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const rows = orbit.part("agent").of.collections.find((one: { id: string }) => one.id === "agent.requests");
+        return ["answered", "failed"].includes(orbit.me.get(rows, id)?.state);
+      }, question!.request);
+    };
+    await ask("one", { read: 48_200, written: 2_310 });
+    await ask("two", { read: 1_200, written: 900 });
     await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
     await press("the month", t("约 0.20 美元", "about $0.20"));
     await says(t("2 次请求", "requests: 2"));
     await everywhere("month", dialog);
     await pane.key("Escape", "Escape", 27);
     await closed();
-    await ask("three", null, "used-up");
+    await ask("three", null);
     await says(t("额度或余额用完了", "its allowance or credit is used up"));
     await everywhere("used-up", page);
   }],
@@ -321,6 +371,10 @@ const phone: [string, () => Promise<void>][] = [
     await wait(2_500);
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    if (await hand.run(() => [...document.querySelectorAll<HTMLElement>(".notice button")].some(one => one.innerText.trim() === "Keep as copy"))) {
+      await hand.press("the isolated vault is a copy", "Keep as copy");
+      await hand.until("the provider can be reached", () => !document.querySelector(".notice button"));
+    }
     await pastFirstPage(hand);
     assert.deepEqual(await hand.run(() => {
       const { services } = (window as any).app.plugins.plugins.orbit;

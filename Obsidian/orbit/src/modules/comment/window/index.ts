@@ -1,3 +1,4 @@
+import { watchPoint } from "../../../shared/points.ts";
 import { moveAnchor, passages, quoteOf, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
   addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
@@ -137,12 +138,7 @@ function windowOf(
   const readOnly = () => Boolean(barrier.value);
   const identityNow = state<IdentityReads | undefined>(undefined);
   const identityTick = state(0);
-  life.own(stay.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow.value = undefined; return; }
-    if (item.code) { identityNow.value = item.code; return; }
-    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
-  }));
+  life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
   stay.on(identityChanged, () => { identityTick.value += 1; });
   const credit = derived(() => {
     void identityTick.value;
