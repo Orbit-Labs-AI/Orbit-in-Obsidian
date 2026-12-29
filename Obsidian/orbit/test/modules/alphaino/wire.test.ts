@@ -12,7 +12,6 @@ import { modules } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
-import type { Device } from "../../kit/world/world.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { about, here, NOTE, NOW, parts } from "./harbour.ts";
 import { Lab } from "./lab.ts";
@@ -47,7 +46,7 @@ type Moment = (typeof moments)[keyof typeof moments];
 async function wired(form: "computer" | "phone" = "computer") {
   const notes = new MemoryPages(), lab = new Lab({ notes, more: [...parts, access] }), { device, world } = lab, end = new AbortController(), providers = new StandInProviders(), ring = new Map<string, string>(), free = Promise.withResolvers<void>();
   notes.files.set(NOTE, NOW);
-  (device as { modules: Device["modules"] }).modules = [...device.modules.filter(({ of }) => of.id !== "standindoor"), ...modules.filter(({ of }) => of === authModule || of === modelModule)];
+  device.modules = [...device.modules.filter(({ of }) => of.id !== "standindoor"), ...modules.filter(({ of }) => of === authModule || of === modelModule)];
   let plan: { readonly moment: Moment; readonly sending: number; happens(): unknown } | undefined, isLast = false, changed = 0, reached: number | undefined;
   const web = createFakeNet({ signal: end.signal, maxConcurrent: PLACES, handler: async (request, signal) => {
     if (request.url === ELSEWHERE) { await free.promise; return { status: 204, headers: {}, body: new Uint8Array() }; }
