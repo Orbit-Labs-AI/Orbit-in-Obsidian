@@ -182,7 +182,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector('[data-day="2027-01-20"]') !== null);
     await screen.run((key: TaskKey) => detail.change(key, { due: "2027-01-07" }), key!);
     await screen.click(await screen.at('[data-day="2027-01-20"]'));
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It has just been changed elsewhere"));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It was just changed elsewhere"));
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.due, key!), "2027-01-07");
     await press("Change it to Wed, Jan 20");
     await until((key: TaskKey) => detail.get(key)!.due === "2027-01-20" && !document.querySelector(".orbit-dialog")!.textContent!.includes("changed elsewhere"), key!);
@@ -214,7 +214,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await press("Send back", -1);
     await until((key: TaskKey) => detail.get(key)!.status === "in-progress", key!);
     await screen.run((key: TaskKey) => detail.submit(key), key!);
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("It waits for you to accept it."));
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Waiting for you to accept."));
     await press("Accept", 0);
     await until((key: TaskKey) => detail.get(key)!.status === "done", key!);
   }));
