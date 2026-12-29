@@ -52,10 +52,23 @@ export function rowDrag({ ground, life, host, props, rows, lines, lineOf, lid, p
       message.value = null;
     };
     const find = (event: PointerEvent) => {
-      const hit = body.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-id]");
+      const target = body.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+      const tail = (index: number) => {
+        const line = lines.peek()[index], hit = line && rows.element(line.id);
+        if (!line || !hit) return null;
+        let head: Line<Row> | undefined = line;
+        while (head && !head.group && head.parent !== null) head = lineOf(head.parent);
+        const to: Spot = { at: "group", id: head?.group?.id ?? "", end: true };
+        const place: Mark = { id: line.id, part: "after", to };
+        return { hit, line, place };
+      };
+      if (target?.parentElement === body && target.classList.contains("orbit-stems-tail")) return tail(lines.peek().length - 1);
+      const hit = target?.closest<HTMLElement>("[data-id]");
       const line = hit && hit.parentElement === body && lineOf(hit.dataset.id!);
       if (!line || !hit) return null;
-      const box = hit.getBoundingClientRect(), place = mark(line, (event.clientY - box.top) / box.height, !!parent);
+      const box = hit.getBoundingClientRect(), ratio = (event.clientY - box.top) / box.height;
+      if (line.group && ratio < 0.25 && rows.index(line.id) > 0) return tail(rows.index(line.id) - 1);
+      const place = mark(line, ratio, !!parent);
       return place && { hit, line, place };
     };
     const follow = () => {

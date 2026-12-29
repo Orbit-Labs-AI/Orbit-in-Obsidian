@@ -189,6 +189,78 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(b, "parent", page.key(a))
   }))
 
+  for (const layout of ["list", "table"] as const) {
+    test(`Quiet group heads in ${layout}: Shift+F10 begins with that state, and a closed group has no plus`, { timeout: 40_000, tags: ["task.create-in-group"] }, () => stand({ data: "order", lang: "en", view: { layout, group: "status", done: "all" } }, async page => {
+      const { screen } = page
+      const head = '[data-kind=group][data-id$="in-progress"]'
+      deepStrictEqual(await screen.run((head: string) => {
+        const group = document.querySelector<HTMLElement>(head)!
+        const button = group.querySelector<HTMLElement>(".orbit-stems-direct")
+        const quiet = button && getComputedStyle(button).visibility === "hidden"
+        group.focus()
+        return [quiet, !!document.querySelector('[data-kind=group][data-id$="done"] button')]
+      }, head), [true, false])
+      await screen.key("Shift+F10")
+      await page.press("Add to In progress", ".orbit-layer")
+      await page.until("new title", () => document.activeElement?.closest(".orbit-dialog-title"))
+      await screen.type("Read the captions")
+      await screen.key("Control+Enter")
+      await page.until("created in progress", () => board.all().some(one => one.title === "Read the captions" && one.status === "in-progress"))
+    }))
+
+    test(`Compact ${layout} reduces row height without losing the direct subtask count`, { timeout: 40_000, tags: ["board.density", "task.progress"] }, () => stand({ data: "order", lang: "en", view: { layout, group: "project" } }, async page => {
+      const { screen } = page
+      const selector = `[data-id$="${page.key("proof")}"]`
+      const height = await screen.run((selector: string) => document.querySelector(selector)!.getBoundingClientRect().height, selector)
+      ok(await screen.run((selector: string) => document.querySelector(selector)!.textContent!.includes("1 of 2"), selector))
+      await page.press("Display", ".orbit-page-tools")
+      await page.press("Advanced", ".orbit-layer")
+      await page.press("Compact", ".orbit-layer")
+      await screen.key("Escape")
+      await page.until("a smaller row", (selector: string, height: number) => document.querySelector(selector)!.getBoundingClientRect().height < height, selector, height)
+      await screen.run(() => document.querySelector<HTMLElement>("[data-kind=group]")!.focus())
+      await screen.key("Shift+F10")
+      ok(await screen.run(() => document.querySelector(".orbit-layer")?.textContent?.includes("Open project")))
+    }))
+  }
+
+  test("The end of a group makes a nested task last at the top level, and Undo brings the parent back", { timeout: 40_000, tags: ["board.nest"] }, () => stand({ data: "order", lang: "en", view: { layout: "list", group: null, order: [{ field: "rank" }] } }, async page => {
+    const { screen } = page
+    const task = `[data-id$="${page.key("cover")}"]`
+    await screen.drag(await screen.at(task + " .orbit-list-words"), await screen.at(".orbit-stems-tail"))
+    await page.is("cover", "parent", null)
+    await page.until("the bottom of the list", (task: string) => [...document.querySelectorAll("[data-kind=row]")].at(-1)?.matches(task), task)
+    await page.press("Undo", ".orbit-foot-line")
+    await page.is("cover", "parent", page.key("proof"))
+  }))
+
+  test("A finger scrolls immediately, drags after holding, and reads progress on 360px compact rows", { timeout: 40_000, tags: ["board.order", "task.progress"] }, () => stand({ data: "order", size: [360, 740, true], view: { layout: "list", group: null, density: "compact", order: [{ field: "rank" }] } }, async page => {
+    const { screen } = page
+    const point = (id: string) => screen.at(`[data-id$="${page.key(id)}"] .orbit-list-words`)
+    const start = await point("print"), end = await point("wrap")
+    ok(await screen.run(() => [...document.querySelectorAll(".orbit-list-line")].every(one => one.getBoundingClientRect().height >= 44) && document.body.scrollWidth <= 360))
+    await screen.touch("touchStart", start)
+    await screen.touch("touchMove", end)
+    await screen.touch("touchEnd")
+    strictEqual((await page.get("print")).parent, null)
+    await screen.touch("touchStart", await point("print"))
+    await screen.rest(400)
+    await screen.touch("touchMove", await screen.at(`[data-id$="${page.key("wrap")}"]`))
+    await screen.touch("touchEnd")
+    await page.is("print", "parent", page.key("wrap"))
+  }))
+
+  test("dragging over a changed row cancels rather than writing against a fresh revision", { timeout: 40_000, tags: ["board.order"] }, () => stand({ data: "order", lang: "en", view: { layout: "list", group: null } }, async page => {
+    const { screen } = page
+    const point = (id: string) => screen.at(`[data-id$="${page.key(id)}"] .orbit-list-words`)
+    const end = await point("wrap")
+    await screen.drag(await point("print"), end, { drop: false })
+    await screen.run(() => board.change("wrap", { priority: "high" }))
+    await page.until("explained cancellation", () => document.querySelector("[data-moving]")?.textContent?.includes("Choose again"))
+    await screen.mouse("mouseReleased", end)
+    strictEqual((await page.get("print")).parent, null)
+  }))
+
   test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])

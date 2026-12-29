@@ -38,6 +38,7 @@ export type Group = {
   readonly folded?: boolean;
   /** No new one can begin here, so no plus stands there. */
   readonly adds?: false;
+  readonly actions?: readonly ToolbarAction[];
 };
 
 /** Where a row can go: under a heading or into a column, into the cell of a column and a band, onto another row, or between two rows that stand below each other. The IDs are those of headings and rows. */

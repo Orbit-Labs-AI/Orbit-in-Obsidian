@@ -1,5 +1,7 @@
+import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
@@ -9,6 +11,7 @@ import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
+  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"],
   tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
@@ -42,6 +45,15 @@ export class Rows {
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
     return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
   }
+  after = ({ item: { subtasks } }: Row) => subtasks.all ? fill(words.children, subtasks) : null
+  defaults = (group: string) => {
+    const field = this.board.asked.peek().group
+    return field ? begunIn([{ field, value: group || null }], this.board.known.peek()) : null
+  }
+  add = (group: string) => {
+    const known = this.defaults(group)
+    if (known) return this.board.create(known)
+  }
   group = (row: Row) => String(row.group ?? "")
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
@@ -60,7 +72,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, ...!today && { moves: this.moves },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
@@ -72,7 +84,10 @@ export class Rows {
     const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
       const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
-      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
+      const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
+      return { id, name, ...!this.defaults(id) && { adds: false as const },
+        ...project && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
+        more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }
 

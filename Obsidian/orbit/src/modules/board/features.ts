@@ -6,7 +6,7 @@ export const features = [
   {"id":"board.belongs","zh":"按项目和笔记找","en":"Projects and notes at the left","what":"A list of projects with their open and overdue tasks, below the chosen one its notes; typing finds one among many, and a click shows its tasks."},
   {"id":"board.checkboxes","zh":"列出笔记里的复选框","en":"List checkboxes of notes","what":"By default show no plain note checkboxes. Choose those with a name, date or priority, or all of them.","level":"advanced"},
   {"id":"board.day-change","zh":"日期在午夜更新","en":"Dates turn at midnight","what":"Overdue, today and tomorrow are worked out again when the day changes and after sleep."},
-  {"id":"board.density","zh":"疏密","en":"Density","what":"Comfortable or compact rows.","level":"advanced"},
+  {"id":"board.density","zh":"疏密","en":"Density","what":"Use Compact rows in Display under Advanced to fit more rows. Touch targets keep their size.","level":"advanced"},
   {"id":"board.device-view","zh":"这台设备记住看到哪里","en":"This device remembers the view","what":"The layout, fields, grouping, order, search, filters, widths and what was collapsed are kept for each person, tab and view on this device."},
   {"id":"board.drag-groups","zh":"移到另一组","en":"Move to another group","what":"By pointer, finger, key or menu move to another state, priority, project or person, including the unassigned group. Preserve the other people on shared work. Preview the change or refusal before dropping, with one Undo.","solo":"changed: between my agents instead of people; no assignment controls"},
   {"id":"board.fast-start","zh":"看板立即显示","en":"The board shows at once","what":"The last view stands there with its rows from memory; reading that fails says so with Try again."},

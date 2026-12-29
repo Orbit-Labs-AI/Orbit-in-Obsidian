@@ -14,6 +14,7 @@ const words = {
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
   layouts: ["布局：{names}", "Layout: {names}"], both: ["{fields}；{layouts}", "{fields}; {layouts}"],
+  compact: ["紧凑行距", "Compact rows"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
 
@@ -43,6 +44,7 @@ const Display = component({
     if (next !== (board.asked.peek().order?.[0]?.field ?? "due")) board.set({ order: orderBy(next, false) })
   })
 
+  const compact = derived(() => board.asked.value.density === "compact")
   const levelsOn = derived(() => board.asked.value.levels !== false)
   const doneOn = derived(() => board.asked.value.done === "all" || (typeof board.asked.value.done === "number" && board.asked.value.done > 0))
   const canceledOn = derived(() => !!board.asked.value.showCanceled)
@@ -94,7 +96,7 @@ const Display = component({
       })),
       ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })) }] : [],
     ]
-    const customized = view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
+    const customized = view.density !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
     const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
@@ -110,9 +112,10 @@ const Display = component({
       takes("fields") && h(PropertyList, { label: words.fields, properties: shownFields }),
       h(Advanced, {
         holds: !others.length ? fieldNames : rareFields.length ? fill(words.both, { fields: fieldNames, layouts: layoutNames }) : layoutNames,
-        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced"), place: "board/display/rare",
-        onReset: () => { if (guest?.level === "advanced") board.show("list"); board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
+        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced") + Number(compact.value), place: "board/display/rare",
+        onReset: () => { if (guest?.level === "advanced") board.show("list"); board.set({ density: undefined, fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
       }, [
+        ...guest ? [] : [h(OptionSwitch, { label: words.compact, on: compact, change: next => board.set({ density: next ? "compact" : "comfortable" }) })],
         ...rareFields.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })),
         ...others.map(({ layout, name }) => h(Toggle, { key: `layout:${layout}`, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })),
         ...board.offered().map(({ id, icon, label, onPress }) => h(Button, { key: id, ...icon && { icon }, label, onPress })),

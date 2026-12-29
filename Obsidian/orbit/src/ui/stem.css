@@ -1,4 +1,38 @@
 @layer orbit.parts {
+  .orbit-stems-tools {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-inline-start: 0.5em;
+  }
+
+  .orbit-stems-direct {
+    display: inline-flex;
+    visibility: hidden;
+  }
+
+  .orbit-stems [data-kind="group"]:is(:hover, :focus-within) .orbit-stems-direct {
+    visibility: visible;
+  }
+
+  .orbit-stems-menu {
+    display: none;
+  }
+
+  @media (hover: none) {
+    .orbit-stems-direct {
+      display: none;
+    }
+
+    .orbit-stems-menu {
+      display: inline-flex;
+    }
+  }
+
+  .orbit-stems-tail {
+    display: block;
+    block-size: 1em;
+  }
+
   .orbit-stems [data-carrying] {
     user-select: none;
     cursor: grabbing;

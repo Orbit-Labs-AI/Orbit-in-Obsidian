@@ -8,13 +8,14 @@ import { openLayer } from "./layers.ts";
 import type { Life } from "./life.ts";
 import { long, type Long } from "./long.ts";
 import { outline, pathOf, type Line } from "./outline.ts";
-import { Toolbar } from "./parts/toolbar/toolbar.ts";
+import { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
+import { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
 import { toast } from "./parts/toast/toast.ts";
 import { arrowSpot } from "./rowkeys.ts";
 import { rowDrag } from "./rowdrag.ts";
 import { steady } from "./steady.ts";
 import { walk, type Walk } from "./walk.ts";
-import { asWritten } from "./words.ts";
+import { asWritten, fill } from "./words.ts";
 
 export const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
 export type RowStay = { current: string | null; top: string | null; focused: boolean };
@@ -35,6 +36,7 @@ export type Rowset = {
   fold(line: Line<Row>): void;
   pick(line: Line<Row>, range: boolean): void;
   actions(line: Line<Row>): void;
+  heading(line: Line<Row>): Child;
   readonly on: { onClick(event: MouseEvent): void; onContextMenu(event: MouseEvent): void; onAuxClick(event: MouseEvent): void; onKeyDown(event: KeyboardEvent): void; onFocusIn(event: FocusEvent): void; onFocusOut(event: FocusEvent): void };
   /** The indices of the rows to draw, and which of them lie outside of the span. */
   drawn(): { readonly index: number; readonly away: number | null }[];
@@ -78,7 +80,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
       const { chosen } = props.peek(), line = lineOf(id);
       if (!line) return false;
       if (key?.(event, line)) return true;
-      if (event.key === "F10" && event.shiftKey && line.row !== null && props.peek().actions) {
+      if (event.key === "F10" && event.shiftKey && choices(line, props.peek()).length) {
         actions(line);
         return true;
       }
@@ -122,25 +124,33 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
     stay.top = rows.under.peek() ? (lines.peek()[rows.first.peek()]?.id ?? null) : null;
     stay.focused = steps.inside();
   });
+  const choices = (line: Line<Row>, { onAdd, actions }: Given): readonly ToolbarAction[] => {
+    const { group, row } = line;
+    if (!group) return row === null ? [] : actions?.(row) ?? [];
+    const add: ToolbarAction[] = onAdd && group.adds !== false ? [{
+      id: "add", icon: "plus", label: fill(["在“{name}”中新建", "Add to {name}"], { name: group.name }), onPress: () => onAdd(group.id),
+    }] : [];
+    return [...group.actions ?? [], ...add];
+  };
   let dismiss: (() => void) | undefined;
   const actions = (line: Line<Row>) => {
-    const { actions } = props.peek(), row = rows.element(line.id), all = line.row === null ? [] : actions?.(line.row) ?? [];
+    const row = rows.element(line.id), all = choices(line, props.peek());
     if (!row || !all.length || asked.peek() === line.id) return;
     const id = line.id, one = life.child();
     asked.value = id;
     const layer = openLayer(ground, one, {
-      kind: "popover", anchor: row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { dismiss = undefined; asked.value = null; one.end(); },
+      kind: "popover", anchor: line.group ? row : row.querySelector("button.orbit-unfolding-action") ?? row, align: "end", onClose: () => { dismiss = undefined; asked.value = null; one.end(); },
       draw: layer => {
         const current = lines.value.find(item => item.id === id);
-        const list = !current || current.row === null ? [] : props.value.actions?.(current.row) ?? [];
-        if (!current || current.row === null || !list.length) { layer.close(); return null; }
+        const list = current ? choices(current, props.value) : [];
+        if (!current || !list.length) { layer.close(); return null; }
         return createElement(Toolbar, {
-          label: asWritten(props.value.name(current.row)), along: "column", edge: "start", words: "shown",
+          label: current.group?.name ?? asWritten(props.value.name(current.row)), along: "column", edge: "start", words: "shown",
           actions: list.map(action => ({
             ...action,
             onPress: (from: From) => {
               layer.close();
-              const latest = lineOf(id), fresh = latest?.row == null ? undefined : props.peek().actions?.(latest.row).find(item => item.id === action.id);
+              const latest = lineOf(id), fresh = latest && choices(latest, props.peek()).find(item => item.id === action.id);
               if (fresh && !fresh.blocked) return fresh.onPress(from);
             },
           })),
@@ -161,6 +171,17 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
   let known: ReadonlySet<string> | null = null, counted: readonly Line<Row>[] | null = null, restored = false;
   return {
     lines, rows, steps, asked, path, news, pick, actions, notice: moving.notice,
+    heading(line) {
+      const list = choices(line, props.value);
+      if (!list.length) return null;
+      return createElement("span", { class: "orbit-stems-tools" },
+        createElement("span", { class: "orbit-stems-direct" }, list.map(action => createElement(UnfoldingAction, {
+          key: action.id, icon: action.icon, label: action.label, words: action.id === "add" ? "icon" : "unfold", onPress: action.onPress,
+        }))),
+        createElement("span", { class: "orbit-stems-menu" }, createElement(UnfoldingAction, {
+          icon: "ellipsis", label: ["更多", "More"], words: "icon", onPress: () => actions(line),
+        })));
+    },
     foldable: derived(() => lines.value.some(line => line.open !== null)),
     fold(line) { turn(line); steps.to(rows.index(line.id)); },
     on: {
@@ -173,7 +194,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
         if (control && hit.row.contains(control) || !ground.win.peek().getSelection()?.isCollapsed) return;
         enter(hit.line.id, event.metaKey || event.ctrlKey);
       },
-      onContextMenu(event) { const hit = rowAt(event); if (hit?.line.row != null && props.peek().actions?.(hit.line.row).length) { event.preventDefault(); actions(hit.line); } },
+      onContextMenu(event) { const hit = rowAt(event); if (hit && choices(hit.line, props.peek()).length) { event.preventDefault(); actions(hit.line); } },
       onAuxClick(event) { const hit = rowAt(event); if (event.button === 1 && hit?.line.row != null && !hit.target.closest(CONTROL)) enter(hit.line.id, true); },
     },
     drawn: () => rows.drawn(steps.here()),

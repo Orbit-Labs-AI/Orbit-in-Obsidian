@@ -63,6 +63,12 @@
     background: var(--orbit-bed);
   }
 
+  @media (hover: hover) {
+    .orbit-list[data-dense] .orbit-list-line[data-kind="row"] {
+      padding-block: 0.0625em;
+    }
+  }
+
   .orbit-list-line:hover {
     --orbit-bed: var(--orbit-near);
   }
@@ -218,6 +224,10 @@
   }
 
   @media (hover: none) {
+    .orbit-list-line {
+      min-block-size: 44px;
+    }
+
     .orbit-list-line:not([data-kind="group"]) {
       padding-block: 0.65em;
     }

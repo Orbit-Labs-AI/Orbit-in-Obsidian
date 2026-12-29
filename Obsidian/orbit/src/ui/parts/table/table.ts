@@ -30,7 +30,7 @@ const WORDS = {
   title: ["标题", "Title"], count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"], more: ["更多", "More"], unread: ["未读", "Unread"],
 } as const satisfies Record<string, Words>;
 
-type Doing = { readonly at: Ui<{}, {}>["at"]; readonly language: Live<Language>; fold(line: Line<Row>): void; actions(line: Line<Row>): void };
+type Doing = { readonly at: Ui<{}, {}>["at"]; readonly language: Live<Language>; heading(line: Line<Row>): Child; fold(line: Line<Row>): void; actions(line: Line<Row>): void };
 type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "belongs" | "unread" | "actions"> & { readonly facts: readonly Fact<Row>[]; readonly picks: boolean };
 type Inside = { readonly line: Line<Row>; readonly chosen: boolean | null; readonly asked: boolean; readonly how: How; readonly doing: Doing };
 
@@ -38,7 +38,7 @@ type Inside = { readonly line: Line<Row>; readonly chosen: boolean | null; reado
 function Cells({ line, chosen, asked, how, doing }: Inside) {
   const { at } = doing, language = doing.language.value, say = (words: Words) => inLanguage(words, language), { kind, row } = line;
   const title = (words: unknown[], extra?: Child) => createElement("div", { ...stemming(at("title"), "orbit-stem"), role: "gridcell" }, stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign }), createElement("span", at("words"), ...words as Child[]), extra);
-  if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done })))]);
+  if (kind === "group") return title([createElement("b", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done })))], doing.heading(line));
   if (kind === "rest") return title([say(fill(line.said ?? WORDS.rest, { count: line.count }))]);
   const belongs = how.belongs?.(row, line.apart), after = how.after?.(row), actions = how.actions?.(row) ?? [], [only] = actions;
   return [
@@ -100,11 +100,11 @@ const DenseTable = component({
   const widthOf = (fact: Fact<Row>) => shared.value.facts[facts.value.indexOf(fact)] ?? fact.width / TEXT_PX, titleWidth = derived(() => shared.value.title);
   const up = () => name(column.peek())?.focus();
   const set = rowset({ life, ground, host, props: outer }, {
-    guess: derived(() => Math.round(em.value * HIGH)), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
+    guess: derived(() => Math.round(em.value * (outer.value.dense ? 1.875 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { rows, steps } = set;
   const how = steady<How>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
-  const doing: Doing = { at, language: host.language, fold: set.fold, actions: set.actions };
+  const doing: Doing = { at, language: host.language, fold: set.fold, actions: set.actions, heading: set.heading };
 
   life.own(() => { if (edges.peek() !== "none") edges.value = "none"; });
   const name = (index: number) => head.current?.children[index] as HTMLElement | undefined;
@@ -228,7 +228,7 @@ const DenseTable = component({
       createElement("div", { ...at("body"), ref: rows.body, role: "rowgroup" },
         createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { blockSize: `${above}px` } }),
         set.drawn().map(({ index, away }) => { const line = list_[index]!; return createElement(LineView, { key: line.id, line, index, away, stop: index === here, chosen: chosen && line.row !== null ? chosen.value.has(line.id) : null, asked: set.asked.value === line.id, how: how.value, doing }); }),
-        createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } })),
+        createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { blockSize: `${below}px` } }), props.moves && createElement("i", { class: "orbit-stems-tail", "aria-hidden": "true" })),
       !list_.length && createElement("div", at("empty"), drawCell(say, empty)),
       held.value > 0 && createElement("i", { ...at("fill"), key: "\nheld", "aria-hidden": "true", style: { inlineSize: `${held.value}px` } })),
       createElement("div", { ...at("path"), style: { insetBlockStart: `${head.current?.offsetHeight ?? 0}px` } }, whereabouts(set, props.name, say)),
@@ -269,7 +269,7 @@ export const Table = component({
   ui.drawn(() => { if (!begun && root.current) { begun = true; watch(); } });
   return props => {
     const narrow = room.value > 0 && room.value < NARROW;
-    return createElement("div", { ...ui.at(undefined, { narrow, edges: narrow ? undefined : edges.value, opens: props.onOpen !== undefined }), ref: root },
+    return createElement("div", { ...ui.at(undefined, { narrow, edges: narrow ? undefined : edges.value, opens: props.onOpen !== undefined, dense: props.dense }), ref: root },
       narrow
         ? list({ ...props, sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
         : [
