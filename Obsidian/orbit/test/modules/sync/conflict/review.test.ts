@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ConflictIssue, ConflictVersion } from "../../../../src/contracts/conflict.ts";
-import { checksum } from "../../../../src/modules/sync/conflict/sources.ts";
+import { checksum, type ConflictIssue, type ConflictVersion } from "../../../../src/contracts/conflict.ts";
 import { alternatives } from "../../../../src/modules/sync/conflict/review.ts";
 
 const by = { person: null, device: null, at: null };

@@ -303,7 +303,10 @@
           ],
           "owns": [
             "transfer.plugin-takeover",
-            "system.install-legacy-single-archive"
+            "system.install-legacy-single-archive",
+            "git.live-backup",
+            "git.saved-states",
+            "git.worktrees"
           ],
           "says": "Which versions can come over, what to look at first, and that all devices of one vault change on the same day."
         },

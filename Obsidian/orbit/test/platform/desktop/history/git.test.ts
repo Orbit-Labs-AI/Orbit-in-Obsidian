@@ -276,7 +276,11 @@ test("reports off, empty, partial, and ignored notes cleanly with bilingual sour
   t.after(() => shallowSource.dispose());
   const shallowRes = await shallowSource.list("sub/note.md", { most: 20, after: null, since: null }, signal);
   assert.equal(shallowRes.state, "partial");
-  assert.deepEqual(shallowRes.versions, []);
+  assert.equal(shallowRes.versions.length, 1);
+  const current = shallowRes.versions[0]!;
+  assert.equal(current.message, "second");
+  const text = await shallowSource.read([{ id: current.id, path: current.path }], signal);
+  assert.deepEqual(text.get(current.id), { is: "text", text: "v2\n" });
   assert.equal(shallowRes.next, null);
   assert.equal(shallowRes.mark, null);
   assert.equal((await shallowSource.authors!(new Map([["sub/note.md", [1]]]), signal)).size, 0);
