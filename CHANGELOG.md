@@ -1,6 +1,6 @@
 ---
 added: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Changelog
@@ -15,23 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
-- [Comments](docs/guide/comment.md) now switch by status above one list. Pressing Escape and opening another thread keeps the reply box available. Inbox rows put the next step first, waiting devices keep removal under More actions, and file previews show the destination separately.
-- [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
-- The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
-- Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
-- On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
-
-### Fixed
-
-- In a solo vault, you can now set the interval for [grouping repeated notifications](docs/guide/notices.md) in the **Advanced** section of **Notifications**.
-- A maintainer can set a default tie-breaker for new team decisions. A decision’s own choice takes precedence. Existing votes and solo decisions are unchanged.
-- With automatic authorship off, **New note** lets you [credit yourself on one shared note](docs/guide/together.md) without changing the team setting.
-- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
-- Permanently erasing a record now counts and clears the follow-up questions, proposals and change plans stored on this device for the affected requests. Other requests are untouched.
-- The [file list](docs/guide/panes.md) now opens the assigned member folder even when the panes load late. It no longer shows a startup error while waiting for the window session.
-- The [file list](docs/guide/panes.md) keeps both section commands available after switching a note, and link commands follow the cursor. Orbit puts protection controls first in the file menu and shows each archive, delete or restore action once per selection.
-
-## [0.1.0-dev.24] — in preparation
+## [0.1.0-dev.24] — 2026-12-30
 
 Internal development build for isolated tests. [Read the limitations](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing an import or team features.
 
@@ -70,6 +54,10 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 - Import earlier notices without repeating alerts. Personal agent reports stay private, and only confirmed recipients see late Team notices in their Inbox.
 - The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - **Consistent terminology and release docs**: Standardizes English and Simplified Chinese labels (such as `Vault`, `Note`, `Board`, `Thread`, `Message`, `Owner`, `Assignee`, `Maintainer`, `this device`, and American English spelling) and moves active release tracking to this root changelog and [docs/releases.md](docs/releases.md).
+- [Comments](docs/guide/comment.md) now switch by status above one list. Pressing Escape and opening another thread keeps the reply box available. Inbox rows put the next step first, waiting devices keep removal under More actions, and file previews show the destination separately.
+- [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
+- The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
+- Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
 
 ### Fixed
 
@@ -89,6 +77,13 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 - PDF export checks the requested pages against the final layout even when **Options** replaces **Preview**. The vault-link warning is available on both tabs.
 - **Sync and backup** distinguishes Obsidian Sync, Git sync and Git backup. Pending conflicts count as decisions, not successful syncs.
 - Settings keep the back button beside the page name, hide the Advanced summary when expanded and fit controls and reset labels on narrow screens. Open locks identify unlocked settings. Editable dialog titles show keyboard focus, and tablets show both resize corners.
+- In a solo vault, you can now set the interval for [grouping repeated notifications](docs/guide/notices.md) in the **Advanced** section of **Notifications**.
+- A maintainer can set a default tie-breaker for new team decisions. A decision’s own choice takes precedence. Existing votes and solo decisions are unchanged.
+- With automatic authorship off, **New note** lets you [credit yourself on one shared note](docs/guide/together.md) without changing the team setting.
+- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
+- Permanently erasing a record now counts and clears the follow-up questions, proposals and change plans stored on this device for the affected requests. Other requests are untouched.
+- The [file list](docs/guide/panes.md) now opens the assigned member folder even when the panes load late. It no longer shows a startup error while waiting for the window session.
+- The [file list](docs/guide/panes.md) keeps both section commands available after switching a note, and link commands follow the cursor. Orbit puts protection controls first in the file menu and shows each archive, delete or restore action once per selection.
 
 ### Removed
 

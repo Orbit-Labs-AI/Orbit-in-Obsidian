@@ -47,6 +47,16 @@ export function createObsidianThemes({ app, borrowed, emit, signal }: {
     const text = await textOf(path), copy = text === null ? null : await textOf(partOf(path));
     return text !== null && copy !== null && text.length < copy.length && copy.startsWith(text) ? null : text;
   };
+  const unreadable = (cause: unknown) => new Refusal("failed", words.unwritten, { cause: String(cause) });
+  const has = async (theme: string) => {
+    if (theme === "") return true;
+    try { return await adapter.exists(`${home}/${theme}/manifest.json`) && await adapter.exists(`${home}/${theme}/theme.css`) || adapter.exists(`${home}/${theme}.css`); }
+    catch (cause) { throw unreadable(cause); }
+  };
+  const read = async (theme: string) => {
+    try { return { "theme.css": await whole(`${home}/${theme}/theme.css`), "manifest.json": await whole(`${home}/${theme}/manifest.json`) }; }
+    catch (cause) { throw unreadable(cause); }
+  };
 
   return {
     get worn() { return worn(); },
@@ -55,8 +65,8 @@ export function createObsidianThemes({ app, borrowed, emit, signal }: {
       const snippets = config("enabledCssSnippets");
       return !borrowed.has("vaultConfig") || Boolean(worn() || config("accentColor") || Array.isArray(snippets) && snippets.length);
     },
-    has: async theme => theme === "" || await adapter.exists(`${home}/${theme}/manifest.json`) && await adapter.exists(`${home}/${theme}/theme.css`) || adapter.exists(`${home}/${theme}.css`),
-    read: async theme => ({ "theme.css": await whole(`${home}/${theme}/theme.css`), "manifest.json": await whole(`${home}/${theme}/manifest.json`) }),
+    has,
+    read,
     async write(theme, files) {
       const folder = `${home}/${theme}`, made: string[] = [], before = new Map<string, string | null>();
       const takeBack = async () => {
