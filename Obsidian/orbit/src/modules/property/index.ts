@@ -1,7 +1,7 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { noteScope, type NoteScope } from "../../contracts/document.ts";
 import { members, type Members } from "../../contracts/identity.ts";
-import { ownScheme, propertyHost, propertyModule, teamScheme } from "../../contracts/property.ts";
+import { ownScheme, propertyHost, propertyModule, teamScheme, type PropertyHost } from "../../contracts/property.ts";
 import { implement, type Stop } from "../../kernel/index.ts";
 import { credit } from "./credit.ts";
 import { fields } from "./fields.ts";
@@ -12,8 +12,18 @@ import { rules } from "./rules.ts";
 import { tidy } from "./tidy.ts";
 import { windowFor } from "./window.ts";
 
+const absentHost: PropertyHost = {
+  values: () => null,
+  changed: () => {},
+  kinds: () => {},
+  draw: () => {},
+  drawTitle: () => {},
+  isEditing: () => false,
+  templates: () => [],
+};
+
 export default implement(propertyModule, context => {
-  const host = context.use(propertyHost), door = Promise.withResolvers<ManagedNotes>();
+  const hasHost = context.has(propertyHost), host = hasHost ? context.use(propertyHost) : absentHost, door = Promise.withResolvers<ManagedNotes>();
   const team = context.workspace.kind === "team";
   let directory: Members | undefined, scope: NoteScope | undefined, stop: Stop | undefined;
   const desk: Desk = {
@@ -30,7 +40,7 @@ export default implement(propertyModule, context => {
       });
     },
   };
-  const redraw = fields(desk);
+  const redraw = hasHost ? fields(desk) : undefined;
   context.defer(context.items(noteScope, ([item]) => {
     stop?.();
     scope = item?.code;
