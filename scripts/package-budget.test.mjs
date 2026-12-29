@@ -12,7 +12,7 @@ import { billedMinutesOfRun, jobBilledMinutes, selectWithinBudget } from "./pack
 const script = fileURLToPath(new URL("./package-budget.mjs", import.meta.url));
 const run = promisify(execFile);
 const restJobs = [
-  { os: "windows-latest", index: 1, of: 8, reserve: 10 },
+  { os: "windows-latest", index: 1, of: 8, reserve: 8 },
   { os: "windows-latest", index: 3, of: 8, reserve: 10 },
   { os: "windows-latest", index: 6, of: 8, reserve: 10 },
 ];
@@ -46,24 +46,24 @@ test("billedMinutesOfRun sums the run and charges a running gate at least one mi
 });
 
 test("clean wave 1 leaves room for all three wave 2 shards", () => {
-  const result = selectWithinBudget(restJobs, 40, 73);
+  const result = selectWithinBudget(restJobs, 40, 68);
   assert.deepEqual(result.selected.map(one => one.index), [1, 3, 6]);
   assert.deepEqual(result.skipped, []);
   assert.equal(result.spentMinutes, 40);
-  assert.equal(result.budgetMinutes, 73);
-  assert.equal(result.projectedTotal, 70);
+  assert.equal(result.budgetMinutes, 68);
+  assert.equal(result.projectedTotal, 68);
 });
 
 test("slow wave 1 selects the shards that fit and skips the last", () => {
-  const result = selectWithinBudget(restJobs, 50, 73);
+  const result = selectWithinBudget(restJobs, 46, 68);
   assert.deepEqual(result.selected.map(one => one.index), [1, 3]);
   assert.deepEqual(result.skipped.map(one => one.index), [6]);
-  assert.equal(result.projectedTotal, 70);
+  assert.equal(result.projectedTotal, 64);
 });
 
 test("exhausted wave 1 skips every remaining shard", () => {
-  for (const spent of [73, 64]) {
-    const result = selectWithinBudget(restJobs, spent, 73);
+  for (const spent of [68, 61]) {
+    const result = selectWithinBudget(restJobs, spent, 68);
     assert.deepEqual(result.selected, []);
     assert.deepEqual(result.skipped, restJobs);
     assert.equal(result.projectedTotal, spent);
@@ -85,7 +85,7 @@ async function gate(t, env) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output"), summary = join(dir, "summary.md");
   const full = {
-    PATH: process.env.PATH ?? "", REST_JOBS: JSON.stringify(restJobs), BUDGET_MINUTES: "73",
+    PATH: process.env.PATH ?? "", REST_JOBS: JSON.stringify(restJobs), BUDGET_MINUTES: "68",
     GITHUB_REPOSITORY: "Orbit-Labs-AI/Orbit-in-Obsidian", GITHUB_RUN_ID: "9001", GITHUB_TOKEN: "test-token",
     GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env,
   };
@@ -111,8 +111,8 @@ test("a clean gate writes the selected and skipped shards and names them in the 
   assert.equal(result.exit, 0);
   assert.equal(result.outputs.rest_jobs, JSON.stringify(restJobs));
   assert.equal(result.outputs.skipped_jobs, "[]");
-  assert.match(result.summary, /Spent 36 of 73 billed minutes/);
-  assert.match(result.summary, /cap 73/);
+  assert.match(result.summary, /Spent 36 of 68 billed minutes/);
+  assert.match(result.summary, /cap 68/);
   assert.match(result.summary, /shard 1\/8/);
   assert.match(result.summary, /shard 3\/8/);
   assert.match(result.summary, /shard 6\/8/);

@@ -43,6 +43,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/test/kit/two-host/types.ts": readFileSync(new URL("../kit/two-host/types.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/app.ts": readFileSync(new URL("../e2e/app.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/cleanup.ts": readFileSync(new URL("../e2e/cleanup.ts", import.meta.url)),
     "Obsidian/orbit/test/e2e/hand.ts": readFileSync(new URL("../e2e/hand.ts", import.meta.url)),
     "Obsidian/orbit-collab-core/e2e/host.mjs": readFileSync(new URL("../../../orbit-collab-core/e2e/host.mjs", import.meta.url)),
     "Obsidian/orbit-collab-core/plugins.mjs": readFileSync(new URL("../../../orbit-collab-core/plugins.mjs", import.meta.url)),
