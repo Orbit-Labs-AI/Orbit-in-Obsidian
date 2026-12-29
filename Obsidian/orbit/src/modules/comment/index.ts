@@ -16,7 +16,7 @@ import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { readOneThread } from "./read/get.ts";
 import { readThreadList } from "./read/list.ts";
-import type { ReadEnv } from "./read/match.ts";
+import { formerPaths, type ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck, type TaskCheck } from "./privacy.ts";
@@ -96,6 +96,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     const itemRule = watchPoint(itemRules);
     const readEnv: ReadEnv = {
       context,
+      former: formerPaths(context),
       privacy: options.privacy,
       same,
       get identityOption() { return resolveIdentity(options.identity); },
