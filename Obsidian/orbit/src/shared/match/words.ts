@@ -58,7 +58,7 @@ function ensureOsaBuffers(size: number): void {
   osaCurr = new Int32Array(next);
 }
 
-function boundedOsa(a: string, bStr: string, bStart: number, lb: number, maxEdits: number, skip: number): number {
+export function boundedOsa(a: string, bStr: string, maxEdits: number, bStart = 0, lb = bStr.length - bStart, skip = lb): number {
   const la = a.length;
   if (Math.abs(la - lb) > maxEdits) return maxEdits + 1;
   if (la === 0) return lb;
@@ -195,7 +195,7 @@ export function matchAsciiTokenFuzzyOnWords(
     const skip = separator ?? folded.length;
     if (Math.abs(tokLen - length) > maxEdits ||
         missingLetters(tokMask, mask) > maxEdits || missingLetters(mask, tokMask) > maxEdits) return;
-    const edits = boundedOsa(token, folded, start, length, maxEdits, skip);
+    const edits = boundedOsa(token, folded, maxEdits, start, length, skip);
     if (edits > maxEdits || edits / Math.max(tokLen, length) > 0.29) return;
     if (tokLen === 4 && edits === 1 && tokFirst !== folded.charCodeAt(start)) {
       for (let i = 1; i < tokLen; i++) {
