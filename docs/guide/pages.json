@@ -2561,14 +2561,6 @@
           "says": "What happens to what was drawn from it."
         },
         {
-          "id": "sharing",
-          "en": "Share a memory or allow it in a shared answer",
-          "zh": "分享记忆或允许在共享回答中使用记忆",
-          "for": "team",
-          "from": ["memory"],
-          "owns": ["memory.lend", "memory.share"]
-        },
-        {
           "id": "sort",
           "en": "Add a dimension of your own",
           "zh": "添加自己的维度",
@@ -4202,6 +4194,14 @@
             "agent.rules"
           ],
           "says": "What each may have changed, and how often."
+        },
+        {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
         },
         {
           "id": "ask",
