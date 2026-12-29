@@ -77,7 +77,7 @@ const FeatureRow = component({
       : one.state === "off"
         ? [{ icon: "info", text: toWords(start === one ? off : { zh: `需要“${start.name.zh}”，它已停用。`, en: `Needs ${start.name.en}, which is off.` }) }]
         : [];
-    return h(SettingRow, { name: toWords(one.name), what: toWords(one.what), small: true, notes },
+    return h(SettingRow, { name: toWords(one.name), ...one.what && { what: toWords(one.what) }, small: true, notes },
       h(Switch, {
         label: toWords(one.name), on,
         ...one.fixed ? { locked: ["内置功能，不能停用。", "This built-in feature cannot be turned off."] as Words } : { onChange: (next: boolean) => { void turn(next); } },
@@ -97,6 +97,6 @@ function drawFeature(host: Host, stay: SettingsStay, id: string): TabRow["draw"]
 
 /** A row for each feature, so that Obsidian's own search finds it too. */
 export const featureRows = (all: readonly ModuleState[], host: Host, stay: SettingsStay, language: Language, kept: (id: string, make: () => TabRow["draw"]) => TabRow["draw"]): readonly TabRow[] => listed(all).map(({ id, name, what }) => ({
-  id: `feature:${id}`, name: sayName(name, language), desc: sayName(what, language), aliases: aliasesOf({ name, what }), searchable: true, shown: () => true,
+  id: `feature:${id}`, name: sayName(name, language), desc: what ? sayName(what, language) : "", aliases: aliasesOf({ name, ...what && { what } }), searchable: true, shown: () => true,
   draw: kept(`feature:${id}`, () => drawFeature(host, stay, id)),
 }));

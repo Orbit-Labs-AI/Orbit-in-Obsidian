@@ -104,7 +104,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const row = current();
       void tick.value;
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
-      const frozen = row.archived || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
+      const frozen = row.archived || Boolean(row.missingPack) || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
       const now = team ? poll(row, stay, context.now(), who) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
       const owner = !info || managesDecision(info.owner, stay), draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
       const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
