@@ -547,6 +547,8 @@ test("saved-view visibility moves to Page.beside when unchanged and phone waitin
   const ownKey = (await world.finish(me.call(createView, { name: "Mine", view: { layout: "list" }, shared: false }))).out.view
   const { board, close } = await open(from, { start: sharedKey })
   deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
+  board.set({ search: "sprint" })
+  deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
   board.set({ layout: "columns" })
   strictEqual(viewBeside(board), undefined)
   board.opened.select(ownKey)

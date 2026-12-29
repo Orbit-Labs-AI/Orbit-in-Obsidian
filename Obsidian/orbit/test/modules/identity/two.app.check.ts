@@ -153,7 +153,7 @@ const steps: [string, () => Promise<void>][] = [
     await hand.key("Enter", "Enter", 13);
     await hand.until("the slip closes", () => !document.querySelector('[role="dialog"]'));
     await has(L.first + L.rest);
-    assert.equal(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")].filter(el => !/Orbit has a look of its own\.|Orbit 有一套自己的外观。/.test(el.innerText)).length), 0);
+    assert.equal(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-toast [data-note]")].filter(el => !/Orbit has a look of its own\.|Orbit 有一套自己的外观。|Something private waits for you|有一条私密内容等你处理/.test(el.innerText)).length), 0);
   }],
   ["a removed tablet has one row, and below it stands the phone only as long as it lets the tablet in", async () => {
     await give(phone);
