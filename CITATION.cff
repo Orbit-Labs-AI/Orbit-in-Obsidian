@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+title: "Orbit in Obsidian"
+message: "If you cite this software in a paper, report, or documentation, please use the metadata below."
+type: software
+authors:
+  - name: "Orbit Labs"
+    website: "https://github.com/Orbit-Labs-AI"
+repository-code: "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian"
+url: "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian"
+license: MIT
+version: "0.1.0-dev.24"
+date-released: "2026-12-29"
+abstract: "A unified Obsidian plugin that brings tasks, anchored comments, decisions, review workflows, diagrams, PDF and Word export, sync support, and a built-in agent (AlphainO) into one Markdown vault."
+keywords:
+  - obsidian
+  - obsidian-plugin
+  - markdown
+  - task-management
+  - collaboration
+  - ai-agent
+  - local-first

@@ -2,7 +2,9 @@
 
 English | [简体中文](team.zh-CN.md)
 
-Guides for members who share a vault with a team. Pages that explain what a team space adds stand first, followed by the common guide pages. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
+Guides for members who share a vault with a team. Orbit in Obsidian uses one plugin (`orbit`) for both solo and team vaults: when a vault already holds team records, the same package enters team mode automatically; when you work alone, team features stay out of sight. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
+
+> Preview status (package `b845c33c1`, version in `Obsidian/orbit/manifest.json`): team collaboration features (members, notifications, GitHub pages, and Git sync) are still under development and are not included in the `b845c33c1` preview zip yet. Use that preview only in a new, empty test vault.
 
 <!-- guide:start -->
 ## Start here
@@ -74,9 +76,18 @@ Guides for members who share a vault with a team. Pages that explain what a team
 | [Work with GitHub](guide/github.md) | How do I see and answer issues and pull requests beside my notes? |
 <!-- guide:end -->
 
+## Setup, migration, and policies
+
+| Page | What it tells you |
+| --- | --- |
+| [Install Orbit in Obsidian](install.md) | Requirements, checksums, platform install paths, and verification |
+| [Update and migrate](update.md) | How the unified plugin handles earlier ten-plugin and eight-plugin setups |
+| [Privacy and data](privacy.md) | Vault storage, usage data, and model provider disclosure |
+| [Troubleshooting](troubleshooting.md) | Fixes organized by symptom, including sync and coexistence |
+
 ## For members
 
-Guides for the ten-plugin Team edition (`orbit-collab`), kept while those plugins remain in the repository.
+Guides for the former ten-plugin setup (`orbit-collab`), kept as historical reference while those plugins remain in the repository.
 
 | Page | What it tells you |
 | --- | --- |

@@ -12,7 +12,7 @@ const one = (n: number, fields: Partial<Matter> = {}): Matter => ({
 const decide = (all: Matter[], now: number, prior?: number, rest: string | null = null) =>
   pace(all, () => prior === undefined ? undefined : at(prior), at(now), { minutes: 30, rest });
 
-test("gather for three seconds, fold the same note, keep mentions and assignments separate", () => {
+test("gather for three seconds, fold the same note, keep mentions and assignments separate", { tags: ["notify.folding"] }, () => {
   const pile = Array.from({ length: 40 }, (_, n) => one(n));
   assert.equal(decide([one(0)], 0).next, at(3));
   assert.deepEqual(decide(pile, 3).banners, [pile]);
@@ -23,7 +23,7 @@ test("gather for three seconds, fold the same note, keep mentions and assignment
   assert.equal(decide([one(43)], 100, 200).banners.length, 1);
 });
 
-test("an agent’s review waits at most two minutes for the report; the report leads", () => {
+test("an agent’s review waits at most two minutes for the report; the report leads", { tags: ["notify.review-delay"] }, () => {
   const page = one(1, { kind: reviews, agent: "alpha" }), second = one(2, { kind: reviews, agent: "alpha" });
   const report = one(3, { kind: agents, agent: "alpha", from: at(36) });
   assert.equal(decide([page], 4).next, at(120));
@@ -31,7 +31,7 @@ test("an agent’s review waits at most two minutes for the report; the report l
   assert.deepEqual(decide([page, second, report], 40).banners, [[report, page, second]]);
 });
 
-test("after quiet hours or a night asleep one banner leads to the Inbox; no batch exceeds the receipt limit", () => {
+test("after quiet hours or a night asleep one banner leads to the Inbox; no batch exceeds the receipt limit", { tags: ["notify.quiet-hours"] }, () => {
   const pile = Array.from({ length: 50 }, (_, n) => one(n, { single: true }));
   assert.equal(decide(pile, 1, undefined, at(3600)).next, at(3600));
   assert.deepEqual(decide(pile, 3600, undefined, at(3600)).banners, [pile]);
