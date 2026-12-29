@@ -18,8 +18,13 @@ export type Front = {
 };
 
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
+export type ModKey = "⌘" | "Ctrl";
+
+export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
+
 export interface Host {
   readonly language: ReadonlySignal<Language>;
+  readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
@@ -34,6 +39,8 @@ export interface Host {
   above(target: Element, layer: Element): boolean;
   /** What the program itself holds in front of its views in this window: dialogs, menus, the bars of a phone. What a message of ours must not cover is asked here. */
   front(win: Win): Front;
+  /** Closes open phone sidebar drawers before a dialog opens outside them, keeping sidebar views and drafts alive. */
+  clearDrawers?(win: Win): void;
   /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
   report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */
@@ -59,6 +66,11 @@ export interface Picked {
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /**
+   * The last place of the cursor in this note, counted as in `Picked`: in whichever pane or window it was used last, carried along through later edits, and kept while a dialog, the palette or a menu has the focus.
+   * Null in Reading view, when the note is closed, and where nobody has set a cursor. It is never guessed.
+   */
+  caret?(path: string): number | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */

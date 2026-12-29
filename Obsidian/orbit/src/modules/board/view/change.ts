@@ -1,5 +1,6 @@
 import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
 import { priorities, statuses, taskFields, type Task } from "../../../contracts/task.ts"
+import { authorLabel, authorOf } from "../../../shared/author.ts"
 import { asking, compared, deletionOf, endOf, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
 import { AlertBar, asWritten, Button, component, confirm, dateSlip, derived, EditableWord, fill, h, ItemLink, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
@@ -133,7 +134,9 @@ const EditSlip = component({
     try { if (await board.write(item, field, value, event, { seen, asks: !ui.life.ended }) === "changed") mine.value = { value }; else close() } finally { sending = false }
   }
   const byWhom = (): Words => {
-    const by = board.changedBy(item.key, field), who = by && (by.agent || by.person !== board.stay.me) ? board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }) : null
+    const stamp = board.changedStamp(item.key, field), by = authorOf(stamp)
+    const named = stamp && by ? board.author(stamp) : null
+    const who = named && !named.you ? authorLabel(named) : null
     return who ? fill(words.whoChanged, { who, now: said(now.value) }) : fill(words.changed, { now: said(now.value) })
   }
   return () => {
@@ -155,10 +158,11 @@ export const edit = (board: Board, item: Item, field: "due" | "priority" | "assi
   popover({ title: field === "assignees" && board.alone ? words.agent : words[field], head: "heard", draw: slipOf(board, item, field) })
 export const stateWord = (board: Board, item: Item): Child => {
   if (item.status === "archived") return sentence(pair(archived), {})
+  if (!(item.status in statuses)) return sentence(pair(taskKind.fields.status.none), {})
   const label = pair(statuses[item.status])
   return !board.stepsOf(item).some(step => !step.destroys) ? sentence(label, {}) : h(EditableWord, { name: pair(taskFields.status), value: label, change: { slip: (close: () => void) => h(StepSlip, { board, item, close }) } })
 }
-export const mark = (item: Item) => h(StateMark, { state: item.row.status, words: "none" })
+export const mark = (item: Item) => h(StateMark, { state: item.row.status in statuses ? item.row.status : "failed", words: "none" })
 
 const SIGNS = { due: "calendar", priority: "flag", assignees: "user", project: "folder" } as const
 export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAction[] {
