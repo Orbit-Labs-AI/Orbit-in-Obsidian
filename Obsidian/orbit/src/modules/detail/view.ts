@@ -7,7 +7,7 @@ import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.t
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, claimKeys, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, claimKeys, component, dateSlip, dayWords, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -770,13 +770,14 @@ export class PageView extends View {
     });
   }
 
-  lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+  /** `listed`: in a row, where a day is written the short way of every list. */
+  lineWords(line: Line, { linked = false, listed = false } = {}): Words {
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(listed ? dayWords(one.day) : both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: kindOf(one.item), bare: true, onOpen: () => { this.go(one.item); } })]] : []));
     const { mends } = line, exits = mends && this.page.may(mends.field) ? { exits: [{ label: pair(mends.name), onPress: popover({ title: this.nameOf(mends.field), head: "heard", draw: close => this.opened(mends.field, close) }) }] as const } : {};
-    return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink", ...exits });
+    return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, { linked: true }), places, tone: line.tone ?? "ink", ...exits });
   }
 
   troubles(): Child {
@@ -909,7 +910,7 @@ export class PageView extends View {
     };
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions,
-      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
+      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under, { listed: true }) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
       onOpen: row => row.item && this.go(row.item.key),

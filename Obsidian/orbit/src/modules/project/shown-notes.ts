@@ -1,7 +1,7 @@
 import type { ProjectKey } from "../../contracts/project.ts";
 import type { Context, Draw, Name, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { ActionRow, Button, fill, formatDay, h, list, mount, screens, state, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, dayWords, fill, h, list, mount, screens, state, type Words } from "../../ui/index.ts";
 import { folderOf, nameOfFile, type Note, type ProjectNotes } from "./notes.ts";
 
 const SHOWN = 20;
@@ -34,7 +34,7 @@ export const drawNotes = (context: Context, of: (item: ProjectKey, stay: Stay) =
           label: words.notes, place: "project.notes", rows: rest ? all.slice(0, SHOWN) : all, id: ({ path }) => path, name: ({ path }) => nameOfFile(path), empty: words.none, onOpen: open,
           facts: [
             { id: "folder", name: words.folder, width: 168, draw: ({ path }) => folderOf(path) === folder ? null : folderOf(path).slice(folder ? folder.length + 1 : 0) },
-            { id: "changed", name: words.changed, width: 104, end: true, draw: ({ changed }) => [formatDay(localDay(changed), "zh"), formatDay(localDay(changed), "en")] },
+            { id: "changed", name: words.changed, width: 104, end: true, draw: ({ changed }) => dayWords(localDay(changed)) },
           ],
         }),
         rest && h(ActionRow, { label: words.notes }, h(Button, { label: folder ? fill(words.allIn, { n: all.length, folder }) : fill(words.all, { n: all.length }), onPress: () => { whole.value = true; } })),

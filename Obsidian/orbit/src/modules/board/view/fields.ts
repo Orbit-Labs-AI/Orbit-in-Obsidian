@@ -1,11 +1,11 @@
 import { taskKind, type BoardField, type ShownField } from "../../../contracts/board.ts"
 import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { asWritten, EditableWord, fill, h, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
+import { asWritten, dayWords, EditableWord, fill, h, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import type { Board, EditField, Row } from "./board.ts"
 import { slipOf, stateWord } from "./change.ts"
-import { dayWords, dueOf, fieldLabel, lineOf, noneOf, short, wordsOf } from "./words.ts"
+import { dueOf, fieldLabel, lineOf, noneOf, short, wordsOf } from "./words.ts"
 
 const words = { subtasks: ["{done}/{all}", "{done}/{all}"], goneAbove: ["上级任务“{title}”已删除", "Its parent “{title}” was deleted"] } as const satisfies Record<string, Words>
 const list = (names: readonly string[]): Words | undefined => names.length ? [names.join("、"), names.join(", ")] : undefined
