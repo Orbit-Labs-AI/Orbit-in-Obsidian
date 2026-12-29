@@ -98,9 +98,8 @@ const step = async (name: string, { needs = [], writes = false }: { needs?: stri
   const without = needs.find(one => !passed.has(one));
   if (without) { failed.push(name); console.log(`– ${name}: not tried, it needs “${without}”`); return; }
   wrong = [];
-  const began = Date.now(), check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); } };
+  const began = Date.now(), check = async (work: () => Promise<unknown>) => { try { await work(); } catch (error) { wrong.push(String(error instanceof Error ? error.message : error).slice(0, 1200)); await hand.failure(name, error); } };
   await check(async () => { if (runs) await leave(); await work(); passed.add(name); });
-  if (wrong.length) await hand.picture("wrong-" + name.replaceAll(" ", "-")).catch(() => {});
   if (runs) await check(async () => {
     const is = await holds(), errors = session.host.consoleErrors.splice(0);
     if (!writes) wrong.push(...lost(kept, is));

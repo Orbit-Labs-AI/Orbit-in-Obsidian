@@ -85,21 +85,28 @@ BUNDLED NPM PACKAGES
      Copyright (c) 2016 Dolan
    License text: See LICENSE TEXT: MIT below.
 
-10. partial-json@0.1.7
+10. fflate@0.8.4
+    License: MIT
+    Source: https://github.com/101arrowz/fflate
+    Copyright:
+      Copyright (c) 2026 Arjun Barrett
+    License text: See LICENSE TEXT: MIT below.
+
+11. partial-json@0.1.7
     License: MIT
     Source: https://github.com/promplate/partial-json-parser-js
     Copyright:
       Copyright (c) 2023 Promplate Dev Team
     License text: See LICENSE TEXT: MIT below.
 
-11. preact@11.3.0
+12. preact@11.3.0
     License: MIT
     Source: https://github.com/preactjs/preact
     Copyright:
       Copyright (c) 2015-present Jason Miller
     License text: See LICENSE TEXT: MIT below.
 
-12. yaml@2.9.1
+13. yaml@2.9.1
     License: ISC
     Source: https://github.com/eemeli/yaml
     Copyright:
