@@ -40,7 +40,8 @@ function headingIndex(tree: MarkdownTree): HeadingEntry[] {
   return index;
 }
 
-function headingsAbove(index: readonly HeadingEntry[], from: number, level: number): readonly Heading[] {
+function headingsAbove(tree: MarkdownTree, index: readonly HeadingEntry[], block: Block): readonly Heading[] {
+  const { from } = tree.locate(block), level = block.kind === "heading" ? block.level : 7;
   let low = 0, high = index.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
@@ -50,17 +51,6 @@ function headingsAbove(index: readonly HeadingEntry[], from: number, level: numb
   const entry = index[low - 1];
   if (!entry) return [];
   return level < 7 ? entry.stack.filter(h => h.level < level) : entry.stack;
-}
-
-function above(tree: MarkdownTree, spot: Spot): Heading[] {
-  const stack: Heading[] = [], first = spot.blocks[0], level = first.kind === "heading" ? first.level : 7;
-  for (const block of tree.roots) {
-    if (tree.locate(block).from >= tree.locate(first).from) break;
-    if (block.kind !== "heading") continue;
-    while (stack.length && stack.at(-1)!.level >= block.level) stack.pop();
-    if (block.level < level) stack.push(block);
-  }
-  return stack;
 }
 
 function* nearby(tree: MarkdownTree, first: Block, last: Block): Generator<Block> {
@@ -84,6 +74,7 @@ function* rows(tree: MarkdownTree, table: Block, picked: readonly Block[]) {
 
 export class Note {
   readonly #tree: MarkdownTree;
+  readonly #index: readonly HeadingEntry[];
   readonly #version: string;
   readonly #file: FileKey;
   readonly #title: string;
@@ -133,18 +124,28 @@ export class Note {
   private constructor(file: FileKey, path: string, version: string, text: string, privateNote: boolean, cut: readonly CutBlock[]) {
     this.#file = file;
     this.#tree = parse(text);
+    this.#index = headingIndex(this.#tree);
     this.#version = version;
     this.#title = titleOf(path);
     this.#private = privateNote;
     this.#cut = cut;
   }
 
-  add(packet: Packet, { address, why, seen, words }: Picked) {
+  add(packet: Packet, { address, why, seen, words }: Picked, focus?: Place) {
     const tree = this.#tree, revision = this.#version;
     const base = { address, why, seen, title: this.#title, private: this.#private, revision };
     if (address === this.#file) {
-      this.#whole = true;
       const changed = (!!seen && seen !== revision) || (!!words && !tree.text.includes(words));
+      if (focus && tree.text.length > packet.remaining) {
+        const found = find(tree, focus, false);
+        if (found.state === "same" || found.state === "changed") {
+          const { blocks } = found.at;
+          packet.add({ ...base, kind: "note", changed }, blocks.map(block => tree.source(block)));
+          this.#select(found.at, blocks[0], blocks.at(-1)!);
+          return;
+        }
+      }
+      this.#whole = true;
       packet.add({ ...base, kind: "note", changed }, tree.roots.map(b => tree.source(b)));
       for (const block of this.#cut) this.#omitCut(packet, block);
       return;
@@ -180,10 +181,15 @@ export class Note {
       const selected = spot.words && block !== text && block.includes(text) ? `Selected: ${text}\n\n${block}` : text;
       packet.add({ ...at, kind: "passage" }, [selected]);
     }
+    this.#select(spot, start, end);
+  }
+
+  #select(spot: Spot, start: Block, end: Block) {
+    const tree = this.#tree;
     for (const block of spot.blocks) {
       for (let current: Block | null = block; current; current = tree.locate(current).parent) this.#used.add(current);
     }
-    for (const h of above(tree, spot)) this.#headings.add(h);
+    for (const h of headingsAbove(tree, this.#index, spot.blocks[0])) this.#headings.add(h);
     this.#picks.push({ from: tree.locate(start).from, to: tree.locate(end).to });
     this.#neighbours.push(nearby(tree, start, end));
   }
@@ -214,7 +220,6 @@ export class Note {
         const title = label.length <= contextLimits.maxTitle ? label : this.#title;
         return { citation: this.#citation("around", title) };
       });
-      const headings = headingIndex(this.#tree);
       const slotAdded = Array.from({ length: slotCount }, () => new Set<Block>());
       const slotOf = (from: number) => {
         let slot = 0;
@@ -223,7 +228,7 @@ export class Note {
       };
       packet.addGroups(
         groups,
-        this.#nearbyBatches(headings, slotAdded, slotOf),
+        this.#nearbyBatches(slotAdded, slotOf),
         { kind: "around", address: this.#file, seen: null },
         "around remainder",
       );
@@ -243,7 +248,6 @@ export class Note {
   }
 
   *#nearbyBatches(
-    headings: readonly HeadingEntry[],
     slotAdded: readonly Set<Block>[],
     slotOf: (from: number) => number,
   ): Generator<GroupBatch> {
@@ -262,7 +266,7 @@ export class Note {
         const added = slotAdded[group]!;
         if (added.has(block)) continue;
         const parts: OrderedPart[] = [];
-        for (const h of headingsAbove(headings, from, block.kind === "heading" ? block.level : 7)) {
+        for (const h of headingsAbove(this.#tree, this.#index, block)) {
           if (added.has(h)) continue;
           added.add(h);
           parts.push({ order: this.#tree.locate(h).from, text: this.#tree.source(h) });
