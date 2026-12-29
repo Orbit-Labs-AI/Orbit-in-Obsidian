@@ -700,7 +700,7 @@ export class Orbit {
       };
       return {
         by, readPrivate, nameOf, deleted, deletedOf, fate, wrote,
-        sharedAnswer: turn.run?.shared === true, confine: readers => this.#gate.confine(turn, readers),
+        sharedAnswer: turn.run ? turn.run.shared : turn.by.agent !== undefined, confine: readers => this.#gate.confine(turn, readers),
         get: (of, id) => known(of) ? get(of, id) : undefined,
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };

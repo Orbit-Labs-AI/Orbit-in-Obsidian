@@ -85,7 +85,9 @@ test("a reach that has more than pages, or nothing that says where it goes, carr
 });
 
 test("the question is answered by what the speaker has read until now, also when he has ended meanwhile", { tags: ["ops.check-access"] }, async t => {
-  const { me, entry, context, open } = await start(t), { run, stop } = open("own-chat"), team = context.look(open("comment:shared").run), own = context.look(run), denied = { code: "private" };
+  const { one, me, entry, context, open } = await start(t), { run, stop } = open("own-chat"), team = context.look(open("comment:shared").run), own = context.look(run), denied = { code: "private" };
+  const tool = one.orbit.as({ person: "ada", agent: { id: "ao" } } as never, "tool");
+  assert.deepEqual([me, run, tool].map(speaker => context.look(speaker).sharedAnswer).concat(team.sharedAnswer), [false, false, true, true], "where an answer goes that nobody has said counts as shared");
   for (const into of places) { own.confine(into); context.look(me).confine(into); }
   assert.equal(entry.get(run, papers, secret)?.text, secret);
   const asked = () => {
