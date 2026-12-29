@@ -86,6 +86,7 @@ test("a planted error points back to its source even with Obsidian text before l
       'const title = "private";',
       'throw new Error(title + banner.en.slice(0, 0));',
     ].join("\n"),
+    "src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
     "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });

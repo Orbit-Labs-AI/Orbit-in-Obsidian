@@ -292,7 +292,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots",
     "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs",
-    "mention.links", "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "mention.links", "mention.put-away", "mention.sendings", "message.drafts", "model.choices", "model.consents", "model.exchanges", "model.payers",
     "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts",
     "sync.conflict-receipts", "system.device-log", "system.guide-progress", "template.runs",
     "transfer.devices", "transfer.personal-devices", "ui.looks",
