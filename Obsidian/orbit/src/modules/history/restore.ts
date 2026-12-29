@@ -82,14 +82,10 @@ export function createRestoreHandler(deps: RestoreDeps) {
         if (settled) return;
         settled = true;
         offWatch();
-        signal.removeEventListener("abort", done);
-        deps.context.signal.removeEventListener("abort", done);
         deps.context.work.forget(waitKey);
         resolve();
       };
       const offWatch = deps.watchSaved(path, done);
-      signal.addEventListener("abort", done, { once: true });
-      deps.context.signal.addEventListener("abort", done, { once: true });
       deps.context.work.after(ms, waitKey, () => { done(); }, deps.context.own);
     });
   }

@@ -123,6 +123,9 @@ export default implement(historyModule, context => {
     offSourceArrival?.();
     offSourceArrival = undefined;
     arrivalListeners.clear();
+    for (const set of [...saveWaiters.values()]) {
+      for (const wake of [...set]) wake();
+    }
     saveWaiters.clear();
     texts.clear();
   });
