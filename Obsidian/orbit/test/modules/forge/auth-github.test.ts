@@ -107,6 +107,28 @@ test("a rejected, cleared or blocked desktop connection cannot authorize reposit
   await closed();
 });
 
+for (const end of ["disconnect", "host change", "token only", "401"]) {
+  test("desktop verification closes after " + end, { tags: ["host.offline-default"] }, async t => {
+    const { world, orbit, me, discover, api, request, denied, fake } = await packaged(t);
+    assert.deepEqual(await discover(), { login: "alice" });
+    assert.equal(fake.requests.filter(r => r.path === "/user").length, 1);
+    if (end === "disconnect") await world.finish(me.call(disconnectGitHub, {}, { press: orbit.press() }));
+    else if (end === "401") {
+      fake.intercept = () => response(401);
+      const { out } = await world.finish(me.call(readGitHub, { repository: repo, mode: "refresh" }));
+      assert.equal(out.problem, "rejected");
+    } else {
+      const set = end === "host change" ? { [hostAddress.id]: "https://ghe.example.org/api/v3" } : { [signInWith.id]: "token" };
+      await world.finish(me.call(updateSettings, { for: "device", set }, { press: orbit.press() }));
+    }
+    await world.run();
+    const before = fake.requests.length;
+    await assert.rejects(api.open({ ...request, url: "https://api.github.com/user" }, me.signal), denied);
+    assert.equal(api.online, false);
+    assert.equal(fake.requests.length, before);
+  });
+}
+
 test("reattaching a packaged host does not restore temporary access from the device record", { tags: ["host.offline-default"] }, async t => {
   const { discover, access, orbit, closed } = await packaged(t);
   assert.deepEqual(await discover(), { login: "alice" });
