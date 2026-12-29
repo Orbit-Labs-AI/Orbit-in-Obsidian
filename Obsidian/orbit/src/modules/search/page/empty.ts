@@ -2,7 +2,7 @@ import {
   copyFound, deleteSearch, forgetSearches, keepRecent, limits, recentSearches, rememberSearch, savedSearches, saveSearch, type Question,
 } from "../../../contracts/search.ts";
 import { undo, type Rec, type Screen, type Stay } from "../../../kernel/index.ts";
-import { asWritten, Button, EmptyState, fill, h, list, pair, PlainField, popover, state, toast, type From, type Surface, type Words } from "../../../ui/index.ts";
+import { asWritten, Button, EmptyState, fill, h, list, pair, PlainField, popover, state, toast, type From, type Line, type Surface, type Words } from "../../../ui/index.ts";
 import { chips } from "./chips.ts";
 import { hasTerms } from "./field.ts";
 
@@ -71,36 +71,32 @@ export function history(surface: Surface<Screen, Stay>, apply: (next: Question) 
       }],
     });
   };
-  const buttons = (current: Question, close: () => void) => {
+  const lines = (current: Question): readonly Line[] => {
     const name = state(current.words.trim().slice(0, limits.name));
     const all = recent.value;
     return [
-      hasTerms(current) && h(Button, {
-        icon: "bookmark", label: save, onPress: popover({ title: save, draw: finish => [
+      ...hasTerms(current) ? [{
+        id: "search.save", icon: "bookmark", label: save, section: "change" as const, onPress: popover({ title: save, draw: finish => [
           h(PlainField, { first: true, value: name, label: ["名称", "Name"], kind: "words" }),
           h(Button, { tone: "main", label: save, onPress: async () => {
             await stay.call(saveSearch, { name: name.peek(), question: current });
             finish();
-            close();
             notice(["已保存搜索", "Search saved"]);
           } }),
         ] }),
-      }),
-      hasTerms(current) && h(Button, {
-        icon: "copy", label: ["复制结果链接", "Copy result links"], onPress: async from => {
+      }, {
+        id: "search.copy", icon: "copy", label: ["复制结果链接", "Copy result links"] as Words, section: "share" as const, onPress: async (from: From) => {
           const { out } = await stay.call(copyFound, current, { press: screen.pressed(from.event) });
-          close();
           notice(out.copied ? fill(["已复制 {count} 条链接", "Links copied: {count}"], { count: out.copied }) : ["没有可复制的结果", "No results to copy"]);
         },
-      }),
-      all.length > 0 && h(Button, {
-        icon: "history", label: forgetAll, onPress: async from => {
+      }] : [],
+      ...all.length ? [{
+        id: "search.forget-all", icon: "history", label: forgetAll, section: "danger" as const, onPress: async (from: From) => {
           await stay.call(forgetSearches, {}, { press: screen.pressed(from.event), expect: all.map(row => row.$.revision) });
-          close();
           notice(["已清除最近的搜索", "Recent searches cleared"]);
         },
-      }),
+      }] : [],
     ];
   };
-  return { opened, empty, buttons };
+  return { opened, empty, lines };
 }

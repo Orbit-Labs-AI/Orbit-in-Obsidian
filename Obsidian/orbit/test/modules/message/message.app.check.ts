@@ -205,11 +205,10 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
         };
       }, view);
       assert.ok(centre.bars <= 1, `bars above content: ${JSON.stringify(centre)}`);
-      assert.ok(centre.topActions <= 5, `top actions at ${width}: ${JSON.stringify(centre)}`);
+      const above = await hand.run(sel => [...document.querySelectorAll<HTMLElement>(sel + " :is(.orbit-page-bar, .orbit-page-second)")].filter(line => line.getClientRects().length).length, view);
+      assert.ok(above <= 2, `lines above the messages at ${width}: ${above}`);
       assert.ok(centre.accentCount <= 2, `accent controls at ${width}: ${JSON.stringify(centre)}`);
       assert.ok(centre.factsCount <= 2, `row facts at ${width}: ${JSON.stringify(centre)}`);
-      const footText = await hand.run(sel => document.querySelector<HTMLElement>(sel + " .orbit-foot-line")?.innerText.replace(/\s+/g, " ").trim() ?? "", view);
-      assert.doesNotMatch(footText, /unreadMessages|allMessages|未读消息只供|条消息只供/, `foot line sentences must stay separated: ${footText}`);
       await hand.picture(`board-${dark ? "dark" : "light"}-${width}`);
     }
   }

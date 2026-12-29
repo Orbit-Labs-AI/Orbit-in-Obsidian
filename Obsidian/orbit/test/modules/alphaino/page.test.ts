@@ -150,8 +150,9 @@ test("a tab keeps the chat it shows and which of the two views stands, and a cop
   const first = show();
   await until(() => !!first.place.querySelector(".orbit-page-top"));
   assert.equal(first.above(), 0, "the chat itself has no field above it");
-  const [, all] = [...first.place.querySelectorAll(".orbit-page-top [role=radiogroup] [role=radio]")];
-  (all as HTMLElement).click();
+  const all = [...first.place.querySelectorAll<HTMLElement>(".orbit-page-bar button")].find(one => one.textContent === "All chats" || one.textContent === "全部对话");
+  assert.ok(all, "one press leads from a chat to all of them");
+  all.click();
   await until(() => first.above() === 1);
   assert.deepEqual(kept.at(-1), { chat: NEW, view: "list" });
   first.stop.abort();

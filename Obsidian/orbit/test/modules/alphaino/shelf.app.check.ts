@@ -133,7 +133,7 @@ await walk(session, hand, "chat shelf", async () => {
     await said("Tide table 2026");
     await triggerRowAction("Tide table 2026", "Restore");
     await said("Restored “Tide table 2026”.");
-    await hand.press("Back to chat", "Back to chat");
+    await hand.reach("the chat in the list", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line .orbit-list-words")].find(one => one.textContent === "Tide table 2026"));
     await chatOpen();
   }],
   ["pictures come in by button, drop and paste, survive restart, and blind/scan/locked/too-large files warn before Send", async () => {
