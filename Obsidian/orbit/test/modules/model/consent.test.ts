@@ -118,8 +118,8 @@ test("changing destination, route api, cached read price or tier step invalidate
 test("the words name recipient, address, payer and the highest price in both languages", { tags: ["model.disclosure"] }, () => {
   const { disclosure, dearest } = terms();
   for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
-  match(disclosure.en, /small pieces? of text/i);
-  match(disclosure.zh, /一小段文字/);
+  match(disclosure.en, /Each token is a small piece of text\..*\$/);
+  match(disclosure.zh, /每个 Token 是一小段文字。.*美元/);
   const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);

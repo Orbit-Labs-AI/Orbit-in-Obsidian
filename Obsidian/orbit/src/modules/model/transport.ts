@@ -1,8 +1,9 @@
 import type { WorkerModelApi, WorkerStreamReply } from "../../contracts/door.ts";
 import { STREAM_WINDOW_BYTES } from "../../shared/model/exchange.ts";
+import { GOOGLE_ANSWER_ROOM, GOOGLE_LEAST_THINKING } from "./capabilities.ts";
 
 type Part = Readonly<Record<string, unknown>>;
-export interface Outgoing { readonly asked: number; within(longest: number): string }
+export interface Outgoing { readonly asked: number; readonly least: number; within(longest: number): string }
 export interface Format {
   readonly query: string;
   readonly headers: readonly string[];
@@ -23,9 +24,16 @@ export const formats: Readonly<Partial<Record<WorkerModelApi, Format>>> = {
         && listOf(contents, one => isPart(one) && listOf(one.parts, part => isPart(part) && !("fileData" in part)))
         && listOf(tools, one => only(one, ["functionDeclarations"]));
       if (!plain || !only(how, ["maxOutputTokens", "thinkingConfig", "temperature"])) return null;
-      const { maxOutputTokens: asked } = how;
-      if (typeof asked !== "number" || !Number.isSafeInteger(asked) || asked < 1) return null;
-      return { asked, within: longest => JSON.stringify({ ...body, generationConfig: { ...how, maxOutputTokens: longest } }) };
+      const { maxOutputTokens: asked, thinkingConfig: thinking = {} } = how;
+      if (typeof asked !== "number" || !Number.isSafeInteger(asked) || asked < 1 || !isPart(thinking)) return null;
+      const budget = typeof thinking.thinkingBudget === "number" ? thinking.thinkingBudget : 0;
+      if (budget <= 0) return { asked, least: 1, within: longest => JSON.stringify({ ...body, generationConfig: { ...how, maxOutputTokens: longest } }) };
+      return {
+        asked, least: GOOGLE_ANSWER_ROOM + Math.min(budget, GOOGLE_LEAST_THINKING),
+        within: longest => JSON.stringify({ ...body, generationConfig: {
+          ...how, maxOutputTokens: longest, thinkingConfig: { ...thinking, thinkingBudget: Math.min(budget, longest - GOOGLE_ANSWER_ROOM) },
+        } }),
+      };
     },
   },
 };

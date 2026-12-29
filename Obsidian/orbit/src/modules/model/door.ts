@@ -4,7 +4,7 @@ import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type 
 import { net } from "../../contracts/services.ts";
 import { digest, Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason, SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
+import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason } from "../../shared/model/exchange.ts";
 import type { Plan, Wanted } from "./selection.ts";
 import { Flow, formats, outgoing } from "./transport.ts";
 
@@ -25,7 +25,7 @@ const reasons: Readonly<Record<string, HostRefusalReason>> = {
   "model-gone": "gone", "no-level": "level", "unsupported-thinking-level": "level",
   "image-attachment-unsupported": "pictures", "too-many-images-per-message": "pictures", "too-many-images-per-request": "pictures",
   "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest", "output-token-limit-exceeded": "longest",
-  "usage-off": "month-limit", "no-address": "not-registered", off: "net-off",
+  "usage-off": "month-limit", off: "net-off",
 };
 const reasonOf = (code: string): HostRefusalReason => isHostRefusalReason(code) ? code : reasons[code] ?? "broken";
 const keyReasons: Readonly<Record<string, HostRefusalReason>> = {
@@ -39,10 +39,6 @@ const refusedWith: Readonly<Record<number, HostRefusalReason>> = {
 const doubtsKey = new Set([400, 401, 403]);
 
 const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
-const unsupported = (provider: string) => new Refusal("unsupported-provider", {
-  zh: `AlphainO 还不能用 ${provider} 的模型回答，所以不会发送。请换一家的模型。`,
-  en: `AlphainO can't answer with models of ${provider} yet, so nothing is sent. Choose a model of another provider.`,
-});
 const notFor = ({ by }: Look, refuses: typeof reserveRequest.refuses | typeof settleRequest.refuses): void => {
   if (by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
 };
@@ -65,11 +61,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
   let keys: Keys | undefined;
 
   const allowed = ({ terms, plan, blocked }: Standing): { readonly terms: Terms; readonly plan: Plan } => {
-    if (blocked) throw new Refusal(reasonOf(blocked.why), blocked.says);
-    const { providerId: provider, api, maxTokens } = plan!.handle;
-    if (!maxTokens || !formats[api as keyof typeof formats] || !SUPPORTED_WORKER_ROUTES.some(one => one.provider === provider && one.api === api && one.methods.includes("api-key"))) {
-      throw unsupported(plan!.providerName);
-    }
+    if (blocked) throw new Refusal(blocked.why === "unsupported-provider" ? blocked.why : reasonOf(blocked.why), blocked.says);
     return { terms: terms!, plan: plan! };
   };
   const find = async (wanted: Wanted & { readonly seal?: string }, signal: AbortSignal) => {
@@ -120,6 +112,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
                 return (await caller.call(reserveRequest, { ...wanted, request, exchange: exchangeId, bytes, asked: body.asked })).out;
               });
               reserved = true;
+              if (longest < body.least) throw ended("answer-full");
               cut = context.live(consents, { where: one => one.account === terms.account && one.model === terms.model }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               });

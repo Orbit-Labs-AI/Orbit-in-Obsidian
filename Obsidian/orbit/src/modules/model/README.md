@@ -6,7 +6,9 @@ Says which model answers on this device, through which account and within which 
 
 ## Terms
 
-`model.status` works out the terms: model, thinking level, account, address, prices and limits, with the reason if nothing can be sent. `seal` stands for all of them. A yes of the person (`model.create-consent`) holds for one recipient, account, key, model and price.
+`model.status` works out the terms: model, thinking level, account, address, prices and limits, with the reason if nothing can be sent. `seal` stands for all of them. A yes of the person (`model.create-consent`) belongs to one account, `revision`, model, address, price and wording of the notice. Only another of these or `model.delete-consent` ends it, and nothing brings it back.
+
+That works because whoever gives accounts to the point `model.supplies` promises: an account and its `revision` together stand for one key for ever. A list that is empty for a moment is therefore no removal: nothing is sent then, and the yes stays.
 
 ## The door
 
@@ -26,7 +28,9 @@ await answer.close();
 - At most 64 KiB wait unread in the worker.
 - A refusal is a `no` with one of the reasons in `HostRefusalReason`. It never repeats what the provider wrote.
 
-A provider that the worker can't speak to is refused as `unsupported-provider`, also by `terms`. Today only Google with an API key works. Another provider needs its entry in `SUPPORTED_WORKER_ROUTES` and in `formats`.
+`selection` alone decides whether this build can send to a model, from `SUPPORTED_WORKER_ROUTES`. So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there and in `formats`.
+
+At Google, the budget for thinking is cut to what is left of the answer, less 1,024 tokens for words. With thinking on, a limit below 1,536 tokens is refused before anything is sent.
 
 ## What was used
 

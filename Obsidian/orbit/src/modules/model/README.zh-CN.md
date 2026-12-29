@@ -6,7 +6,9 @@
 
 ## 条件
 
-`model.status` 算出条件：模型、思考档位、账号、地址、价格和限额；不能发送时给出原因。`seal` 代表全部条件。本人的同意（`model.create-consent`）只对一个接收方、账号、密钥、模型和价格有效。
+`model.status` 算出条件：模型、思考档位、账号、地址、价格和限额；不能发送时给出原因。`seal` 代表全部条件。本人的同意（`model.create-consent`）只属于一个账号、`revision`、模型、地址、价格和所读说明的原文。只有其中一项变了，或者执行 `model.delete-consent`，同意才会结束；结束之后，没有什么能让它恢复。
+
+这样做的依据，是向接入点 `model.supplies` 提供账号的一方作出的承诺：一个账号和它的 `revision` 合在一起，永远只代表一个密钥。因此，账号列表一时为空不算移除：这时什么也不发送，同意仍然保留。
 
 ## 发送入口
 
@@ -26,7 +28,9 @@ await answer.close();
 - 工作线程里未读的内容最多 64 KiB。
 - 拒绝以 `no` 表示，原因取自 `HostRefusalReason`，从不转述服务商写的内容。
 
-工作线程还不支持的服务商会以 `unsupported-provider` 拒绝，`terms` 也是如此。目前只有 Google 的 API 密钥可用。增加一家服务商，需要在 `SUPPORTED_WORKER_ROUTES` 和 `formats` 里各加一项。
+这个版本能不能向某个模型发送，只由 `selection` 根据 `SUPPORTED_WORKER_ROUTES` 判断。所以 `model.status`、`model.list` 和发送入口都会给出 `unsupported-provider`，而且在请人选择账号或同意之前就给出。增加一家服务商，需要在那里和 `formats` 里各加一项。
+
+在 Google，思考的预算会减到这次回答剩余的长度以内，并为正文留出 1,024 个 Token。开着思考时，低于 1,536 个 Token 的上限在发送之前就会被拒绝。
 
 ## 用量
 

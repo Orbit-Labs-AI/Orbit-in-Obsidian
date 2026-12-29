@@ -16,6 +16,14 @@ import type {
 } from "./types.ts";
 
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
+export const GOOGLE_ANSWER_ROOM = 1_024;
+export const GOOGLE_LEAST_THINKING = 512;
+
+export function minEnforcedOutputTokens({ api }: Pick<PiChatModel, "api">, thinkingLevel?: string): number {
+  if (api === "openai-responses") return OPENAI_RESPONSES_MIN_OUTPUT_TOKENS;
+  if (api === "google-generative-ai" && thinkingLevel !== undefined && thinkingLevel !== "off") return GOOGLE_ANSWER_ROOM + GOOGLE_LEAST_THINKING;
+  return 1;
+}
 
 export function validateThinkingLevel(
   model: PiChatModel,
@@ -107,7 +115,7 @@ export function resolveAnswerLimit(
   method: AuthMethodKind,
   providerId: string,
   request?: AnswerLimitRequest,
-  _thinkingLevel?: PiThinkingLevel,
+  thinkingLevel?: PiThinkingLevel,
 ): AnswerLimitResult {
   const guidance = request?.guidance ?? "as-needed";
   const modelMaxTokens = model.maxTokens;
@@ -143,7 +151,7 @@ export function resolveAnswerLimit(
     return refuse("hard-output-limit-unsupported");
   }
 
-  if (model.api === "openai-responses" && requested < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
+  if (requested < minEnforcedOutputTokens(model, thinkingLevel)) {
     return refuse("hard-output-limit-unsupported");
   }
 

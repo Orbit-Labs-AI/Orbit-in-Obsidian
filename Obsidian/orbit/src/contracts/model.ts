@@ -20,12 +20,12 @@ export const theChoice = "choice:answers";
 
 export const payers = collection({
   id: "model.payers", feature: "model.account-in-use", name: { zh: "使用中的账号", en: "Account in use" }, key: { key: key("payer") }, place: "device", shownAs: "label",
-  fields: { provider, account: maybe(account), label: text(60), turn: maybe(whole(0, most)) },
+  fields: { provider, account: maybe(account), label: text(60) },
 });
 
 export const consents = collection({
   id: "model.consents", feature: "model.disclosure", name: { zh: "同意发送", en: "Consent to send" }, key: { key: key("consent") }, place: "device",
-  fields: { account: maybe(account), model: modelName, notice: text(80), turn: maybe(whole(0, most)) },
+  fields: { account: maybe(account), model: modelName, notice: text(80) },
 });
 
 export const exchanges = collection({
@@ -42,8 +42,8 @@ export const longestAnswer = setting({
   at: "agents/runs", order: 5,
   name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
-    zh: "Token 是一小段文字，思考也算在内：超出上限的回答会在此截断并标明未写完，中途停止或中断的回答按达到此上限计入费用，设为 0 则由模型决定。",
-    en: "A token is a small piece of text, and thinking counts too: an answer that runs past this limit is cut there and marked as cut, a stopped or broken answer counts as if it had reached this length, and 0 lets the model decide.",
+    zh: "回答连同思考写到这么多 Token（一小段文字）就会截断并标明，模型自己的上限更小时以模型为准，设为 0 则由模型决定。",
+    en: "An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.",
   },
   words: [
     { zh: "输出长度 最大输出 token 限制", en: "output length max tokens limit" },
@@ -142,7 +142,7 @@ export const chooseAccount = operation({
   name: { zh: "选择付费的账号", en: "Choose the account that pays" },
   what: { zh: "选定这台设备在一家服务商用哪个账号。别的账号不会自动顶替。", en: "Sets which account this device uses at a provider. Another one never steps in by itself." },
   input: shape({ account }),
-  writes: [writes(payers, { create: true, fields: ["account", "label", "turn"] })],
+  writes: [writes(payers, { create: true, fields: ["account", "label"] })],
   refuses: { gone: { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." } },
 });
 export const createConsent = operation({
@@ -150,7 +150,7 @@ export const createConsent = operation({
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
   what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
   input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
-  writes: [writes(consents, { create: true, fields: ["notice", "turn"] })],
+  writes: [writes(consents, { create: true, fields: ["notice"] })],
   refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
 });
 export const deleteConsent = operation({
@@ -159,13 +159,6 @@ export const deleteConsent = operation({
   what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
   input: shape({ account }),
   writes: [writes(consents, { fields: ["notice"] })],
-});
-export const forgetGone = operation({
-  id: "model.forget-gone", feature: "model.account-in-use", does: "write", silent: true, agent: "may", when: computer,
-  name: { zh: "清理已移除账号的记录", en: "Clear records of removed accounts" },
-  what: { zh: "账号从这台设备移除后，去掉它的付费选择和同意记录，避免重新添加时沿用旧同意。", en: "Clears payer choices and consents of accounts no longer on this device, so nothing revives if the same account returns." },
-  input: shape({ what: one(["payers", "consents"]) }),
-  writes: [writes(payers, { fields: ["account"] }), writes(consents, { create: true, fields: ["account", "model", "notice"] })],
 });
 
 const onlyOrbit = { zh: "只有 Orbit 自己在发送请求时记录用量。", en: "Only Orbit itself records use, when it sends a request." };
@@ -205,7 +198,7 @@ export const modelModule = contract({
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
   collections: [choices, consents, exchanges, payers],
-  operations: { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listModels, listAccounts, reserveRequest, settleRequest, status },
+  operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, reserveRequest, settleRequest, status },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],
   gives: [

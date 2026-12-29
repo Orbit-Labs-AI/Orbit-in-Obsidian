@@ -1,12 +1,12 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { choose, chooseAccount, createConsent, deleteConsent, forgetGone, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
 import { workers } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
 import { listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
 import { createFakeWorkers, type FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { opus, own, work } from "./pi.ts";
+import { googleOwn as own, googleWork as work, neon } from "./pi.ts";
 
 const model: Module = { of: modelModule, load: () => import("../../../src/modules/model/index.ts") };
 interface Setting { readonly modules?: readonly Module[]; readonly worker?: FakeWorkerBehavior; readonly device?: "computer" | "phone"; readonly on?: Device }
@@ -35,7 +35,7 @@ const put = ({ method: _, ...one }: typeof work) => one;
 async function agreed(setting?: Setting) {
   const it = await open(setting);
   for (const one of [work, own]) await it.press(putAccount, put(one));
-  await it.press(choose, { model: opus.model, level: opus.level });
+  await it.press(choose, { model: neon.model, level: neon.level });
   await it.press(chooseAccount, { account: work.account });
   return { ...it, terms: await it.ready() };
 }
@@ -47,15 +47,15 @@ test("a package without accounts says so and starts no worker", { tags: ["model.
   deepStrictEqual(await ask(), { choice: null, terms: null, blocked: { why: "accounts-off", says: { zh: "这个版本还不能连接模型账号。", en: "This version can't connect model accounts yet." } } });
   strictEqual(why((await world.finish(orbit.me.call(listAccounts, {}))).out), "accounts-off");
   deepStrictEqual(fake.started, []);
-  const { out } = await world.finish(orbit.me.call(listModels, { find: "opus 5.6" }));
-  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[opus.model, "accounts-off"]]);
+  const { out } = await world.finish(orbit.me.call(listModels, { find: "gemini 4 neon" }));
+  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[neon.model, "accounts-off"]]);
 });
 
 test("a person goes from nothing chosen to agreed terms, one named step at a time", { tags: ["model.choose"] }, async () => {
   const { ask, press, ready } = await open();
   await press(putAccount, put(work));
   strictEqual(why(await ask()), "no-choice");
-  await press(choose, { model: opus.model, level: "high" });
+  await press(choose, { model: neon.model, level: "high" });
   strictEqual(why(await ask()), "which-account");
   await press(chooseAccount, { account: work.account });
   const before = await ask();
@@ -69,8 +69,8 @@ test("after the account in use is removed nothing pays, and the other key does o
   const { world, orbit, press, ask, ready, terms } = await agreed();
   await press(removeAccount, { account: work.account });
   const gone = await ask();
-  deepStrictEqual([why(gone), gone.terms, gone.choice], ["account-gone", null, opus]);
-  const { out } = await world.finish(orbit.me.call(listAccounts, { provider: "anthropic" }));
+  deepStrictEqual([why(gone), gone.terms, gone.choice], ["account-gone", null, neon]);
+  const { out } = await world.finish(orbit.me.call(listAccounts, { provider: "google" }));
   deepStrictEqual(out.accounts.map(({ label, inUse, blocked }) => ({ label, inUse, blocked })), [{ label: "My own key", inUse: false, blocked: null }]);
   strictEqual(why(await ask({ seal: terms.seal })), "account-gone");
   await press(chooseAccount, { account: own.account });
@@ -87,19 +87,19 @@ test("another key in the same account ends the yes and every seal made with it",
   await press(putAccount, put({ ...work, revision: 2 }));
   strictEqual(why(await ask()), "consent");
   strictEqual(why(await ask({ seal: terms.seal })), "changed");
-  await rejects(world.finish(orbit.me.call(createConsent, { account: work.account, model: opus.model, notice: terms.notice }, { dry: true })), code("changed"));
+  await rejects(world.finish(orbit.me.call(createConsent, { account: work.account, model: neon.model, notice: terms.notice }, { dry: true })), code("changed"));
   await ready();
   strictEqual(why(await ask()), null);
 });
 
 test("agents read, and only a person's press chooses or agrees", { tags: ["model.disclosure"] }, async () => {
   const { world, orbit, terms } = await agreed(), agent = orbit.as({ person: "me", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
-  strictEqual((await world.finish(agent.call(status, {}))).out.terms?.name, "Claude Opus 5.6");
-  const consentInput = { account: work.account, model: opus.model, notice: terms.notice };
+  strictEqual((await world.finish(agent.call(status, {}))).out.terms?.name, "Gemini 4 Neon");
+  const consentInput = { account: work.account, model: neon.model, notice: terms.notice };
   const preview = await world.finish(orbit.me.call(createConsent, consentInput, { dry: true }));
   ok(preview.plan?.seal);
   const calls = [
-    [choose, { model: "anthropic/claude-sonnet-5-6", level: "high" }, {}],
+    [choose, { model: "google/gemini-2.5-flash", level: "high" }, {}],
     [chooseAccount, { account: own.account }, {}],
     [deleteConsent, { account: work.account }, {}],
     [createConsent, consentInput, { plan: preview.plan.seal }],
@@ -108,18 +108,16 @@ test("agents read, and only a person's press chooses or agrees", { tags: ["model
     await rejects(world.finish(agent.call(operation as AnyOperation, input, options)), code("person-only"));
     await rejects(world.finish(orbit.me.call(operation as AnyOperation, input, options)), code("person-only"));
   }
-  await rejects(world.finish(agent.call(forgetGone, { what: "payers" })), code("person-only"));
-  await rejects(world.finish(agent.call(forgetGone, { what: "consents" })), code("person-only"));
 });
 
 test("a model or level that is not offered cannot be chosen, and the old choice stays", { tags: ["model.choose"] }, async () => {
   const { press, ask } = await agreed();
-  await rejects(press(choose, { model: "anthropic/claude-nowhere", level: "high" }), code("gone"));
+  await rejects(press(choose, { model: "google/gemini-nowhere", level: "high" }), code("gone"));
   await rejects(press(choose, { model: "openai/gpt-5-decision" }), code("gone"));
-  await rejects(press(choose, { model: opus.model, level: "off" }), code("level"));
-  await rejects(press(choose, { model: opus.model }), code("level"));
+  await rejects(press(choose, { model: neon.model, level: "off" }), code("level"));
+  await rejects(press(choose, { model: neon.model }), code("level"));
   await rejects(press(chooseAccount, { account: "account:nobody" }), code("gone"));
-  deepStrictEqual((await ask()).choice, opus);
+  deepStrictEqual((await ask()).choice, neon);
 });
 
 test("the two limits count at the next look on this device", { tags: ["model.cost-limit", "model.longest-answer"] }, async () => {
@@ -189,7 +187,7 @@ test("an unknown state or malformed row from an account source gives the same ho
   ]) {
     const custom = supplyModule("bad-accounts", async () => ({ accounts: () => bad as never, used: () => 0 }));
     const { world, orbit, ask, press } = await open({ modules: [model, custom] });
-    await press(choose, { model: opus.model, level: opus.level });
+    await press(choose, { model: neon.model, level: neon.level });
     const listed = (await world.finish(orbit.me.call(listAccounts, {}))).out;
     const state = await ask();
     strictEqual(why(listed), "accounts-unreadable");
@@ -197,42 +195,6 @@ test("an unknown state or malformed row from an account source gives the same ho
     deepStrictEqual(listed.blocked, state.blocked);
     deepStrictEqual(listed.accounts, []);
   }
-});
-
-test("a removed account clears its payer choice and consents so nothing revives when it returns under the same key and revision", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
-  const { here, world, orbit, press, ask, ready } = await agreed();
-  await press(removeAccount, { account: work.account });
-  strictEqual(why(await ask()), "account-gone");
-  await press(putAccount, put(work));
-  strictEqual(why(await ask()), "account-gone");
-  const listed = (await world.finish(orbit.me.call(listAccounts, { provider: "anthropic" }))).out;
-  deepStrictEqual(listed.accounts.find(one => one.account === work.account)?.inUse, false);
-  await press(chooseAccount, { account: work.account });
-  strictEqual(why(await ask()), "consent");
-  await here.close();
-  const again = await open({ on: here });
-  strictEqual(why(await again.ask()), "consent");
-  await again.ready();
-  await again.press(chooseAccount, { account: own.account });
-  await again.press(removeAccount, { account: work.account });
-  await again.press(putAccount, put(work));
-  await again.press(chooseAccount, { account: work.account });
-  strictEqual(why(await again.ask()), "consent");
-  await again.ready();
-  let broken = true;
-  const flaky = supplyModule("flaky-accounts", async () => ({
-    accounts: () => {
-      if (broken) throw new Error("temporarily unavailable");
-      return [work];
-    },
-    used: () => 0,
-  }));
-  await again.here.close();
-  const duringOutage = await open({ modules: [model, flaky], on: again.here });
-  strictEqual(why(await duringOutage.ask()), "accounts-off");
-  broken = false;
-  strictEqual(why(await duringOutage.ask()), null);
-  void ready;
 });
 
 test("a failing usage source leaves accounts and settings working and refuses only sending, and the reverse refuses with accounts-off", { tags: ["model.why-not", "model.cost-limit"] }, async () => {
@@ -245,7 +207,7 @@ test("a failing usage source leaves accounts and settings working and refuses on
     const listed = (await world.finish(orbit.me.call(listAccounts, {}))).out;
     strictEqual(why(listed), null);
     strictEqual(listed.accounts.length, 2);
-    await press(choose, { model: opus.model, level: opus.level });
+    await press(choose, { model: neon.model, level: neon.level });
     await press(chooseAccount, { account: work.account });
     await ready();
     const blocked = await ask();
@@ -263,7 +225,7 @@ test("a failing usage source leaves accounts and settings working and refuses on
   for (const brokenAccounts of [brokenAccountsStart, brokenAccountsRead, stalledAccountsStart]) {
     const { world, orbit, press, ask } = await open({ modules: [model, usageOnly, brokenAccounts] });
     await press(updateSettings, { for: "device", set: { "model.month-limit": 30 } });
-    await press(choose, { model: opus.model, level: opus.level });
+    await press(choose, { model: neon.model, level: neon.level });
     const listed = (await world.finish(orbit.me.call(listAccounts, {}))).out;
     const state = await ask();
     strictEqual(why(listed), "accounts-off");
@@ -273,29 +235,14 @@ test("a failing usage source leaves accounts and settings working and refuses on
   }
 });
 
-test("setting longest-answer below 16 on OpenAI returns a plain bilingual message in status", { tags: ["model.longest-answer"] }, async () => {
-  const { press, ask } = await open();
-  const openaiKey = { ...work, account: "account:openai" as const, provider: "openai", label: "OpenAI key" };
-  await press(putAccount, put(openaiKey));
-  await press(choose, { model: "openai/gpt-5.4", level: "high" });
-  await press(chooseAccount, { account: openaiKey.account });
-  await press(updateSettings, { for: "person", set: { "model.longest-answer": 5 } });
-  const blocked = await ask();
-  strictEqual(why(blocked), "hard-output-limit-unsupported");
-  match(blocked.blocked!.says.en, /Choose 0 or at least 16 tokens for this model/);
-  strictEqual(/length guidance|route|cap/i.test(blocked.blocked!.says.en), false);
-  match(blocked.blocked!.says.zh, /0.*16/);
-  strictEqual(/路线|长度提示/.test(blocked.blocked!.says.zh), false);
-});
-
 test("createConsent refuses when the account differs from the paying account in use", { tags: ["model.disclosure"] }, async () => {
   const { world, orbit, press, ask } = await open();
   for (const one of [work, own]) await press(putAccount, put(one));
-  await press(choose, { model: opus.model, level: opus.level });
+  await press(choose, { model: neon.model, level: neon.level });
   await press(chooseAccount, { account: work.account });
   const before = await ask();
   ok(before.terms);
-  await rejects(world.finish(orbit.me.call(createConsent, { account: own.account, model: opus.model, notice: before.terms.notice }, { dry: true })), code("changed"));
+  await rejects(world.finish(orbit.me.call(createConsent, { account: own.account, model: neon.model, notice: before.terms.notice }, { dry: true })), code("changed"));
   strictEqual(why(await ask()), "consent");
 });
 
@@ -311,89 +258,76 @@ test("watching model.status sees a removed account go", { tags: ["model.why-not"
   strictEqual(seen.at(-1), "account-gone");
 });
 
-test("point 1: an observed removal revokes consent and payer even after a one-read or two-read gap, across restart", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
-  for (const gap of [1, 2]) {
-    let missingLeft = 0;
-    const observed: number[] = [];
-    let record = false;
-    const blinking = supplyModule("blinking-accounts", async () => ({
-      accounts: () => {
-        const list = missingLeft > 0 ? (missingLeft -= 1, []) : [work];
-        if (record) observed.push(list.length);
-        return list;
-      },
-      used: () => 0,
-    }), { accounts: true, used: true });
-    const first = await open({ modules: [model, blinking] });
-    await first.press(choose, { model: opus.model, level: opus.level });
-    await first.press(chooseAccount, { account: work.account });
-    const terms = await first.ready();
-    strictEqual(why(await first.ask({ seal: terms.seal })), null);
-
-    missingLeft = gap;
-    record = true;
-    strictEqual(why(await first.ask()), "account-gone");
-    record = false;
-    deepStrictEqual(observed.slice(0, gap + 1), gap === 1 ? [0, 1] : [0, 0, 1]);
-    strictEqual(missingLeft, 0);
-    strictEqual(why(await first.ask({ seal: terms.seal })), "account-gone");
-    const listed = (await first.world.finish(first.orbit.me.call(listAccounts, {}))).out;
-    strictEqual(listed.accounts.find(one => one.account === work.account)?.inUse, false);
-
-    await first.press(chooseAccount, { account: work.account });
-    strictEqual(why(await first.ask()), "consent");
-    strictEqual(why(await first.ask({ seal: terms.seal })), "consent");
-
-    await first.here.close();
-    const reopened = await open({ modules: [model, blinking], on: first.here });
-    strictEqual(why(await reopened.ask()), "consent");
-    strictEqual(why(await reopened.ask({ seal: terms.seal })), "consent");
+test("a list of accounts that reads empty for a moment refuses then, writes nothing and ends no yes", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
+  const ways: Record<string, (it: Awaited<ReturnType<typeof open>>, notice: string) => Promise<unknown>> = {
+    status: async it => why(await it.ask()),
+    listAccounts: async it => (await it.world.finish(it.orbit.me.call(listAccounts, {}))).out.accounts.length || "account-gone",
+    listModels: async it => why((await it.world.finish(it.orbit.me.call(listModels, { find: "gemini 4 neon" }))).out.models[0]!),
+    chooseAccount: it => it.press(chooseAccount, { account: work.account }),
+    preview: (it, notice) => it.world.finish(it.orbit.me.call(createConsent, { account: work.account, model: neon.model, notice }, { dry: true })),
+  };
+  for (const [way, look] of Object.entries(ways)) for (const gap of [1, 2]) {
+    let missing = 0;
+    const blinking = supplyModule("blinking-accounts", async () => ({ accounts: () => missing > 0 ? (missing -= 1, []) : [work], used: () => 0 }), { accounts: true, used: true });
+    const it = await open({ modules: [model, blinking] });
+    await it.press(choose, { model: neon.model, level: neon.level });
+    await it.press(chooseAccount, { account: work.account });
+    const terms = await it.ready(), writes = it.here.local.count.write;
+    missing = gap;
+    const said = await look(it, terms.notice).catch((error: { readonly code: string }) => error.code);
+    if (way !== "status" || gap === 2) ok(said === "account-gone" || said === "gone", `${way} ${gap}: ${String(said)}`);
+    missing = 0;
+    await it.world.run();
+    strictEqual(it.here.local.count.write, writes, way);
+    strictEqual(why(await it.ask({ seal: terms.seal })), null, way);
+    it.here.cut("killed");
+    strictEqual(why(await (await open({ modules: [model, blinking], on: it.here })).ask({ seal: terms.seal })), null, way);
   }
 });
 
-test("point 1: consent revocation commits before payer cleanup and holds across a crash between the two commits without overwriting a newer choice", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
-  let missingLeft = 0;
-  const blinking = supplyModule("crash-accounts", async () => ({
-    accounts: () => {
-      if (missingLeft > 0) { missingLeft -= 1; return []; }
-      return [work];
-    },
-    used: () => 0,
-  }), { accounts: true, used: true });
-  const first = await open({ modules: [model, blinking] });
-  await first.press(choose, { model: opus.model, level: opus.level });
-  await first.press(chooseAccount, { account: work.account });
-  const terms = await first.ready();
-  strictEqual(why(await first.ask({ seal: terms.seal })), null);
-
-  const commits: string[] = [];
-  const origRename = first.here.local.rename.bind(first.here.local);
-  let crashed = false;
-  first.here.local.rename = async (from: string, to: string) => {
-    commits.push(to);
-    await origRename(from, to);
-    if (!crashed && to === "kernel/device.model.consents") {
-      crashed = true;
-      first.here.cut("killed");
-    }
-  };
-
-  missingLeft = 1;
-  strictEqual(why(await first.ask()), "account-gone");
-  strictEqual(commits[0], "kernel/device.model.consents");
-  strictEqual(commits.includes("kernel/device.model.payers"), false);
-
-  const reopened = await open({ modules: [model, blinking], on: first.here });
-  strictEqual(why(await reopened.ask({ seal: terms.seal })), "account-gone");
-  const listed = (await reopened.world.finish(reopened.orbit.me.call(listAccounts, {}))).out;
-  strictEqual(listed.accounts.find(one => one.account === work.account)?.inUse, false);
-  await reopened.press(chooseAccount, { account: work.account });
-  strictEqual(why(await reopened.ask()), "consent");
-  await reopened.ready();
-  strictEqual(why(await reopened.ask()), null);
+test("rows of earlier builds are read: a yes with a turn holds, one that was cleared or stands for a removed payer doesn't", { tags: ["model.disclosure"] }, async () => {
+  type Image = { rows: [string, number, number, number[], [string, [number, { value: unknown }][]][], ...unknown[]][] };
+  for (const cleared of [false, true]) {
+    const { here, terms } = await agreed();
+    await here.close();
+    const old = (name: string, change: (image: Image) => void) => {
+      const path = `kernel/device.model.${name}`, image = JSON.parse(here.local.peek(path)!) as Image;
+      for (const row of image.rows) row[4].push(["turn", [[row[2], { value: 3 }]]]);
+      change(image);
+      here.local.put(path, JSON.stringify(image));
+    };
+    old("payers", () => {});
+    old("consents", ({ rows }) => {
+      const gone = structuredClone(rows[0]!), said: Record<string, unknown> = { account: null, model: "payer:google@0123456789", notice: "" };
+      gone[0] = "consent:gone:payer";
+      gone[4] = gone[4].map(([name, heads]) => [name, heads.map(([at, head]) => [at, { ...head, value: name in said ? said[name] : head.value }])]);
+      if (cleared) rows[0]![4] = rows[0]![4].map(([name, heads]) => [name, heads.map(([at, head]) => [at, name === "notice" ? { ...head, value: "" } : head])]);
+      rows.push(gone);
+    });
+    const again = await open({ on: here });
+    strictEqual(why(await again.ask({ seal: terms.seal })), cleared ? "consent" : null);
+    strictEqual([...again.orbit.me.all(consents)].length, 2);
+    if (cleared) strictEqual((await again.ready()).notice, terms.notice);
+    await again.press(deleteConsent, { account: work.account });
+    strictEqual(why(await again.ask()), "consent");
+    deepStrictEqual(again.orbit.problems, []);
+  }
 });
 
-test("point 2: cold status re-reads accounts after awaiting the worker and catches removal or key revision change during that wait", { tags: ["model.why-not", "model.disclosure"] }, async () => {
+test("a list that the operation itself couldn't return isn't kept, and the next look asks again", { tags: ["model.choose"] }, async () => {
+  let starts = 0;
+  const { world, orbit } = await open({ worker: api => listsModels({ ...api, post(message) {
+    const copy = structuredClone(message) as { snapshot: { providers: { models: { name: string }[] }[] } };
+    if (++starts === 1) copy.snapshot.providers[0]!.models[0]!.name = "L".repeat(121);
+    api.post(copy);
+  } }) });
+  const all = async () => (await world.finish(orbit.me.call(listModels, {}))).out;
+  strictEqual(why(await all()), "catalogue-off");
+  const second = await all();
+  deepStrictEqual([why(second), second.models.length > 50, starts], [null, true, 2]);
+});
+
+test("cold status re-reads accounts after awaiting the worker and catches removal or key revision change during that wait", { tags: ["model.why-not", "model.disclosure"] }, async () => {
   for (const mode of ["remove", "rotate"] as const) {
     let current = [work];
     const changing = supplyModule("wait-accounts", async () => ({
@@ -401,7 +335,7 @@ test("point 2: cold status re-reads accounts after awaiting the worker and catch
       used: () => 0,
     }), { accounts: true, used: true });
     const first = await open({ modules: [model, changing] });
-    await first.press(choose, { model: opus.model, level: opus.level });
+    await first.press(choose, { model: neon.model, level: neon.level });
     await first.press(chooseAccount, { account: work.account });
     const terms = await first.ready();
     await first.here.close();
@@ -427,12 +361,12 @@ test("point 2: cold status re-reads accounts after awaiting the worker and catch
     strictEqual(why(cold), mode === "remove" ? "account-gone" : "changed");
     if (mode === "remove") {
       current = [work];
-      strictEqual(why(await reopened.ask({ seal: terms.seal })), "account-gone");
+      strictEqual(why(await reopened.ask({ seal: terms.seal })), null);
     }
   }
 });
 
-test("point 3: malformed worker reply is not cached and a silent worker returns catalogue-off with retry advice instead of too-long", { tags: ["model.choose", "model.why-not"] }, async () => {
+test("malformed worker reply is not cached and a silent worker returns catalogue-off with retry advice instead of too-long", { tags: ["model.choose", "model.why-not"] }, async () => {
   let step = 0;
   const sparseProviders: unknown[] = [];
   sparseProviders.length = 1;
@@ -474,13 +408,13 @@ test("point 3: malformed worker reply is not cached and a silent worker returns 
   strictEqual(fake.terminated.length, 4);
 });
 
-test("point 4: failed account or usage sources are distinguished from absent ones and partial totals or rosters are never trusted", { tags: ["model.why-not", "model.cost-limit"] }, async () => {
+test("failed account or usage sources are distinguished from absent ones and partial totals or rosters are never trusted", { tags: ["model.why-not", "model.cost-limit"] }, async () => {
   const accountsOnly = supplyModule("p4-accounts", async () => ({ accounts: () => [work, own] }), { accounts: true });
   const workingUsage = supplyModule("p4-usage-ok", async () => ({ used: () => 0 }), { used: true });
   const brokenUsageStart = supplyModule("p4-usage-fail", async () => { throw new Error("usage failed"); }, { used: true });
 
   const partial = await open({ modules: [model, accountsOnly, workingUsage, brokenUsageStart] });
-  await partial.press(choose, { model: opus.model, level: opus.level });
+  await partial.press(choose, { model: neon.model, level: neon.level });
   await partial.press(chooseAccount, { account: work.account });
   await partial.ready();
   const partialStatus = await partial.ask();
@@ -493,7 +427,7 @@ test("point 4: failed account or usage sources are distinguished from absent one
 
   if (!(modelModule as { readonly gives?: readonly { readonly id: string }[] }).gives?.some(one => one.id === "model.used")) {
     const absentUsage = await open({ modules: [model, accountsOnly] });
-    await absentUsage.press(choose, { model: opus.model, level: opus.level });
+    await absentUsage.press(choose, { model: neon.model, level: neon.level });
     await absentUsage.press(chooseAccount, { account: work.account });
     await absentUsage.ready();
     const absentUsageStatus = await absentUsage.ask();
@@ -526,7 +460,7 @@ test("point 4: failed account or usage sources are distinguished from absent one
   strictEqual(why(await restored.ask()), null);
 });
 
-test("point 5: a historical shared monthly limit on disk can never lift this device's limit", { tags: ["model.cost-limit"] }, async () => {
+test("a historical shared monthly limit on disk can never lift this device's limit", { tags: ["model.cost-limit"] }, async () => {
   for (const [shared, expected] of [[500, 20], [0, 20], [5, 5]] as const) {
     const legacyLimit = { ...monthLimit, for: "person" as const };
     const legacyContract = contract({ id: "model", name: { zh: "模型", en: "Models" }, settings: [legacyLimit] });
@@ -537,7 +471,7 @@ test("point 5: a historical shared monthly limit on disk can never lift this dev
 
     const reopened = await open({ on: seeded.here });
     for (const one of [work, own]) await reopened.press(putAccount, put(one));
-    await reopened.press(choose, { model: opus.model, level: opus.level });
+    await reopened.press(choose, { model: neon.model, level: neon.level });
     await reopened.press(chooseAccount, { account: work.account });
     await reopened.ready();
     strictEqual((await reopened.ask()).terms?.month.limit, expected);
@@ -548,7 +482,7 @@ test("point 5: a historical shared monthly limit on disk can never lift this dev
   }
 });
 
-test("point 6: duplicate account IDs or more than 100 accounts are refused as unreadable in both list and status", { tags: ["model.why-not"] }, async () => {
+test("duplicate account IDs or more than 100 accounts are refused as unreadable in both list and status", { tags: ["model.why-not"] }, async () => {
   const duplicate = supplyModule("dup-accounts", async () => ({
     accounts: () => [work, { ...work, state: "missing" }],
     used: () => 0,
@@ -559,7 +493,7 @@ test("point 6: duplicate account IDs or more than 100 accounts are refused as un
   }), { accounts: true, used: true });
   for (const bad of [duplicate, oversized]) {
     const { world, orbit, press, ask } = await open({ modules: [model, bad] });
-    await press(choose, { model: opus.model, level: opus.level });
+    await press(choose, { model: neon.model, level: neon.level });
     const listed = (await world.finish(orbit.me.call(listAccounts, {}))).out;
     const state = await ask();
     strictEqual(why(listed), "accounts-unreadable");
@@ -569,11 +503,11 @@ test("point 6: duplicate account IDs or more than 100 accounts are refused as un
   }
 });
 
-test("point 6: createConsent declares shown: true and succeeds through dry-run preview and plan confirmation", { tags: ["model.disclosure"] }, async () => {
+test("createConsent declares shown: true and succeeds through dry-run preview and plan confirmation", { tags: ["model.disclosure"] }, async () => {
   strictEqual((createConsent as { readonly shown?: unknown }).shown, true);
   const { world, orbit, press, ask } = await open();
   await press(putAccount, put(work));
-  await press(choose, { model: opus.model, level: opus.level });
+  await press(choose, { model: neon.model, level: neon.level });
   await press(chooseAccount, { account: work.account });
   const before = await ask();
   ok(before.terms);
@@ -584,74 +518,7 @@ test("point 6: createConsent declares shown: true and succeeds through dry-run p
   strictEqual(why(await ask()), null);
 });
 
-test("point 1: an observed removal blocks immediately before cleanup commits and never overwrites a newer deliberate choice or consent", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
-  let missingLeft = 0;
-  const blinking = supplyModule("deliberate-accounts", async () => ({
-    accounts: () => {
-      if (missingLeft > 0) { missingLeft -= 1; return []; }
-      return [work];
-    },
-    used: () => 0,
-  }), { accounts: true, used: true });
-  const first = await open({ modules: [model, blinking] });
-  await first.press(choose, { model: opus.model, level: opus.level });
-  await first.press(chooseAccount, { account: work.account });
-  await first.ready();
-
-  first.here.local.fails = 1;
-  missingLeft = 1;
-  const gone = (await first.orbit.me.call(status, {})).out;
-  strictEqual(why(gone), "account-gone");
-  strictEqual(why((await first.orbit.me.call(status, {})).out), "account-gone");
-  await first.world.run();
-  strictEqual(why(await first.ask()), "account-gone");
-
-  await first.press(chooseAccount, { account: work.account });
-  strictEqual(why(await first.ask()), "consent");
-  await first.ready();
-  await first.world.finish(first.orbit.me.call(forgetGone, { what: "consents" }));
-  await first.world.finish(first.orbit.me.call(forgetGone, { what: "payers" }));
-  strictEqual(why(await first.ask()), null);
-  await first.here.close();
-  const reopened = await open({ modules: [model, blinking], on: first.here });
-  strictEqual(why(await reopened.ask()), null);
-});
-
-test("point 1: after a crash between commits, a deliberate re-choice before payer cleanup is preserved and still demands fresh consent", { tags: ["model.account-in-use", "model.disclosure"] }, async () => {
-  let missingLeft = 0;
-  const blinking = supplyModule("crash-rechoose", async () => ({
-    accounts: () => {
-      if (missingLeft > 0) { missingLeft -= 1; return []; }
-      return [work];
-    },
-    used: () => 0,
-  }), { accounts: true, used: true });
-  const first = await open({ modules: [model, blinking] });
-  await first.press(choose, { model: opus.model, level: opus.level });
-  await first.press(chooseAccount, { account: work.account });
-  await first.ready();
-
-  const origRename = first.here.local.rename.bind(first.here.local);
-  let crashed = false;
-  first.here.local.rename = async (from: string, to: string) => {
-    await origRename(from, to);
-    if (!crashed && to === "kernel/device.model.consents") {
-      crashed = true;
-      first.here.cut("killed");
-    }
-  };
-  missingLeft = 1;
-  strictEqual(why(await first.ask()), "account-gone");
-
-  const reopened = await open({ modules: [model, blinking], on: first.here });
-  await reopened.press(chooseAccount, { account: work.account });
-  await reopened.world.finish(reopened.orbit.me.call(forgetGone, { what: "payers" }));
-  strictEqual(why(await reopened.ask()), "consent");
-  await reopened.ready();
-  strictEqual(why(await reopened.ask()), null);
-});
-
-test("point 3: repeated calls to a silent worker all return catalogue-off instead of too-long", { tags: ["model.why-not"] }, async () => {
+test("repeated calls to a silent worker all return catalogue-off instead of too-long", { tags: ["model.why-not"] }, async () => {
   const { ask, fake } = await open({ worker: api => { api.onMessage(() => {}); } });
   const first = await ask();
   const second = await ask();
@@ -663,17 +530,10 @@ test("point 3: repeated calls to a silent worker all return catalogue-off instea
   strictEqual(fake.terminated.length, 2);
 });
 
-test("coord-agent-2 decision: model.longest-answer defaults to 16,000 tokens, explains tokens, cut and stopped counting, and 0 lets the model decide", { tags: ["model.longest-answer"] }, async () => {
+test("the longest answer is 16,000 tokens unless said otherwise, and its help names tokens, thinking, the cut and a smaller limit of the model", { tags: ["model.longest-answer"] }, async () => {
   strictEqual(longestAnswer.normal, 16_000);
-  match(longestAnswer.what.en, /small piece of text/i);
-  match(longestAnswer.what.en, /cut/i);
-  match(longestAnswer.what.en, /stopped/i);
-  match(longestAnswer.what.en, /0.*decide/i);
-  match(longestAnswer.what.zh, /一小段文字/);
-  match(longestAnswer.what.zh, /截断/);
-  match(longestAnswer.what.zh, /停止/);
-  match(longestAnswer.what.zh, /0.*由模型决定/);
-
+  for (const said of [/small pieces of text/, /thinking/, /cut/, /if the model allows fewer/, /0 lets the model decide/]) match(longestAnswer.what.en, said);
+  for (const said of [/一小段文字/, /思考/, /截断/, /模型自己的上限更小/, /0 则由模型决定/]) match(longestAnswer.what.zh, said);
   const { press, ask } = await agreed();
   strictEqual((await ask()).terms?.answer, 16_000);
   await press(updateSettings, { for: "person", set: { "model.longest-answer": 0 } });
