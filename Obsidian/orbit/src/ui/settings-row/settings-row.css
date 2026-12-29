@@ -10,6 +10,7 @@
     /* The room of the controls and the gap before it. Every explanation ends there, so that all lines of a page have one width. */
     --orbit-beside: calc(var(--orbit-column) + 32px);
     --orbit-side-room: 16px;
+    container: orbit-settings / inline-size;
     margin: 0 !important;
     font-size: var(--orbit-text);
     line-height: var(--orbit-lead);
@@ -120,11 +121,7 @@
     line-height: 1.52;
   }
 
-  .is-phone .orbit-settings-heading-says {
-    padding-inline-end: 0;
-  }
-
-  @media (max-width: 700px) {
+  @container orbit-settings (max-width: 560px) {
     .orbit-settings-heading-says {
       padding-inline-end: 0;
     }
