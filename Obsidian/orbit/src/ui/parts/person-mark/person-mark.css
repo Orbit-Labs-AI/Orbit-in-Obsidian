@@ -26,6 +26,10 @@
     color: var(--orbit-ground);
   }
 
+  .orbit-person-mark > :has(+ [data-unseen]) {
+    margin-inline-end: 0;
+  }
+
   .orbit-person-mark-orbit {
     display: inline-block;
     inline-size: 1.3em;

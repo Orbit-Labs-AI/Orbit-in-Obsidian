@@ -38,6 +38,30 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-picker-trigger[data-still] {
+    justify-content: flex-start;
+    inline-size: 100%;
+    padding: 0 4px;
+    border-radius: var(--orbit-round);
+    color: var(--orbit-ink);
+  }
+
+  .orbit-picker-trigger[data-still]:not([aria-disabled="true"]):is(:hover, [aria-expanded="true"]) {
+    background: var(--orbit-near);
+  }
+
+  .orbit-picker-trigger[data-still] > .orbit-picker-val {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+  }
+
+  .orbit-picker[data-bar] .orbit-picker-val {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
   .orbit-picker-value-wrap {
     display: inline-flex;
     flex-wrap: wrap;

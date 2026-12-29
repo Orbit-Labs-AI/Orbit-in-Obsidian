@@ -48,24 +48,31 @@ export const propertyReads = point<Record<string, never>, PropertyReads>({ id: "
 export const changed = signal<{ readonly paths: readonly string[] }>({ id: "property.updated", feature: "property.model", name: { zh: "笔记的属性有变化", en: "Properties of notes changed" } });
 
 export type PropertyKind = "date" | "multitext" | "text";
+/** The values as Obsidian reads them, by the names that stand in the note. */
+export type PropertyValues = Readonly<Record<string, unknown>>;
 /** One property of an open note, or the end of its title bar, for as long as it is shown. */
 export interface PropertyPlace {
   readonly el: HTMLElement;
   readonly path: string;
   readonly signal: AbortSignal;
-  /** Gives the keyboard back to the row, as after Escape. */
+  /** Hears the values that stand in the open note, at once and after every change, also before it is saved. */
+  follow(hear: (values: PropertyValues) => void): void;
+  /** Gives the keyboard back to the row, as after Escape; from the title bar, to the note. */
   leave(): void;
 }
+/** Asked anew whenever the values change. False leaves the place to Obsidian. */
+export type PropertyTakes = (path: string, values: PropertyValues, name: string) => boolean;
 /** Obsidian's side of properties. Everything ends with the signal that is passed. */
 export interface PropertyHost {
-  /** The values as Obsidian reads them, by the names that stand in the note. Null: not read yet. */
-  values(path: string): Readonly<Record<string, unknown>> | null;
+  /** From the saved note. Null: not read yet. */
+  values(path: string): PropertyValues | null;
   changed(tell: (path: string) => void, signal: AbortSignal): void;
-  /** Tells Obsidian the kinds while Orbit runs; writes nothing into the vault. */
+  /** Tells Obsidian the kinds until Orbit is unloaded; writes nothing into the vault. */
   kinds(of: Readonly<Record<string, PropertyKind>>, signal: AbortSignal): void;
   /** Draws the value of a property in place of Obsidian's own field, in every open note. */
-  draw(names: readonly string[], show: (place: PropertyPlace, name: string) => void, signal: AbortSignal): void;
-  drawTitle(show: (place: PropertyPlace) => void, signal: AbortSignal): void;
+  draw(names: readonly string[], takes: PropertyTakes, show: (place: PropertyPlace, name: string) => void, signal: AbortSignal): void;
+  /** Draws at the end of the title bar, while the note doesn't show this property itself and there is room. */
+  drawTitle(name: string, takes: PropertyTakes, show: (place: PropertyPlace) => void, signal: AbortSignal): void;
   /** Whether the person is writing in the properties of this note. */
   isEditing(path: string): boolean;
   /** Folders from which Templates and Templater take their notes. */

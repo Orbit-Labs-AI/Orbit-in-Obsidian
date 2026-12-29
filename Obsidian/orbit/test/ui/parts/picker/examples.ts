@@ -29,6 +29,7 @@ const taskOptions: readonly PickerOption[] = [
 const assignee = state("zhou");
 const thinking = state("med");
 const tags = state<readonly string[]>(["birds", "design"]);
+const authors = state<readonly string[]>(["me", "linche", "marta", "alpha"]);
 const prereq = state("t-104");
 const soloPick = state("me");
 const lockedPick = state("linche");
@@ -112,6 +113,16 @@ export const examples: readonly Example[] = [
       value: badPick,
       problem: badPick.value ? undefined : ["请先选择一个所属项目。", "Choose a project before saving."],
     }),
+  },
+  {
+    name: ["属性里的作者", "Authors in the properties"],
+    shows: ["cell"],
+    draw: () => createElement(Picker, { label: ["作者", "Authors"], kind: "people", workspace: "team", options: teamPeople, multiple: true, selected: authors, place: "cell" }),
+  },
+  {
+    name: ["标题栏里的作者", "Authors in a title bar"],
+    shows: ["bar"],
+    draw: () => createElement(Picker, { label: ["作者", "Authors"], kind: "people", workspace: "team", options: teamPeople, multiple: true, selected: authors, place: "bar" }),
   },
   {
     name: ["行内 @ 补全", "Inline @ completion"],

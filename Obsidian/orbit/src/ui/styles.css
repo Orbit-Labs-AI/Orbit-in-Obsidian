@@ -52,4 +52,5 @@
 @import "./note-layer/note-layer.css";
 @import "../modules/export/pdf/styles.css";
 @import "../modules/export/styles.css";
+@import "../modules/property/fields.css";
 @import "../modules/review/styles.css";
