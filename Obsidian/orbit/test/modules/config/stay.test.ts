@@ -80,6 +80,7 @@ test("the real config module applies delivered app settings through the host por
 
 test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
   const { world, orbit, opened, pages } = await open("ada", "team");
+  orbit.setRole("maintainer");
   t.after(() => world.finish(orbit.close()));
   const solo = await open();
   t.after(() => solo.world.finish(solo.orbit.close()));
@@ -114,7 +115,7 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
@@ -123,6 +124,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
   const { world, orbit } = await open(person, kind), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  if (kind === "team") orbit.setRole("maintainer");
   const from = () => { const { value, from, team } = explained(orbit.me, width as never); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);
