@@ -4,6 +4,7 @@ import {
   cardDiagnostics,
   cardFailures,
   cardModule,
+  checkCards,
   deleteCache,
   fetchOnline,
   githubSources,
@@ -18,8 +19,12 @@ import {
   type GitHubSource,
   type PathExclusion,
 } from "../../contracts/card.ts";
+import { noteMoments, type NoteMoments } from "../../contracts/docmodel.ts";
 import { surroundingsChanged, web as webService, type Web, type WebRequest } from "../../contracts/services.ts";
-import { digest, implement, type Json, type Key, type Point, type Revision, type Speaker } from "../../kernel/index.ts";
+import { digest, implement, Refusal, updateSettings, type Item, type Json, type Key, type Point, type Revision, type Speaker } from "../../kernel/index.ts";
+import { makeCheckCards } from "./check.ts";
+import { keptLines } from "./kept.ts";
+import { drawLookDialog } from "./sample.ts";
 import { findCardLinks, shouldSkipPath } from "./links.ts";
 import { canAutoFetch, resolveCard, type CardClock } from "./sources.ts";
 import { cacheable, CardStore, type CacheEntry, type CardBacking, type FailureEntry } from "./store.ts";
@@ -42,9 +47,11 @@ export default implement(cardModule, context => {
   const ghSources: GitHubSource[] = [];
   const diagSinks: ((entry: CardDiagnostic) => void)[] = [];
   const exclusions: PathExclusion[] = [];
+  let momentItems: readonly Item<Record<never, never>, NoteMoments>[] = [];
   const usedOrder = new Map<Key<"card">, number>();
   const internalDeletes = new Set<Key<"card">>();
   const stops: (() => void)[] = [];
+  stops.push(context.items(noteMoments, items => { momentItems = items; }));
 
   const watch = <T>(pt: Point<Record<never, never>, T>, target: T[]) => {
     stops.push(context.items(pt, items => {
@@ -280,8 +287,33 @@ export default implement(cardModule, context => {
     };
   };
 
+  const checkHandler = makeCheckCards({
+    setting: context.setting,
+    workspace: () => context.workspace,
+    canEditTeam: turn => turn.may(updateSettings, { set: {}, for: "team" }).yes,
+    webChannel,
+    exclusions: () => exclusions,
+    failureOf: refId => {
+      const row = context.get(cardFailures, cacheKey(refId));
+      if (!row || row.state === "clear") return undefined;
+      return { state: row.state, at: row.at, count: row.count, ...(row.reason ? { reason: row.reason } : {}) };
+    },
+    cachedOf: refId => Boolean(context.get(cardCache, cacheKey(refId))),
+    async readNote(file, turn) {
+      const one = momentItems[0];
+      if (!one) throw new Refusal("off", { zh: "现在无法读取笔记内容。", en: "Notes cannot be read right now." });
+      const reader = one.code ?? await one.load();
+      return reader.read({ file }, turn);
+    },
+  });
+
   return {
+    gives: {
+      "card.kept": keptLines,
+      "card.look": drawLookDialog,
+    },
     operations: {
+      checkCards: { run: checkHandler },
       listCards({ text, path, named }) {
         if (noteSkipped(path)) return { skipped: true, links: [] };
         const links = findCardLinks(text, { named: named ?? context.setting(namedLinks) }).flatMap(item => {

@@ -358,11 +358,12 @@ const cardLine = whole(1, 1_000_000, { zh: "第几行，从 1 数起", en: "Whic
 const said = shape({ zh: text(500), en: text(500) });
 const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
 export const checkCards = operation({
-  id: "card.check", feature: "card.refused-reason", does: "read", agent: "may",
+  id: "card.check", feature: "card.refused-reason", does: "reach", agent: "may",
   name: { zh: "检查链接卡片为什么没有出现", en: "Check why link cards don't appear" },
   what: { zh: "逐条说明一篇笔记里的链接为什么显示或没有显示为链接卡片：是否单独成行、网站有没有拒绝、笔记是否已归档。", en: "Says for the links of a note why each appears as a link card or doesn't: alone on its line, refused by the site, or in an archived note." },
   input: shape({ note: maybe(cardNote, { zh: "哪篇笔记；不写就只看设置和网络", en: "The note; without it only the settings and the network are looked at" }) }),
   output: shape({ findings: list(shape({ id: text(80), fine: flag(), says: said, fix: maybe(shape({ operation: text(100), input: json(), name: said })) }), 50) }),
+  refuses: { "no-note": noNote },
   example: { input: { note: "Reading/Links.md" } },
 });
 export const copyLink = operation({
@@ -455,10 +456,15 @@ export const toggleInMenu = way("menu", updateCard, { ...toggled, at: "editor", 
 export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
-  collections: [cardCache, cardFailures], operations: { deleteCache, fetchCard, getCard, listCards, setCache, statusCard },
+  collections: [cardCache, cardFailures], operations: { checkCards, deleteCache, fetchCard, getCard, listCards, setCache, statusCard },
   settings: [
     align, cacheLimit, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks, pasteAsCard, refreshHours, showIn, showInArchive, cardWidth,
     xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere, xPreviews, xQuotes, xReplyTo,
   ],
   points: [cardDiagnostics, githubSources, pathExclusions],
+  gives: [keptPart, lookDialog],
+  skill: {
+    zh: "检查笔记里的链接为什么没有变成卡片时用 card.check；列出笔记中的卡片链接用 card.list；查看缓存状态或清除缓存用 card.status、card.delete-cache；按需读取或更新卡片用 card.get、card.fetch、card.refresh；调整卡片或宽度用 card.update。",
+    en: "Use card.check to explain why links in a note do not appear as link cards; card.list to find card links; card.status and card.delete-cache for device cache state; card.get, card.fetch and card.refresh to load or renew cards; card.update to switch between card and link or resize width.",
+  },
 });
