@@ -84,6 +84,7 @@ const step = shape({
   says: both,
   texts: orNull(shape({ before: text(limits.input), after: text(limits.input) })),
   noteSince: maybe(text(40)),
+  privateResult: maybe(flag()),
   rewrites: maybe(shape({ lost: number(0, 1), kept: number(0, 1) })),
   because: list(one(asksBecause), Object.keys(asksBecause).length),
   question: orNull(key("question")),

@@ -52,8 +52,10 @@ export type PlanKey = Plan["plan"];
 export type Saved = Of<typeof keepPlan.input>["as"];
 type Allow = Of<typeof allowSteps.input>;
 
-export function report({ plan, state, steps, said }: Plan): Became {
-  return { plan, state, steps: steps.map(({ state, out, why }) => ({ state, out, why: why?.en ?? null })), said };
+export function report({ plan, state, steps, said }: Plan, canReadPrivate: boolean): Became {
+  return { plan, state, steps: steps.map(({ state, out, why, privateResult }) => ({
+    state, out: privateResult && !canReadPrivate ? null : out, why: why?.en ?? null,
+  })), said };
 }
 
 export class Plans {
@@ -108,7 +110,7 @@ export class Plans {
       if (!row || eye.by.person !== this.#context.me || agent && (agent.id !== row.agent.id || (agent.session ?? null) !== row.agent.session)) {
         throw new Refusal("no-plan", getSteps.refuses["no-plan"]);
       }
-      return report(row);
+      return report(row, !agent);
     },
     keepPlan: (tx: Tx, { plan }: Of<typeof keepPlan.input>) => {
       const writing = this.#writing.get(plan);
