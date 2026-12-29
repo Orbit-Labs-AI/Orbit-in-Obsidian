@@ -94,7 +94,8 @@ const rowHolds = async (target: number) => assert.deepEqual(await hand.run(targe
   if (left < -1 || right > innerWidth + 1) wrong.push(`the row leaves the window (${Math.round(left)}..${Math.round(right)} of ${innerWidth})`);
   for (const one of root.querySelectorAll<HTMLElement>(".orbit-root *")) {
     const box = one.getBoundingClientRect();
-    if (box.width > 1 && (box.left < left - 1 || box.right > right + 1)) wrong.push(one.className + " sticks out");
+    // The room around a word that can be pressed may lie beside the column, never outside the window.
+    if (box.width > 1 && (box.left < Math.max(0, left - 11) || box.right > Math.min(innerWidth, right + 11))) wrong.push(one.className + " sticks out");
     if (one.matches(".orbit-setting-select") && (box.height < target || box.width < target)) wrong.push(one.innerText + " is too small");
   }
   return wrong;

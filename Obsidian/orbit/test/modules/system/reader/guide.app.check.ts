@@ -48,12 +48,12 @@ step("opening Guide from General in Settings closes Settings, shows top 3 pages 
     await orbit.me.call(orbit.named("config.open"), { page: "general" });
   });
   await hand.until("General settings page shows Guide entry", () =>
-    [...document.querySelectorAll<HTMLElement>(".modal.mod-settings button, .modal.mod-settings [role='button']")]
-      .some(el => /Open the guide|打开指南/.test(el.innerText.trim() || el.getAttribute("aria-label") || "")));
+    [...document.querySelectorAll<HTMLElement>(".modal.mod-settings .orbit-setting-row")]
+      .some(row => row.querySelector(".orbit-setting-row-name")?.textContent === "Guide" && row.querySelector("button")));
 
   assert.deepEqual(await hand.run(() => (window as any).__orbitGuideUnpackCounts?.()), { meta: 0, body: 0 }, "General keeps the Guide packed");
   const began = Date.now();
-  await hand.press("Open the guide in General settings", "Open the guide");
+  await hand.pressRow("Guide");
   await hand.until("Guide home renders with Start here", () =>
     !document.querySelector(".modal.mod-settings")
     && Boolean(document.querySelector(".orbit-view .orbit-page"))
