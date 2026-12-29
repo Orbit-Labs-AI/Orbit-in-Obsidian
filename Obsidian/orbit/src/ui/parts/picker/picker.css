@@ -1,21 +1,8 @@
 @layer orbit.parts {
   /* The word with its arrow beside it, and the ground a little wider than both. */
   .orbit-picker-trigger {
-    min-inline-size: 0;
-    padding-block: 4px;
-    color: var(--orbit-ink);
-    flex: 0 1 auto;
     justify-content: flex-start;
     gap: 6px;
-    margin-inline-start: -10px;
-    padding-inline: 10px;
-  }
-
-  .orbit-picker-trigger[aria-disabled="true"],
-  .orbit-picker-add[aria-disabled="true"],
-  .orbit-picker-list-option[data-refused] {
-    color: var(--orbit-soft);
-    cursor: default;
   }
 
   .orbit-picker-value-wrap {
@@ -36,12 +23,6 @@
     padding-inline: 8px;
     color: var(--orbit-here);
     font-size: var(--orbit-text);
-  }
-
-  @media (hover: none) {
-    .orbit-picker-add {
-      min-inline-size: var(--orbit-target);
-    }
   }
 
   .orbit-picker-slip {
@@ -161,6 +142,15 @@
   .orbit-picker-list-body > .orbit-picker-list-note {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+  }
+
+  .orbit-picker-list-note,
+  .orbit-picker-list-refused,
+  .orbit-picker-list-more,
+  .orbit-picker-list-empty {
+    font-size: var(--orbit-side);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .orbit-picker-list-note[data-away] {

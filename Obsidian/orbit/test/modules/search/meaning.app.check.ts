@@ -30,7 +30,7 @@ const hand = new Hand(
   shotsDir ? join(shotsDir, "walk-") : undefined,
   15_000,
 );
-const field = ".orbit-search .orbit-page-title input";
+const field = ".orbit-search .orbit-page-find input";
 
 const call = <T>(name: string, input: object, press = false) => hand.run(async (name, input, press) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;

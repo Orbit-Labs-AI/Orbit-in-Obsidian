@@ -1,5 +1,5 @@
 import type { BlockFrame, ListPart, ListRow, ReadyAct } from "../../../contracts/component.ts";
-import { now, say } from "../../../shared/block/say.ts";
+import { now } from "../../../shared/block/say.ts";
 import { Button, h, list, Native, type Child, type Fact, type From, type Group, type Life, type Words } from "../../../ui/index.ts";
 
 interface RowEntry {
@@ -150,11 +150,11 @@ export function drawList(
   const hasGroups = groups.length > 0;
   const hasSign = entries.some(e => !e.row.context && (e.row.tick || e.row.state));
   const hasOpen = entries.some(e => Boolean(e.row.open));
-  const head = part.head || say(frame.here, "List", "列表");
-  const emptyWords: Words = [say(frame.here, "Nothing to show.", "没有内容。"), say(frame.here, "Nothing to show.", "没有内容。")];
+  const headLabel: Words = part.head ? [part.head, part.head] : ["列表", "List"];
+  const emptyWords: Words = ["没有内容。", "Nothing to show."];
 
   const listNode = list<RowEntry>({
-    label: [head, head],
+    label: headLabel,
     place: `component:list:${placeKey}`,
     rows: entries,
     id: entry => entry.key,

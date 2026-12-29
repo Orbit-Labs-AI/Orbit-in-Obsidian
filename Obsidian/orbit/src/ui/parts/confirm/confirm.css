@@ -21,12 +21,6 @@
     max-block-size: calc(100% - var(--orbit-room-top) - var(--orbit-room-bottom));
   }
 
-  .orbit-confirm-title {
-    font-size: var(--orbit-part);
-    font-weight: 600;
-    line-height: 1.4;
-  }
-
   .orbit-confirm-items {
     max-block-size: 12em;
     overflow: auto;
