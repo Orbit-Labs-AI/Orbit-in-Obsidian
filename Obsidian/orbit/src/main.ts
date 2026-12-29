@@ -428,6 +428,7 @@ export default class OrbitPlugin extends Plugin {
         this.#refreshWarning(this.shell);
         this.shell.detach();
       }
+      this.shell?.setPictures(null);
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
         if (previous) {
@@ -436,17 +437,20 @@ export default class OrbitPlugin extends Plugin {
         }
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
+        shell.setRestart(() => restart());
         const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
           language, pages,
           device: services.surroundings.service, clock: services.clock,
           sync: services.obsidianSync,
           restart,
+          onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
             leftWindow = currentWindow;
             await services.leaving.trigger();
             this.#identityWarning = null;
             this.#refreshWarning(shell);
             shell.detach();
+            shell.setPictures(null);
             this.running = undefined;
             if (!this.#pendingRestart) {
               this.#pendingRestart = Promise.withResolvers<void>();
@@ -532,7 +536,7 @@ export default class OrbitPlugin extends Plugin {
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
         console.error(error);
-        if (this.shell) this.shell.detach([failed.zh, failed.en]);
+        if (this.shell) { this.shell.detach([failed.zh, failed.en]); this.shell.setPictures(null); }
         tell(failed);
         await this.close();
       }).finally(() => { handoff?.resolve(); });

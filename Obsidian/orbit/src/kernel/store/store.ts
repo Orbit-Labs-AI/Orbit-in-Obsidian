@@ -668,9 +668,10 @@ export class Store {
           catch (error) { readFailed = error; }
         }
         let table: Table | undefined, reason: string | undefined;
+        const empty = name !== "config.device-settings" && text !== undefined && /^[\0\s]*$/.test(text);
         if (readFailed !== undefined) {
           reason = `cannot be read: ${readFailed instanceof Error ? readFailed.message : String(readFailed)}`;
-        } else if (text !== undefined) {
+        } else if (text !== undefined && !empty) {
           try {
             table = Table.from(of, await this.#unwrapDevice(text), undefined, recovery);
           } catch (error) {
@@ -687,7 +688,7 @@ export class Store {
             const backupText = await local.read(backupPath);
             if (backupText !== undefined) {
               table = Table.from(of, await this.#unwrapDevice(backupText), undefined, recovery);
-              if (!reason) {
+              if (!reason && !empty) {
                 this.#deviceUnread.set(path, "missing primary file; recovered from backup");
                 this.#work.report(path, new Refusal("failed", `${path}: recovered from backup`));
               }

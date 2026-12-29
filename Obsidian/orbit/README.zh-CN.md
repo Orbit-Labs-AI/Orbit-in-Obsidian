@@ -1,15 +1,14 @@
-# Orbit in Obsidian
+# Orbit in Obsidian（开发包说明）
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审核。
+本页面向开发者和维护者，说明统一插件包 `orbit`（版本见 [`manifest.json`](manifest.json)）。产品概览、安装方式和使用指南见[仓库 README](../../README.zh-CN.md)。
+
+`orbit` 插件可在 Obsidian `1.15.0` 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。npm 仓库没有 `1.15` 版的类型声明，因此类型检查使用此前发布的 `1.14.4` 版，防止误用新版接口。
 
 本机已安装的旧版 Orbit 插件处于启用状态时，统一插件保持暂停，只显示状态栏提示（手机端显示持续短提示）和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。切换后旧插件保留安装并保持关闭，位于设置 → 第三方插件中；重新启用任一旧插件时新版会自动暂停。
 
-`orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
-
-[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
+[Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示这台设备的状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 

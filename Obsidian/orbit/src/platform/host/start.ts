@@ -1,5 +1,6 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
+import type { LastPictures } from "../../contracts/ui.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
@@ -30,6 +31,7 @@ import {
   type Roster,
   type VaultPerson,
 } from "./people.ts";
+import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { attachRole } from "./role.ts";
@@ -75,10 +77,11 @@ interface Options {
   readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves"> & Partial<Pick<PagesRuntime, "conflicts">>;
   readonly sync?: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
-  restart(): void;
   leave?(): Promise<void>;
   leaveFailed?(): void;
   askIdentity?(pending: PendingIdentity): void;
+  readonly onPictures?: (pictures: LastPictures) => void;
+  restart(newAuthor?: boolean): void;
 }
 
 async function askSync(app: App, { language }: Options, signal: AbortSignal) {
@@ -210,6 +213,7 @@ export interface Running {
   readonly orbit: Orbit;
   readonly pendingIdentity?: PendingIdentity;
   changePerson(target: PersonChange): Promise<void>;
+  readonly pictures: LastPictures;
   close(): Promise<void>;
 }
 
@@ -397,13 +401,17 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         },
       };
       if (!signal.aborted && !lifetime.signal.aborted) options.askIdentity?.(pendingIdentity);
-      return { host, orbit: opened, pendingIdentity, changePerson: performPersonChange, close };
+      const pictures = createLastPictures(local);
+      if (!signal.aborted) options.onPictures?.(pictures);
+      return { host, orbit: opened, pictures, pendingIdentity, changePerson: performPersonChange, close };
     }
 
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const writable = memory.writable();
     const account = roster ? await profileFor(memory.local, roster) : { prefix: "" };
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : (writable ? memory.local : projection());
+    const pictures = createLastPictures(local);
+    if (!signal.aborted) options.onPictures?.(pictures);
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const current = roster ? currentOf(roster) : { id: random(32), prefix: "", lastDay: "", groups: [] as readonly string[] };
@@ -532,7 +540,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       });
     }
-    return { host, orbit: opened, changePerson: performPersonChange, close };
+    return { host, orbit: opened, pictures, changePerson: performPersonChange, close };
   } catch (error) {
     await close();
     throw error;
