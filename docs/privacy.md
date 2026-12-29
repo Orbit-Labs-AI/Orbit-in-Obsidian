@@ -2,14 +2,15 @@
 
 English | [简体中文](privacy.zh-CN.md)
 
-Orbit keeps your notes as ordinary Markdown files inside your vault and disables network requests and external processes by default (`host.offline-default`). Nothing leaves your device until you enable a feature that requires it, such as AlphainO, link cards, Obsidian Sync, Git sync/backup, or GitHub.
+Orbit keeps your notes as ordinary Markdown files inside your vault and disables network requests and external processes by default (`host.offline-default`). Nothing leaves your device until you enable a feature that requires it, such as AlphainO, link cards, Obsidian Sync, Git sync/backup, or GitHub. Default community builds exclude all usage-data code; optional `--usage` direct builds explain their opt-out switch on the first screen before anything can be sent (and no public receiver server is open).
 
 ## What is stored where
 
 | Data | Location | Synced with vault? |
 | --- | --- | --- |
 | Notes and attachments | Ordinary Markdown and asset files in your vault | Only if you use a sync service |
-| Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit/` inside your vault (`Orbit/README.md` explains the folder) | Yes, when `Sync all other types` or Git sync is enabled |
+| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit/log/` inside your vault (`Orbit/README.md` explains the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
+| Private Orbit records | `Orbit/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; synced across your own devices in a personal vault with Obsidian Sync |
 | Plugin files | `<vault>/.obsidian/plugins/orbit/` (`main.js`, `manifest.json`, `styles.css`) | Only if plugin sync is turned on |
 | Device-local state (device ID, sync choice, recovery records) | Obsidian WebView `localStorage` and `IndexedDB` (including `private/pages-recovery/<id>.json` before rewriting a note) | No |
 | Model API keys | Obsidian `secretStorage` / operating system keychain | No |
@@ -48,7 +49,7 @@ In builds compiled with `--usage`, open Settings → Orbit in Obsidian → Maint
 
 ## AlphainO and model providers
 
-AlphainO sends requests only to the provider you connect, using your own API key. Subscription sign-ins (Claude, ChatGPT, Google AI Ultra) are not supported.
+AlphainO runs locally per person and sends requests only to the provider you connect, using your own API key (subscription sign-ins are not yet active in the current build; planned multi-profile support via Pi Durable and supported Pi login integrations keeps all credentials external to the vault). Keys and credentials never enter the vault, prompts, logs, or sync, and existing private conversations, context, or private attachments are never retroactively published to a team.
 
 | Provider | Endpoint host | Key storage | Billing |
 | --- | --- | --- | --- |
@@ -72,8 +73,8 @@ Other plugins in the same vault can also read Obsidian's keychain (`secretStorag
 ## Other optional network features
 
 - Public link cards (`web` service): only accepts HTTPS on port 443 and sends no caller headers, cookies, or credentials. Limits: 512 KiB for HTML head reads, 2 MiB for pages, 8 MiB for images, up to 6 concurrent requests (2 per host), 15 seconds total (8 seconds per connect, up to 5 redirects). On mobile devices, every fetch requires an explicit tap and uses Obsidian's `requestUrl`, which does not expose DNS results or automatic redirect hops.
-- Obsidian Sync: traffic is handled directly by Obsidian's own Sync service under your Obsidian account.
-- Git sync/backup and GitHub (desktop only): disabled unless configured. Phones and tablets do not run Git.
+- Obsidian Sync (personal vaults only): traffic is handled directly by Obsidian's own Sync service under your Obsidian account. Team spaces require Git rather than Obsidian Sync.
+- Git sync/backup and GitHub (desktop only): required for team spaces and optional for personal vaults; disabled unless configured. Phones and tablets do not run Git.
 
 ## Related pages
 

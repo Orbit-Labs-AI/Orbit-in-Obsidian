@@ -3,6 +3,7 @@ import {
   protectedRules, sortPrivateNow, type GuardGit, type Maintainers,
 } from "../../contracts/guard-team.ts";
 import { privateFolder, validFolder } from "../../contracts/guard.ts";
+import { privateFolder as privateRoot } from "../../shared/orbit-root.ts";
 import { gitCarries } from "../../contracts/sync.ts";
 import { Refusal, type Context, type Eye, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { TEAM_ROSTER_KEY } from "./authority.ts";
@@ -15,9 +16,10 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
   const rules = () => context.get(protectedRules, GUARD_PROTECTED_KEY);
   const folder = () => {
     const policy = rules();
-    if (policy?.unproven) return "";
-    const value = context.setting(privateFolder) || policy?.privateFolder;
-    return validFolder(value) ? value : "";
+    const extra = context.setting(privateFolder);
+    if (policy?.unproven || extra === null) return "";
+    const value = extra || policy?.privateFolder || "";
+    return validFolder(value) ? value || privateRoot.slice(0, -1) : "";
   };
   const sort = async (service: GuardGit, dryRun: boolean, signal: AbortSignal) => {
     const to = folder();
