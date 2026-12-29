@@ -291,7 +291,7 @@ test("unusable folder settings are rejected at the setting boundary and never bl
   deepStrictEqual(device.orbit.problems, []);
 });
 
-test("noteScope judges 10,000 paths in under 20 ms", { tags: ["document.scan-scope"] }, async t => {
+test("noteScope judges each of 10,000 paths in a few steps", { tags: ["document.scan-scope"] }, async t => {
   const world = new World(73);
   const device = new ScopeDevice(world);
   await device.open();
@@ -322,6 +322,6 @@ test("noteScope judges 10,000 paths in under 20 ms", { tags: ["document.scan-sco
   const steps = countSteps();
   let readable = 0;
   for (const path of paths) if (scope.why(path) === null) readable++;
-  assertSteps(t, steps() / paths.length, Infinity, "saying why a path is left out, for each of 10,000 paths");
+  assertSteps(t, steps() / paths.length, 75, "saying why a path is left out, for each of 10,000 paths");
   strictEqual(readable, 5_000);
 });

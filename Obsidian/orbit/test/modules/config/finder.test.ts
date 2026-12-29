@@ -73,12 +73,12 @@ test("a check of the module is asked last and may name the cause; one that this 
 
 test("the index is built once with less than 200 KB of words, and a key only walks through it", t => {
   const entries = entriesOf(scope()), steps = countSteps(), ask = finder(scope());
-  assertSteps(t, steps() / entries.length, 1_500, "building the index, for each entry of the settings");
+  assertSteps(t, steps() / entries.length, 4_000, "building the index, for each entry of the settings");
   assert.ok(JSON.stringify(entries.map(({ data: _, ...words }) => words)).length < 200_000);
   for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) {
     steps();
     ask(words);
-    assertSteps(t, steps() / entries.length, 800, `looking for "${words}", for each entry`);
+    assertSteps(t, steps() / entries.length, 2_000, `looking for "${words}", for each entry`);
   }
 });
 

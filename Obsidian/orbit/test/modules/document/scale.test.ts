@@ -129,13 +129,13 @@ test("10,000 files start faster than reloading their image and perform zero note
   ok(reg);
 
   steps();
-  for (const [k, path] of sampleKeys) {
+  for (const [n, [k, path]] of [...sampleKeys].entries()) {
     strictEqual(reg.keyOf(path, orbit.me), k);
     const state = reg.about(k, orbit.me);
     strictEqual(state.is, "here");
     strictEqual(state.path, path);
+    assertSteps(t, steps(), n ? 200 : 2 * COUNT, n ? "a later lookup among 10,000 files" : "the first lookup, which may walk through all of them once");
   }
-  assertSteps(t, steps() / sampleKeys.length, 200, "looking up one of 10,000 files");
   strictEqual(vault.counts.reads, 0);
   strictEqual(vault.counts.bytes, 0);
   strictEqual(vault.counts.writes, 0);
