@@ -69,7 +69,7 @@ await walk(session, hand, "identity-team", ready, [
     await says("Cem");
     await says("Hasn’t joined yet");
     await hand.picture("members");
-    await hand.press("more of the page", "More", "left", 0);
+    await hand.press("more of the page", "More", "left", 1);
     await hand.press("groups", "Groups");
     await says("No groups yet");
     await hand.press("new group", "New group");

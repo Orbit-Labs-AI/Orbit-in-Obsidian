@@ -1,9 +1,9 @@
 import { registerChanged, registeredFiles } from "../../../../contracts/document.ts";
 import {
-  folderMoves, keepFolders, memberFolder, memberFolders, planFolder, updateFolders, weeklyFolder, type Member, type PersonId, type takeFolder, type WhichFolder,
+  folderMoves, keepFolders, memberFolder, memberFolders, planFolder, updateFolders, weeklyFolder, type Member, takeFolder, type PersonId, type WhichFolder,
 } from "../../../../contracts/identity.ts";
-import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Of, type Speaker, type Tx, type Words as Said } from "../../../../kernel/index.ts";
-import { usernameOf } from "../members/naming.ts";
+import { files, filesChanged, Refusal, type Context, type Eye, type Files, type Look, type Of, type Speaker, type Tx, type Words as Said } from "../../../../kernel/index.ts";
+import { folded, usernameOf } from "../members/naming.ts";
 import { below, carried, followed, foldersFor, KINDS, MARKER, renamed, standing } from "./place.ts";
 
 export interface Waiting {
@@ -13,6 +13,10 @@ export interface Waiting {
   readonly why?: Said;
 }
 type Turn = Eye & Speaker;
+
+/** Whether this place is noted for somebody else: two people of one name never share a folder. */
+const isTheirs = (look: Pick<Look, "all">, me: PersonId, path: string) =>
+  [...look.all(memberFolders)].some(row => row.person !== me && KINDS.some(which => { const his = row[which]; return his && folded(his) === folded(path); }));
 
 export function planned(tx: Tx, { which, person, from, to }: Of<typeof planFolder.input>) {
   const values = { person, from: from ?? null, to: to ?? null };
@@ -29,23 +33,23 @@ export function placed(tx: Tx, { folders }: Of<typeof updateFolders.input>) {
 }
 
 export function taken(tx: Tx, { which, path }: Of<typeof takeFolder.input>, me: Member | undefined) {
-  if (!me) throw new Refusal("not-there", { zh: "请先加入团队。", en: "Join the team first." });
+  if (!me) throw new Refusal("not-there", takeFolder.refuses["not-there"]);
+  if (isTheirs(tx, me.key, path)) throw new Refusal("theirs", takeFolder.refuses.theirs);
   placed(tx, { folders: [{ person: me.key, [which]: path }] });
 }
 
-/** The folders that dev.23 had made carry a file that names their member; wherever such a folder stands now, it stays his. */
+/** The folders that dev.23 had made carry a file that names their member; wherever such a folder stands now, it stays his. Where two say so, nobody knows which. */
 async function fromBefore(vault: Files, key: PersonId): Promise<Partial<Record<WhichFolder, string>>> {
-  const username = usernameOf(key), found: Partial<Record<WhichFolder, string>> = {};
-  if (!username) return found;
+  const username = usernameOf(key), found: Record<WhichFolder, string[]> = { own: [], weekly: [] };
+  if (!username) return {};
   for (const { path, folder } of vault.all()) {
     if (folder || !path.endsWith(`/${MARKER}`)) continue;
     let left: { schema?: unknown; login?: unknown; kind?: unknown };
     try { left = JSON.parse(await vault.read(path)); } catch { continue; }
     if (left?.schema !== 1 || left.login !== username) continue;
-    if (left.kind === "member") found.own ??= path.slice(0, -MARKER.length - 1);
-    if (left.kind === "weekly") found.weekly ??= path.slice(0, -MARKER.length - 1);
+    if (left.kind === "member" || left.kind === "weekly") found[left.kind === "member" ? "own" : "weekly"].push(path.slice(0, -MARKER.length - 1));
   }
-  return found;
+  return Object.fromEntries(KINDS.flatMap(which => found[which].length === 1 ? [[which, found[which][0]]] : []));
 }
 
 export async function keep(turn: Turn, vault: Files, me: Member, places: { readonly root: string; readonly weekly: string }): Promise<Waiting | null> {
@@ -64,12 +68,14 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
     await turn.call(planFolder, { which, person: me.key });
   }
 
-  const wished = foldersFor(me.key, me.name, places.root, places.weekly);
   if (KINDS.some(which => !row()?.[which])) {
     const before = await fromBefore(vault, me.key);
     for (const which of KINDS) {
       if (row()?.[which]) continue;
-      const path = before[which] ?? wished[which], there = before[which] ? null : standing(vault.all(), path);
+      const wished = foldersFor(me.key, me.name, places.root, places.weekly, row()?.own)[which];
+      let path = before[which] ?? wished;
+      for (let n = 2; isTheirs(turn, me.key, path); n += 1) path = `${wished} ${n}`;
+      const there = path === before[which] ? null : standing(vault.all(), path);
       if (there?.files) return { is: "occupied", which, path: there.path };
       await turn.call(updateFolders, { folders: [{ person: me.key, [which]: there?.path ?? path }] });
     }
@@ -77,7 +83,7 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
 
   /** Both places are looked at before anything moves. */
   const goes = KINDS.flatMap(which => { const from = row()![which]!, to = renamed(from, me.key, me.name, me.also); return from === to ? [] : [{ which, from, to }]; });
-  for (const { which, to } of goes) { const there = standing(vault.all(), to); if (there) return { is: "taken", which, path: there.path }; }
+  for (const { which, to } of goes) { const there = standing(vault.all(), to); if (there || isTheirs(turn, me.key, to)) return { is: "taken", which, path: there?.path ?? to }; }
   for (const { which } of goes) {
     const from = row()![which]!, to = renamed(from, me.key, me.name, me.also);
     if (from === to) continue;
@@ -121,6 +127,7 @@ export function folders(context: Context, me: () => Member | undefined, changed:
   context.live(memberFolders, {}, again);
   context.settings([memberFolder, weeklyFolder], again);
   context.hear(filesChanged, ({ moved }) => {
+    if (waits) again();
     const whole = moved.filter(one => one.folder);
     follow(whole, path => whole.reduce((at, { from, to }) => carried(at, from, to), path));
   });

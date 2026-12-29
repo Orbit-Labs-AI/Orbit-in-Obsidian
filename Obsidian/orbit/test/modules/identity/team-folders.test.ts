@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { createMember, folderMoves, identityModule, identitySeed, join, memberFolder, memberFolders, members, takeFolder, thisDevice, type Members, type ThisDevice } from "../../../src/contracts/identity.ts";
+import { createMember, folderMoves, identityModule, identitySeed, join, memberFolder, memberFolders, members, takeFolder, thisDevice, updateFolders, type Members, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { files, filesChanged, offer, Refusal, updateSettings, type FileInfo, type Files, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { followed, foldersFor, MARKER, renamed } from "../../../src/modules/identity/team/folders/place.ts";
 import { device } from "../../../src/platform/host/device.ts";
@@ -135,6 +135,18 @@ test("folders of dev.23 stay his by the file that names him, wherever he has mov
   await one.named("Alice Chen");
   assert.deepEqual(one.folders, ["Moved/Me", null]);
   assert.equal(one.vault.texts.size, 3);
+  const two = await new Home().start({ [`A/${MARKER}`]: mark("alice", "member"), [`B/${MARKER}`]: mark("alice", "member") });
+  await two.named("Alice Chen");
+  assert.deepEqual(two.folders, both("Alice Chen (@alice)"), "where two folders say so, neither is chosen by chance");
+});
+
+test("two people of one name never share a folder", { tags: ["identity.member-folders"] }, async () => {
+  const one = await new Home().start();
+  await one.world.finish(one.orbit.me.call(updateFolders, { folders: [{ person: "p-other", own: `${ROOT}/Ada`, weekly: `${WEEKLY}/Ada` }] }));
+  await one.call("Ada");
+  assert.deepEqual(one.folders, both("Ada 2"));
+  await assert.rejects(one.world.finish(one.orbit.me.call(takeFolder, { which: "own", path: `${ROOT}/ada` }, { press: one.orbit.press() })), { code: "theirs" });
+  assert.equal(one.list.folder("p-other", "own"), `${ROOT}/Ada`);
 });
 
 test("a new name moves both folders with all that is in them, beside where they stand", { tags: ["identity.member-folders"] }, async () => {
@@ -163,9 +175,8 @@ test("one taken place stops both moves before anything has changed, and the next
   await one.call("Next");
   assert.deepEqual([one.vault.moves, one.folders, one.pending], [[], now, 0]);
   one.vault.empty.clear();
-  await one.world.finish(one.orbit.close());
-  await one.again();
-  assert.deepEqual([one.vault.moves.length, one.folders], [2, next]);
+  await one.told([[next[1]!, "Elsewhere"]]);
+  assert.deepEqual([one.vault.moves.length, one.folders], [2, next], "as soon as the place is free, without a restart");
 });
 
 test("a move that was cut off before, or right after it had happened, is finished at the next start, without a copy", { tags: ["identity.member-folders"] }, async () => {
@@ -196,7 +207,7 @@ test("a folder that somebody moves by hand is found again, his own and a colleag
   one.vault.put(own!, "People/Alice (@alice)");
   await one.told([[own!, "People/Alice (@alice)"]]);
   assert.deepEqual(one.folders, ["People/Alice (@alice)", weekly]);
-  one.vault.put("People/Alice (@alice)", "People/Corner");
+  one.vault.put("People", "Leute");
   await one.told([["People", "Leute"]]);
   assert.equal(one.folders[0], "Leute/Alice (@alice)", "a folder above it counts too");
   await one.call("Ada");
@@ -212,5 +223,6 @@ test("alone there is no folder of a member, and nothing is looked at", { tags: [
   const [before] = [looked];
   await one.world.finish(Promise.resolve(one.orbit.me.call(updateSettings, { for: "team", set: { [memberFolder.id]: "Else" } })).catch(() => null));
   await one.world.run();
-  assert.deepEqual([looked, [...one.orbit.me.all(memberFolders)], one.vault.moves], [before, [], []]);
+  assert.deepEqual([looked, one.vault.moves], [before, []]);
+  assert.throws(() => [...one.orbit.me.all(memberFolders)], /not open here/, "the records of folders aren't even opened");
 });

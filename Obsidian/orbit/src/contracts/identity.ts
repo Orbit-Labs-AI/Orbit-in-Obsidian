@@ -555,7 +555,10 @@ export const takeFolder = operation({
   what: { zh: "那里已经有一个文件夹：说明它就是我的。文件不变。", en: "A folder stands there already: say that it is mine. No file changes." },
   input: shape({ which: whichFolder, path: folderAt }),
   writes: [writes(memberFolders, { create: true, fields: ["own", "weekly"] })],
-  refuses: { "not-there": { zh: "请先加入团队。", en: "Join the team first." } },
+  refuses: {
+    "not-there": { zh: "请先加入团队。", en: "Join the team first." },
+    theirs: { zh: "这是另一位成员的文件夹。", en: "This is the folder of another member." },
+  },
   says: ({ path }, language) => language === "zh" ? `把“${path}”作为我的文件夹` : `Use "${path}" as my folder`,
 });
 

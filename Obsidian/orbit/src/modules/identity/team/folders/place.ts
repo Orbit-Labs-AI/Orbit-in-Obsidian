@@ -11,8 +11,9 @@ const called = (key: PersonId, name: string) => { const username = usernameOf(ke
 export const below = (path: string, folder: string) => path.startsWith(`${folder}/`);
 const splitAt = (path: string) => { const at = path.lastIndexOf("/") + 1; return [path.slice(0, at), path.slice(at)] as const; };
 
-export function foldersFor(key: PersonId, name: string, root: string, pattern: string): Folders {
-  const his = called(key, name), own = `${root}/${his}`;
+/** `stands` is where his own folder is already; a weekly folder inside it belongs there. */
+export function foldersFor(key: PersonId, name: string, root: string, pattern: string, stands?: string | null): Folders {
+  const his = called(key, name), own = stands || `${root}/${his}`;
   return { own, weekly: pattern.replaceAll("{member}", own).replaceAll("{name}", his) };
 }
 
