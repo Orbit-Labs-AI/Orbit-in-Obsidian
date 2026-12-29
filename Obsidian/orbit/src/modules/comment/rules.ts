@@ -1,9 +1,10 @@
-import { closing } from "../../shared/markdown/close.ts";
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Task, TaskKey } from "../../contracts/task.ts";
 import { classifyTarget, type TargetWorkspace } from "../../shared/privacy.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
+import { closing } from "../../shared/markdown/close.ts";
+import { canonical } from "../../shared/old.ts";
 
 export { projectThread, readThread, type CommentRead } from "../../contracts/comment.ts";
 export { commentOf, draftOf, namesFit, sourceOf, threadOf };
@@ -25,12 +26,7 @@ export function isDurableKey(value: string): value is Key {
   return id.length > 0 && !id.includes("..") && !id.endsWith(".md");
 }
 
-const canonical = (value: unknown): string =>
-  JSON.stringify(value, (_, one) =>
-    one && typeof one === "object" && !Array.isArray(one)
-      ? Object.fromEntries(Object.entries(one as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
-      : one,
-  );
+
 
 type MadeStamp = Stamp & { readonly old?: unknown };
 const isOld = (made: { readonly old?: unknown }): boolean => "old" in made && Boolean(made.old);
@@ -206,7 +202,8 @@ export function readable(
   rows: readonly { readonly name: string; readonly day: string; readonly text: string; readonly private: boolean }[],
 ): string {
   return rows.filter(row => !row.private).map(({ name, day, text }) => {
-    const closed = text + (closing(text) ?? "");
+    const end = closing(text);
+    const closed = end ? text + end : text;
     return `- **${name}**, ${day}\n${closed.split("\n").map(line => line ? `  ${line}` : "").join("\n")}`;
   }).join("\n");
 }

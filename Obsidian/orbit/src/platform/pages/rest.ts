@@ -1,8 +1,7 @@
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import { hash } from "../../shared/markdown/units.ts";
-import type { PageChange } from "../../contracts/services.ts";
-import type { Origin } from "./contract.ts";
+import type { Origin, PageChange } from "./contract.ts";
 
 interface PendingChange {
   readonly before: string | null;
