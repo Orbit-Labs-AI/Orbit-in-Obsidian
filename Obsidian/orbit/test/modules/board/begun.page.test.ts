@@ -212,7 +212,7 @@ ${expandedText}`)
       await until(screen, "table keeps group collapsed", (id: string) => [...document.querySelectorAll<HTMLElement>("[data-id]")].find(o => o.dataset["id"] === id)?.getAttribute("aria-expanded") === "false", groupId)
 
       await screen.run(() => board.show({}))
-      await until(screen, "reopen keeps group collapsed", (id: string) => [...document.querySelectorAll<HTMLElement>("[data-id]")].find(o => o.dataset["id"] === id)?.getAttribute("aria-expanded") === "false", groupId)
+      await until(screen, "reopen keeps group collapsed", (id: string) => document.querySelectorAll(".orbit-table-line[data-kind=group]").length > 1 && [...document.querySelectorAll<HTMLElement>("[data-id]")].find(o => o.dataset["id"] === id)?.getAttribute("aria-expanded") === "false", groupId)
 
       const secondGroup = await screen.run(() => document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=group]")[1]?.dataset["id"] ?? "")
       ok(secondGroup)
