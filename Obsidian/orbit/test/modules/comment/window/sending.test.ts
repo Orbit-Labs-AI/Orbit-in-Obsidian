@@ -32,7 +32,7 @@ test("the comments part opens at a reply only on the task that owns it", { tags:
     stop();
     ok(show, "the task takes a comments part");
     for (const task of [item, "task:other"]) await show({ input: { item: task, at } } as Parameters<Draw>[0], me);
-    deepStrictEqual(inputs, [{ on: item, thread, comment, embedded: true }, { on: "task:other", embedded: true }]);
+    deepStrictEqual(inputs, [{ on: item, thread, comment, embedded: true }, { on: "task:other", embedded: true, missingComment: true }]);
   } finally {
     await device.close();
   }
