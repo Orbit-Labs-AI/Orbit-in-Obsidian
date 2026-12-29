@@ -9,6 +9,8 @@ const words = {
   some: ["上手步骤，已完成 {done}/{total}", "First steps, {done} of {total} done"],
   all: ["上手步骤，全部完成", "First steps, all done"],
   how: ["查看做法", "Read how"],
+  done: ["已完成", "Done"],
+  open: ["待完成", "To do"],
 } satisfies Record<string, Words>;
 
 export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "host" | "note" | "notes">, host: Pick<GuideHost, "lastNote">) {
@@ -17,7 +19,7 @@ export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "ho
     const table = () => list<Row>({
       label: words.steps, place: "system.first-steps", rows: rows.value ?? [], facts: [], empty: null,
       id: row => row.step.id, name: row => say(row.name), more: row => row.done ? null : row.says,
-      sign: row => h(StateMark, { state: row.done ? "done" : "todo", words: "hidden" }),
+      sign: row => h(StateMark, { state: row.done ? "done" : "todo", label: row.done ? words.done : words.open, words: "hidden" }),
       onOpen: row => row.step.act({ stay, ui, host }),
       actions: ({ step: { page } }) => page ? [{ id: "how", icon: "book-open", label: words.how, onPress: () => stay.call(openGuide, page) }] : [],
     });

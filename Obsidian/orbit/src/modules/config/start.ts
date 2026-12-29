@@ -1,6 +1,6 @@
 import type { Stay, Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
-import { Button, component, h, openDialog, s, sentence, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
+import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
 import { attempt, PartRowView, SettingRowView } from "./rows.ts";
 import { matchesWhen } from "./sentence.ts";
@@ -15,7 +15,6 @@ const words = {
   choice: ["更新带来了下面的选择。", "The update brings this choice."],
   paletteOne: ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."],
   palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
-  guide: ["可以先{guide}；以后在命令面板里输入 Orbit，就能找到全部功能。", "{guide}, or find everything later in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
 } satisfies Record<string, Words>;
 
@@ -54,7 +53,7 @@ const FirstPage = component({
   id: "config-first-page",
   name: ["首页", "First page"],
   purpose: ["第一次启动时，用几句话说清 Orbit 设成了什么样。", "Says in a few sentences how Orbit is set when it starts for the first time."],
-  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), guide: s.own<() => MenuLine | undefined>(), onDone: s.act() },
+  props: { stay: s.own<SettingsStay>(), lines: s.own<readonly Line[]>(), intro: s.words(), ways: s.own<() => readonly MenuLine[]>(), onDone: s.act() },
   words: {},
   role: "group",
   keys: [],
@@ -67,16 +66,16 @@ const FirstPage = component({
     for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
     onDone();
   };
-  return ({ stay, lines, intro, ways, guide, onDone }) => {
-    const open = ways(), steps = guide(), leave = ({ icon = "circle", label, onPress }: MenuLine, key: string) =>
-      h(UnfoldingAction, { key, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } });
+  return ({ stay, lines, intro, ways, onDone }) => {
+    const open = ways();
     return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
       h(SettingIntro, { text: intro }),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })
         : h(PartRowView, { key: line.id, part: line.part, stay, offers })),
-      open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(line => leave(line, line.id))),
-      steps ? sentence(words.guide, { guide: leave(steps, "guide") }) : open.length > 0 && h(SettingIntro, { key: "palette", text: paletteWords(open.length) }));
+      open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
+        h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
+      open.length > 0 && h(SettingIntro, { key: "palette", text: paletteWords(open.length) }));
   };
 });
 
@@ -95,7 +94,7 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), guide: () => again ? undefined : ui.lines("config.start")[0], intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
+    draw: form => h(FirstPage, { stay, lines: untold, ways: () => ui.lines("ribbon"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
     onClose: reason => {
       if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
     },

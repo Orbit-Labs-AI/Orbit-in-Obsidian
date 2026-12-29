@@ -48,7 +48,7 @@ export const firstSteps = give(guideTop, {
 });
 /** Offered on the page with which Orbit starts for the first time. */
 export const startWay = way("menu", openGuide, {
-  id: "system.start-guide", at: "config.start", icon: "book-open", name: { zh: "跟着指南走几步", en: "take the first steps in the guide" },
+  id: "system.start-guide", at: "config.start", icon: "book-open", name: { zh: "看看第一步怎么走", en: "Take the first steps" },
 });
 
 export const guideContract = {

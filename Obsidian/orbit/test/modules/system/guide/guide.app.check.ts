@@ -33,7 +33,7 @@ async function reloaded(change: () => Promise<unknown>) {
     if (await hand.run(before => performance.timeOrigin !== before && !!(window as any).app?.plugins?.plugins?.orbit?.running, before).catch(() => false)) return;
   throw new Error("Obsidian did not come back");
 }
-const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.trim() === name);
+const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.trim().split("\n").at(-1) === name);
 const press = (label: string, name: string) => hand.reach(label, row, name);
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === title);
@@ -58,7 +58,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("the page closes and the guide opens", words => !document.querySelector(".orbit-dialog") && document.body.innerText.includes(words), progress(0));
 }, [
   ["somebody new finds four open steps above the first page of the guide", async () => {
-    assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].map(one => one.innerText.trim())), ["task", "comment", "setting", "tour"].map(step));
+    assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].map(one => one.innerText.trim().split("\n"))), ["task", "comment", "setting", "tour"].map(id => [two("待完成", "To do"), step(id)]));
     assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure")!.innerText), OF_A_TEAM);
     await picture("2-guide-new");
   }],
@@ -118,7 +118,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await inGuide();
     await hand.until("three of four", shows, progress(3));
     const goOn = two("继续熟悉界面", "Go on looking around");
-    if (!await hand.run(name => [...document.querySelectorAll<HTMLElement>(".orbit-list-name")].some(one => one.getClientRects().length && one.innerText.trim() === name), goOn)) await hand.reach("the folded steps", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure button"));
+    if (!await hand.run(name => [...document.querySelectorAll<HTMLElement>(".orbit-list-name")].some(one => one.getClientRects().length && one.innerText.trim().split("\n").at(-1) === name), goOn)) await hand.reach("the folded steps", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure button"));
     await hand.until("the tour can go on", shows, goOn);
     await picture("11-guide-again");
     await press("go on", goOn);
