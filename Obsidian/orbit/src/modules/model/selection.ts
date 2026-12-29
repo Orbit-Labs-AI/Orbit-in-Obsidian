@@ -1,12 +1,15 @@
-import type { Catalogue, ChatModel, ThinkingLevel } from "../../contracts/door.ts";
-import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
+import type { Catalogue, ChatModel, ModelApi, ThinkingLevel } from "../../contracts/door.ts";
+import { accountFacts, type AccountFacts, type Blocked, type Work } from "../../contracts/model.ts";
 import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
+import { ownRoute } from "../../shared/model/own-routes.ts";
 import type { ProviderRoute } from "../../shared/model/routes.ts";
+import { isOwn } from "../../shared/model/server.ts";
+import { ownAccount, withOwn, type Server } from "./own.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
-export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
+export interface Wanted { readonly work?: Work | null | undefined; readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
   readonly form: Surroundings["form"];
   readonly catalogue: Catalogue;
@@ -14,12 +17,15 @@ export interface Facts {
   readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
+  readonly servers: readonly Server[];
   readonly longest: number;
 }
 export interface Plan {
+  readonly work: Work;
   readonly model: ChatModel;
-  readonly route: ProviderRoute;
-  readonly level: ThinkingLevel;
+  readonly route: ProviderRoute<ModelApi>;
+  /** Null for what search asks, which doesn't think. */
+  readonly level: ThinkingLevel | null;
   /** The most tokens of one answer with its thinking, or null where the model decides. */
   readonly answer: number | null;
   readonly payer: AccountFacts;
@@ -32,6 +38,7 @@ export interface Plan {
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
 export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
+export const onlyOnComputer = blockedBy("not-on-phone", "自己的模型服务要在电脑上使用，手机和平板上请换一个模型。", "A model server of your own is used on a computer. On a phone or tablet, choose another model.");
 export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
 
 const MAX_ACCOUNTS = 100;
@@ -105,31 +112,36 @@ export function dearestOf({ tiers = [], ...cost }: ChatModel["cost"]) {
   };
 }
 
-export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
+/** Who pays at a provider. A server of the person's own that takes no key needs no account, and nothing has to be chosen for it. */
+export function payerAtProvider({ accounts, payers, servers }: Pick<Facts, "accounts" | "payers" | "servers">, provider: string, at: string): AccountFacts | Blocked {
+  const free = servers.find(one => one.key === provider && !one.keyed);
+  if (free) return ownAccount(free);
   const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
+  if ("why" in verified) return verified;
+  const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, payers), payer = theirs.find(one => one.account === used?.account);
+  if (payer) return stateOf(payer) ?? payer;
+  if (used) return theirs.length
+    ? blockedBy("account-gone", `“${used.label}”已经移除。请选择在 ${at} 改用哪个账号。`, `“${used.label}” was removed. Choose which account to use at ${at}.`)
+    : blockedBy("account-gone", `“${used.label}”已经移除，这台设备在 ${at} 没有别的账号了。`, `“${used.label}” was removed, and this device has no other account at ${at}.`);
+  return theirs.length
+    ? blockedBy("which-account", `还没有选定在 ${at} 用哪个账号付费。`, `No account has been chosen to pay at ${at} yet.`)
+    : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
+}
+
+export function selection(facts: Facts) {
+  const { form, routes, choice, servers, longest } = facts, catalogue = withOwn(facts.catalogue, servers);
   const offered = catalogue.providers.flatMap(({ models }) => models).filter(({ api }) => form === "computer" || api !== "bedrock-converse-stream");
   const names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
-  const payerOf = (provider: string): AccountFacts | Blocked => {
-    if ("why" in verified) return verified;
-    const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
-    const payer = theirs.find(one => one.account === used?.account);
-    if (payer) return stateOf(payer) ?? payer;
-    if (used) return theirs.length
-      ? blockedBy("account-gone", `“${used.label}”已经移除。请选择在 ${at} 改用哪个账号。`, `“${used.label}” was removed. Choose which account to use at ${at}.`)
-      : blockedBy("account-gone", `“${used.label}”已经移除，这台设备在 ${at} 没有别的账号了。`, `“${used.label}” was removed, and this device has no other account at ${at}.`);
-    return theirs.length
-      ? blockedBy("which-account", `还没有选定在 ${at} 用哪个账号付费。`, `No account has been chosen to pay at ${at} yet.`)
-      : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
-  };
-
   const planFor = (model: ChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
-    const route = routes.find(one => one.provider === model.provider && one.api === model.api && one.methods.includes("api-key")), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
+    const own = servers.find(({ key }) => key === model.provider);
+    if (own && form !== "computer") return onlyOnComputer;
+    const route = own ? ownRoute(own.address) : routes.find(one => one.provider === model.provider && one.api === model.api && one.methods.includes("api-key")), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
     if (!route || !model.maxTokens) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
     }
-    const payer = payerOf(model.provider);
+    const payer = payerAtProvider(facts, model.provider, providerName);
     if ("why" in payer) return payer;
     const level = wanted === undefined ? levels.includes("off") ? "off" : levels[0] : levels.find(one => one === wanted);
     if (!level) return lacks("unsupported-thinking-level");
@@ -144,7 +156,7 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
           `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
         : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }
-    return { model, route, level, answer, payer, providerName, destination: route.address(model.id), pictures, bytes };
+    return { work: "answers", model, route, level, answer, payer, providerName, destination: route.address(model.id), pictures, bytes };
   };
 
   return {
@@ -152,7 +164,9 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       const id = wanted.model ?? choice?.model;
       if (id === undefined) return blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.");
       const model = offered.find(one => idOf(one) === id), name = choice?.model === id ? choice.name : id;
-      if (!model) return blockedBy("model-gone", `${name} 不在模型目录里。`, `${name} isn't in the list of models.`);
+      if (!model) return isOwn(id)
+        ? blockedBy("model-gone", `你的模型服务里没有 ${name} 了。`, `${name} is no longer among your model servers.`)
+        : blockedBy("model-gone", `${name} 不在模型目录里。`, `${name} isn't in the list of models.`);
       const levels = model.supportedThinkingLevels, level = wanted.level ?? (choice?.model === id ? choice.level ?? undefined : undefined) ?? (levels.length === 1 ? levels[0] : undefined);
       const plan = planFor(model, wanted, level);
       if (level === undefined && !("why" in plan)) return blockedBy("no-level", `还没有为 ${model.name} 选择思考档位。`, `No thinking level has been chosen for ${model.name} yet.`);

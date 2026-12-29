@@ -3,7 +3,8 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import type { ModelRoute, WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
 import type { WorkerRefusalReason } from "../../shared/model/exchange.ts";
 import { mostBytes } from "../../shared/model/routes.ts";
-import { drivers, resolveRouteModel } from "./providers.ts";
+import { isOwn } from "../../shared/model/server.ts";
+import { driverFor, resolveRouteModel } from "./providers.ts";
 
 const utf8 = new TextEncoder();
 const VALID_METHODS: ReadonlySet<string> = new Set<WorkerModelMethod>(["api-key", "plan", "none"]);
@@ -27,7 +28,7 @@ function isCleanToken(value: unknown): value is string {
 export function validateSubmitRoute(callModel: string, text: string, raw: unknown): RouteValidation {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "invalid" };
   const candidate = raw as Record<string, unknown>;
-  const { handle, model, level, longest, method } = candidate;
+  const { handle, model, level, longest, method, own } = candidate;
   if (!isCleanToken(handle) || typeof model !== "string" || model !== callModel) {
     return { ok: false, reason: "invalid" };
   }
@@ -45,8 +46,11 @@ export function validateSubmitRoute(callModel: string, text: string, raw: unknow
     return { ok: false, reason: "invalid" };
   }
 
-  const to = drivers.get(provider)?.route, piModel = resolveRouteModel(provider, modelId);
+  const to = driverFor(provider)?.route, window = typeof own === "object" && own !== null && "window" in own ? own.window : undefined;
   if (!to) return { ok: false, reason: "unsupported-provider" };
+  if (isOwn(provider) ? typeof window !== "number" : own !== undefined) return { ok: false, reason: "invalid" };
+  const route: ModelRoute = { handle, model, level, longest, method: method as WorkerModelMethod, ...(typeof window === "number" && { own: { window } }) };
+  const piModel = resolveRouteModel(provider, modelId, route);
   if (!piModel) return { ok: false, reason: "unsupported-model" };
   if (!to.methods.includes(method as WorkerModelMethod)) return { ok: false, reason: "unsupported-method" };
 
@@ -67,7 +71,7 @@ export function validateSubmitRoute(callModel: string, text: string, raw: unknow
 
   return {
     ok: true,
-    route: { handle, model, level, longest, method: method as WorkerModelMethod },
+    route,
     provider,
     modelId,
     api: to.api,

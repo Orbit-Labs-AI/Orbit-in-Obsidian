@@ -4,7 +4,7 @@ import type { ExchangeEvidence, ExchangeUsage, WorkerStreamReply } from "../../c
 import { STREAM_WINDOW_BYTES, type RouteFailureReason } from "../../shared/model/exchange.ts";
 import { outgoing } from "../../shared/model/routes.ts";
 import type { Route, Send } from "./protocol.ts";
-import { drivers } from "./providers.ts";
+import { driverFor } from "./providers.ts";
 import { validateSubmitRoute } from "./route.ts";
 import { noUsage } from "./usage.ts";
 
@@ -91,7 +91,7 @@ export function createRoutedStream(
   if (!checked.ok) {
     throw new Error(`Invalid active route: ${checked.reason}`);
   }
-  const { route: to, placeholderApiKey, streamSimple, strip, Usage } = drivers.get(checked.provider)!;
+  const { route: to, placeholderApiKey, streamSimple, strip, Usage } = driverFor(checked.provider)!;
   const { model, route, api, maxRequestBytes } = checked, { longest } = route;
   const observer = new Usage();
   const controller = new AbortController();

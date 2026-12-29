@@ -369,3 +369,22 @@ export class OpenAIUsage extends UsageObserver {
     }
   }
 }
+
+const completionsHasOutput = ({ choices }: Part): boolean => Array.isArray(choices) && choices.some(choice => isRecord(choice) && isRecord(choice.delta)
+  && (hasText(choice.delta.content) || hasText(choice.delta.reasoning_content) || hasText(choice.delta.reasoning) || Array.isArray(choice.delta.tool_calls) && choice.delta.tool_calls.length > 0));
+
+/** The counts come once, after the last words. */
+export class CompletionsUsage extends UsageObserver {
+  protected read(event: Part): void {
+    const usage = this.countsIn(event.usage);
+    if (!usage) {
+      if (completionsHasOutput(event)) this.stale = true;
+      return;
+    }
+    const input = this.detailsIn(usage.prompt_tokens_details), output = this.detailsIn(usage.completion_tokens_details);
+    this.record({
+      input: optCount(usage.prompt_tokens), reread: optCount(input.cached_tokens), cacheWrite: optCount(input.cache_write_tokens),
+      written: optCount(usage.completion_tokens), thinking: optCount(output.reasoning_tokens), total: optCount(usage.total_tokens),
+    }, true);
+  }
+}

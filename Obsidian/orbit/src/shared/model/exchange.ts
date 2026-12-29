@@ -69,6 +69,7 @@ export function sameModelRoute(left: ModelRoute | undefined, right: ModelRoute |
     left.model === right.model &&
     left.level === right.level &&
     left.longest === right.longest &&
-    left.method === right.method
+    left.method === right.method &&
+    left.own?.window === right.own?.window
   );
 }

@@ -101,7 +101,7 @@ test("the worker's list carries the levels, pictures and answer limit of a real 
     !supportedThinkingLevels.includes("off") && inputLimits?.images?.maxPerRequest);
   assert.ok(model);
   const plan = (wanted: Wanted, longest = 0) =>
-    selection({ form: "phone", catalogue: snapshot, routes, accounts, choice: undefined, payers: accounts, longest })
+    selection({ form: "phone", catalogue: snapshot, routes, accounts, choice: undefined, payers: accounts, servers: [], longest })
       .plan({ model: `anthropic/${model.id}`, level: "high", ...wanted });
   const refused = (wanted: Wanted) => { const found = plan(wanted); return "why" in found ? found.why : undefined; };
   const answer = (longest: number) => { const found = plan({}, longest); return "why" in found ? found.why : found.answer; };

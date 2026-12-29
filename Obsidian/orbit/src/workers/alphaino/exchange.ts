@@ -37,7 +37,7 @@ export class Exchange {
 
   models(): Models {
     return {
-      getModel: resolveRouteModel,
+      getModel: (provider, id) => resolveRouteModel(provider, id, this.call?.route),
       streamSimple: this.stream,
       completeSimple: (model, context, options) => this.stream(model, context, options).result(),
       getProviders: unavailable, getProvider: unavailable, getModels: unavailable,

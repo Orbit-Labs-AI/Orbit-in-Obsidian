@@ -1,14 +1,16 @@
-import type { ChatModel, WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
+import type { ChatModel, ModelApi, WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
 
-type Part = Readonly<Record<string, unknown>>;
+export type Part = Readonly<Record<string, unknown>>;
 type Thinker = Pick<ChatModel, "reasoning" | "supportedThinkingLevels">;
 interface Asked { readonly asked: number; readonly least: number }
 
 /** How requests go to one provider. The door and the worker both read it here, so whatever one lets out the other takes. */
-export interface ProviderRoute {
+export interface ProviderRoute<Api extends ModelApi = WorkerModelApi> {
   readonly provider: string;
   readonly name: string;
-  readonly api: WorkerModelApi;
+  readonly api: Api;
+  /** It answers with one whole JSON text instead of a stream of events. */
+  readonly whole?: true;
   readonly methods: readonly WorkerModelMethod[];
   /** The only headers of the worker that go along. */
   readonly headers: readonly string[];
@@ -22,11 +24,11 @@ export interface ProviderRoute {
   cut(body: Part, longest: number): Part;
 }
 
-const isPart = (value: unknown): value is Part => typeof value === "object" && value !== null && !Array.isArray(value);
+export const isPart = (value: unknown): value is Part => typeof value === "object" && value !== null && !Array.isArray(value);
 const partOf = (value: unknown): Part => isPart(value) ? value : {};
-const only = (value: unknown, names: readonly string[]): value is Part => isPart(value) && Object.keys(value).every(name => names.includes(name));
-const listOf = (value: unknown, fits: (one: unknown) => boolean): boolean => Array.isArray(value) && value.every(fits);
-const wholeAtLeast = (value: unknown, min: number): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+export const only = (value: unknown, names: readonly string[]): value is Part => isPart(value) && Object.keys(value).every(name => names.includes(name));
+export const listOf = (value: unknown, fits: (one: unknown) => boolean): boolean => Array.isArray(value) && value.every(fits);
+export const wholeAtLeast = (value: unknown, min: number): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
 const thinks = (level: string | null): boolean => level !== null && level !== "off";
 
 const WORDS_BESIDE_THINKING = 1_024, SHORTEST_THINKING = 512;
@@ -111,7 +113,7 @@ export const mostBytes = ({ inputLimits }: { readonly inputLimits?: { readonly m
 export interface Outgoing extends Asked { within(longest: number): string }
 
 /** The request in a text, if it is one that may leave for this model. */
-export function outgoing(route: ProviderRoute, text: string, model: string): Outgoing | null {
+export function outgoing(route: ProviderRoute<ModelApi>, text: string, model: string): Outgoing | null {
   let body: unknown;
   try { body = JSON.parse(text); }
   catch { return null; }
