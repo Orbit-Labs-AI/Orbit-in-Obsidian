@@ -11,7 +11,7 @@ export const features = [
     id: "context.freshness",
     zh: "核对来源版本变化与缺失",
     en: "Detect changed and missing context sources",
-    what: "Checks the version of the live note, including unsaved edits, or the revision of a record or thread, and reports changed, missing and ambiguous passages.",
+    what: "Checks live notes, records and threads for changes, including unsaved edits. While writing the answer, it still checks permissions and the sharing scope of every source.",
   },
   {
     id: "context.pack",

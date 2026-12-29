@@ -46,7 +46,9 @@
 @import "./parts/step-rows/step-rows.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
+@import "./ties.css";
 @import "./parts/dependency-graph/dependency-graph.css";
+@import "./parts/plane/plane.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
@@ -72,3 +74,4 @@
 @import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";
 @import "../modules/system/guide/styles.css";
+@import "../modules/component/styles.css";

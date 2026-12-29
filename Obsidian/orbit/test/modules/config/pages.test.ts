@@ -38,6 +38,24 @@ describe("config settings pages in Chrome", () => {
     return screen;
   };
 
+  const waitForText = (screen: Screen, text: string, timeoutMs = 5000) => screen.run((needle: string, limit: number) => new Promise<void>((resolve, reject) => {
+    if (document.body.textContent?.includes(needle)) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      reject(new Error(`timed out waiting for ${JSON.stringify(needle)}`));
+    }, limit);
+    const observer = new MutationObserver(() => {
+      if (!document.body.textContent?.includes(needle)) return;
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }), text, timeoutMs);
+
   test("renders all 3 group shapes, all 5 setting types, parts, loading delay, and error isolation", async () => {
     const screen = await openBlank();
     try {
@@ -62,7 +80,9 @@ describe("config settings pages in Chrome", () => {
           "notify.mentions",
           "notify.tasks",
         ]);
-        const parts = harness.createSampleParts({ slowMs: 420, broken: true });
+        let finishSlow!: () => void;
+        const slow = new Promise<void>(done => { finishSlow = done; });
+        const parts = harness.createSampleParts({ slow, broken: true });
         const standin = harness.createBrowserStandin({
           workspace: { kind: "team", name: "Coastal birds", role: "maintainer" },
           form: "computer",
@@ -84,7 +104,7 @@ describe("config settings pages in Chrome", () => {
         box.id = "cfg-stage";
         box.style.cssText = "max-width:680px;margin:0 auto;padding:16px;";
         document.body.append(box);
-        Object.assign(window, { cfg: { standin, pages, box, stop: null as (() => void) | null } });
+        Object.assign(window, { cfg: { standin, pages, box, finishSlow, stop: null as (() => void) | null } });
         (window as any).cfg.openPage = (id: string) => {
           (window as any).cfg.stop?.();
           const p = pages.find((x: any) => x.id === id);
@@ -157,20 +177,28 @@ describe("config settings pages in Chrome", () => {
       await screen.rest(200);
 
       await screen.run(() => { (window as any).cfg.openPage("sync"); });
-      await screen.rest(360);
+      await waitForText(screen, "正在加载…");
       const syncStateMid = await screen.run(() => ({
         todo: document.querySelector(".orbit-setting-todo")?.textContent ?? "",
         item: document.querySelector(".orbit-setting-item")?.textContent ?? "",
         loading: document.body.textContent?.includes("正在加载…") ?? false,
         broken: document.body.textContent?.includes("这一部分暂时无法显示。") ?? false,
+        ready: document.body.textContent?.includes("远程状态已就绪。") ?? false,
       }));
       assert.ok(syncStateMid.todo.includes("同步所有其他文件类型"));
       assert.ok(syncStateMid.item.includes("MacBook Pro"));
       assert.equal(syncStateMid.loading, true);
       assert.equal(syncStateMid.broken, true);
+      assert.equal(syncStateMid.ready, false);
 
-      await screen.rest(220);
-      assert.equal(await screen.run(() => document.body.textContent?.includes("远程状态已就绪。")), true);
+      await screen.run(() => { (window as any).cfg.finishSlow(); });
+      await waitForText(screen, "远程状态已就绪。");
+      const syncStateReady = await screen.run(() => ({
+        loading: document.body.textContent?.includes("正在加载…") ?? false,
+        ready: document.body.textContent?.includes("远程状态已就绪。") ?? false,
+      }));
+      assert.equal(syncStateReady.loading, false);
+      assert.equal(syncStateReady.ready, true);
 
       await screen.click(await screen.at(".orbit-setting-todo button"));
       await screen.rest(40);

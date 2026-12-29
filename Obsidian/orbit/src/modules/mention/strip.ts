@@ -6,6 +6,7 @@ import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, m
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import type { Offers } from "./offers.ts";
+import { remoteWords } from "./question.ts";
 import { words } from "./words.ts";
 
 export interface Model { readonly model: string; readonly name: string; readonly provider: string; readonly providerName: string; readonly levels: readonly string[]; readonly blocked: Words | null }
@@ -32,7 +33,7 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
     if (choice?.target.to !== "agent") continue;
-    const key = addressKey(choice.target), had = all.get(key), how = asked.has(key) ? "asked" : had?.how === "lost" || dropped.includes(pick) ? "lost" : "named";
+    const key = addressKey(choice.target), had = all.get(key), how = had?.how === "lost" || dropped.includes(pick) ? "lost" : asked.has(key) ? "asked" : "named";
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }
@@ -84,6 +85,7 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     const leave = change && h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) });
     if (!can && change) return h(ActionRow, { key, label }, sentence(words.stuck, who, "side"), leave);
     const reading = offers.of(agent, choice.wish).value, runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
+    if (reading && "remote" in reading) return h(ActionRow, { key, label }, sentence(remoteWords(reading), {}, "side"), leave);
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));
