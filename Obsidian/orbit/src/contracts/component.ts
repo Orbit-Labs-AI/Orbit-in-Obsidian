@@ -125,8 +125,11 @@ export interface Bound { readonly act: Act; readonly name: Words; readonly asked
 export interface Want {
   readonly ask?: { readonly read: Operation; readonly with: Json };
   readonly table?: TableSource;
+  /** The headings of this note. */
+  readonly headings?: true;
 }
-export interface Got<D> { readonly answer: D; readonly table: CellTable | null; readonly bound?: Bound | null }
+export interface NoteHeading { readonly text: string; readonly level: number; readonly line: number }
+export interface Got<D> { readonly answer: D; readonly table: CellTable | null; readonly headings?: readonly NoteHeading[]; readonly bound?: Bound | null }
 
 export interface KindData {
   readonly name: string;
@@ -376,14 +379,21 @@ export const blockDrafts = collection({
   },
 });
 export const keepDraft = operation({
-  id: "component.keep-draft", feature: "component.drafts", does: "write", silent: true, agent: "never",
+  id: "component.keep-draft", feature: "component.drafts", does: "write", silent: true, agent: "may",
   name: { zh: "保留没填完的表单", en: "Keep a half-filled form" },
-  what: { zh: "把笔记里一张表单填了一半的内容留在这台设备上；写进笔记或不要了就清掉。", en: "Keeps on this device what was typed into a form of a note, until it is sent or dropped." },
-  input: either(
-    shape({ draft: text(80), note: text(1_100), asks: text(80), block: orNull(place({ zh: "表单的位置", en: "Place of the form" })), table: orNull(place({ zh: "表格的位置", en: "Place of the table" })), values: filled }),
-    shape({ drop: text(80, { zh: "不要的那一份", en: "The one to drop" }) }),
-  ),
-  writes: [writes(blockDrafts, { create: true, delete: true, fields: ["note", "asks", "block", "table", "values", "at"] })],
+  what: { zh: "把笔记里一张表单填了一半的内容留在这台设备上。", en: "Keeps on this device what was typed into a form of a note." },
+  input: shape({
+    draft: text(80, { zh: "哪一份", en: "Which one" }), note: text(1_100, { zh: "表单在哪篇笔记", en: "The note of the form" }), asks: text(80, { zh: "表单问的是哪些问题", en: "Which questions the form asks" }),
+    block: orNull(place({ zh: "表单的位置", en: "Place of the form" })), table: orNull(place({ zh: "表格的位置", en: "Place of the table" })), values: filled,
+  }),
+  writes: [writes(blockDrafts, { create: true, fields: ["note", "asks", "block", "table", "values", "at"] })],
+});
+export const dropDraft = operation({
+  id: "component.drop-draft", feature: "component.drafts", does: "write", silent: true, agent: "may",
+  name: { zh: "清掉没填完的表单", en: "Drop a half-filled form" },
+  what: { zh: "从这台设备上清掉一份没填完的表单。", en: "Drops a half-filled form from this device." },
+  input: shape({ draft: text(80, { zh: "哪一份", en: "Which one" }) }),
+  writes: [writes(blockDrafts, { delete: true })],
 });
 
 const surface = { icon: "blocks" } as const;
@@ -398,7 +408,7 @@ export const componentModule = contract({
   name: { zh: "组件框架", en: "Component framework" },
   what: { zh: "把笔记里的几行文字变成能看、能点、能填的内容。", en: "Turns a few lines in a note into something to look at, press and fill in." },
   collections: [blockDrafts],
-  operations: { addRow, checkBlocks, getBlock, keepDraft, listKinds },
+  operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds },
   points: [kinds, acts, nameSources],
   gives: [addRowAct, choiceFence, decisionFence, orbitFence],
   skill: {
