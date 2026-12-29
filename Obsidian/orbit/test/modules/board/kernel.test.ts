@@ -152,6 +152,37 @@ test("a day that two people have set apart from each other is marked on the row,
   deepStrictEqual(lines(), [null, null])
 })
 
+test("two devices drop different rows into the same gap offline; both remain there after a restart", { tags: ["board.order"] }, async () => {
+  const { world, desks, meet, ada, bob, key: first } = await apart()
+  const add = async (title: string) => (await world.finish(ada.orbit.me.call(createTask, { title }))).out.tasks[0]!
+  const second = await add("Second"), left = await add("Left"), right = await add("Right")
+  await meet()
+  const anchors = (orbit: Orbit) => [first, second].map(key => orbit.me.get(tasks, key)!.$.revision)
+  const original = anchors(ada.orbit)
+  const place = async (orbit: Orbit, key: TaskKey) => {
+    const ctrl = new AbortController(), stops: (() => void)[] = []
+    try {
+      const board = boardOn(orbit, orbit.me, ctrl.signal, stops, { view: { layout: "list", group: null, order: [{ field: "rank" }] } }), rows = new Rows(board)
+      await world.run()
+      const at = (id: TaskKey) => rows.items().find(one => one.id === id)!
+      await world.finish(Promise.resolve(rows.moves.onMove(at(key), { at: "between", before: at(second).key, after: null }, {} as Event)))
+    } finally { ctrl.abort(); for (const stop of stops) stop() }
+  }
+  await place(ada.orbit, left)
+  await place(bob.orbit, right)
+  await meet()
+  for (const { device } of desks) {
+    await device.close()
+    const orbit = await device.open()
+    await world.finish(orbit.part("board").start())
+    const rank = (key: TaskKey) => orbit.me.get(tasks, key)!.rank
+    deepStrictEqual(anchors(orbit), original)
+    ok(rank(left) !== rank(right))
+    for (const key of [left, right]) ok(rank(first) < rank(key) && rank(key) < rank(second))
+    await device.close()
+  }
+})
+
 test("two people apart: one moves a card, the other renames it; both hold, and the Undo of the move leaves the new name", async () => {
   const { world, desks, meet, ada, bob, key } = await apart()
   const move = dropOf({ key, status: "todo" }, { status: "in-progress", priority: "high" })
@@ -424,5 +455,9 @@ test("a row goes between two others, below another, to another person and into a
     deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
+    await world.finish(me.call(updateTask, { tasks: [b], set: { prerequisites: { add: [a] } } }))
+    await world.run()
+    const blocked = moves.means(at(b), { at: "onto", id: at(a).key })
+    ok("refused" in blocked && blocked.refused[1] === moveTask.refuses!["circle"]!.en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }
 })

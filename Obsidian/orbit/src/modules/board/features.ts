@@ -28,7 +28,7 @@ export const features = [
   {"id":"board.many","zh":"一次修改多项","en":"Change several at once","what":"Several rows or cards are chosen and changed in one act; those that were refused are named with the reason, and one Undo takes back the rest."},
   {"id":"board.menu","zh":"条目菜单","en":"Menu of a row","what":"What can be done with a task, from a visible sign at its row or card."},
   {"id":"board.narrow","zh":"在窄处","en":"In a narrow place","what":"Below 510 px facts stand below the title, and one column at a time is shown with the others as tabs above it."},
-  {"id":"board.nest","zh":"拖成子任务","en":"Drop onto a task to nest it","what":"The middle half of a row nests a task; dropping beside it uses that row’s parent. While levels are off only the menu offers it."},
+  {"id":"board.nest","zh":"拖成子任务","en":"Drop onto a task to nest it","what":"The middle half of a row nests a task unless it would wait for itself; dropping beside it uses that row’s parent. While levels are off only the menu offers it."},
   {"id":"board.open","zh":"打开看板","en":"Open the board","what":"A tab in the main area that opens as it was left, the first time with Today.","solo":"changed: his own tasks and those of his agents"},
   {"id":"board.order","zh":"手动排序","en":"Order by hand","what":"Drag between rows or use Alt with an arrow key to set the place of one task. Switching to manual order and the move undo together."},
   {"id":"board.progress","zh":"完成进度","en":"Progress","what":"Show completed out of all tasks in the filtered view as numbers and a bar. Each project also shows its total done and overdue, even when those tasks are hidden."},

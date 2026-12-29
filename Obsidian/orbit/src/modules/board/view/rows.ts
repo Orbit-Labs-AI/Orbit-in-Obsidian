@@ -39,12 +39,12 @@ export class Rows {
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
-  after = ({ item }: Row): Child => {
+  after = ({ item }: Row) => {
     const { repeat, due } = item.row
-    const progress = item.subtasks.all ? sentence(fill(words.children, item.subtasks), {}) : null
+    const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
     if (!repeat) return progress
     const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
-    return [progress, h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)

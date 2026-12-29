@@ -36,15 +36,31 @@ step("the command opens the board in a tab, and the first task is one line and E
   await until("the first task", async () => (await all()).length === 1)
   await hand.until("it stands on the page", shows, "Print the guide")
 })
-step("a subtask and a task that waits stand in the list with their place and what they wait for", async () => {
+step("a subtask and a second task stand in the list at their levels", async () => {
   const { key } = await one("Print the guide")
   await call("task.create", { title: "Check the maps", parent: key })
-  const { tasks } = await call("task.create", { title: "Send it out" }) as { tasks: string[] }
-  await call("task.update", { tasks, set: { prerequisites: { add: [key] } } })
+  await call("task.create", { title: "Send it out" })
   await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
   await hand.until("all three", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 3)
   assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Check the maps"))!.getAttribute("aria-level")), "3")
   await hand.picture("list")
+})
+step("Alt+Right nests the next task and Undo restores the two roots", async () => {
+  const selector = ".orbit-list-line[data-kind=row]"
+  const before = await hand.run((selector: string) => {
+    const roots = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getAttribute("aria-level") === "2")
+    roots[1]!.focus()
+    return roots[1]!.dataset.id
+  }, selector)
+  await hand.until("focus on the task", (id: string) => (document.activeElement as HTMLElement)?.dataset.id === id, before!)
+  await hand.key("ArrowRight", "ArrowRight", 39, 1)
+  await hand.until("the focused task is indented", (id: string) => (document.activeElement as HTMLElement)?.dataset.id === id && document.activeElement?.getAttribute("aria-level") === "3", before!)
+  await hand.picture("order")
+  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await hand.until("both roots again", (selector: string) => document.querySelectorAll(selector + '[aria-level="2"]').length === 2, selector)
+  assert.equal(await hand.run((selector: string) => document.querySelectorAll(selector).length, selector), 3)
+  await call("task.update", { tasks: [(await one("Send it out")).key], set: { prerequisites: { add: [(await one("Print the guide")).key] } } })
+  await hand.until("the prerequisite", () => /Waits for|等待/.test(document.querySelector(".orbit-list")!.textContent!))
 })
 step("the state changes at the word in the row, and Undo in the last line takes it back", async () => {
   await word("Check the maps", /Todo|待处理/)

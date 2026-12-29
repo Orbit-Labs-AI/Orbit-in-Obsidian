@@ -262,7 +262,24 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual((await page.get("print")).parent, null)
   }))
 
-  test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names the open subtasks first", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
+  test("dragging near the edge scrolls 2,000 tasks with the source off screen; Escape writes nothing", { timeout: 55_000, tags: ["board.order"] }, () => stand({ data: "2000", team: true, lang: "en", view: { layout: "list", group: null, order: [{ field: "rank" }] } }, async page => {
+    const { screen } = page
+    const target = await screen.run(() => {
+      const list = document.querySelector(".orbit-page-body")!.getBoundingClientRect()
+      const line = document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!
+      const id = [...board.keys].find(([, key]) => line.dataset.id!.endsWith(key))![0]
+      return { id, edge: { x: list.left + list.width / 3, y: list.bottom - 12 } }
+    })
+    const before = await page.get(target.id)
+    await screen.drag(await screen.at(".orbit-list-line[data-kind=row] .orbit-list-words"), target.edge, { drop: false })
+    await page.until("rows under a stationary pointer keep changing", () => document.querySelector(".orbit-page-body")!.scrollTop > 1000)
+    ok(await screen.run(() => document.querySelectorAll(".orbit-list-line").length < 100 && !!document.querySelector("[data-landing]")))
+    await screen.key("Escape")
+    await screen.mouse("mouseReleased", target.edge)
+    deepStrictEqual(await page.get(target.id), before)
+  }))
+
+  test("a card is dragged into another column in one act and Undo in the foot brings it back; Done names and closes open subtasks in that same act", { timeout: 40_000, tags: ["board.layout-lanes"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "columns" } }, async page => {
     const name = (id: string) => `${lineOf(page.key(id))} .orbit-columns-name`, middle = async (id: string) => { await page.screen.at(name(id)); await page.screen.rest(200); return page.screen.at(name(id)) }, lane = (name: string) => page.screen.run((name: string) => { const box = document.querySelector(`[data-lane="${name}"]`)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + Math.min(box.height / 2, 200) } }, name)
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && !board.all().some(one => one.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`))![0])
     await page.screen.drag(await middle(id), await lane("in-progress"))
@@ -270,11 +287,15 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press("Undo", ".orbit-foot-line")
     await page.is(id, "status", "todo")
     const parent = "U-001"
+    const child = await page.screen.run((parent: string) => [...board.keys].find(([id]) => board.get(id).parent === parent && !["done", "canceled"].includes(board.get(id).status))![0], page.key(parent))
+    const was = await page.get(child)
     await page.screen.drag(await middle(parent), await lane("done"))
-    await page.until("the names of what is open below", () => document.querySelector(".orbit-layer")?.textContent?.includes("open subtasks"))
-    strictEqual((await page.get(parent)).status, "in-progress")
-    await page.press("Finish all", ".orbit-layer")
     await page.is(parent, "status", "done")
+    await page.is(child, "status", "done")
+    ok(await page.screen.run((title: string) => document.querySelector(".orbit-foot-line")?.textContent?.includes(title) && !document.querySelector(".orbit-layer .orbit-board-steps"), was.title))
+    await page.press("Undo", ".orbit-foot-line")
+    await page.is(parent, "status", "in-progress")
+    await page.is(child, "status", was.status)
   }))
 
   test("what is confirmed is what was shown: a subtask changed elsewhere in between keeps the question open and is named; then it goes through, and archiving says so too", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {

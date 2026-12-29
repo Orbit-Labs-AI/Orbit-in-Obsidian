@@ -9,12 +9,12 @@ import { valueOf, type Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { moveMenu } from "./move-menu.ts"
 import { byHand, placesOf } from "./places.ts"
-import { finishing } from "./change.ts"
 
 const words = {
   to: ["移到“{place}”", "Move to {place}"], along: ["移到“{place}”，连同 {n} 项未完成的子任务", "Move to {place}, together with {n} open subtasks"],
   below: ["成为“{title}”的子任务", "Subtask of {title}"],
   again: ["已切换到手动排序。再按一次即可移动。", "Switched to manual order. Press again to move."],
+  finished: ["已完成“{title}”和子任务：{names}", "Finished {title} and its subtasks: {names}"],
   before: ["已将“{title}”移到“{other}”前面", "Moved {title} before {other}"],
   after: ["已将“{title}”移到“{other}”后面", "Moved {title} after {other}"],
   nested: ["“{title}”已成为“{other}”的子任务", "{title} is now a subtask of {other}"],
@@ -80,7 +80,12 @@ function tooDeep(board: Board, item: Item, parent: TaskKey) {
 }
 
 function action(board: Board, item: Item, target: DropTarget, put: Drop, manual: boolean): Refused | Found {
-  if (put.parent && tooDeep(board, item, put.parent)) return { refused: "read-only", says: moveTask.refuses!["too-deep"] }
+  if (put.parent) {
+    const reason = board.tasks.peek()!.index.graph.relations.refusal("parent", put.parent, item.key)
+    if (reason?.code === "cycle" || reason?.code === "family") return { refused: "cycle", says: moveTask.refuses!["circle"] }
+    if (reason) return { refused: "read-only" }
+    if (tooDeep(board, item, put.parent)) return { refused: "read-only", says: moveTask.refuses!["too-deep"] }
+  }
   const along = put.status === "done" ? board.tasks.peek()!.openBelow(item.key) : []
   const doing = dropOf({ key: item.key, status: item.row.status }, put, along.map(one => one.key))
   if ("refused" in doing) return { refused: doing.refused }
@@ -127,15 +132,16 @@ export function movesOf(board: Board): Moves<Row> {
     async onMove(row, to, event) {
       const found = find(row, to), { key, item } = row
       if ("refused" in found) return toast(board.surface.ground, { key, text: reason(found), tone: "warn" })
-      if (found.along.length) return finishing(board, item)(board.from(key, event))
       const before = board.view.peek()
       const after = () => { if (board.view.peek().order === hand) board.set({ order: before.order }) }
       const anchor = to.at === "onto" ? to.id : to.at === "between" ? to.before ?? to.after : null
       const other = anchor && places.peek().itemOf(anchor)?.title
-      const said = other && (to.at === "between" || to.at === "onto")
+      const names = found.along.map(one => one.title)
+      const said = names.length ? () => fill(words.finished, { title: item.title, names: [names.join("、"), names.join(", ")] })
+        : other && (to.at === "between" || to.at === "onto")
         ? () => fill(to.at === "onto" ? words.nested : to.before ? words.before : words.after, { title: item.title, other })
         : found.state ? board.isNow(item) : board.isChanged(item)
-      const came = await board.act(item, () => asAct(found.doing, [item.row.$.revision]), event, said, {
+      const came = await board.act(item, () => asAct(found.doing, [item.row.$.revision, ...found.along.map(one => one.revision)]), event, said, {
         holds: current => current.$.revision === item.row.$.revision,
         ...found.manual && { after },
       })
