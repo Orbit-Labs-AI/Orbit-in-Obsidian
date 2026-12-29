@@ -114,8 +114,14 @@ class Repository extends Recorder {
 
   settings(signal?: AbortSignal, watch?: Set<string>) { return settings(this.#git, this.#gitDir, this.#commonDir, signal, watch); }
 
-  converted(paths: readonly string[], signal?: AbortSignal, source?: string) {
-    return converted(this.#git, paths, signal, source && oid(source, this.objectFormat));
+  converted(paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>) {
+    return converted(this.#git, paths, signal, source && oid(source, this.objectFormat), endings);
+  }
+
+  async normalizes(path: string, input: Uint8Array, signal: AbortSignal, source?: string) {
+    const env = source ? { GIT_ATTR_SOURCE: oid(source, this.objectFormat) } : {};
+    const stored = await this.#git.text(["hash-object", "--stdin", "--path=" + pathOf(path, true)], { signal, input, env });
+    return oid(stored, this.objectFormat) !== blobId(this.objectFormat, input);
   }
 
   get folder() { return this.#gitDir; }

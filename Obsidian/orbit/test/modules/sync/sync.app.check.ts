@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +47,7 @@ async function repository() {
   for (const [key, value] of [["user.name", "Ben"], ["user.email", "ben@example.invalid"]]) await git(other, "config", key!, value!);
   await writeFile(join(other, "Plan.md"), "# Plan\n");
   await writeFile(join(other, "table.csv"), "a,b\n1,2\n");
+  await writeFile(join(other, "names.csv"), "Ann\nBen\n");
   await git(other, "add", "-A");
   await git(other, "commit", "-qm", "first");
   await git(other, "push", "-q", "origin", "main");
@@ -78,7 +80,28 @@ async function shared() {
   await rm(server, { recursive: true });
   await hand.press("sync now", say("立即同步", "Sync now"));
   await hand.until("the page says that the server is away", () => !!document.querySelector(".orbit-page .orbit-failed-state"));
+  await writeFile(join(session.vault, "table.csv"), "a,b\n1,5\n");
+  await barSays(say("离线，", "Offline, "));
+  await pageSays(say("正等着发出", "waiting to be sent"));
   await pictures("away");
+}
+async function deletions() {
+  await call("config.update", { set: { "guard.deletion-limit": 1 }, for: "team" });
+  await open();
+  await hand.press("switch Git on", say("用 Git 同步这个仓库", "Sync this vault through Git"));
+  await barSays(say("已同步", "Synced"));
+  const both = ["names.csv", "table.csv"];
+  await Promise.all(both.map(name => rm(join(session.vault, name))));
+  await hand.press("sync now", say("立即同步", "Sync now"));
+  await pageSays(say("这里删除的文件", "Files deleted here"));
+  await barSays(say("1 项等你决定", "1 for you to decide"));
+  assert.equal(await hand.run(words => document.querySelector<HTMLElement>(".orbit-page")!.innerText.split(words).length - 1, "names.csv"), 0, "what is decided together isn't listed a second time");
+  await pictures("deletions");
+  await hand.press("restore", say("恢复文件", "Restore the files"));
+  await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这里删除的文件", "Files deleted here"));
+  for (const end = Date.now() + 5_000; both.some(name => !existsSync(join(session.vault, name))); await new Promise(done => setTimeout(done, 100))) assert.ok(Date.now() < end, "the files came back");
+  const there = (await git(server, "ls-tree", "--name-only", "main")).split("\n");
+  assert.ok(both.every(name => there.includes(name)), "nobody else lost them");
 }
 async function pictures(name: string) {
   for (const dark of [false, true]) {
@@ -102,11 +125,11 @@ const open = async () => {
 };
 
 try {
-  if (part === "shared") await repository();
+  if (part !== "alone") await repository();
   await session.launch({ enableOrbit: true });
   if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); }
   await pastFirstPage(hand);
-  await (part === "shared" ? shared() : alone());
+  await { alone, shared, deletions }[part as "alone"]();
   assert.deepEqual(wrong, []);
   assert.deepEqual(session.host.consoleErrors.slice(0, 3), []);
   console.log(language + " " + part + ": passed");

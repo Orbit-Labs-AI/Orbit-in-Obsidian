@@ -314,8 +314,13 @@ export class GitCarrier implements Carrier, Transport {
       zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
       en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
     });
-    const held = [...this.held()].length;
-    return at("settled", held ? { zh: held + " 个文件暂未同步", en: held === 1 ? "1 file is held back" : held + " files are held back" } : null);
+    const held = [...this.held()], first = held[0];
+    if (!first) return at("settled", null);
+    const reason = heldReasons[first[1]];
+    return at("settled", {
+      zh: held.length + " 个文件未同步。" + (held.length > 1 ? "首项原因：" : "") + reason.zh,
+      en: held.length + (held.length === 1 ? " file held back. " : " files held back. First reason: ") + reason.en,
+    });
   }
 
   #show(now: CarrierState): void {

@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 This module says how a device is kept in step. It carries nothing itself: that is the work of [`git-carrier`](../../platform/desktop/git-carrier/README.md) and of Obsidian Sync. The contract is [`src/contracts/sync.ts`](../../contracts/sync.ts).
 
-The status bar shows whether changes are out, waiting or stopped, and how many things wait for a person to decide. Devices that don't use Git don't show it. A press opens the page: how things stand, why sync stopped, what can be done now, and which files aren't in step, each with its reason.
+The status bar shows whether changes are out, waiting or stopped, and how many things wait for a person to decide. If files were held back, it shows the count instead of a sync time. Devices that don't use Git don't show it. A press opens the page: how things stand, why sync stopped, what can be done now, and which files aren't in step, each with its reason.
 
 - [`ways-out.ts`](ways-out.ts) says for every `StopCause` who gets it going, how, and with which button. Its words are for people who don't know Git. A missing entry fails the type check.
 - [`said.ts`](said.ts) puts the state into words and says whose turn it is with each held file: a person's, Orbit's or a rule's.

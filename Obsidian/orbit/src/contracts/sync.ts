@@ -108,6 +108,7 @@ export const gitCarries = setting({
 
 export const syncChanged = signal<null>({
   id: "sync.changed", feature: "sync.events-and-api", name: { zh: "同步情况有变化", en: "The state of sync changed" },
+  replaces: ["team/orbit-sync/event/orbit-sync:changed"],
 });
 
 const words = shape({ zh: text(500), en: text(500) }), says = orNull(words);
@@ -121,6 +122,7 @@ export const syncNow = operation({
   input: shape({}),
   output: shape({ phase: one(phases), waiting: whole(0, Number.MAX_SAFE_INTEGER), held: whole(0, Number.MAX_SAFE_INTEGER), says }),
   says: (_, language) => nowName[language],
+  replaces: ["team/orbit-sync/operation/sync.now"],
   example: { input: {} },
 });
 
@@ -136,6 +138,7 @@ export const syncStatus = operation({
     held: whole(0, Number.MAX_SAFE_INTEGER), asks: whole(0, Number.MAX_SAFE_INTEGER),
   }),
   refuses: { missing: { zh: "找不到这个文件", en: "There is no such file." } },
+  replaces: ["team/orbit-sync/operation/sync.status"],
   example: { input: { file: "Plan.md" } },
 });
 

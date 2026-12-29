@@ -50,6 +50,8 @@ export class Exchange {
   #generation = -1;
   #guard?: Guard;
   readonly #attributes = new Set<string>();
+  readonly #localEnds = new Set<string>();
+  readonly #remoteEnds = new Set<string>();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
   readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
@@ -267,6 +269,8 @@ export class Exchange {
   }
 
   async #plan(signal: AbortSignal) {
+    this.#localEnds.clear();
+    this.#remoteEnds.clear();
     this.#settle();
     const { folder } = this.#is;
     const names = new Map<string, string | null>();
@@ -339,7 +343,8 @@ export class Exchange {
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
     const { repo, folder, guard, copy } = this.#is;
     const [converted, remote] = await Promise.all([
-      repo.converted(list, signal), this.#attributes.size ? repo.converted(list, signal, this.#tip) : [],
+      repo.converted(list, signal, undefined, this.#localEnds),
+      this.#attributes.size ? repo.converted(list, signal, this.#tip, this.#remoteEnds) : [],
     ]);
     for (const path of [...converted, ...remote]) this.held.set(path, "type-off");
     if (way === "coming") {
@@ -412,6 +417,14 @@ export class Exchange {
     return { removed, kept };
   }
 
+  async #converted(path: string, bytes: Uint8Array, signal: AbortSignal) {
+    if (lfs(bytes)) return true;
+    const local = this.#localEnds.has(path), remote = this.#remoteEnds.has(path);
+    if (!(local || remote) || !Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).includes("\r\n")) return false;
+    const { repo } = this.#is;
+    return local && await repo.normalizes(path, bytes, signal) || remote && await repo.normalizes(path, bytes, signal, this.#tip);
+  }
+
   async #send(signal: AbortSignal) {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
     const paths = this.#list("out");
@@ -422,7 +435,7 @@ export class Exchange {
         let bytes;
         try { bytes = await folder.frozen(path); }
         catch (error) { this.held.set(path, fileIssue(error)); continue; }
-        if (bytes && lfs(bytes)) this.held.set(path, "type-off");
+        if (bytes && await this.#converted(path, bytes, signal)) this.held.set(path, "type-off");
         else if (bytes && this.#there.has(path) && empty(bytes) && this.#picks.get(path)?.version !== this.#version(path)) this.held.set(path, "emptied");
         else { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
       }
@@ -568,7 +581,7 @@ export class Exchange {
     for await (const object of repo.objects(wanted.map(path => ({ oid: this.#there.get(path)! })), { signal })) {
       const path = wanted[at++]!;
       if (!object) throw new GitError("damaged");
-      if (lfs(object.bytes)) this.held.set(path, "type-off");
+      if (await this.#converted(path, object.bytes, signal)) this.held.set(path, "type-off");
       else batch.push({ path, bytes: object.bytes });
       if (batch.length >= 8 || (size += object.bytes.length) >= most) { await flush(); size = 0; }
     }
