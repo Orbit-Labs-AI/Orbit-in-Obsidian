@@ -2573,7 +2573,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "By person, project, time and further dimensions."
+          "says": "By person, project, time and further dimensions; which entries a private summary uses."
         },
         {
           "id": "correct",

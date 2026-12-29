@@ -1,3 +1,4 @@
+import { alphainoModule, chats, getChat, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { getPassage, passages, quoteOf, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
@@ -5,10 +6,12 @@ import {
 } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { documentModule, getFile, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { entries, getEntry, holdsOn, type MemoryKey } from "../../contracts/memory.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Item, type Key, type Operation } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
 import { passageText, recordOf, revisionNow, taskHeader } from "./format.ts";
@@ -332,6 +335,55 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
     }, units, "\n\n", "task description or relations");
   }
 
+  const memories = new Map<MemoryKey, string | null>();
+  async function chosenMemories() {
+    const first = ask.about[0], { on } = first;
+    const turn = own && !ask.wish.at && ask.answer === "reply" && first.why === "here"
+      && on.to === "item" && on.item.startsWith("turn:") && context.isOn(alphainoModule)
+      ? as.get(turns, on.item as TurnKey) : undefined;
+    const chat = turn?.chat;
+    const omitAll = (why: OmissionReason) => {
+      for (const entry of memories.keys()) packet.omit("memory", why === "not-allowed" ? "" : entry, why);
+    };
+    if (!turn?.$.private || turn.after || !chat || turn.wordsDigest !== digest(ask.words)) return omitAll("not-allowed");
+    const privateChat = () => as.may(getChat, { chat }).yes && !!as.get(chats, chat)?.$.private
+      && as.get(turns, turn.turn)?.$.revision === turn.$.revision;
+    if (!privateChat()) return omitAll("not-allowed");
+    checks.push(privateChat);
+    const provider = beside.find(item => item.module === "memory");
+    if (!provider) return omitAll("unavailable");
+    const saved = new Map(turn.about.flatMap(h => h.why === "chosen" && h.on.to === "item" ? [[h.on.item, h.seen] as const] : []));
+    for (const [entry, seen] of memories) {
+      const allowed = () => as.may(getEntry, { entry }).yes;
+      if (saved.get(entry) === seen && getEntry.input.check({ entry }).ok && allowed()) {
+        checks.push(allowed);
+        continue;
+      }
+      packet.omit("memory", "", "not-allowed");
+      memories.delete(entry);
+    }
+    if (!memories.size) return;
+    if (packet.full) return omitAll("too-long");
+    try {
+      const extra = await (provider.code ?? await provider.load()).find(as, ask, [], [...memories.keys()]);
+      checks.push(extra.current);
+      if (extra.blocked) return omitAll("not-allowed");
+      const found = new Map(extra.sources.map(one => [one.address, one]));
+      for (const [entry, seen] of memories) {
+        const row = as.get(entries, entry), source = found.get(entry);
+        if (!row) packet.omit("memory", entry, "gone");
+        else if (row.$.open.length || !holdsOn(row, localDay(context.now())) || different(seen, row.$.revision) || source?.changed) packet.omit("memory", entry, "changed", undefined, seen);
+        else if (!source) packet.omit("memory", entry, "too-long");
+        else {
+          const { text, ...citation } = source;
+          packet.add({ ...citation, why: "chosen", seen }, [text]);
+        }
+      }
+    } catch (error) {
+      omitAll(reason(error));
+    }
+  }
+
   async function include(pick: Picked) {
     const { address, seen } = pick;
     if (done.has(address)) return;
@@ -361,10 +413,17 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
     }
   }
 
-  for (const why of ["here", "chosen"]) for (const h of ask.about) if (h.why === why) await include(picked(h));
+  for (const why of ["here", "chosen"]) for (const h of ask.about) {
+    if (h.why !== why) continue;
+    if (h.on.to === "item" && h.on.item.startsWith("memory:") && why === "chosen") {
+      memories.set(h.on.item as MemoryKey, h.seen);
+    } else await include(picked(h));
+  }
+  const explicit = memories.size > 0;
+  if (explicit) await chosenMemories();
   for (const note of notes.values()) note.headings(packet);
   for (const parent of parents) await include(parent);
-  if (own && !packet.full && beside.length) {
+  if (!explicit && own && !packet.full && beside.length) {
     const near = [...new Set([...packet.addresses, ...ask.names.flatMap(({ target }) => "person" in target ? ["person:" + target.person] : [])])];
     for (const one of beside) {
       const extra = await (one.code ?? await one.load()).find(as, ask, near);

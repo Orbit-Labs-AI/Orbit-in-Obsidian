@@ -15,6 +15,8 @@ Open **Find in settings** from the command palette, go to **Agents**, and look u
 
 AlphainO reads the latest version of what you asked about right before the request leaves, and continues from saved state if Orbit restarts while it is working. If a run reads a private record, Orbit keeps that answer out of shared places until you decide yourself.
 
+When you choose memories for a private summary, AlphainO reads the selected sentences in order, without their details or source quotes. The limits you set on memories still apply. Shared questions do not include this selection.
+
 ## Correct it, and keep what is unfinished
 
 If an answer is heading the wrong way, press **Stop**. When a run is stopped or breaks off before finishing, Orbit keeps the partial text instead of losing it.

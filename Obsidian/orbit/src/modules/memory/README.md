@@ -28,7 +28,7 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 
 - [forget.ts](forget.ts) follows dependent summaries, including those that still name an entry absorbed by a merge. Give `memory.forget` the revisions from `memory.check-forget` and handle private and shared records separately. A new dependency in that group requires another preview. Forgetting removes the entry from use, not from existing backups or historical records.
 - [team.ts](team.ts) writes a reviewed copy before removing its predecessor. Sharing drops private or unverified sources. Lending an entry to shared answers is a separate choice that only the owner can make.
-- [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
+- [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. In a private chat, `memory.list-fitting` uses only the entries in `chosen` when supplied, in that order. Only the sentences go into the prompt, without details or source quotes. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
 
 ## Checking a source
 
