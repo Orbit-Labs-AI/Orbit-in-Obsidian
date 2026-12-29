@@ -212,6 +212,8 @@ export class Orbit {
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
       const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const baseSwitch = handlers.get(own.operations.switchModule.id)!;
+      handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
     } }) };
     let depth = 1;
@@ -464,6 +466,27 @@ export class Orbit {
     if (this.#sound.has(id)) return;
     this.#sound.add(id);
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
+  }
+
+  #switched(tx: Tx, id: string, on: boolean): { readonly along: readonly string[]; readonly says: Words } {
+    const target = this.#parts.get(id), solo = this.#workspace.kind === "solo", mine = personSettings("orbit", solo, this.person);
+    const val = (key: string) => tx.get(deviceSettings, "orbit")?.values[key] ?? (mine ? tx.get(settings, mine)?.values[key] : undefined)
+      ?? (!solo && this.#soloPerson === this.person ? tx.get(settings, "orbit@me")?.values[key] : undefined) ?? tx.get(settings, "orbit")?.values[key];
+    const next = new Map<string, boolean>(), deps = new Set<Part>();
+    if (target) {
+      const walk = (p: Part) => { for (const d of p.dependants) if (!deps.has(d)) { deps.add(d); walk(d); } };
+      walk(target);
+      for (const p of this.#parentsFirst) next.set(p.id, this.#when(p.of.when) && (p.of.fixed === true || val(`on.${p.id}`) !== false) && (p.of.needs ?? []).every(n => next.get(n.id) === true));
+    }
+    const along = this.#parentsFirst.filter(p => deps.has(p) && next.get(p.id) !== p.on);
+    const label = (p: Part | undefined, fallback: string): Words => p?.of.name ?? p?.of.words ?? { en: fallback, zh: fallback };
+    const main = label(target, id), enMore = along.map(p => label(p, p.id).en).join(", "), zhMore = along.map(p => label(p, p.id).zh).join("、");
+    const says: Words = on
+      ? { en: (along.length ? `Switched on ${main.en} (and ${enMore}).` : `Switched on ${main.en}.`).slice(0, 1000),
+          zh: (along.length ? `已启用“${main.zh}”（${zhMore} 也已启用）。` : `已启用“${main.zh}”。`).slice(0, 1000) }
+      : { en: (along.length ? `Switched off ${main.en} (and ${enMore}). Notes and records stay.` : `Switched off ${main.en}. Notes and records stay.`).slice(0, 1000),
+          zh: (along.length ? `已停用“${main.zh}”（${zhMore} 也已停用）。笔记和记录都会留着。` : `已停用“${main.zh}”。笔记和记录都会留着。`).slice(0, 1000) };
+    return { along: along.map(p => p.id), says };
   }
 
   #value(module: string, name: string): unknown {
