@@ -9,7 +9,7 @@ Tasks as Today, list, table and columns.
 | Module | `board` |
 | Needs | [`detail`](detail.md), [`task`](task.md) |
 | Availability | Can be switched off |
-| Platforms | 37 all, 4 different ([details](platforms.md)) |
+| Platforms | 36 all, 5 different ([details](platforms.md)) |
 
 ## Commands
 

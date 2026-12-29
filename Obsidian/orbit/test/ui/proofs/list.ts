@@ -397,6 +397,7 @@ export const list: readonly Proof[] = [
       const act = [{ id: "a", icon: "check", label: ["通过", "Accept"] as const, onPress: () => {} }];
       orbit.stand("rows", () => orbit.list<string>({
         label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "phone", rows: ["bare", "day", "path", "both"], id: row => row, name: row => "Row " + row, sign: () => createElement(orbit.StateMark, { state: "todo", words: "none" }), chosen,
+        after: row => row === "both" ? createElement(orbit.Tooltip, { says: ["3 个子任务", "3 subtasks"] }, "1/3") : null,
         belongs: row => row === "path" || row === "both" ? createElement(orbit.Path, { steps, most: row === "both" ? 1 : 3, line: true }) : null,
         facts: [{ id: "due", name: ["截止日期", "Due"], width: 90, end: true, draw: row => row === "day" ? word(["今天", "Today"]) : row === "both" ? word(["1月4日周一", "Mon 4 Jan"]) : null }], actions: () => act, onOpen: () => {},
       }), "width:334px");

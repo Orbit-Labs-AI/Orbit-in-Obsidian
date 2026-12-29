@@ -237,6 +237,7 @@
       grid-row-end: 3;
     }
 
+    .orbit-list[data-slim] .orbit-list-under .orbit-tooltip,
     .orbit-list[data-slim] .orbit-list-fact .orbit-editable-word {
       display: inline;
       min-inline-size: 0;

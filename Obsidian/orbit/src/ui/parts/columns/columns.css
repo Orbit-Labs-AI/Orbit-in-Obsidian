@@ -480,6 +480,7 @@
       line-height: var(--orbit-target);
     }
 
+    .orbit-columns[data-single] .orbit-columns-fact .orbit-tooltip,
     .orbit-columns[data-single] .orbit-columns-fact .orbit-editable-word {
       display: inline;
       min-inline-size: 0;
