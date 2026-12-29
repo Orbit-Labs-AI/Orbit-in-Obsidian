@@ -40,8 +40,8 @@ export class Pair {
   /** Beside what is held at the side stands the dialog. */
   #beside(own: Seat): Seat {
     if (own === this.side || !own.open) return this.used;
-    const other = this.#seat(own === this.#seats[0] ? 1 : 0);
-    return other.open || own.roomy ? other : own;
+    const at = own === this.#seats[0] ? 1 : 0;
+    return this.#seats[at]?.open || own.roomy ? this.#seat(at) : own;
   }
   holds(item: Key): boolean { return this.#seats.some(({ open, desk }) => open && desk.holds(item)); }
 }

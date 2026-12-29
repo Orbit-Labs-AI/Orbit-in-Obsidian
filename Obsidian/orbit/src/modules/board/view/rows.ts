@@ -67,7 +67,7 @@ export class Rows {
     return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
-  open = (row: Row) => this.board.open(row.item)
+  open = (row: Row, beside = false) => this.board.open(row.item, beside)
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions

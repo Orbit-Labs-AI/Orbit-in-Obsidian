@@ -97,7 +97,7 @@ export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
   return at < 0 ? null : among[at + step] ?? null;
 }
 
-export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
+export type Command = "next" | "previous" | "up" | "down" | "back" | "forward" | "step" | "actions" | "undo";
 export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean; readonly prevented?: boolean }
 export function commandOf({ key, alt, mod, shift, composing, prevented }: Press, inside: "page" | "row" | "text" | "blank"): Command | null {
   if (prevented || composing || shift || inside === "text") return null;
@@ -105,6 +105,7 @@ export function commandOf({ key, alt, mod, shift, composing, prevented }: Press,
   if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
   if (key === "ArrowLeft") return "back";
+  if (key === "ArrowRight") return "forward";
   return key === "ArrowDown" ? inside === "row" ? "down" : "next" : key === "ArrowUp" ? inside === "row" ? "up" : "previous" : null;
 }
 

@@ -339,7 +339,7 @@ export const detailModule = contract({
   operations: { dropBlank, keepBlank, openItem, openNew, openNote },
   settings: [openNotes],
   signals: [showing],
-  gives: [itemLink, sideView],
+  gives: [sideView, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

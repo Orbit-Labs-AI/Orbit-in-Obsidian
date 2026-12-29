@@ -372,9 +372,9 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">) {
+  open(item: Pick<Item, "key">, beside = false) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })
+    return this.stay.call(openItem, { item: item.key, beside, among: amongOf(keys, item.key) })
   }
   /** Why the board cannot write right now, or null when writes are allowed. */
   readOnlyReason(): Words | null {

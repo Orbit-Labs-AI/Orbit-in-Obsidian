@@ -148,6 +148,7 @@ export class Screen implements Stage, Seat {
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);
       else if (command === "back") this.back();
+      else if (command === "forward") void desk.forward();
       else if (command === "undo") void top.undo(event);
       else if (command === "actions") menu(() => this.pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
       else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); }

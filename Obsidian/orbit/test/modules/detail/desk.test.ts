@@ -52,8 +52,8 @@ async function pair() {
   return { world, a, b, meet };
 }
 const click = "click" as unknown as Event, one = "one and the same click" as unknown as Event;
-const viewOf = ({ desk }: Here, page: Page) => new PageView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
-const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
+const viewOf = ({ desk }: Here, page: Page) => new PageView({ desk, places: () => [], ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
+const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, places: () => [], ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
 /** What a control on the slip was given, as the picker, the calendar or the segments get it. */
 const given = (drawn: unknown) => { const { props } = drawn as { props: any }; return props.spec ?? props; };
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
@@ -1463,4 +1463,20 @@ test("W1: J4 saving or discarding an older draft preserves newer words from anot
   await world.finish(blank.drop());
   await world.run();
   strictEqual(me.get(drafts, draftId(v2.drafts.keyOf("estimate"))), undefined, "explicit blank drop clears remaining blank drafts");
+});
+
+test("Back leads to where one was, forward to what one left, and something new ends the way forward", { tags: ["detail.trail"] }, async () => {
+  const { world, desk, make, open } = await alone(), [a] = await make({ title: "First" }), [b] = await make({ title: "Second" }), [c] = await make({ title: "Third" });
+  const back = async () => { await desk.closed(desk.top!); await world.run(); }, forward = async () => { await world.finish(desk.forward()); await world.run(); };
+  await open(a!); await open(b!); await open(c!);
+  await back(); await back();
+  strictEqual(desk.top!.key, a);
+  await forward();
+  strictEqual(desk.top!.key, b);
+  await forward(); await forward();
+  strictEqual(desk.top!.key, c);
+  await back();
+  await open(a!);
+  await forward();
+  strictEqual(desk.top!.key, a);
 });

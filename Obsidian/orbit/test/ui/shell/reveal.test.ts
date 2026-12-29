@@ -30,7 +30,7 @@ test("what is gone is not guessed", () => {
 
 test("only the folds that hide the place open", () => {
   let state = EditorState.create({ doc: note, extensions: [codeFolding()] });
-  const fold = (from: string, to: string) => foldEffect.of({ from: note.indexOf(from) + from.length, to: note.indexOf(to) + to.length });
+  const fold = (from: string, to: string) => foldEffect.of({ from: note.indexOf(from) + from.length, to: note.lastIndexOf(to) + to.length });
   state = state.update({ effects: [fold("# Fees", "^rate"), fold("## Night", "lie here.\n")] }).state;
   const folds = () => { const found: number[] = []; foldedRanges(state).between(0, note.length, from => { found.push(from); }); return found; };
   strictEqual(folds().length, 2);

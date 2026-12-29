@@ -41,3 +41,6 @@
     }
   }
 }
+
+/* The place that was just looked for. The page itself is not touched. */
+::highlight(orbit-place) { background-color: var(--text-highlight-bg); color: inherit; }
