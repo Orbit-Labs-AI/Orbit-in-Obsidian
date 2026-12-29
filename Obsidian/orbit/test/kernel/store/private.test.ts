@@ -671,6 +671,7 @@ test("a team machine does not index a foreign private folder, including after a 
     assert.equal(other.me.fate(notes, id), "unknown");
     assert.equal(await other.list(), "");
     assert.equal((await other.me.became(write, "diagnosis")).is, "never");
+    assert.equal((await other.me.past({ most: 10 })).since, null);
     assert.ok(!JSON.stringify(await other.orbit.health()).includes(secret.title));
     await other.orbit.close();
   }

@@ -89,6 +89,16 @@ test("a recent page and an old record seek only their own files among 100,000 ac
   await cold.close();
   const d = await open(11, { disk, local }, false);
   disk.reset();
+  local.reset();
+  const one = await d.me.past({ records: [id(1)], most: 10 });
+  t.diagnostic(JSON.stringify({ diskReads: disk.counts.read, localReads: local.counts.read, localBytes: local.counts.bytesRead, got: one.acts.length }));
+  assert.equal(one.acts.length, 1);
+  assert.equal(one.acts[0]?.act.do[0]?.id, id(1));
+  assert.equal(one.next, null);
+  assert.equal(disk.counts.read, 1);
+  assert.equal(one.since, null);
+  assert.ok(local.counts.read < 12, "do not load every index for one old task");
+  disk.reset();
   const start = performance.now();
   const page = await d.me.past({ most: 150 });
   const elapsed = performance.now() - start;
@@ -100,15 +110,6 @@ test("a recent page and an old record seek only their own files among 100,000 ac
   const keys = [...page.acts, ...older.acts].map(row => row.act.act);
   assert.deepEqual(keys, [...new Set(keys)].sort().reverse());
   assert.equal(keys.length, 105);
-  disk.reset();
-  local.reset();
-  const one = await d.me.past({ records: [id(1)], most: 10 });
-  assert.equal(one.acts.length, 1);
-  assert.equal(one.acts[0]?.act.do[0]?.id, id(1));
-  assert.equal(one.next, null);
-  assert.equal(disk.counts.read, 1);
-  assert.equal(one.since, null);
-  assert.ok(local.counts.read < 12, "do not load every index for one old task");
   await d.close();
 });
 

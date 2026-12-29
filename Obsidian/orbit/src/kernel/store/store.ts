@@ -155,7 +155,7 @@ export class Store {
     const held = this.#held();
     partial ||= found.size !== selected.size || arrived.gaps().length > 0
       || [...arrived.runs()].some(run => !held.covers(...run)) || [...this.#missing, ...this.#order.blocked.keys()].some(included)
-      || [...this.log.unread.keys()].some(name => personal || !name.startsWith("private/"));
+      || this.log.reported.some(([name]) => personal || !name.startsWith("private/"));
     return { acts, more, arrived: arrived.toString(), since: partial ? when(this.#host.clock.now()) : null };
   }
   async said(of: AnyCollection, id: string, field: string) {
