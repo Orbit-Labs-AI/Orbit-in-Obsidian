@@ -72,7 +72,13 @@ export class Draft implements GrowingAnswer {
   readonly #stopped = () => { if (!this.#finishing) this.drop() }
   get text() { return this.#answer.text }
   get isOver() { return this.#state === "written" || this.#state === "dropped" }
-  get state() { return this.#state }
+  /** How it stands tells something of its note, so whoever may not know that any more is only told that his answer is gone. */
+  get state() {
+    if (this.isOver || this.#desk.isKnown()) return this.#state
+    if (this.#finishing) return "open"
+    this.drop()
+    return "dropped"
+  }
   /** It belongs to the note as a whole, not to a block. */
   get #isAtEnd() { return this.#place === (HERE as string) }
 

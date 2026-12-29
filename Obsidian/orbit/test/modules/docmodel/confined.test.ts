@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import { docmodelModule, getBlocks, getOutline, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
-import type { ManagedNotes } from "../../../src/contracts/docmodel.ts"
+import type { GrowingAnswer, ManagedNotes } from "../../../src/contracts/docmodel.ts"
 import { registeredFiles } from "../../../src/contracts/document.ts"
 import { contract, flag, give, implement, operation, Refusal, shape } from "../../../src/kernel/index.ts"
 import type { Key, Module, Speaker } from "../../../src/kernel/index.ts"
@@ -122,6 +122,47 @@ for (const moment of ["its note has become private", "its run has read something
   }
   await assert.rejects(finish(answer.finish()), refusal(isHidden ? "no-note" : "private"))
   assert.deepEqual([one.pages.files.get(DELTA), answer.state], [TEXT, "dropped"])
+})
+
+test("how an answer stands says nothing about a note that has become private, no more than about one that is gone", { tags: ["docmodel.drafts"] }, async t => {
+  const states: GrowingAnswer["state"][] = []
+  for (const end of ["private", "gone", "shared"] as const) {
+    const { one, open, files, finish, answers, read } = await start(t), { speaker } = open("comment:shared"), pane = one.pages.open(DELTA)
+    const { version, blocks } = await read(speaker, DELTA)
+    const answer = await finish(answers.begin({ file: DELTA, at: blocks[1]!.at, since: version, where: "after", key: "answer" }, speaker))
+    assert.ok("push" in answer)
+    if (end === "private") files.get(DELTA)!.hide()
+    if (end === "gone") one.pages.files.delete(DELTA)
+    const from = pane.text.indexOf("The coast"), to = pane.text.indexOf("## Sediment")
+    pane.type({ from, to, insert: "" })
+    await one.finish(one.orbit.me.call(getOutline, { file: DELTA })).catch(() => {})
+    states.push(answer.state)
+  }
+  assert.deepEqual(states, ["dropped", "dropped", "homeless"])
+})
+
+test("while an answer is being finished it doesn't say either that its paragraph has gone from a note that has become private", { tags: ["docmodel.drafts"] }, async t => {
+  const { one, open, files, finish, answers, read } = await start(t), { speaker } = open("comment:shared"), pane = one.pages.open(DELTA)
+  const { version, blocks } = await read(speaker, DELTA)
+  const answer = await finish(answers.begin({ file: DELTA, at: blocks[1]!.at, since: version, where: "after", key: "answer" }, speaker))
+  assert.ok("push" in answer)
+  answer.push(WORDS)
+  const hold = Promise.withResolvers<void>(), turn = one.pages.turn.bind(one.pages)
+  let isHeld = false
+  one.pages.turn = async (...args) => {
+    if (!isHeld) { isHeld = true; await hold.promise }
+    return turn(...args)
+  }
+  const done = answer.finish().then(() => "written", (why: Refusal) => why.code)
+  await one.world.run(one.world.now + 25)
+  assert.ok(isHeld)
+  const from = pane.text.indexOf("The coast"), to = pane.text.indexOf("## Sediment")
+  pane.type({ from, to, insert: "" })
+  await one.finish(one.orbit.me.call(getOutline, { file: DELTA }))
+  files.get(DELTA)!.hide()
+  const state = answer.state
+  hold.resolve()
+  assert.deepEqual([state, await finish(done), answer.state], ["open", "no-note", "dropped"])
 })
 
 test("the person's own chat reads what isn't known to be shared, and is marked by it; an answer for others hears nothing of it", { tags: ["docmodel.read-by-places"] }, async t => {
