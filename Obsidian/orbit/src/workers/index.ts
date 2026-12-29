@@ -5,6 +5,7 @@ import { createIndex } from "./index/held.ts";
 import { nameFit } from "./index/names.ts";
 import { sheetOf } from "./index/note.ts";
 import { scoreOf } from "./index/order.ts";
+import { vectorStore } from "./index/vector-store.ts";
 
 const receive = createIndex({
   readQuestion,
@@ -12,6 +13,7 @@ const receive = createIndex({
   placesOf,
   nameFit,
   scoreOf,
+  store: vectorStore(),
   send: message => self.postMessage(message),
   now: () => performance.now(),
   later: (ms, run) => { setTimeout(run, ms); },

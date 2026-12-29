@@ -1,11 +1,14 @@
-import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex } from "../../shared/search/types.ts";
+import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex, Wanted } from "../../shared/search/types.ts";
 import { atOnce } from "../../shared/search/types.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
 import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { itemId, Meaning } from "./meaning.ts";
+import type { VectorStore } from "./vector-store.ts";
 
 export type { Engine };
 
 interface Worker extends Engine {
+  readonly store: VectorStore;
   send(message: FromIndex): void;
   now(): number;
   later(ms: number, run: () => void): void;
@@ -32,9 +35,13 @@ class Shelf {
   #room = 0;
   #eager = false;
 
-  status(): FromIndex {
-    const readingAhead = this.#eager && this.#untried > 0 && this.#characters < this.#room;
-    return { is: "holds", readingAhead, notes: { read: this.#read, all: this.#notes }, characters: this.#characters };
+  /** Everything for which there is room has been read. */
+  get isRead() { return this.#eager && (this.#untried === 0 || this.#characters >= this.#room); }
+  get notes() { return this.#notes; }
+
+  status(meant?: number): FromIndex {
+    const readingAhead = this.#eager && !this.isRead;
+    return { is: "holds", readingAhead, ...(meant !== undefined && { meant }), notes: { read: this.#read, all: this.#notes }, characters: this.#characters };
   }
 
   get ordered() {
@@ -85,11 +92,15 @@ class Shelf {
     this.#ahead = 0;
   }
 
-  change({ files, gone }: Extract<ToIndex, { do: "files" }>) {
+  *held() { for (const [path, { sheet }] of this.#files) if (sheet) yield path; }
+
+  /** `forget` hears of every note whose text no longer counts. */
+  change({ files, gone }: Extract<ToIndex, { do: "files" }>, forget: (path: string) => void) {
     let changed = false;
     for (const path of gone) {
       const file = this.#files.get(path);
       if (!file) continue;
+      forget(path);
       this.#drop(file);
       if (isNote(path)) {
         this.#notes--;
@@ -101,7 +112,7 @@ class Shelf {
     for (const meta of files) {
       const old = this.#files.get(meta.path);
       if (old && old.meta.changed === meta.changed && old.meta.bytes === meta.bytes && old.meta.created === meta.created) continue;
-      if (old) this.#drop(old);
+      if (old) { forget(meta.path); this.#drop(old); }
       if (isNote(meta.path)) {
         if (!old) this.#notes++;
         if (!old || old.tried) this.#untried++;
@@ -150,11 +161,16 @@ interface Search {
   readonly sources: Map<File, readonly string[]>;
   readonly results: Results;
   readonly scan: Generator<void>;
+  readonly links: (path: string) => readonly string[];
   last: number;
   of: number;
   scanned: boolean;
   timer: boolean;
+  /** It goes on when the disk has said which vectors are there. */
+  paused: boolean;
 }
+
+const none = new Uint32Array(0);
 
 export function createIndex(worker: Worker) {
   const shelf = new Shelf(), cursors = new Cursors();
@@ -162,7 +178,22 @@ export function createIndex(worker: Worker) {
   const active = new Map<number, Search>();
   const ready = new Set<Search>();
   const queued = new Set<File>();
-  let scheduled = false, moved = false;
+  const sets = new Map<string, string>();
+  let scheduled = false, moved = false, whole: ReadonlySet<string> | undefined;
+  const meaning = new Meaning({
+    store: worker.store, now: worker.now, send: worker.send,
+    read(id) {
+      const sheet = shelf.get(id)?.sheet;
+      if (sheet) return { title: sheet.title, sheet };
+      const item = items.get(sets.get(id) ?? "")?.get(id.slice(1));
+      return item && { title: item.title, sheet: { text: (item.texts ?? []).map(({ text }) => text).join("\n"), blocks: { from: none, to: none, kind: new Uint8Array(0), level: new Uint8Array(0) } } };
+    },
+    whose: (id): Wanted["of"] => sets.has(id) ? { item: id.slice(1), set: sets.get(id)! } : { path: id },
+    wake() {
+      for (const search of active.values()) if (search.paused) { search.paused = false; ready.add(search); }
+      schedule();
+    },
+  });
 
   function schedule(search?: Search) {
     if (search) ready.add(search);
@@ -187,6 +218,18 @@ export function createIndex(worker: Worker) {
       }
     }
     while (waiting.size) yield;
+    if (ask.sense && meaning.isOn) {
+      const until = worker.now() + 1_000, set = items.get(ask.set ?? "");
+      while (worker.now() < until && (meaning.step(worker.now() + 4) || meaning.isLookingUp)) {
+        search.paused = meaning.isLookingUp;
+        yield;
+      }
+      results.near = yield* meaning.near(ask.sense, id => {
+        const file = shelf.get(id), item = file ? undefined : set?.get(id.slice(1));
+        if (file) return results.includes(file.meta) && (!file.sheet || search.words.binds(file.sheet, search.links));
+        return !!item && results.takes(item);
+      });
+    }
     if (ask.set !== null) for (const item of items.get(ask.set)?.values() ?? []) {
       results.item(item);
       yield;
@@ -213,7 +256,7 @@ export function createIndex(worker: Worker) {
       return file ? sources.get(file) ?? file.sheet?.links ?? [] : [];
     };
     const results = new Results(ask, worker, words, links, cursors);
-    const search: Search = { ask, words, results, sources, scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, last };
+    const search: Search = { ask, words, results, sources, links, scan: scanLater(), waiting: new Set(), of: 0, scanned: false, timer: false, paused: false, last };
     function* scanLater() { yield* scan(search); }
     active.set(ask.ask, search);
     schedule(search);
@@ -236,7 +279,7 @@ export function createIndex(worker: Worker) {
       return;
     }
     search.last = now;
-    worker.send({ is: "found", ask: ask.ask, last, answer: results.snapshot(last, search.of) });
+    worker.send({ is: "found", ask: ask.ask, last, answer: results.snapshot(last, search.of, ask.sense && last ? shelf.notes - meaning.ready : 0) });
     if (last) active.delete(ask.ask);
   }
 
@@ -266,13 +309,16 @@ export function createIndex(worker: Worker) {
       ready.delete(search);
       touched.add(search);
       if (!search.scanned) search.scanned = !!search.scan.next().done;
-      if (!search.scanned && !(search.waiting.size && search.of === 0)) ready.add(search);
+      if (!search.scanned && !search.paused && !(search.waiting.size && search.of === 0)) ready.add(search);
       if (worker.now() >= end) break;
     }
     for (const search of touched) publish(search);
-    if (moved) { moved = false; worker.send(shelf.status()); }
+    const more = !ready.size && meaning.step(end);
+    if (moved) { moved = false; worker.send(shelf.status(meaning.isOn ? meaning.ready : undefined)); }
     request();
-    if (ready.size) schedule();
+    if (whole && meaning.sweep("items", whole)) whole = undefined;
+    if (!active.size && shelf.isRead) meaning.sweep("notes");
+    if (ready.size || more) schedule();
   }
 
   return (message: ToIndex) => {
@@ -283,7 +329,7 @@ export function createIndex(worker: Worker) {
         schedule();
         break;
       case "files":
-        if (!shelf.change(message)) break;
+        if (!shelf.change(message, path => meaning.drop(path))) break;
         moved = true;
         for (const search of [...active.values()]) start(search.ask, search.words, search.last);
         schedule();
@@ -292,6 +338,7 @@ export function createIndex(worker: Worker) {
         const read = shelf.read(message, worker);
         if (!read) break;
         const { file, sheet } = read;
+        if (file.sheet) meaning.offer(file.meta.path, "notes", true);
         for (const search of active.values()) {
           if (!search.waiting.delete(file)) continue;
           if (search.of === 0) search.sources.set(file, sheet.links);
@@ -303,15 +350,37 @@ export function createIndex(worker: Worker) {
         break;
       }
       case "items": {
-        const rows = !message.begins && items.get(message.set) || new Map<string, Item>();
-        if (message.items === null) items.delete(message.set);
+        const { set, begins, shared = false } = message, before = items.get(set), rows = !begins && before || new Map<string, Item>();
+        if (before && rows !== before || message.items === null) for (const key of before?.keys() ?? []) if (sets.get(itemId(key)) === set) { sets.delete(itemId(key)); meaning.drop(itemId(key)); }
+        if (message.items === null) items.delete(set);
         else {
-          for (const item of message.items) rows.set(item.item, item);
-          items.set(message.set, rows);
+          items.set(set, rows);
+          for (const item of message.items) {
+            rows.set(item.item, item);
+            if (meaning.isOn && (shared || !sets.has(itemId(item.item)))) { sets.set(itemId(item.item), set); meaning.offer(itemId(item.item), "items", shared); }
+          }
+          if (message.whole && shared) whole = new Set([...rows.keys()].map(itemId));
         }
+        schedule();
         for (const search of [...active.values()]) if (search.ask.set === message.set) start(search.ask, search.words, search.last);
         break;
       }
+      case "meaning":
+        sets.clear();
+        whole = undefined;
+        meaning.switch(message, shelf.held());
+        moved = true;
+        schedule();
+        break;
+      case "lacking":
+        meaning.ask(message);
+        schedule();
+        break;
+      case "vectors":
+        meaning.made(message);
+        moved = true;
+        schedule();
+        break;
       case "ask": {
         const words = worker.readQuestion(message.input.words, message.input.matchCase ?? false);
         if (words.wrong) worker.send({ is: "refused", code: "bad-words", wrong: words.wrong, ask: message.ask });

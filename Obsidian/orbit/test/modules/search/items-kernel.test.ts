@@ -17,6 +17,7 @@ import { createTestServices } from "../../kit/services/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 const name = { en: "Search", zh: "搜索" };
 const search = contract({ id: "search", name, operations: { find }, points: [itemSources] });
@@ -42,7 +43,7 @@ async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { 
   const answers = new Map<number, (answer: Answer) => void>();
   const queried: number[] = [];
   let ask = 0, changes = 0, items!: SearchItems, agents!: Context;
-  const post = createIndex({
+  const post = createIndex({ store: noVectors(),
     readQuestion, nameFit: () => null, scoreOf: () => 0, placesOf: () => ({ version: "first", places: [] }),
     sheetOf: (path, text) => ({
       path, text, title: path, aliases: [], properties: {}, links: [], tags: [],
@@ -75,7 +76,7 @@ async function setup(t: TestContext, more: Module[] = [], frame = 1, options: { 
           packets.push(message);
           post(message);
         },
-        closed: () => false, changed() { changes++; },
+        closed: () => false, isMeant: () => false, changed() { changes++; },
       });
       return { operations: { find: (input, eye) => items.find(input, options.missing ? {
         ...eye, texts: (of, keys, field) => field === options.missing ? Promise.resolve(new Map()) : eye.texts(of, keys, field),

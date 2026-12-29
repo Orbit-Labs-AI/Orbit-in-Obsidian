@@ -5,6 +5,7 @@ import type { FromIndex, NamedFile, Sheet, ToIndex } from "../../../src/shared/s
 import { createIndex, type Engine } from "../../../src/workers/index/held.ts";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import { World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 const note = (n: number, path = n + ".md"): NamedFile => ({ path, changed: n, bytes: 5, created: null });
 const notes = (n: number) => Array.from({ length: n }, (_, i) => note(i));
@@ -17,7 +18,7 @@ const sheetOf = (path: string, text: string): Sheet => ({
 const engine: Engine = {
   sheetOf,
   readQuestion: words => ({
-    names: words, wrong: null, conditions: [],
+    names: words, free: words, wrong: null, conditions: [], binds: () => true,
     test({ text }) {
       const from = text.indexOf(words);
       return from < 0 ? null : { title: [], text: [{ from, to: from + words.length }] };
@@ -32,7 +33,7 @@ function vault(room = 40_000, ahead = false, step = 0) {
   const world = new World();
   const events: FromIndex[] = [];
   const times: number[] = [];
-  const post = createIndex({
+  const post = createIndex({ store: noVectors(),
     ...engine, now: () => (world.now += step), later: (ms, fn) => world.later(ms, fn),
     send(event) {
       if (event.is === "found") {

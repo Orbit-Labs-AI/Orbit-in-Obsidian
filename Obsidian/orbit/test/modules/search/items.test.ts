@@ -49,7 +49,7 @@ async function setup() {
     })) }) },
     { of: search, load: async () => ({ default: implement(search, async context => {
       items = new SearchItems(context, {
-        closed: () => false,
+        closed: () => false, isMeant: () => false,
         sendItems(message) {
           sent.push(message);
           if (!message.items) { sets.delete(message.set); return; }

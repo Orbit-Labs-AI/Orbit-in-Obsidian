@@ -99,6 +99,9 @@ function bodyMetrics(sheet: Sheet, spans: readonly Span[]): number {
   return distinct * 35_000 + proximity + countBonus;
 }
 
+/** What is found by its words stands first, and among those the nearer in meaning goes ahead a little; what only means the same comes after them, the nearest first. */
+export const withNearness = (score: number, nearness: number): number => Math.round(score > 0 ? score + nearness * 100_000 : nearness * 900_000);
+
 export function scoreOf(sheet: Sheet, fit: Fit): number {
   const hasTitle = fit.title.length > 0;
   let headingSpans: Span[] | null = null;

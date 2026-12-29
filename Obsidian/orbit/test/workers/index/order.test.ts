@@ -9,6 +9,7 @@ import { nameFit } from "../../../src/workers/index/names.ts";
 import { sheetOf } from "../../../src/workers/index/note.ts";
 import { scoreOf } from "../../../src/workers/index/order.ts";
 import { World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 test("scoreOf orders name above heading above text above metadata-only", { tags: ["search.order"] }, () => {
   const byName = sheetOf("Sediment.md", "Unrelated body text.", () => null);
@@ -63,7 +64,7 @@ test("createIndex combines scoreOf with last changed and path ties deterministic
   async function run(list: typeof entries, input: FindInput) {
     const world = new World();
     const events: FromIndex[] = [];
-    const post = createIndex({
+    const post = createIndex({ store: noVectors(),
       readQuestion, sheetOf, placesOf, nameFit, scoreOf,
       now: () => world.now, later: (ms, fn) => world.later(ms, fn),
       send(event) {

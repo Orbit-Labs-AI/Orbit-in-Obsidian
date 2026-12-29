@@ -1,0 +1,107 @@
+import { ok } from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { keyEntry, type KeyEntry } from "../../../src/contracts/auth.ts";
+import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
+import { checkServer, choose, chooseAccount, createConsent, createServer, status, type Work } from "../../../src/contracts/model.ts";
+import { closedFolders, find, searchStatus, type Answer, type FindInput } from "../../../src/contracts/search.ts";
+import { agentEntry, contract, implement, offer, updateSettings, type AnyOperation, type Context, type Speaker } from "../../../src/kernel/index.ts";
+import { modules as appModules } from "../../../src/modules/index.ts";
+import type { ToIndex } from "../../../src/shared/search/types.ts";
+import { readQuestion } from "../../../src/shared/search/words.ts";
+import { placesOf } from "../../../src/workers/index/excerpt.ts";
+import { createIndex } from "../../../src/workers/index/held.ts";
+import { nameFit } from "../../../src/workers/index/names.ts";
+import { sheetOf } from "../../../src/workers/index/note.ts";
+import { scoreOf } from "../../../src/workers/index/order.ts";
+import { StandInServer } from "../../kit/model-server.ts";
+import { listsModels } from "../../kit/models.ts";
+import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
+import { VectorDisk } from "../../kit/vectors.ts";
+import { Device, World } from "../../kit/world/world.ts";
+
+const tool = contract({ id: "tool", name: { en: "Tool", zh: "工具" }, uses: [agentEntry] });
+export const EMBEDS = "embeddinggemma-2:270m", RANKS = "bge-reranker-v2-m3";
+
+/** The whole of Orbit on one device with its real search, model and account modules. Only the disk, the clock and the model server are stand-ins. */
+export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), disk = new VectorDisk() } = {}) {
+  const world = new World(5);
+  let agents!: Context, kit!: TestServicesKit;
+  const all = [...appModules, { of: tool, load: async () => ({ default: implement(tool, context => { agents = context; return {}; }) }) }];
+  class Here extends Device {
+    override setup() {
+      const before = kit;
+      kit = createTestServices({ clock: this.clock, surroundings: { form } });
+      if (before) for (const file of before.files.service.all()) if (!file.folder) kit.files.seed(file.path, texts.get(file.path) ?? "");
+      kit.net.setHandler((request, signal) => server.answer(request, signal));
+      kit.workers.register("alphaino", listsModels);
+      kit.workers.register("index", worker => {
+        const post = createIndex({ store: disk.store(), readQuestion, sheetOf, placesOf, nameFit, scoreOf, send: worker.post, now: this.clock.now, later: (ms, run) => world.later(ms, run) });
+        worker.onMessage(message => post(message as ToIndex));
+      });
+      const base = kit.setup(super.setup());
+      return { ...base, workspace: { kind: "solo" as const, name: "Harbour" }, services: [...base.services!, offer(settingsTab, { device: { form } } as unknown as SettingsTab)] };
+    }
+  }
+  const texts = new Map<string, string>(), here = new Here(world, all);
+  t.after(async () => { const { orbit } = here; if (orbit) await soon(orbit.close()); });
+  /** Lets `ms` go by, with everything that is due until then. */
+  const pass = async (ms: number) => { const until = world.now + ms; for (let turn = 0; turn < 6; turn++) { await world.run(until); await new Promise(setImmediate); } };
+  async function soon<T>(work: PromiseLike<T>, most = 120_000): Promise<T> {
+    let end: { readonly value: T } | { readonly error: unknown } | undefined;
+    work.then(value => { end = { value }; }, (error: unknown) => { end = { error }; });
+    for (const until = world.now + most; !end;) { if (world.now >= until) throw new Error("this takes too long"); await world.run(world.now + 25); await new Promise(setImmediate); }
+    if ("error" in end) throw end.error;
+    return end.value;
+  }
+  const begin = async () => {
+    const orbit = await soon(here.open());
+    for (const id of ["tool", "document", "search"]) await soon(orbit.part(id).start());
+  };
+  const write = (path: string, text: string) => { texts.set(path, text); kit.files.put(path, text); };
+  await begin();
+  for (const [path, text] of Object.entries(notes)) write(path, text);
+  const me = () => here.orbit.me;
+  type Checked<I, O> = AnyOperation & { readonly input: { check(value: unknown, path?: string): I }; readonly output?: { check(value: unknown, path?: string): O } };
+  const press = async <I, O>(operation: Checked<I, O>, input: NoInfer<I>) => (await soon(me().call(operation, input, { press: here.orbit.press() }))).out as O;
+  const look = async (input: FindInput | string, who: Speaker = me()) => (await soon(who.call(find, typeof input === "string" ? { words: input } : input))).out;
+  /** Every state of the answer, in the order in which a person sees them. */
+  const steps = async (input: FindInput) => {
+    const call = me().call(find, input), seen: Answer[] = [];
+    await soon((async () => { for await (const step of call) seen.push(step as Answer); seen.push((await call).out); })());
+    return seen;
+  };
+  const agree = async (work: Work) => {
+    const { terms } = (await soon(me().call(status, { work }))).out, input = { work, account: terms!.account, model: terms!.model, notice: terms!.notice };
+    const { plan } = await soon(me().call(createConsent, input, { dry: true }));
+    ok(plan);
+    await soon(me().call(createConsent, input, { press: here.orbit.press(), plan: plan.seal }));
+  };
+  const add = async ({ keyed = false } = {}) => {
+    const { server: key } = await press(createServer, { address: server.origin, keyed });
+    if (keyed) {
+      server.key = "own-server-sample-key-not-real";
+      let entry: KeyEntry | undefined;
+      const stop = me().items(keyEntry, ([one]) => { if (one) void one.load().then(code => { entry = code; }); });
+      await pass(100);
+      stop();
+      const { account } = await soon(entry!.connect({ provider: key, label: "Server key", key: server.key }, { caller: me(), press: here.orbit.press() }));
+      await press(chooseAccount, { account });
+    }
+    await press(checkServer, { server: key });
+    return key;
+  };
+  const use = async (work: "vectors" | "ranking", key: string, model = work === "vectors" ? EMBEDS : RANKS) => { await press(choose, { work, model: `${key}/${model}` }); await agree(work); };
+  return {
+    add, agree, begin, disk, here, look, me, pass, press, server, soon, steps, use, world, write,
+    kit: () => kit,
+    agent: () => agents.use(agentEntry).open({ from: me(), agent: { id: "assistant", session: "s1", model: "local" }, bounds: () => ({ yes: true }), signal: new AbortController().signal, answer: { at: "own-chat" } }),
+    close: async () => { await soon(here.orbit.close()); },
+    closes: (...folders: string[]) => soon(me().call(updateSettings, { for: "person", set: { [closedFolders.id]: folders } })),
+    remove: (path: string) => { texts.delete(path); kit.files.remove(path); },
+    ready: async () => (await soon(me().call(searchStatus, {}))).out.meaning,
+    /** Every text that has reached the server to be made into a vector, without the prompt before it. */
+    sent: () => server.asks("/embeddings").flatMap(({ body }) => body.input as readonly string[]),
+  };
+}
+export const titles = ({ found }: Answer) => found.map(({ title }) => title);
+export const why = ({ left }: Answer) => left.map(({ why }) => why);

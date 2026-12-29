@@ -179,6 +179,9 @@ function condition(words: string, term: Expression): Condition {
 export function conditions(words: string) {
   const expression = new Reader(words).read();
   const terms = !expression ? [] : expression.kind === "all" ? expression.parts : [expression];
-  const names = terms.every(t => t.kind === "term" && t.form === "word") ? words.trim() : "";
-  return { expression, names, conditions: terms.map(t => condition(words, t)) };
+  const isFree = (t: Expression) => t.kind === "term" && t.form === "word";
+  const names = terms.every(isFree) ? words.trim() : "", rest = terms.filter(t => !isFree(t));
+  const free = rest.length < terms.length ? terms.flatMap(t => t.kind === "term" && t.form !== "pattern" ? [t.value] : []).join(" ") : "";
+  const bound: Expression | null = rest.length ? { kind: "all", parts: rest, from: rest[0]!.from, to: rest.at(-1)!.to } : null;
+  return { expression, bound, free, names, conditions: terms.map(t => condition(words, t)) };
 }

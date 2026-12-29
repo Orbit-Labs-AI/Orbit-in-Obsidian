@@ -14,6 +14,7 @@ import { sheetOf } from "../../../src/workers/index/note.ts";
 import { scoreOf } from "../../../src/workers/index/order.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { MemoryPages } from "../../modules/docmodel/pages.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 test("placesOf strips Markdown signs, keeps marks aligned, builds heading breadcrumbs and bounds length", { tags: ["search.excerpts"] }, () => {
   const text = [
@@ -174,7 +175,7 @@ test("every find of a synthetic vault is read back by docmodel.get, including ta
     world.finish(orbit.as({ person: "ada", agent: { id: "alphaino" } }, "tool").call(getBlocks, input).then(({ out }) => out));
 
   const events: FromIndex[] = [];
-  const post = createIndex({
+  const post = createIndex({ store: noVectors(),
     readQuestion, sheetOf, placesOf, nameFit, scoreOf,
     now: () => world.now, later: (ms, fn) => world.later(ms, fn),
     send(event) {

@@ -10,6 +10,8 @@ type Run = (set: string | null) => AsyncGenerator<Answer, Answer>;
 interface Destination {
   sendItems(message: Packet): void;
   closed(path: string): boolean;
+  /** Whether items are found by meaning too, so that the index has to know when a set holds all of them. */
+  isMeant(): boolean;
   changed(): void;
 }
 
@@ -53,6 +55,7 @@ export class SearchItems {
   #sources: readonly Source[] = [];
   #starting: Upload | undefined;
   #serial = 0;
+  #version = 0;
 
   constructor(context: Context, to: Destination) {
     this.#home = context;
@@ -89,11 +92,18 @@ export class SearchItems {
     if (upload.packets && !this.#home.signal.aborted) this.#to.sendItems({ do: "items", set: upload.set, items: null, begins: true });
   }
 
+  /** Whether what came in this set may still be found. */
+  holds(set: string) { for (const upload of this.#sets.values()) if (upload.set === set) return !upload.stop.signal.aborted; return false; }
+
   reset() {
     for (const upload of this.#sets.values()) if (upload !== this.#starting) this.#drop(upload);
   }
 
+  /** Another number after every change of what may be found among the items. */
+  get version() { return this.#version; }
+
   #invalidate() {
+    this.#version++;
     const visible = this.#views.size && this.#sets.size;
     for (const upload of this.#sets.values()) this.#drop(upload);
     if (visible && !this.#home.signal.aborted) this.#to.changed();
@@ -160,7 +170,7 @@ export class SearchItems {
       const begins = !upload.packets;
       if (begins) this.#starting = upload;
       try {
-        this.#to.sendItems({ do: "items", set: upload.set, begins, items });
+        this.#to.sendItems({ do: "items", set: upload.set, begins, items, ...(!all && { shared: true }) });
         upload.packets++;
       } finally {
         this.#starting = undefined;
@@ -178,6 +188,9 @@ export class SearchItems {
       upload.failure = { error };
     }).finally(() => {
       this.#home.work.forget(set);
+      if (!all && !upload.failure && !upload.off.size && !upload.stop.signal.aborted && sources.length === this.#sources.length && upload.packets && this.#to.isMeant()) {
+        this.#to.sendItems({ do: "items", set, begins: false, items: [], shared: true, whole: true });
+      }
       upload.complete = true;
       upload.ready.resolve();
       upload.finished.resolve();

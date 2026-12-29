@@ -1,0 +1,60 @@
+import { hash } from "../../shared/markdown/units.ts";
+import { blockKinds, type Sheet } from "../../shared/search/types.ts";
+
+export interface Piece { readonly digest: string; readonly from: number; readonly to: number }
+const PROPERTIES = blockKinds.indexOf("properties"), HEADING = blockKinds.indexOf("heading");
+const MOST_PIECES = 4_096;
+
+/** Where links lead says nothing about the meaning, and an address may be long or private. */
+const spoken = (text: string) => text.replace(/\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"\n]*")?\)/g, "]").replace(/<?\bhttps?:\/\/[^\s<>)\]]+>?/g, " ").trim();
+const digestOf = (words: string) => hash(words, 10) + hash(words, 10, 1);
+
+/** The end of a piece that begins at `from`: at the end of a line, a sentence or a word near the limit, otherwise at the limit. */
+function endOf(text: string, from: number, to: number, most: number): number {
+  if (to - from <= most) return to;
+  const near = text.slice(from + Math.floor(most * 0.6), from + most);
+  for (const mark of ["\n", "。", ". ", "；", "，", " "]) {
+    const at = near.lastIndexOf(mark);
+    if (at >= 0) return from + Math.floor(most * 0.6) + at + mark.length;
+  }
+  return from + most;
+}
+
+/**
+ * A text in pieces of at most `most` characters for a model of vectors: neighbouring blocks below one heading together, a long block by itself in several.
+ * Each has the title and the headings above it in front, because a paragraph alone often doesn't say what it is about.
+ */
+export function* piecesOf(title: string, { text, blocks }: Pick<Sheet, "text" | "blocks">, most: number): Generator<Piece & { readonly words: string }> {
+  const above: { readonly level: number; readonly words: string }[] = [];
+  let start = -1, end = -1, count = 0;
+  function* close() {
+    const from = start, to = end;
+    start = -1;
+    if (from < 0) return;
+    const head = [title, ...above.map(({ words }) => words)].join(" › ").slice(0, Math.floor(most / 2)), room = most - head.length - 1;
+    for (let at = from; at < to && count < MOST_PIECES;) {
+      const next = endOf(text, at, to, room), said = spoken(text.slice(at, next));
+      if (/[\p{L}\p{N}]{2}/u.test(said)) {
+        const words = `${head}\n${said}`;
+        count++;
+        yield { digest: digestOf(words), from: at, to: next, words };
+      }
+      at = next;
+    }
+  }
+  if (!blocks.from.length && text) { start = 0; end = text.length; }
+  for (let i = 0; i < blocks.from.length; i++) {
+    const kind = blocks.kind[i], from = blocks.from[i]!, to = blocks.to[i]!;
+    if (kind === PROPERTIES) continue;
+    if (kind === HEADING) {
+      yield* close();
+      const level = blocks.level[i]!;
+      while (above.length && above.at(-1)!.level >= level) above.pop();
+      above.push({ level, words: spoken(text.slice(from, to).replace(/^\s*#+\s*|\s*#*\s*$/g, "")).slice(0, 200) });
+    } else if (start >= 0 && to - start > most / 2) yield* close();
+    if (start < 0) start = from;
+    end = Math.max(end, to);
+  }
+  yield* close();
+  if (!count && /[\p{L}\p{N}]{2}/u.test(title)) yield { digest: digestOf(title), from: 0, to: 0, words: title };
+}

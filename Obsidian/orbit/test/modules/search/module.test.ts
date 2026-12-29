@@ -16,6 +16,7 @@ import { sheetOf } from "../../../src/workers/index/note.ts";
 import { scoreOf } from "../../../src/workers/index/order.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 const agentContract = contract({
   id: "tool",
@@ -31,7 +32,7 @@ async function setup(withScope = true, team = false) {
     readonly kit = createTestServices({ clock: this.clock, omit: ["net"] });
     override setup() {
       this.kit.workers.register("index", worker => {
-        const post = createIndex({
+        const post = createIndex({ store: noVectors(),
           readQuestion,
           sheetOf,
           placesOf,

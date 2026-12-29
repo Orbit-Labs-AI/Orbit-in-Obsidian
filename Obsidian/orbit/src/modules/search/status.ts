@@ -2,7 +2,7 @@ import type { Answer, searchStatus } from "../../contracts/search.ts";
 import type { Of } from "../../kernel/index.ts";
 import type { FromIndex } from "../../shared/search/types.ts";
 
-type Status = Of<typeof searchStatus.output>;
+type Status = Omit<Of<typeof searchStatus.output>, "meaning">;
 type Holds = Extract<FromIndex, { is: "holds" }>;
 
 export const unavailable = (): Answer => ({
@@ -25,8 +25,11 @@ export class IndexStatus {
   update(report: Holds) {
     const previous = this.#report;
     this.#report = report;
-    return !previous || report.notes.read !== previous.notes.read || report.notes.all !== previous.notes.all;
+    const isMeant = ({ meant, notes }: Holds) => meant !== undefined && meant >= notes.all;
+    return !previous || report.notes.read !== previous.notes.read || report.notes.all !== previous.notes.all || isMeant(report) && !isMeant(previous);
   }
+
+  get meant() { return { ready: this.#report?.meant ?? 0, all: this.#report?.notes.all ?? 0 }; }
 
   show(available: boolean, active: boolean, busy: boolean): Status {
     const left: Status["left"][number][] = [];

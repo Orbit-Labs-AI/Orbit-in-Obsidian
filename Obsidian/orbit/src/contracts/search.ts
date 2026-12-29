@@ -28,6 +28,10 @@ export const leftOut = {
   closed: { zh: "在不搜索的文件夹里", en: "They are in folders that search leaves out" },
   private: { zh: "没有查找私密内容", en: "Private things were not looked through" },
   "too-large": { zh: "太大，没有查找", en: "They are too large to search" },
+  "meaning-off": { zh: "只按文字查找，没有按意思查找", en: "Searched by words only, not by meaning" },
+  "meaning-partly": { zh: "还没有准备好按意思查找，只按文字查找了", en: "Not ready to be found by meaning yet, so only their words were searched" },
+  "meaning-silent": { zh: "负责按意思查找的模型没有回应，这次只按文字查找", en: "The model that finds by meaning didn't answer, so only words were searched this time" },
+  "order-silent": { zh: "负责排序的模型没有及时回应，保留原来的顺序", en: "The model that orders the finds didn't answer in time, so they keep their usual order" },
   unread: { zh: "暂时读不到", en: "They can't be read at the moment" },
   off: { zh: "所属模块没有启用，或者没有回应", en: "The module they belong to is off or didn't answer" },
 } as const satisfies Record<string, Name>;
@@ -81,7 +85,7 @@ const found = shape({
   state: orNull(shape({ zh: text(60), en: text(60) }), { zh: "它现在怎样，如“已完成”“已解决”“已过期”；没有什么要说明时为 null", en: "How it stands now, such as Done, Resolved or No longer valid; null if there is nothing to say" }),
   version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 since 传入", en: "The version of the note in which it was found; pass it to docmodel.get as since" })),
   changed: orNull(moment({ zh: "最后修改时间", en: "When it was last changed" })),
-  matches: count({ zh: "一共匹配几处", en: "How many places match in all" }),
+  matches: count({ zh: "文字一共匹配几处；0 表示是按意思找到的", en: "How many places match by their words; 0: it was found by its meaning" }),
   places: list(place, limits.places, { zh: "其中的几处", en: "Some of these places" }),
 });
 export type Found = Of<typeof found>;
@@ -116,6 +120,7 @@ export const find = operation({
     limit: maybe(whole(1, limits.found, { zh: "最多几篇和几条，不写就是 20", en: "How many notes and items at most, 20 without it" })),
     places: maybe(whole(1, limits.places, { zh: "每篇最多给出几处，不写就是 3", en: "How many places of each at most, 3 without it" })),
     after: maybe(text(200, { zh: "上一次回答中的 next", en: "next of the answer before" })),
+    meaning: maybe(flag({ zh: "也按意思查找，措辞不同也能找到。不写时，已经为此选好模型就会用；false 表示只按文字", en: "Also find what means the same in other words. Without it, this is done where a model has been chosen for it; false: only by words" })),
     private: maybe(flag({ zh: "也查找私密条目。读到之后，本次运行不能再向他人写入或发送内容；不写则完全不碰私密条目", en: "Also look through private items. A run that has read one can no longer write or send anything to others; without it private items are not touched at all" })),
   }),
   progress: answer,
@@ -282,6 +287,12 @@ export const searchStatus = operation({
       failed: { zh: "没能准备好", en: "It could not be prepared" },
     }),
     ...reading,
+    meaning: orNull(shape({
+      model: text(200, { zh: "用哪个模型", en: "The model that is used" }),
+      here: flag({ zh: "是否由这台电脑上的程序处理", en: "Whether a program on this computer does it" }),
+      ready: count({ zh: "几篇笔记已经能按意思找到", en: "Notes that can be found by meaning" }), all: count({ zh: "一共几篇", en: "Of how many" }),
+      waits: orNull(shape({ zh: text(400), en: text(400) }), { zh: "为什么停下了；正常时为 null", en: "Why it has stopped; null while all is well" }),
+    }), { zh: "按意思查找准备得怎样；没有启用时为 null", en: "How far finding by meaning has come; null while it is off" }),
     characters: count({ zh: "内存中有多少字", en: "Characters that are held in memory" }),
     room: count({ zh: "这台设备最多放多少字，其余的在搜索时再读", en: "Characters for which this device has room; the rest is read during a search" }),
     left,
@@ -392,20 +403,28 @@ export interface FileReader {
 /** Who draws words out of a kind of attachment. A picture is such a kind too. */
 export const fileReaders = point<{ readonly what: "pdf" | "word" | "canvas" | "text" | "picture"; readonly endings: readonly string[] }, FileReader>({ id: "search.files", feature: "search.files", name: { zh: "读取附件文字的方式", en: "Ways to read the words of attachments" } });
 
-export interface VectorMaker {
-  /** Vectors may be compared only if their fingerprints are equal: it names provider, model, version, prompt and form. */
-  readonly space: { readonly fingerprint: string; readonly format: "int8" | "float32"; readonly dimensions: number };
-  make(texts: readonly string[], of: "excerpts" | "question", signal: AbortSignal): Promise<readonly (Int8Array | Float32Array)[]>;
+/** Under which terms words go to a model: those of `model.status` with this seal, and no others. */
+export interface Asking {
+  readonly seal: string;
+  readonly signal: AbortSignal;
+  /** Asked when nothing is left to wait for, right before the words leave. False: they stay here. */
+  leaves(): boolean;
 }
-/** Who turns words into vectors, on this device or at a service. */
-export const vectorMakers = point<{ readonly where: "device" | "service" }, VectorMaker>({ id: "search.vectors", feature: "search.meaning", name: { zh: "生成向量的方式", en: "Ways to make vectors" } });
+export interface VectorMaker {
+  /** Vectors may be compared only if their fingerprints are equal: it names address, model, prompt and form. */
+  fingerprint(terms: { readonly model: string; readonly destination: string }): string;
+  /** One for each text and in the same order. Refused with the reason of the model door, such as unreachable. */
+  make(texts: readonly string[], of: "passages" | "question", asking: Asking): Promise<readonly Int8Array[]>;
+}
+/** Who turns words into vectors. */
+export const vectorMakers = point<Record<never, never>, VectorMaker>({ id: "search.vectors", feature: "search.meaning", name: { zh: "生成向量的方式", en: "Ways to make vectors" } });
 
 export interface Ranker {
-  /** How well each excerpt answers the question, from 0 to 1 and in the same order. It may only reorder what was found, never add or hide. */
-  rank(question: string, excerpts: readonly string[], signal: AbortSignal): Promise<readonly number[]>;
+  /** How well each find answers the question, the higher the better and in the same order. It may only reorder what was found, never add or hide. */
+  rank(question: string, finds: readonly string[], asking: Asking): Promise<readonly number[]>;
 }
-/** Who can put the best finds in order, such as a decision model at a service. */
-export const rankers = point<{ readonly where: "device" | "service" }, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
+/** Who can put the best finds in order, such as a decision model. */
+export const rankers = point<Record<never, never>, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
 
 export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "left", type: "orbit-search", input: openSearch.input, localInput: true, instead: { type: "search", when: replaceMagnifier } });
 

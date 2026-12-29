@@ -2,6 +2,8 @@ import type { Answer, Findable, FindInput, Found, Place } from "../../contracts/
 import { addDays, localDay, weekday } from "../../shared/day.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { foldPath as fold } from "../../shared/search/closed.ts";
+import { itemId, type Near } from "./meaning.ts";
+import { withNearness } from "./order.ts";
 import { blockKinds, type Fit, type NamedFile, type PlacesOf, type ReadQuestion, type ReadWords, type Sheet, type SheetOf, type Span, type ToIndex } from "../../shared/search/types.ts";
 
 export type Ask = Extract<ToIndex, { do: "ask" }>;
@@ -78,7 +80,11 @@ export class Cursors {
   }
 }
 
+interface Match { readonly fit: Fit; readonly nearness: number; /** Found by its meaning alone. */ readonly meant: boolean }
+
 export class Results {
+  /** What is near to the question in meaning, once that is known. */
+  near: ReadonlyMap<string, Near> = new Map();
   readonly #ask: Ask;
   readonly #engine: Engine;
   readonly #words: ReadWords;
@@ -122,19 +128,26 @@ export class Results {
       : this.#kinds.has("file")));
   }
 
-  #match(sheet: Sheet) {
+  takes(item: Item) { return !this.#path && (!this.#kinds || this.#kinds.has(item.kind)) && this.#dates(item.changed); }
+
+  #match(sheet: Sheet, id: string): Match | null {
+    const near = this.near.get(id), fit = this.#literally(sheet);
+    if (fit) return { fit, nearness: near?.nearness ?? 0, meant: false };
+    return near && this.#words.binds(sheet, this.#links) ? { fit: { title: [], text: near.spans }, nearness: near.nearness, meant: true } : null;
+  }
+  #literally(sheet: Sheet) {
     const fit = this.#words.test(sheet, this.#links);
     if (!this.#words.names || fit?.title.length) return fit;
     const name = this.#engine.nameFit(sheet, this.#words.names, this.#ask.input.matchCase ?? false);
     return name && fit ? { title: name.title, text: fit.text } : name ?? fit;
   }
 
-  #offer(sheet: Sheet, fit: Fit, key: string, changed: number, created: number | null, make: (matches: number) => Found) {
+  #offer(sheet: Sheet, { fit, nearness, meant }: Match, key: string, changed: number, created: number | null, make: (matches: number) => Found) {
     const { order, reverse } = this.#ask.input;
     const first = order === "name" ? fold(sheet.title) : order === "created" ? -(created ?? 0)
-      : order === "changed" ? -changed : -this.#engine.scoreOf(sheet, fit);
+      : order === "changed" ? -changed : -withNearness(meant ? 0 : this.#engine.scoreOf(sheet, fit), nearness);
     const at: Position = [first, order === "name" ? 0 : -changed, key];
-    const matches = Math.max(1, fit.text.length + fit.title.length);
+    const matches = meant ? 0 : Math.max(1, fit.text.length + fit.title.length);
     this.#found++;
     this.#matches += matches;
     const relative = (other: Position) => reverse ? compare(other, at) : compare(at, other);
@@ -159,8 +172,9 @@ export class Results {
     if (note) this.#notes++;
     else this.#attachments++;
     if (unread) this.#unread++;
-    let fit = this.#match(sheet);
-    if (!fit) return;
+    const match = this.#match(sheet, file.path);
+    if (!match) return;
+    let { fit } = match;
     if (note && this.#kinds) {
       const title = this.#kinds.has("note") ? fit.title : [];
       const text = fit.text.filter(span => this.#kinds!.has(kindOf(sheet, span)));
@@ -168,7 +182,7 @@ export class Results {
       fit = { title, text };
     }
     const shown = fit;
-    this.#offer(sheet, fit, file.path, file.changed, file.created, matches => {
+    this.#offer(sheet, { ...match, fit }, file.path, file.changed, file.created, matches => {
       const { version, places } = this.#engine.placesOf(sheet, shown, this.#places);
       return {
         kind: note ? "note" : "file", file: file.path, item: null,
@@ -179,12 +193,13 @@ export class Results {
   }
 
   item(item: Item) {
-    if (this.#path || (this.#kinds && !this.#kinds.has(item.kind)) || !this.#dates(item.changed)) return;
+    if (!this.takes(item)) return;
     const parts = item.texts ?? [], text = parts.map(part => part.text).join("\n");
     const sheet = { ...this.#engine.sheetOf("", text, () => null), title: item.title, path: null, properties: item.properties ?? {} };
-    const fit = this.#match(sheet);
-    if (!fit) return;
-    this.#offer(sheet, fit, item.item, item.changed ? Date.parse(item.changed) : 0, item.created ? Date.parse(item.created) : null, matches => {
+    const match = this.#match(sheet, itemId(item.item));
+    if (!match) return;
+    const { fit } = match;
+    this.#offer(sheet, match, item.item, item.changed ? Date.parse(item.changed) : 0, item.created ? Date.parse(item.created) : null, matches => {
       const { limits } = this.#ask;
       const places: Place[] = [];
       const excerpt = (text: string, at: string | null, spans: readonly Span[], offset: number, kind: "name" | "text") => {
@@ -209,10 +224,11 @@ export class Results {
     });
   }
 
-  snapshot(complete: boolean, of: number): Answer {
+  snapshot(complete: boolean, of: number, unmeant = 0): Answer {
     const left: Answer["left"][number][] = [];
     if (this.#attachments) left.push({ why: "names-only", what: null, count: this.#attachments });
     if (this.#unread) left.push({ why: "unread", what: null, count: this.#unread });
+    if (unmeant) left.push({ why: "meaning-partly", what: null, count: unmeant });
     return { found: this.#best.map(entry => entry.found), all: { found: this.#found, matches: this.#matches },
       looked: { notes: this.#notes, of }, complete, left,
       next: this.#more ? this.#cursors.save(this.#best[this.#best.length - 1]!.at) : null };

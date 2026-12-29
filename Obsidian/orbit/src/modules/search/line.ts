@@ -4,7 +4,7 @@ import { Refusal } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import type { FromIndex, ToIndex } from "../../shared/search/types.ts";
 
-type Report = Extract<FromIndex, { is: "holds" | "wants" }>;
+type Report = Exclude<FromIndex, { is: "found" | "refused" }>;
 type Update = Exclude<ToIndex, { do: "ask" | "stop" }>;
 type Found = Extract<FromIndex, { is: "found" }>;
 interface Lifetime {
@@ -106,9 +106,8 @@ export class SearchLine {
       for await (const value of channel.messages) {
         if (signal.aborted) return;
         const message = value as FromIndex;
-        if (message.is === "wants" || message.is === "holds") {
-          this.#hooks.receive(message);
-        } else {
+        if (message.is !== "found" && message.is !== "refused") this.#hooks.receive(message);
+        else {
           const reader = this.#readers.get(message.ask);
           if (!reader) continue;
           if (message.is === "refused") reader.fail(new Refusal(message.code, message.wrong.says, message.wrong));
@@ -125,7 +124,7 @@ export class SearchLine {
 
   send(message: Update) { this.#worker().post(message); }
 
-  async *find(input: FindInput, signal: AbortSignal, set: string | null = null): AsyncGenerator<Answer, Answer> {
+  async *find(input: FindInput, signal: AbortSignal, set: string | null = null, sense?: Int8Array): AsyncGenerator<Answer, Answer> {
     if (signal.aborted) throw stopped();
     const channel = this.#worker(), ask = ++this.#next, reader = new Reader();
     const stop = () => {
@@ -137,7 +136,7 @@ export class SearchLine {
     this.#readers.set(ask, reader);
     const unwatch = onStop(signal, stop);
     try {
-      channel.post({ do: "ask", ask, input, limits, today: localDay(this.#life.now()), set } satisfies ToIndex);
+      channel.post({ do: "ask", ask, input, limits, today: localDay(this.#life.now()), set, ...(sense && { sense }) } satisfies ToIndex);
       this.#watch();
       return yield* reader.pages();
     } finally {

@@ -4,17 +4,28 @@ import { copy } from "./copy.ts";
 import { door, indexState } from "./door.ts";
 import { kept } from "./kept.ts";
 import { SearchItems } from "./items.ts";
-import { keepSearch } from "./keep.ts";
+import { isMobile, keepSearch } from "./keep.ts";
+import { Meaning } from "./meaning.ts";
 import { page } from "./page/index.ts";
+import { Ranking } from "./rank.ts";
 
 export default implement(searchModule, async context => {
-  const keep = await keepSearch(context);
+  const keep = await keepSearch(context), mobile = isMobile(context);
+  const changed = () => context.emit(searchMoved, keep.status().notes);
   const items = new SearchItems(context, {
     sendItems: message => keep.sendItems(message),
     closed: path => keep.closed(path),
-    changed: () => context.emit(searchMoved, keep.status().notes),
+    isMeant: () => meaning.status(keep.meant) !== null,
+    changed,
   });
+  const meaning = new Meaning(context, {
+    meaning: message => keep.meaning(message),
+    tell: message => keep.tell(message),
+    isCurrent: of => "path" in of ? keep.isCurrent(of.path) : items.holds(of.set),
+    changed,
+  }, mobile), ranking = new Ranking(context, mobile);
   keep.onReset(() => items.reset());
+  keep.onSenses({ hear: message => meaning.hear(message), awake: () => { meaning.begin(); meaning.more(); } });
   return {
     gives: {
       "search.index": indexState,
@@ -28,8 +39,11 @@ export default implement(searchModule, async context => {
       ...door(context, file => keep.closed(file)),
       ...kept(context),
       copyFound: copy(context),
-      find: (input, eye) => keep.find(input, eye.signal, run => items.find(input, eye, run)),
-      searchStatus: () => keep.status(),
+      find: (input, eye) => keep.find(input, eye.signal, run => {
+        const { version } = items, found = items.find(input, eye, set => meaning.find(input, eye, sense => run(set, sense)));
+        return ranking.find(input, eye, found, answer => items.version === version && keep.isFresh(answer));
+      }),
+      searchStatus: () => ({ ...keep.status(), meaning: meaning.status(keep.meant) }),
       rebuildIndex: { run: () => keep.rebuild() },
     },
   };

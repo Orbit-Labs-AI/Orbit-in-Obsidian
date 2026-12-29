@@ -11,9 +11,11 @@ import { drawAccounts } from "./page.ts";
 import { routes } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
 import { ownAccount } from "./own.ts";
+import { ranker } from "./rank.ts";
 import { searchModels } from "./search-models.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Facts, type Wanted } from "./selection.ts";
 import { serverOperations, serverWay } from "./servers.ts";
+import { vectorMaker } from "./vectors.ts";
 
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
 const choiceOf = (row: Rec<typeof choices> | undefined): Choice | null => row?.model ? { model: row.model, name: row.name, level: row.level } : null;
@@ -201,6 +203,7 @@ export default implement(modelModule, async context => {
     gives: { "model.accounts": drawAccounts, "model.pick": picker, "model.terms": reader, "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
       "model.own-servers": look => [...look.all(servers)].map(server => serverWay(server)),
+      "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),
       "model.used": { used },
     },
   };

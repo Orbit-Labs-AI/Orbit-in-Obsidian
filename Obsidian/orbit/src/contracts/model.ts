@@ -1,6 +1,7 @@
 import { collection, contract, dialog, flag, give, key, list, maybe, moment, number, one, operation, orNull, setting, settingsPart, shape, text, whole, writes, type Name, type Of } from "../kernel/index.ts";
 import { keyUsers, otherWays } from "./auth.ts";
 import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
+import { rankers, vectorMakers } from "./search.ts";
 import { net, surroundings, workers } from "./services.ts";
 
 export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole, type Work } from "./door.ts";
@@ -312,9 +313,11 @@ export const modelModule = contract({
     spending,
     give(otherWays, { id: "model.own-servers", feature: "model.own-server", data: {} }),
     choosing,
+    give(rankers, { id: "model.ranker", feature: "model.search-models", data: {} }),
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
     reading,
     give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),
+    give(vectorMakers, { id: "model.vectors", feature: "model.search-models", data: {} }),
   ],
   skill: {
     zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",

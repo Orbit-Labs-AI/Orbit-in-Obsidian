@@ -14,6 +14,7 @@ import type { ToIndex } from "../../../src/shared/search/types.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 function setup(mobile = false, scope = true) {
   const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
@@ -34,7 +35,7 @@ function setup(mobile = false, scope = true) {
   let crash!: () => void;
   pool.register("index", worker => {
     crash = () => worker.fail("crash");
-    const post = createIndex({
+    const post = createIndex({ store: noVectors(),
       readQuestion, now: clock.now, send: worker.post, later: (ms, run) => world.later(ms, run),
       nameFit: () => null, scoreOf: () => 0,
       sheetOf: (path, text) => ({ path, text, title: path.split("/").pop()!, aliases: [], links: [], tags: [], properties: {},
