@@ -14,7 +14,9 @@ Before starting, edit the rule sentences inside **Votes**:
 - **Minimum voters** sets the quorum in voters (at least 1 person, never more than the chosen voters).
 - **How to answer** chooses **with one answer each** or **with several answers each**.
 - **What it takes** picks **the most votes win** or **it takes more than half of the votes** (single-choice only).
-- **Answers in one’s own words** toggles whether voters may write another answer, and **Tie-breaker** defaults to the owner.
+- **Answers in one’s own words** lets voters write another answer. The **Tie-breaker** chosen for this decision takes precedence. If no one is chosen, a new decision uses the team default, or its owner if the default is blank.
+
+A maintainer can set the default in **Team** under **Team conventions**. Enter the exact ID of a confirmed, active member, not a display name or an old login. Clear the field to return to the owner. Changing the default does not change existing drafts or votes. If the member can no longer be verified, choose a tie-breaker for the new decision or have a maintainer update the default.
 
 While **Voting**, the owner can move or clear the deadline; closing early with **End the vote** works only after quorum is met and at least one ballot is cast. Press **Decide again** on a concluded, tied, or unanswered vote to reopen it for three days.
 
