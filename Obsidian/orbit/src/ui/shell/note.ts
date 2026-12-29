@@ -109,7 +109,7 @@ export function openNote(app: App, life: Life, sections: Sections, host: () => H
     point(path, owner) {
       come(active());
       const at = leaf?.view instanceof MarkdownView && leaf.view.file?.path === path ? leaf : showing(path);
-      return at && pointIn(app, host(), at, sections, owner);
+      return at?.view instanceof MarkdownView ? pointIn(app, host(), at.view, sections, owner) : null;
     },
     async show(path, span, current, quiet = false) {
       const file = vault.getAbstractFileByPath(path);

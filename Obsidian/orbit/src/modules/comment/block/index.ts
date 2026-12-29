@@ -63,7 +63,7 @@ export function chooseBlock(host: Host, pointing: NotePointing, take: (text: str
   const say = ([zh, en]: Words) => host.language.value === "zh" ? zh : en;
   strip.setAttribute("role", "application");
   strip.setAttribute("aria-live", "polite");
-  life.effect(() => { strip.setAttribute("aria-label", `${say(words.pick)}. ${say(words.keys)}`); });
+  life.effect(() => { strip.ariaLabel = `${say(words.pick)}. ${say(words.keys)}`; });
   const strips = mount(host, strip, (): Child => chosen.value && [
     h(ActionRow, {
       key: "row", label: words.pick,

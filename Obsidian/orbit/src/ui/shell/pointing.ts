@@ -1,4 +1,4 @@
-import { MarkdownView, type App, type WorkspaceLeaf } from "obsidian";
+import type { App, MarkdownView } from "obsidian";
 import { parse } from "../../shared/markdown/parser.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
@@ -96,9 +96,8 @@ function readingPane(view: MarkdownView, path: string, sections: Sections): Pane
 }
 
 /** Lets somebody point at a place of the note in this pane. It ends with its owner, and when the note, the pane or its mode goes. */
-export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sections, owner: Life): NotePointing | null {
-  const { view } = leaf;
-  if (!(view instanceof MarkdownView) || !view.file) return null;
+export function pointIn(app: App, host: Host, view: MarkdownView, sections: Sections, owner: Life): NotePointing | null {
+  if (!view.file) return null;
   const { path } = view.file, mode = view.getMode(), pane = mode === "source" ? editorPane(view) : readingPane(view, path, sections);
   if (!pane) return null;
   const { scroller, column } = pane, life = owner.child(), page = scroller.ownerDocument, win = page.defaultView as Win;
