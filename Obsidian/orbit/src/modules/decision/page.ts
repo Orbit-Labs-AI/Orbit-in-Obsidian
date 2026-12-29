@@ -3,9 +3,11 @@ import {
   type Decision, type DecisionKey,
 } from "../../contracts/decision.ts";
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step } from "../../contracts/detail.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { tasks, updateTask, type Task } from "../../contracts/task.ts";
 import { screens } from "../../ui/index.ts";
 import type { Context, Stay } from "../../kernel/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
 import { ownerOf, poll, type Poll } from "./poll.ts";
@@ -40,6 +42,8 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
 
 function follow(stay: Stay, tell: () => void) {
   const stop = [stay.live(decisions, {}, tell), stay.live(tasks, {}, tell), stay.rights(tell)];
+  if (typeof stay.items === "function") stop.push(stay.items(identityReads, tell));
+  if (typeof stay.on === "function") stay.on(identityChanged, tell);
   return () => { for (const end of stop) end(); };
 }
 
@@ -48,6 +52,14 @@ export function page(context: Context): ItemCode {
   const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
   const watchers = new Map<DecisionKey, Set<() => void>>();
   context.hear(turned, ({ decision }) => { for (const tell of watchers.get(decision) ?? []) tell(); });
+  let identityNow: IdentityReads | undefined;
+  const stopIdentity = context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  });
+  context.defer(stopIdentity);
   const rows = (make: (row: Decision, stay: Stay) => Row[]): PartCode => ({
     rows: (item, stay, show) => follow(stay, () => {
       const row = stay.get(decisions, item as DecisionKey);
@@ -142,6 +154,18 @@ export function page(context: Context): ItemCode {
       }
       return;
     },
-    nameOf: (_, value, stay) => stay.nameOf(String(value)),
+    nameOf: (of, value, stay) => {
+      if (of === "person") {
+        const [zh, en] = authorLabel(nameAuthor({ person: String(value) }, {
+          me: stay.me,
+          workspace: stay.workspace.kind,
+          device: context.device,
+          identity: identityNow,
+          nameOf: id => stay.nameOf(id),
+        }));
+        return stay.say({ zh, en });
+      }
+      return stay.nameOf(String(value));
+    },
   };
 }

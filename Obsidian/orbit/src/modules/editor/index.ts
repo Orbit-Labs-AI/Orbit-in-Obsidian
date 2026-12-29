@@ -20,7 +20,9 @@ import {
   type TriggerCode,
   type TriggerData,
 } from "../../contracts/editor.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { createKernelDraftPort, draftAt, oldestClosed } from "./drafts.ts";
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
@@ -51,8 +53,25 @@ export default implement(editorModule, context => {
     },
   };
 
+  let identityNow: IdentityReads | undefined;
+  const stopIdentity = context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  });
+  context.defer(stopIdentity);
   const language = (): "zh" | "en" => (context.say({ zh: "zh", en: "en" }) === "en" ? "en" : "zh");
-  const actor = () => ({ id: context.me, name: context.nameOf(context.me) });
+  const actor = () => {
+    const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {
+      me: context.me,
+      workspace: context.workspace.kind,
+      device: context.device,
+      identity: identityNow,
+      nameOf: id => context.nameOf(id),
+    }));
+    return { id: context.me, name: label[language() === "zh" ? 0 : 1] };
+  };
 
   let mounted: EditorMountedHost | undefined;
   const isOpen = (key: DraftKey) => mounted?.isOpen(key) ?? false;
