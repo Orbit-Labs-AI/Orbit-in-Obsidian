@@ -86,6 +86,14 @@ test("a multi-part binary version returns to a missing file and can replace a di
   deepStrictEqual((await readVersion(local, kept.id, world.now)).bytes, first);
 });
 
+test("the list and restore can read a copy kept by takeover before the host was upgraded", { tags: ["guard.kept-versions"] }, async () => {
+  const { local, data } = profile(), { now } = new World();
+  await keepVersion(local, ".obsidian/hotkeys.json", first, "takeover", now);
+  const id = (await listVersions(local, now)).versions[0]!.id;
+  data.set("private/bytes/" + id, first);
+  deepStrictEqual((await readVersion(local, id, now)).bytes, first);
+});
+
 test("a restart keeps the exact bytes for thirty days, with no copy on a second device", { tags: ["guard.kept-versions"] }, async () => {
   const { local, data } = profile(), { now } = new World();
   await keepVersion(local, path, first, "carrier", now);

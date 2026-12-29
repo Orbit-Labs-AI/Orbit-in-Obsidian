@@ -70,7 +70,8 @@ export function listVersions(local: Local, now: number, offset = 0) {
 export async function readVersion(local: Local, id: string, now: number, offset?: number) {
   if (!/^\d+-[a-f0-9-]{36}$/.test(id) || Number(id.split("-")[0]) + lifetime <= now) throw missing();
   const values = await local.read([index + id, body + id]);
-  const info = values.get(index + id) as Version | undefined, bytes = values.get(body + id);
+  const info = values.get(index + id) as Version | undefined, saved = values.get(body + id);
+  const bytes = saved instanceof Uint8Array ? new Blob([new Uint8Array(saved)]) : saved;
   if (info?.id !== id || !(bytes instanceof Blob) || bytes.size !== info.bytes) throw missing();
   const piece = offset === undefined ? bytes : bytes.slice(offset, offset + 49152);
   return { info, bytes: new Uint8Array(await piece.arrayBuffer()) };
