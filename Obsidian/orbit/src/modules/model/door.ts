@@ -2,7 +2,7 @@ import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, LastBody, ModelAnswer, ModelApi, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
 import { consents, exchanges, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net, type NetAnswer } from "../../contracts/services.ts";
-import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
+import { digest, leaving, Refusal, same, type Context, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { isHostRefusalReason } from "../../shared/model/exchange.ts";
 import { mostBytes, outgoing } from "../../shared/model/routes.ts";
@@ -26,14 +26,14 @@ export interface Rules<Known> {
   known(wanted: Wanted): Promise<Known>;
   stands(look: Look, known: Known, wanted: Wanted & { readonly seal?: string | undefined }): Standing;
 }
-type Count = Of<typeof settleRequest.input>["used"];
+type Settlement = Of<typeof settleRequest.input>;
 
 const reasons: Readonly<Record<string, HostRefusalReason>> = {
   "accounts-off": "no-account", "accounts-unreadable": "no-account", "account-gone": "no-account",
   "account-missing": "no-key", "account-unchecked": "not-checked", "account-refused": "key-refused",
   "model-gone": "gone", "no-level": "level", "unsupported-thinking-level": "level",
   "not-on-phone": "not-on-phone", "image-attachment-unsupported": "pictures", "too-many-images-per-message": "pictures", "too-many-images-per-request": "pictures",
-  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest",
+  "request-bytes-exceeded": "too-large", "hard-output-limit-unsupported": "longest", "output-token-limit-exceeded": "longest",
   "usage-off": "month-limit", off: "net-off",
 };
 const reasonOf = (code: string): HostRefusalReason => isHostRefusalReason(code) ? code : reasons[code] ?? "broken";
@@ -62,9 +62,6 @@ async function invalidKey(out: NetAnswer["out"]): Promise<boolean> {
 }
 
 const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
-const notFor = ({ by }: Look, refuses: typeof reserveRequest.refuses | typeof settleRequest.refuses): void => {
-  if (by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
-};
 /** What a request rests on has changed since it was read. */
 const again = ended("changed");
 const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.stringify([request, exchange]))}` as const;
@@ -104,10 +101,17 @@ function leftOf(look: Look, request: string, { answer }: Terms, session?: string
 export function doorOf<Known>(context: Context, { keys: ring, known, stands }: Rules<Known>) {
   const session = crypto.randomUUID(), active = new Set<ModelAnswer>();
   let draining = 0;
+  const accounting = { keys: ["reserve"], lane: "now", from: context.own } as const;
+  let settling: Settlement | undefined;
+  const record = async (caller: Speaker, input: Settlement) => {
+    settling = input;
+    try { await caller.call(settleRequest, input); }
+    finally { settling = undefined; }
+  };
   if ([...context.all(exchanges)].some(row => unsentOfAnother(row, session))) {
-    void context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
+    void context.work.run(accounting, async caller => {
       for (const row of [...context.all(exchanges)]) {
-        if (unsentOfAnother(row, session)) await caller.call(settleRequest, { row: row.key, used: null });
+        if (unsentOfAnother(row, session)) await record(caller, { row: row.key, used: null });
       }
     }).catch(() => undefined);
   }
@@ -175,8 +179,8 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
       const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts = new Set<Promise<void>>();
       let closed = false, closing: Promise<void> | undefined;
 
-      const count = (exchange: string, used: Count, refused?: "used-up") => {
-        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used, ...(refused && { refused }) }); }).catch(() => undefined);
+      const count = (exchange: string, used: Settlement["used"], refused?: "used-up") => {
+        const done = context.work.run(accounting, caller => record(caller, { request, exchange, used, ...(refused && { refused }) })).catch(() => undefined);
         counts.add(done);
         void done.finally(() => counts.delete(done));
         return done;
@@ -210,9 +214,9 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
                 if (!rows.some(one => terms.destination.startsWith(`${one.address}/`))) flow.stop.abort(ended("gone"));
               }));
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
-              await context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
+              await context.work.run(accounting, async caller => {
                 live.throwIfAborted();
-                await caller.call(settleRequest, { request, exchange: exchangeId, sending: true, used: null });
+                await record(caller, { request, exchange: exchangeId, sending: true, used: null });
               });
               const others = without(keyOf(request, exchangeId)), answers = format.whole ? "application/json" : "text/event-stream";
               /** Nothing is waited for between this decision and the network, so it looks at everything itself: a notification could come too late. */
@@ -314,15 +318,16 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
       look: known,
       do(tx: Tx, { exchange, ...asks }: Of<typeof reserveRequest.input>, all: Known) {
         const { refuses } = reserveRequest, { request } = asks, key = keyOf(request, exchange);
-        notFor(tx, refuses);
+        if (tx.by.agent) throw new Refusal("not-allowed", refuses["not-allowed"]);
         if (tx.get(exchanges, key)) throw new Refusal("stopped", refuses.stopped);
         const { terms: { account, model }, read, longest, cost } = permit(tx, all, asks);
         tx.create(exchanges, { request, account, day: localDay(context.now()), model, read, reread: 0, cacheWrite: 0, written: longest, cost, counted: false, pending: session }, { key });
         return { longest };
       },
     },
-    settle(tx: Tx, { request, exchange, row: target, sending, used, refused }: Of<typeof settleRequest.input>): void {
-      notFor(tx, settleRequest.refuses);
+    settle(tx: Tx, input: Settlement): void {
+      if (tx.by !== context.own.by || !same(input, settling)) throw new Refusal("not-allowed", settleRequest.refuses["not-allowed"]);
+      const { request, exchange, row: target, sending, used, refused } = input;
       if (sending) {
         const key = request && exchange ? keyOf(request, exchange) : undefined, found = key ? tx.get(exchanges, key) : undefined;
         if (!key || !found || found.counted || found.pending !== session) throw new Refusal("stopped", reserveRequest.refuses.stopped);

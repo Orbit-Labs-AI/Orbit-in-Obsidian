@@ -968,21 +968,37 @@ test("overlapping agent callbacks cannot borrow one another's implicit caller", 
 
 test("a marked step inside another operation must be shown and its terms stay sealed; a wrapper cannot make a personal step available", { tags: ["ops.dispatch", "ops.check-access"] }, async () => {
   let terms = "free", asked = 0;
+  const steps: { time: string; id: string; preview: boolean }[] = [];
   const choose = operation({ ...base("choose"), id: "batch.choose", agent: "may", shown: true, does: "write", says: () => terms, writes: [], input: given });
   const bundle = operation({ ...base("bundle"), id: "batch.bundle", agent: "may", does: "write", says: () => "bundle", writes: [], input: given, with: [choose] });
   const confirm = operation({ ...base("confirm"), id: "batch.confirm", agent: "may", does: "write", says: () => "confirm", writes: [], input: given, with: [accept] });
   const of = contract({ id: "batch", name: words("batch"), operations: { choose, bundle, confirm } });
   const { run, me, make, orbit, world } = await setup([drive(of, () => ({ operations: {
-    choose() { asked++; },
-    bundle(tx: kernel.Tx, value: { id: string }) { tx.do(choose, value); },
+    choose(tx: kernel.Tx) {
+      asked++;
+      assert.ok(tx.shown);
+      steps.push({ time: tx.now, ...tx.shown });
+    },
+    bundle(tx: kernel.Tx, value: { id: string }) {
+      assert.equal(tx.shown, undefined);
+      tx.do(choose, value);
+      assert.equal(tx.shown, undefined);
+    },
     confirm(tx: kernel.Tx, value: { id: string }) { tx.do(accept, value); },
   } }))]);
   const value = { id: await make() }, changed = { code: "plan-changed" };
   await assert.rejects(world.finish(run.call(confirm, value, { press: orbit.press() })), { code: "person-only" });
   await assert.rejects(world.finish(me.call(bundle, value)), changed);
   assert.equal(asked, 0);
-  const preview = (await world.finish(me.call(bundle, value, { dry: true }))).plan!;
+  const [first, second] = await world.finish(Promise.all([me.call(bundle, value, { dry: true }), me.call(bundle, value, { dry: true })]));
+  const preview = second.plan!;
   assert.match(preview.says.en, /free/);
+  assert.notEqual(first.plan!.seal, preview.seal);
+  await world.finish(me.call(bundle, value, { plan: preview.seal }));
+  assert.equal(steps[0]!.time, steps[1]!.time);
+  assert.notEqual(steps[0]!.id, steps[1]!.id);
+  assert.equal(steps[2]!.id, steps[1]!.id);
+  assert.deepEqual(steps.map(step => step.preview), [true, true, false]);
   terms = "paid";
   await assert.rejects(world.finish(me.call(bundle, value, { plan: preview.seal })), changed);
 });
