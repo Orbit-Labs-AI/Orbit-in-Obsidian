@@ -21,7 +21,7 @@ import { Lanes } from "./lanes.ts"
 import { Rows } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, TRASH_STEP, words as trashWords } from "./trash.ts"
-import { phoneInboxLine, viewBeside, viewsLines, ViewNews } from "./views.ts"
+import { viewActs, viewBeside, viewsLines, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
@@ -96,6 +96,16 @@ const BoardPage = component({
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
   life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
+  let toldLayout: string | undefined
+  life.effect(() => {
+    const now = board.layout.value
+    if (now === toldLayout) return
+    const before = toldLayout
+    toldLayout = now
+    if (before === "graph") around.noticeSurface?.("layout", "graph", false)
+    if (now === "graph") around.noticeSurface?.("layout", "graph", true)
+  })
+  life.own(() => { if (toldLayout === "graph") around.noticeSurface?.("layout", "graph", false) })
   life.effect(() => { const search = board.view.value.search ?? ""; if (search.trim() !== typed.peek().trim()) typed.value = search })
   life.effect(() => { if (typed.value.trim() !== (board.view.peek().search ?? "").trim()) board.search(typed.value) })
 
@@ -125,10 +135,8 @@ const BoardPage = component({
     if (board.trash.value) return h(Page, { title: trashWords.title, act: { label: trashWords.back, icon: "arrow-left", onPress: () => { board.trash.value = 0 } }, foot: h(TrashFoot, { board }) }, h(Trash, { board }))
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0
     const { all } = board.deleted.value, filter = { id: "board.filter", label: wordsOfFilter, icon: "list-filter", keys: "f", onPress: filters(board) }
-    const phoneInbox = phoneInboxLine(board)
     const more = () => {
       const more: Line[] = []
-      if (phoneInbox) more.push(phoneInbox)
       if (some) {
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
         const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
@@ -144,13 +152,13 @@ const BoardPage = component({
       title: name, ...beside && { beside },
       turns: () => [
         ...viewsLines(board),
-        ...(onSelectKind && otherKinds.value.length ? kindSwitchLines("task", otherKinds.value.map(data => ({ data })), board.inboxWaiting.value, onSelectKind, () => board.openInbox()) : []),
+        ...(onSelectKind && otherKinds.value.length ? kindSwitchLines("task", otherKinds.value.map(data => ({ data })), onSelectKind) : []),
       ],
       news: h(ViewNews, { board }),
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       ...!board.loadFailed.value && !timedOut.value && { act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() } },
-      ...some && !today && { counts: counts() }, more,
+      ...some && !today && { counts: counts() }, more, acts: () => viewActs(board),
       foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows, timedOut }), h(BoxFold, { reading: boxes }))
   }

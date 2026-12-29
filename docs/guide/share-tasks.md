@@ -24,7 +24,7 @@ The **Acceptor** defaults to **Asked by**, or to the creator when that is unknow
 
 In a team, the board shows **Assignee** instead of **Agent**. Press `a` on a focused task row to change the assignee. In **List**, **Table**, and **Columns**, you can filter by **Assignee** and group by **Assignee**, **Acceptor**, or **Asked by**. Use **Mine to accept** to focus on tasks waiting for your acceptance.
 
-When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save as…**.
+When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save view as…** in **More**.
 
 ## Know who may change a task
 

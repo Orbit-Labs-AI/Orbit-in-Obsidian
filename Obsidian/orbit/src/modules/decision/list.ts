@@ -2,6 +2,7 @@ import {
   createDecision, decisionDrafts, decisionStates, discardDecisionDraft, importLegacyDecisionDrafts,
   listDecisions, restoreDecisionDraft, turned,
 } from "../../contracts/decision.ts";
+import { openBoard } from "../../contracts/board.ts";
 import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
 import { identityChanged } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Draw, type Key, type Of, type Rec, type Stay } from "../../kernel/index.ts";
@@ -138,7 +139,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
         find: { label: inTrash ? ["查找已删除的决策", "Find deleted decisions"] : ["查找决策", "Find decisions"], value: search },
         ...(!inTrash ? {
           views: { label: ["哪些决策", "Which decisions"], value: tab, options: tabs },
-          more: () => [{ id: "decision.trash", label: trashTitle, icon: "trash-2", onPress: () => { tab.value = "trash"; } }],
+          more: () => [{ id: "decision.board", label: ["表格与分列", "Table and columns"], icon: "table", section: "open", onPress: () => stay.call(openBoard, { of: "decision" }) }, { id: "decision.trash", label: trashTitle, icon: "trash-2", onPress: () => { tab.value = "trash"; } }],
         } : {}),
         news: errorBanner || draftBanner || undefined,
         foot: (page?.more || after.value) && h(FootLine, {}, [

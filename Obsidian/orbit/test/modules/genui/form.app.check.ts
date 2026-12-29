@@ -87,7 +87,7 @@ await walk(session, hand, "genui-form", ready, [
       const submitRow = form.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
       const submitBtn = submitRow.querySelector<HTMLButtonElement>("button.orbit-button")!;
       const formSays = submitRow.querySelector<HTMLElement>(".orbit-block-says")!;
-      const prose = form.querySelector<HTMLElement>(".orbit-block-long");
+      const prose = form.querySelector<HTMLElement>(".orbit-writing-field");
       const lastField = prose ?? inputs.at(-1)!;
       const lastRect = lastField.getBoundingClientRect();
       const submitRect = submitRow.getBoundingClientRect();

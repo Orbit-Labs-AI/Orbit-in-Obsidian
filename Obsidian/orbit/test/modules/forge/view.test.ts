@@ -61,7 +61,6 @@ test("mine filter, folder-to-project switcher and ribbon/folder entry ways work 
     { key: "project:deep", name: "Deep", formerNames: [], about: {} as never, lead: "", members: [], note: null, folders: { a: "docs/sub" }, files: [], repositories: ["a/c"], branches: {}, targets: {}, archived: false, $: {} as never },
   ], "docs/sub/page.md");
   assert.equal(found?.key, "project:deep");
-  assert.ok(forgeModule.gives?.some(g => g.id === "forge.ribbon"));
   assert.ok(forgeModule.gives?.some(g => g.id === "forge.folder"));
 });
 

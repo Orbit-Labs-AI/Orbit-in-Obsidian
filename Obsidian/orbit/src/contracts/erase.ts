@@ -280,7 +280,7 @@ export const openErase = operation({
 export const eraseNow = operation({
   id: "store.erase",
   inNotes: false,
-  feature: "store.erase-private",
+  feature: "store.erase-shared",
   does: "reach",
   agent: "never",
   name: { en: "Erase for good", zh: "彻底抹除" },

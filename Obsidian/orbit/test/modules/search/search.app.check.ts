@@ -80,9 +80,9 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
   ["one opened result remembers the search and the named copy reuses it", async () => {
     await hand.reach("open a result", () => document.querySelector(".orbit-search .orbit-list-line:not([data-away]) .orbit-list-more"));
     await hand.until("result opened", () => searchWalk.opened.length > 1);
-    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tool button"));
-    await hand.reach("save search", () => [...document.querySelectorAll(".orbit-popover button")].find(button => /Save search|保存搜索/.test(button.textContent!)));
-    await hand.until("name", () => document.querySelectorAll(".orbit-popover .orbit-plain-field input").length > 1);
+    await hand.reach("more", () => document.querySelector(".orbit-search .orbit-page-more button"));
+    await hand.reach("save search", () => document.querySelector("[data-line='search.save']"));
+    await hand.until("name", () => document.querySelector(".orbit-popover .orbit-plain-field input"));
     await hand.run(() => {
       const input = [...document.querySelectorAll<HTMLInputElement>(".orbit-popover .orbit-plain-field input")].at(-1)!;
       input.focus();

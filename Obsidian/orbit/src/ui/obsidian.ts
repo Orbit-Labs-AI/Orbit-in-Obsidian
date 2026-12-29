@@ -109,7 +109,7 @@ function deviceHotkeys(app: App): GuideDeviceHotkeys {
   };
 }
 
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; report(error: unknown, pressed?: Ground): void }): Host {
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; readonly dialogSurface?: Host["dialogSurface"]; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   if (!life.ended) brands.mount(life);
@@ -142,6 +142,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     css,
     mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
     pageWarning: signal(null),
+    writing: signal(null),
     *notes() {
       const pending = [app.vault.getRoot().children.values()];
       while (pending.length) {
@@ -172,7 +173,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       scope.register(null, null, event => take(event) ? false : undefined);
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
-    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
+    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(`${BARS}, .status-bar`)], dialog: win.document.querySelector(DIALOG) !== null }),
     clearDrawers(win) {
       if (win.document.body.classList.contains("is-sidebar-web-view")) return;
       if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;
@@ -186,6 +187,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
     ...(around.guide ? { guide: around.guide } : {}),
+    ...(around.dialogSurface ? { dialogSurface: around.dialogSurface } : {}),
     platform: detectPlatform(),
     hotkeys: () => deviceHotkeys(app),
     async renderMarkdown(markdown, container, renderLife) {
