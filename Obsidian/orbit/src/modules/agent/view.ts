@@ -106,8 +106,10 @@ const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
   const { on, done, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
-  const ids = derived(() => found.value.map(({ request }) => request).join(" "));
-  const became = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => mine.has(row.request) }; });
+  const became = live<KeptAnswer>(answers, () => {
+    const mine = new Map(found.value.map(({ request, state }) => [request, state]));
+    return { where: (row: KeptAnswer) => mine.has(row.request) && (row.whole || mine.get(row.request) !== "working") };
+  });
   const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
   const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
