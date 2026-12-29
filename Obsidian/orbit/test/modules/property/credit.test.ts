@@ -190,6 +190,8 @@ test("a tool asking directly during the delay cannot claim a contribution", { ta
   const { desk, change, pane } = await open();
   t.after(() => desk.close());
   change("", more);
-  await desk.finish(desk.agent.call(creditNote, { path }));
+  const call = desk.agent.call(creditNote, { path });
+  await desk.world.run(desk.world.now + 10);
+  assert.equal((await call).out.updated, "2026-12-20");
   assert.equal(pane.text, head + body + more);
 });
