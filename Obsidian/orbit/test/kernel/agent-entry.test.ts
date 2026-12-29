@@ -122,6 +122,34 @@ test("a module cannot lend the owner's view to a shared operation", { tags: ["op
   assert.equal((await world.finish(run.call(read, { id }))).out, "absent");
 });
 
+for (const at of ["own-chat", "comment:shared"] as const) test(`an explicit private reader does not borrow the overlapping ${at} answer`, { tags: ["ops.check-access"] }, async () => {
+  const wait = operation({ ...base("wait"), id: "agent.wait", does: "reach", agent: "may", input: given, says: () => "wait" });
+  const host = contract({ id: "agent", name: words("agent"), uses: [agentEntry], operations: { wait } });
+  const hold = Promise.withResolvers<void>();
+  let context!: kernel.Context, waiting = false, omitted = false;
+  const { world, me, make, orbit } = await start([drive(host, ctx => {
+    context = ctx;
+    return { operations: { wait: { async run() { waiting = true; await hold.promise; } } } };
+  })]);
+  await world.finish(orbit.part("agent").start());
+  const id = await make("secret"), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  const entry = context.use(agentEntry), options = { from: me, agent, signal: new AbortController().signal, bounds: allow };
+  const reader = entry.open({ ...options, answer: ownChat });
+  const other = entry.open({ ...options, answer: { at, asked: [id], omitted: () => { omitted = true; } } });
+  const pending = Promise.resolve(other.call(wait, { id: "waiting" })).then(() => "done", error => error.code);
+  await world.run(world.now + 25);
+  try {
+    assert.equal(waiting, true);
+    assert.equal(entry.get(reader, notes, id)?.title, "secret");
+    assert.deepEqual([...context.look(reader).all(notes)].map(one => one.title), ["secret"]);
+    assert.equal(entry.drew(reader), true);
+    assert.equal(entry.drew(other), false);
+    assert.equal(omitted, false);
+  } finally { hold.resolve(); await world.run(world.now + 25); }
+  assert.equal(await world.finish(pending), "done");
+});
+
 function receipts() {
   const rows = kernel.collection({ id: "mail.receipts", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
   const shared = kernel.collection({ id: "mail.letters", feature: "mail.letters", key: { id }, fields: { note: id } });

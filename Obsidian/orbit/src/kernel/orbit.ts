@@ -683,12 +683,14 @@ export class Orbit {
       living();
       const turn = from && source(from);
       if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
-      const bound = this.#gate.moduleReads(() => [turn]);
+      const bound = this.#gate.moduleReads(() => {
+        const active = turn.run ? this.#handling.get(signal) : this.#source(caller);
+        return active?.run && active.run !== turn.run ? [turn, active] : [turn];
+      });
       const observe = (name: string, id?: string) => {
         if (signal.aborted || turn.run?.signal.aborted) return false;
         this.#gate.outside();
-        if (bound.observe(name, id) === false) return false;
-        return reads.observe(name, id);
+        return bound.observe(name, id);
       };
       const { by, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
       const known = (of: AnyCollection) => {
