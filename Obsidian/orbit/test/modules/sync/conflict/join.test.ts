@@ -5,7 +5,7 @@ import type { ConflictFiles, ConflictUpdate, ConflictVersion, Divergence, Landin
 import { fileRegister, registerChanged } from "../../../../src/contracts/document.ts";
 import { transferGuard } from "../../../../src/contracts/guard.ts";
 import { getVersion, listVersions } from "../../../../src/contracts/history.ts";
-import { filesChanged, type Context, type Speaker } from "../../../../src/kernel/index.ts";
+import { digest, filesChanged, type Context, type Speaker } from "../../../../src/kernel/index.ts";
 import { join } from "../../../../src/modules/sync/conflict/join.ts";
 
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -24,7 +24,7 @@ function read(result: Landing) {
   return result.bytes && new TextDecoder().decode(result.bytes);
 }
 
-export function bench() {
+function bench() {
   const saves = new Map<string, ConflictUpdate>(), disk = new Map<string, ConflictVersion>();
   const history = new Map<string, { id: string; path: string; text: string }[]>();
   const keys = new Map<string, string>([["Trip.md", "file:trip"]]);
@@ -33,9 +33,9 @@ export function bench() {
   const switches = { deny: "", damage: false, fail: false, jobs: 0, saves: 0, race: false, observed: false };
   const permissions = {
     generation: 1,
-    privacy: (path: string) => path.startsWith("Private/") ? "private" : "shared",
-    going: async () => new Map(),
-    coming: async () => new Map(switches.deny ? [[switches.deny, "excluded"]] : []),
+    privacy: (path: string) => path === switches.deny ? "unknown" : path.startsWith("Private/") ? "private" : "shared",
+    going: () => assert.fail("a single comparison must not replace a whole transfer's pending deletion decisions"),
+    coming: () => assert.fail("a single comparison must not clear other incoming holds"),
   };
   const register = {
     keyOf: (path: string) => keys.get(path),
@@ -137,12 +137,12 @@ test("a concurrent request for changes beats approval for the same review", { ta
   }
 });
 
-test("only disposable indexes converge without a question, never log records or unknown store bytes", { tags: ["sync.merge-store"] }, async () => {
+test("log records, old indexes and unrecognized store bytes are retained rather than merged as prose", { tags: ["sync.merge-store"] }, async () => {
   const d = bench();
   for (const path of ["Orbit/log/a/1.jsonl", "Orbit/unknown.json", "Agent/collaboration/log/a.json", "Collaboration/records/x.json"]) {
     assert.deepEqual(await d.merge(row("one","two","three",path)), { path, hold: "clash" });
   }
-  assert.ok("bytes" in await d.merge(row("one","two","three","Collaboration/state/index/a.json")));
+  assert.ok("hold" in await d.merge(row("one","two","three","Collaboration/state/index/a.json")));
   assert.equal(d.saves.size,0);
   assert.equal(d.disk.size,0);
 });
@@ -214,4 +214,20 @@ test("a reused old path, revoked copy, missing original or racing writer cannot 
     if (cause === "no-base") assert.equal(d.saves.size, 1);
     assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), main);
   }
+});
+
+test("only the generated area of Orbit/Tasks.md can come from either device; ordinary orbit-tasks blocks are prose", { tags: ["sync.merge-tasks", "sync.merge-text"] }, async () => {
+  const projection = (text: string) => "<!-- orbit-readable:begin -->\n<!-- " + digest(text + "\n") + " -->\n" + text + "\n\n<!-- orbit-readable:end -->";
+  const base = "Before\n" + projection("Old") + "\nAfter\n";
+  const input = row(base, "New top\n" + projection("First") + "\nAfter\n", "Before\n" + projection("Second") + "\nNew end\n", "Orbit/Tasks.md");
+  const d = bench();
+  const joined = read(await d.merge(input));
+  assert.ok([projection("First"),projection("Second")].some(block => joined === "New top\n" + block + "\nNew end\n"));
+  assert.equal(d.saves.size, 0);
+  assert.equal(read(await d.merge({ ...input, ours: input.theirs, theirs: input.ours })), joined);
+  const old = "<!-- orbit-tasks:begin -->\nNorth\n\nMay\n<!-- orbit-tasks:end -->\n";
+  assert.equal(read(await d.merge(row(old, old.replace("North","West"), old.replace("May","June")))), old.replace("North","West").replace("May","June"));
+  assert.equal(d.saves.size, 0);
+  const tampered = side(new TextDecoder().decode(input.ours.bytes!).replace("First","Manual"),"a");
+  assert.ok("hold" in await d.merge({ ...input, ours: tampered }));
 });

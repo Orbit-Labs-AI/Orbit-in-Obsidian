@@ -7,12 +7,11 @@ import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
 import { sources } from "./sources.ts";
-import type { Tasks } from "../../../shared/merge/old/tasks.ts";
+import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
   "yml yaml toml ini cfg conf html htm xml svg vue svelte lock gitignore gitattributes editorconfig env base").split(" "));
 const store = /^(?:Orbit|Collaboration|Agent\/collaboration)\//i;
-const derived = /^(?:Collaboration\/(?:state\/(?:index|anchors)\/.+\.json|team\/members\.json|catalog\.json)|Agent\/collaboration\/(?:(?:index|anchors)\/.+\.json|members\.json|catalog\.json))$/i;
 const changed = () => new Refusal("changed", { en: "Both versions are kept. Check the file again.", zh: "两版内容均已保留，请重新核对文件。" });
 const fits = (s: string) => s.isWellFormed() && encoder.encode(s).length <= conflictLimits.passage;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -47,19 +46,16 @@ function order(a: ConflictVersion, b: ConflictVersion) {
 }
 
 export type JoiningFiles = Pick<ConflictFiles, "preserve" | "inspect" | "replace" | "syncCopy">;
-export function join(context: Context, ledger: Pick<ConflictLedger, "save">, files: JoiningFiles, codec?: Tasks["codec"]): JoinConflicts {
+export function join(context: Context, ledger: Pick<ConflictLedger, "save">, files: JoiningFiles): JoinConflicts {
   let guard: Guard | undefined, register: FileRegister | undefined;
   context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
   context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; });
 
-  async function permitted(paths: readonly string[], signal: AbortSignal) {
+  function permitted(paths: readonly string[], signal: AbortSignal) {
     const rule = guard, generation = rule?.generation;
     const valid = () => !signal.aborted && !!rule && rule === guard && rule.generation === generation &&
       paths.every(path => rule.privacy(path) === "shared");
-    if (!rule || !valid()) return;
-    const moving = paths.map(path => ({ path, gone: false, tracked: false, ignored: false }));
-    if ((await rule.going(moving, signal)).size || !valid() || (await rule.coming(moving, signal)).size || !valid()) return;
-    return valid;
+    return valid() ? valid : undefined;
   }
 
   async function one(entry: Divergence, caller: Speaker, current?: () => boolean): Promise<Landing> {
@@ -69,19 +65,22 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     const [a, b] = order(ours, theirs) <= 0 ? [ours, theirs] : [theirs, ours];
     const hold = { path, hold: "clash" } as const;
     const ready = (bytes: Uint8Array | null, records: Key<"conflict">[] = []): Landing => ({ path, bytes, records });
-    const allowed = await permitted([path], signal);
+    const allowed = permitted([path], signal);
     if (!allowed || !generation) return hold;
     for (const side of [a, b]) if (side.bytes && await checksum(side.bytes) !== side.sum) return hold;
     if (!allowed()) return hold;
     if (a.sum === b.sum) return ready(a.bytes);
-    if (store.test(path)) return derived.test(path) ? ready(a.bytes) : hold;
+    if (store.test(path) && path !== taskPage) return hold;
     const original = words(base), first = words(a.bytes), second = words(b.bytes);
     const binary = /\.excalidraw\.md$/i.test(path) || !!a.bytes && first === null || !!b.bytes && second === null ||
       !!base && original === null || [first, second].some(text => text && /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(text));
     const common = base && await checksum(base);
+    if (!allowed()) return hold;
     if (common && (common === a.sum || common === b.sum)) return ready(common === a.sum ? b.bytes : a.bytes);
-    const result = !binary && original !== null && first !== null && second !== null
-      ? merge(kind(path), { base: original, ours: first, theirs: second, ...(codec && { tasks: { path, codec } }) }) : null;
+    const triple = !binary && original !== null && first !== null && second !== null
+      ? path === taskPage ? taskVersions(original, first, second) : { base: original, ours: first, theirs: second } : null;
+    if (path === taskPage && !triple) return hold;
+    const result = triple ? merge(kind(path), triple) : null;
     const joined = result?.origin === "given" ? result : null;
     const bytes = joined ? encoder.encode(joined.text) : a.bytes;
     if (joined && !joined.clashes.length) return ready(bytes);
@@ -100,7 +99,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
       if (!stable()) throw changed();
       const copy = side.copy ?? (copyNeeded ? await files.preserve(path, side, signal) : null);
       if (copy) {
-        const permittedCopy = await permitted([copy.path], signal);
+        const permittedCopy = permitted([copy.path], signal);
         if (!permittedCopy || copy.path === path || copy.sum !== side.sum) throw changed();
         const saved = await files.inspect(copy.path, caller.by, signal);
         if (!saved.bytes || await checksum(saved.bytes) !== side.sum || !permittedCopy()) throw changed();

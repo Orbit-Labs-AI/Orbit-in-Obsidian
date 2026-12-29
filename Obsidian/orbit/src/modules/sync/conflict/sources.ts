@@ -6,7 +6,7 @@ import type { JoiningFiles } from "./join.ts";
 
 type Candidate = { from: string; path: string; moved?: FileKey };
 type Compare = (entry: Divergence, who: Speaker, current?: () => boolean) => Promise<Landing>;
-type Permit = (paths: readonly string[], signal: AbortSignal) => Promise<(() => boolean) | undefined>;
+type Permit = (paths: readonly string[], signal: AbortSignal) => (() => boolean) | undefined;
 const encoder = new TextEncoder();
 
 function copyOf(path: string) {
@@ -19,7 +19,7 @@ function copyOf(path: string) {
 }
 
 async function ancestor(context: Context, candidate: Candidate, caller: Speaker) {
-  if (!context.isOn(historyModule)) return null;
+  if (!context.isOn(historyModule) || ![candidate.path, candidate.from].every(path => caller.may(listVersions, { path }).yes)) return null;
   const list = async (path: string) => (await caller.call(listVersions, { path, from: ["obsidian-sync"], most: 32 })).out.versions;
   const [here, there] = await Promise.all([list(candidate.path), list(candidate.from)]);
   const same = here.find(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
@@ -32,6 +32,23 @@ async function ancestor(context: Context, candidate: Candidate, caller: Speaker)
 
 export function sources(context: Context, files: JoiningFiles, register: () => FileRegister | undefined, permitted: Permit, compare: Compare) {
   const pending = new Map<string, Candidate>(), recent = new Set<string>(), done = new Map<string, string>();
+  const atTarget = new Map<string, Set<Candidate>>();
+  function forget(from: string) {
+    const candidate = pending.get(from);
+    if (!candidate) return;
+    const group = atTarget.get(candidate.path)!;
+    group.delete(candidate);
+    if (!group.size) atTarget.delete(candidate.path);
+    pending.delete(from);
+    done.delete(from);
+  }
+  function track(candidate: Candidate) {
+    forget(candidate.from);
+    pending.set(candidate.from, candidate);
+    const group = atTarget.get(candidate.path) ?? new Set();
+    group.add(candidate);
+    atTarget.set(candidate.path, group);
+  }
   const remember = (path: string) => {
     recent.delete(path);
     recent.add(path);
@@ -50,7 +67,7 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
       return !!key && index.same(key, moved) && state.is === "here" && state.path === path && (!other || index.same(other, moved));
     };
     if (!stillHere()) return;
-    const allowed = await permitted([path, from], signal);
+    const allowed = permitted([path, from], signal);
     if (!allowed || !stillHere()) return;
     const inspect = (target: string) => files.inspect(target, by, signal);
     const [ours, theirs] = await Promise.all([inspect(path), inspect(from)]);
@@ -89,7 +106,10 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
     for (const { from, to: path, key } of moved) {
       if (!/\.md$/i.test(path) || from === path) continue;
       const candidate = { from, path, moved: key };
-      pending.set(from, candidate);
+      for (const previous of atTarget.get(from) ?? []) {
+        if (previous.moved === key) track({ ...previous, path });
+      }
+      track(candidate);
       if (recent.has(from)) candidates.add(candidate);
     }
     await check(candidates, caller);
@@ -100,16 +120,16 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
       if (is === "deleted") {
         recent.delete(path);
         done.delete(path);
-        if (!pending.get(path)?.moved) pending.delete(path);
+        if (!pending.get(path)?.moved) forget(path);
         continue;
       }
       if (origin.is !== "carrier" && origin.is !== "other") continue;
       remember(path);
       const original = copyOf(path);
-      if (original && !pending.has(path)) pending.set(path, { from: path, path: original });
+      if (original && !pending.has(path)) track({ from: path, path: original });
       const matching = pending.get(path);
       if (matching) candidates.add(matching);
-      for (const item of pending.values()) if (item.path === path && recent.has(item.from)) candidates.add(item);
+      for (const item of atTarget.get(path) ?? []) if (recent.has(item.from)) candidates.add(item);
     }
     await check(candidates, caller);
   });
