@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## What stays here
 
-Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. A trailing space or dot does not make a private name public. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
+Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
 
 In **Sync and backup**, a maintainer can choose **No additional private folders** or enter one name in **Additional private folder**. Matching folders stay private at every depth. **Use default** returns to **not decided** and pauses uploads. A new member can receive changes while waiting. Git automatically checks again when the team’s choice arrives.
 
@@ -17,7 +17,7 @@ Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itsel
 
 ## Review deletions
 
-More than 100 missing files in ten minutes, even in smaller batches, pauses deletions in that direction. One unexplained loss of a shared record also pauses deletions. Other edits continue. Set **Deletion limit** (`guard.deletion-limit`) between 0 and 100. The lowest applicable limit wins. Moving a file unchanged to a new path does not count as deleting it. If the destination is held, the original stays put too. A batch of earlier versions going out is counted separately against the same limit.
+More than 100 missing files in ten minutes, even in smaller batches, pauses deletions in that direction. One unexplained loss of a shared record also pauses deletions. Other edits continue. Set **Deletion limit** (`guard.deletion-limit`) between 0 and 100. The lowest applicable limit wins. Moving a file unchanged to a new shared path does not count as deleting it. If you move a shared note into a private or Git-ignored folder, the old shared copy counts as a deletion. The new copy stays here. If a colleague moves a note somewhere you cannot receive it, your old copy stays put. When sharing is uncertain, Orbit holds both paths. A batch of earlier versions going out is counted separately against the same limit.
 
 Orbit lists ordinary private and ignored files quietly. Only new holds that need action prompt you. Read `guard.status` for `setup`, the list of `held` files and the `waiting` deletion reviews. Each hold gives the path, direction, first detection time, reason, who can act and what to do. A deletion names its source device only when known. Increase `offset` by 100 for each further page per direction.
 

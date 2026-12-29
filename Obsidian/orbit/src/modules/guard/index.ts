@@ -1,5 +1,5 @@
 import {
-  decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, portable, privateFolder,
+  ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
 import { excludedFolders } from "../../contracts/document.ts";
@@ -115,7 +115,7 @@ export default implement(guardModule, context => {
       const { path, ignored, tracked, gone, version } = file;
       const scope = privacy(path, ignored);
       if (scope === "private") hold(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
-      else if (scope === "unknown" && (outgoing || ignored === null || !path.split(/[\\/]/).every(portable))) hold(path, "unknown");
+      else if (scope === "unknown" && (outgoing || ignored === null || path.split(/[\\/]/).some(ambiguousPart))) hold(path, "unknown");
       if (gone && !held.has(path)) {
         const name = path.replaceAll("\\", "/"), piece = log.test(name), record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
         if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
@@ -126,6 +126,8 @@ export default implement(guardModule, context => {
         earlier.push({ path, version, device: file.device ?? null, record: false, kind: file.created ? "created" : "changed" });
       }
       if (!gone && file.created && version) {
+        const reason = held.get(path);
+        if (outgoing && reason && reason !== "unknown") continue;
         const group = arrivals.get(version) ?? { free: 0, held: 0, prior: 0 };
         if (held.has(path)) group.held++; else if (file.earlier) group.prior++; else group.free++;
         arrivals.set(version, group);
@@ -185,7 +187,7 @@ export default implement(guardModule, context => {
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||
-          clean.split("/").some(part => !portable(part) || part.startsWith(".") || /^(?:archive|archived|archives|归档)$/.test(part)) ||
+          clean.split("/").some(part => ambiguousPart(part) || /^(?:archive|archived|archives|归档)$/.test(part)) ||
           rules.excluded.some(folder => clean.startsWith(folder + "/"));
       },
       async beforeWrite(path, previous, reason) { await context.use(keptVersions).keep(path, previous, reason); },
