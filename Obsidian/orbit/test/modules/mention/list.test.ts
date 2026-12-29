@@ -37,7 +37,7 @@ async function listed(agents: readonly AgentRow[] = [alphaino], ...paths: string
   });
   const asking = (query: string, inside: readonly Row[] = []): TriggerAsking<Row> => ({ query, note: "", where: "short", sends: true, inside, signal: new AbortController().signal });
   const find = async (query: string, inside: readonly Row[] = []): Promise<readonly string[]> =>
-    (await list.find(asking(query, inside))).map(row => row.is === "agent" || row.is === "note" ? row.name : "title" in row ? row.title : "(" + row.says[1] + ")");
+    (await list.find(asking(query, inside))).map(row => row.is === "entry" ? row.entry.name : row.is === "agent" || row.is === "note" ? row.name : "title" in row ? row.title : "(" + row.says[1] + ")");
   return { vault, notes, list, asking, find };
 }
 const typed = (list: { readonly notAfter?: RegExp }, before: string): string | null =>

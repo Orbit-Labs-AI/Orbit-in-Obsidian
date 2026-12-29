@@ -19,9 +19,11 @@ import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
 import { Places } from "./places/index.ts";
+import { drawAskBox } from "./note-box.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
+import { SourceBook } from "./sources.ts";
 import { lacks, stripOf, type Model, type Payer } from "./strip.ts";
 import { peopleOf, type Team } from "./team.ts";
 import { Waiting } from "./waiting.ts";
@@ -36,7 +38,7 @@ const NOBODY: Requests = {
   stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
 };
 
-export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly directory: Team | undefined; readonly places: Places | undefined; readonly front?: Front } {
+export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly directory: Team | undefined; readonly places: Places | undefined; readonly sources: SourceBook; readonly front?: Front } {
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
   watchPoint(context, identityReads, code => { identity.value = code; });
   watchPoint(context, fileRegister, code => { register.value = code; });
@@ -130,6 +132,15 @@ export function wireMention(context: Context): { readonly around: Around; readon
       throw error;
     }
   };
+  let notes: Notes | null = null;
+  const everyoneLabel = (): string => ui?.host.language.peek() === "zh" ? "所有人" : "Everyone";
+  const sources = new SourceBook(context, {
+    agents: () => agents.peek(),
+    names: () => names.peek(),
+    notes: () => notes,
+    register: () => register.peek(),
+    everyone: everyoneLabel,
+  });
   const around: Around = {
     offer,
     create(request, seal) {
@@ -152,7 +163,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     shares: ask => ask.asker === context.me && (!!ask.wish.at || ask.to.person === context.me),
     terms: () => offers.now(),
     isShown: (ask, offer, terms) => offers.isShown(ask, offer, terms),
-    outside: () => null,
+    outside: tool => sources.outside(tool),
     stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file, stay ?? context).is !== "deleted",
     watch(_about, changed, signal) {
       const stop = register.peek()?.watch(changed), over = AbortSignal.any([signal]);
@@ -168,9 +179,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
   };
   const places = context.has(files) ? new Places(context.use(files), () => names.peek(), () => register.peek(), () => context.work.breathe(), ui?.notes) : undefined;
   if (places) context.hear(filesChanged, change => places.change(change));
-  if (!ui || !stay) return { around, names, directory, places };
+  if (!ui || !stay) return { around, names, directory, places, sources };
 
-  const notes = context.has(files) ? new Notes(context.use(files)) : null;
+  notes = context.has(files) ? new Notes(context.use(files)) : null;
   if (notes) {
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
@@ -192,6 +203,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return (await stay.call(ensureFile, { path })).out.file;
     },
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
+    extra: ({ query, note, sends, signal }) => sources.menuEntries(query, note || null, sends, signal),
   });
   const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
   context.modules(() => { hasAgent.value = context.isOn(agentModule); });
@@ -210,6 +222,12 @@ export function wireMention(context: Context): { readonly around: Around; readon
       });
     }
   }));
+  const fileOf = async (path: string): Promise<FileKey> => {
+    const known = register.peek()?.keyOf(path, stay);
+    if (known) return known;
+    if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+    return (await stay.call(ensureFile, { path })).out.file;
+  };
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines, setUp,
     lacks: ({ agent, choice }) => lacks(offers.of(agent, choice.wish).peek()),
@@ -237,20 +255,25 @@ export function wireMention(context: Context): { readonly around: Around; readon
         inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, ...beside && { beside }, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
       }));
     },
-    async fileOf(path) {
-      const known = register.peek()?.keyOf(path, stay);
-      if (known) return known;
-      if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
-      return (await stay.call(ensureFile, { path })).out.file;
-    },
+    fileOf,
     async read(file, at) {
       const { version, blocks } = (await stay.call(getBlocks, { file, at, budget: WHOLE })).out;
       return { version, text: blocks.map(({ text }) => text).join("\n\n") };
     },
   });
+  let boxAsker: import("../../contracts/mention.ts").Asker | undefined;
+  const askBox = drawAskBox({
+    ui, me: context.me, team, agents,
+    now: () => context.now(),
+    asker: () => boxAsker,
+    fileOf,
+    lines: (going, change, label) => lines(going, change, label ? { label } : undefined),
+    look: going => { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
+  });
   context.defer(ui.host.language.subscribe(() => waiting.again()));
-  return { around, names, directory, places, front: {
-    everyone: () => ui.host.language.peek() === "zh" ? "所有人" : "Everyone",
+  return { around, names, directory, places, sources, front: {
+    everyone: everyoneLabel,
+    askBox,
     card(target, event) {
       openCard(ui, names.peek(), target, event ?? new (ui.here.win.peek().Event)("open"), context.signal);
     },
@@ -263,7 +286,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       await stay.call(openIdentity, {});
       return true;
     },
-    by: asker => waiting.by(asker),
+    by: asker => { boxAsker = asker; waiting.by(asker); },
     line(asks, place) {
       offers.renew();
       const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, { label: words.asked }));
@@ -278,6 +301,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
 }
 
 export default (context: Context, caller: Speaker) => {
-  const { around, front, names, places, directory } = wireMention(context);
-  return createMentionModule(around, front, names, places, directory)(context, caller);
+  const { around, front, names, places, directory, sources } = wireMention(context);
+  return createMentionModule(around, front, names, places, directory, sources)(context, caller);
 };

@@ -16,9 +16,9 @@ const roster: Members = {
 const of = contract({ id: "directory", points: [members], gives: [give(members, { id: "directory.members", feature: members.feature, data: {} })] });
 const directory: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "directory.members": roster } })) }) };
 
-export async function vault(text: string, team = true) {
+export async function vault(text: string, team = true, more: readonly Module[] = []) {
   const app = await home({ [path]: text }, {
-    person: "ada", team, more: team ? [directory] : [],
+    person: "ada", team, more: team ? [directory, ...more] : more,
     only: ["access", "document", "docmodel", "guard", "comment", "mention", "inbox"],
   });
   if (team) {

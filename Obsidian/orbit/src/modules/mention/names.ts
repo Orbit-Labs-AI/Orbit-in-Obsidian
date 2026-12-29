@@ -13,7 +13,7 @@ export interface Listed {
 }
 
 export const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
-const EVERYONE = ["all", "everyone", "所有人"];
+export const EVERYONE = ["all", "everyone", "所有人"];
 const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 

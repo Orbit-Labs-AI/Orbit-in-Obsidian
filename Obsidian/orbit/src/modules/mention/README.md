@@ -12,14 +12,16 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 
 | File | What it does |
 | --- | --- |
-| `list.ts`, `notes.ts` | The list that opens at @: my agents, then notes, headings, paragraphs and sentences. The names of notes are held in memory and follow the vault |
+| `list.ts`, `notes.ts`, `sources.ts` | The @ list and `mention.list-targets` use team names, installed skills and contributions to `mention.source`. The editor can follow a note down to one sentence. |
+| `unclear.ts` | The `mention.unclear` rule shows ambiguous or missing targets and broken links. A repair affects only the marked text. |
+| `note-box.ts`, `ops.ts` | `mention.open` asks about a selection or the paragraph at the cursor. `mention.ask`, `mention.list-sendings` and `mention.delete-sending` send, list or discard requests. |
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
 | `names.ts` | Reads and writes names in a text |
 | `ask.ts`, `sendings.ts`, `intent.ts` | One asker for the whole plugin, what it keeps on this device, and when a question is due |
 | `waiting.ts` | An agent's name in the text of a note: it waits, and what is below the paragraph, with Ask at the right end |
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
-| `question.ts` | The question before another person's agent gets anything |
+| `question.ts` | The question before another person’s agent or an external tool gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
 
 ## Reading a name

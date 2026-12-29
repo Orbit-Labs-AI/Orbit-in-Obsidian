@@ -11,7 +11,7 @@ export interface Around extends Requests, Evidence {
   shares(ask: Ask): boolean;
   terms(): TermsShown;
   isShown(ask: Ask, offer: Offer, terms: TermsShown): boolean;
-  outside(tool: string): string | null;
+  outside(tool: string): string | null | undefined;
   stands(handle: Handle): boolean;
   watch(about: readonly Handle[], changed: () => void, signal: AbortSignal): void;
   question(shown: Shown, signal: AbortSignal): Promise<boolean>;
@@ -39,7 +39,7 @@ type Answer = "yes" | "no" | "closed" | "changed";
 
 const toolsOf = (ask: Ask, around: Around): Terms["tools"] => ask.about.flatMap(({ on }) => {
   const to = on.to === "tool" ? around.outside(on.tool) : null;
-  return on.to === "tool" && to !== null ? [{ tool: on.tool, to }] : [];
+  return on.to === "tool" && to != null ? [{ tool: on.tool, to }] : [];
 });
 
 async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: (why: T) => void) => Promise<T>): Promise<T | "closed"> {
@@ -190,12 +190,14 @@ export class Asking implements Omit<Asker, "line"> {
     if (!had || canonical(had) !== canonical(sending)) return "not-stored";
     if (around.me() !== ask.asker) return "other-person";
     if (!around.shares(ask)) return "not-shared";
+    if (ask.about.some(({ on }) => on.to === "tool" && around.outside(on.tool) === undefined)) return "changed";
     return canonical(toolsOf(ask, around)) === canonical(terms.tools) ? null : "changed";
   }
 
   async #look({ key, until }: Sending, open: readonly Ask[], gesture: MentionGesture, first: boolean, shown: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
     const around = this.#around, stranger = (): boolean => open.some(({ asker }) => asker !== around.me());
     if (stranger()) return { stopped: "other-person" };
+    if (open.some(ask => ask.about.some(({ on }) => on.to === "tool" && around.outside(on.tool) === undefined))) return { stopped: "unavailable" };
     const offers = await waiting(signal, () => Promise.all(open.map(ask => around.offer({ ask, until }))));
     if (offers === "closed" || signal.aborted) return { stopped: "closed" };
     if (first && open[0]!.about.some(handle => !around.stands(handle))) return { stopped: "changed" };

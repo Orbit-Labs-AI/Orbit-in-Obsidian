@@ -1107,9 +1107,11 @@
           "zh": "查看问题",
           "for": "everybody",
           "from": [
-            "lint"
+            "lint",
+            "mention"
           ],
           "owns": [
+            "mention.unclear",
             "lint.check",
             "lint.in-text",
             "lint.list",

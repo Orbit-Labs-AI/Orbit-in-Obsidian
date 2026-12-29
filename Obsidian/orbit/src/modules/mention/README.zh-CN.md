@@ -12,14 +12,16 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `list.ts`、`notes.ts` | 输入 @ 时打开的列表：先是我的 Agent，再是笔记、标题、段落和句子。笔记名保存在内存中，随仓库更新 |
+| `list.ts`、`notes.ts`、`sources.ts` | @ 列表和 `mention.list-targets` 使用团队成员名、已安装的技能和各模块通过 `mention.source` 提供的候选项。在编辑器里可以从整篇笔记逐级选到一句话。 |
+| `unclear.ts` | `mention.unclear` 规则标出指向不明、目标缺失的名字和损坏的链接。修正只影响标出的文字。 |
+| `note-box.ts`、`ops.ts` | `mention.open` 可就选中文字或光标所在段落提问。`mention.ask`、`mention.list-sendings` 和 `mention.delete-sending` 分别用于发送、列出和放弃请求。 |
 | `strip.ts` | 发送按钮上方的那一行：会请求谁、用哪个模型和账号，谁只是被提到，哪个名字已失效 |
 | `offers.ts` | 这些行所显示的条件，取自 `agent` 模块，并判断发送时是否仍然相同 |
 | `names.ts` | 读取和写出文中的名字 |
 | `ask.ts`、`sendings.ts`、`intent.ts` | 整个插件唯一的请求入口、它在本机保存的内容，以及何时需要确认 |
 | `waiting.ts` | 笔记正文中 Agent 的名字：等待请求；以及段落下方显示的内容，右端是“提问” |
 | `left.ts` | 一篇笔记的哪些请求还在处理，或已经结束而回答没有写入原处 |
-| `question.ts` | 别人的 Agent 收到内容之前的确认 |
+| `question.ts` | 别人的 Agent 或外部工具收到内容之前的确认 |
 | `index.ts`、`module.ts` | 把以上部分与窗口、Agent 和文件连接起来 |
 
 ## 查看名字指的是谁
