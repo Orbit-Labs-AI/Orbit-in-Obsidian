@@ -36,3 +36,16 @@ test("a shared lookup by private key and a public write leave the owner's key an
   assert.equal(register.keyOf(path, orbit.me), file);
   assert.deepEqual((await world.finish(orbit.me.call(ensureFile, { path }))).out, { file, created: false });
 });
+
+test("a shared registration refuses all private paths before asking the vault, including a preview", { tags: ["document.move-tracking"] }, async t => {
+  const { world, run, device, path } = await desk(t);
+  device.vault.seedFolder("Private/Plans");
+  const shared = run("comment:invite");
+  const get = device.vault.service.get;
+  const probes: string[] = [];
+  t.mock.method(device.vault.service, "get", (name: string) => { probes.push(name); return get(name); });
+  for (const dry of [false, true]) for (const name of [path, "Private/Absent.md", "Private/Plans"]) {
+    await assert.rejects(world.finish(shared.call(ensureFile, { path: name }, { dry })), { code: "private" });
+  }
+  assert.deepEqual(probes, []);
+});

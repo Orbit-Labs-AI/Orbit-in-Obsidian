@@ -142,6 +142,7 @@ test("a shared answer omits private records before reading, including deleted ro
   assert.equal((await unknown.call(share, {})).out, common.title + "/" + common.title);
   assert.equal((await unknown.call(inspect, { id })).out, [common.title, common.title, id, "unknown", "missing"].join("/"));
   assert.deepEqual(await unknown.became(write, "secret"), { is: "never" });
+  await assert.rejects(Promise.resolve(unknown.call(write, common, { key: "secret" })), { code: "missing" });
   await assert.rejects(Promise.resolve(unknown.call(write, secret, { key: "secret" })), { code: "missing" });
   assert.equal((await unknown.call(titles, { act: act! })).out, (await unknown.call(titles, { act: "unknown" })).out);
   assert.equal(entry.drew(unknown), false);

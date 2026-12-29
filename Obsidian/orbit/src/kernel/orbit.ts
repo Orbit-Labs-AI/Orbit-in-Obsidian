@@ -668,7 +668,7 @@ export class Orbit {
     const watch = this.#watch(caller, part, reads.observe);
     const services = new Map<Service, unknown>();
     const denied = () => new Refusal("not-allowed", "a module can act only on its own device records");
-    const own: Caller = { ...caller, own: part, observe: name => { if (!part.ownsDevice(name)) throw denied(); } };
+    const own: Caller = { ...caller, own: part, observe: name => { if (typeof name !== "string" || !part.ownsDevice(name)) throw denied(); } };
     const { get, all } = this.#gate.look(own.by, signal, own.observe);
     const voice = Object.freeze({ ...this.#speaker(own), get, all });
     this.#callers.set(voice, own);

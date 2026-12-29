@@ -491,6 +491,7 @@ export default implement(documentModule, context => {
     operations: {
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
+        if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
         if (isFolderOnDisk(vault, clean)) {
           throw new Refusal("invalid", {
             en: "A folder cannot have a file key.",

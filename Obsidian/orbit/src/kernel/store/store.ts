@@ -104,6 +104,7 @@ export class Store {
   readonly device: string;
   readonly log: Log;
   readonly lookUp: Omit<Look, "by"> = {
+    readPrivate: () => true,
     nameOf: key => this.nameOf(key),
     get: (of, id) => this.table(of).get(id) as any,
     deleted: (of, id) => this.table(of).deleted(id) as any,
