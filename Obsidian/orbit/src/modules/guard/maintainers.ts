@@ -7,7 +7,7 @@ import { privateFolder } from "../../contracts/guard.ts";
 import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, appointsOnly, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, appointsOnly, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -57,7 +57,7 @@ function judgeStoreTerms(
   currentMaintainers: readonly string[],
   disputed: ReadonlySet<string>,
   person: string,
-  sum: string | undefined,
+  sum: string | null | undefined,
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -69,7 +69,7 @@ function judgeStoreTerms(
   }
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
-  if (!moves.length || moves.some(t => !t.pinned)) return null;
+  if (sum === null || !moves.length || moves.some(t => !t.pinned)) return null;
   const covered = moves.map(t => sum !== undefined && t.pinned!.has(sum));
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
@@ -265,7 +265,7 @@ export function createMaintainersPart(
     return state.maintainers.includes(canonical);
   };
 
-  const maintained = (wrote: Stamp): boolean | null => {
+  const maintained = (wrote: Stamp, sum = review?.sum(wrote.act)): boolean | null => {
     if (identity && typeof identity.author !== "function") return null;
     const resolvedAuthor = identity ? identity.author(wrote)
       : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
@@ -296,13 +296,13 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, review?.sum(wrote.act));
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, sum);
   };
 
   const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
     || !!(gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason);
 
-  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrentHere }: TeamWrite): boolean => {
+  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrentHere, sum }: TeamWrite): boolean => {
     const by = wrote.by;
     if (!by || !wrote.device) return false;
     if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
@@ -323,11 +323,12 @@ export function createMaintainersPart(
     }
     if (role === "roster") {
       if (local && operation === importMaintainers.team.id && change.old) return true;
-      if (operation !== handOverMaintainers.id) return false;
       const before = resolveRoster(previous as MaintainerRoster | undefined, gitSnapshot);
+      if (operation === keepErasesOp.id) return !change.made && keepsErases(change.set, before, by.person);
+      if (operation !== handOverMaintainers.id) return false;
       return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
     }
-    return maintained(wrote) === true;
+    return maintained(wrote, sum) === true;
   };
   if (!solo) review = context.reviewTeamWrites(authorized);
 
@@ -338,7 +339,7 @@ export function createMaintainersPart(
     return () => { listeners.delete(changed); };
   };
 
-  const api: Maintainers = Object.freeze({ maintains, maintained, people, watch, administrator: () => state.administrator });
+  const api: Maintainers = Object.freeze({ maintains, maintained: (wrote: Stamp) => maintained(wrote), people, watch, administrator: () => state.administrator });
 
   const vacant = (look: Pick<Eye, "fate" | "by">) => !solo && !look.by.agent && look.by.person === context.me &&
     isValidPersonId(context.me) && !state.verified && !state.diverged && !state.genesis && !currentRecord &&

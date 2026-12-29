@@ -316,6 +316,13 @@ function sameLogins(a: Readonly<Record<string, string>> | undefined, b: Readonly
   return left.length === right.length && left.every(([k, v]) => b[k] === v);
 }
 
+export function keepsErases(set: Readonly<Record<string, unknown>>, before: ResolvedRoster, actor: string): boolean {
+  const paths = Object.keys(set);
+  if (before.verified !== true || !before.maintainers.includes(actor) || !paths.some(path => path.startsWith("terms/erased:") && set[path] !== null)) return false;
+  return paths.every(path => path.startsWith("terms/erased:") ? set[path] === null || validAttestTerm(set[path], before.maintainers)
+    : path.startsWith("terms/") && set[path] === null && before.administrator === actor);
+}
+
 function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | undefined): boolean {
   if (roster?.verified !== true || !roster.maintainers.length) return false;
   if (change.is === "change") {

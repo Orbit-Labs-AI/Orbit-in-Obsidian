@@ -16,6 +16,7 @@ export interface TeamWrite {
   readonly change: Change;
   readonly previous?: unknown;
   readonly concurrentHere?: readonly TeamWrite[];
+  readonly sum?: string | null;
 }
 
 interface Entry {
@@ -30,7 +31,7 @@ export interface Review {
   reconsider(): void;
   refused(): readonly TeamWrite[];
   accepted(of: string, id: string, act: string): boolean;
-  sum(act: ActId): string | undefined;
+  sum(act: ActId): string | null | undefined;
   sums(keep: (write: TeamWrite, accepted: boolean) => boolean): string[];
 }
 
@@ -49,7 +50,7 @@ type Proof = Pick<TeamWrite, "local" | "signedBy"> & { readonly here: boolean };
 
 export class TeamRights {
   readonly #rows = new Map<string, Map<string, Entry>>();
-  readonly #acts = new Map<ActId, Entry>();
+  readonly #sums = new Map<ActId, Set<string>>();
   #judge: ((write: TeamWrite) => boolean) | undefined;
   readonly #restore: (of: string, id: string, acts: Act[]) => void;
   readonly #order: () => Order;
@@ -63,6 +64,10 @@ export class TeamRights {
 
   #allowed(write: TeamWrite) {
     return this.#judge ? this.#judge(write) : write.local && (!write.wrote.by?.agent || personalRow(write));
+  }
+
+  #sum(entry: Entry): string | null {
+    return (this.#sums.get(entry.act.act)?.size ?? 0) > 1 ? null : sumOf(entry);
   }
 
   #concurrent(entries: ReadonlyMap<ActId, Entry>, act: Act): TeamWrite[] {
@@ -103,8 +108,10 @@ export class TeamRights {
     const write: TeamWrite = { role, wrote: stampOf(act), ...proof, operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
     const entry: Entry = { act, of: table.of, write, accepted: false };
     entries.set(act.act, entry);
-    this.#acts.set(act.act, entry);
-    entry.accepted = this.#allowed(role === "roster" ? { ...write, previous: table.get(change.id), concurrentHere: this.#concurrent(entries, act) } : write);
+    const sums = this.#sums.get(act.act) ?? new Set<string>();
+    this.#sums.set(act.act, sums.add(sumOf(entry)));
+    const sum = this.#sum(entry);
+    entry.accepted = this.#allowed(role === "roster" ? { ...write, sum, previous: table.get(change.id), concurrentHere: this.#concurrent(entries, act) } : { ...write, sum });
     return entry.accepted;
   }
 
@@ -120,7 +127,8 @@ export class TeamRights {
         let changed: Change | undefined;
         for (const entry of ordered) {
           const write = entry.write;
-          const allowed = this.#allowed(history ? { ...write, previous: history.get(write.change.id), concurrentHere: this.#concurrent(entries, entry.act) } : write);
+          const sum = this.#sum(entry);
+          const allowed = this.#allowed(history ? { ...write, sum, previous: history.get(write.change.id), concurrentHere: this.#concurrent(entries, entry.act) } : { ...write, sum });
           if (allowed) history?.fold(write.wrote, write.change);
           if (entry.accepted === allowed) continue;
           entry.accepted = allowed;
@@ -135,10 +143,11 @@ export class TeamRights {
       reconsider,
       accepted: (of, id, act) => this.#rows.get(of + "/" + id)?.get(act)?.accepted === true,
       sum: act => {
-        const entry = this.#acts.get(act);
-        return entry && sumOf(entry);
+        const sums = this.#sums.get(act);
+        return !sums ? undefined : sums.size > 1 ? null : [...sums][0];
       },
-      sums: keep => [...new Set([...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => keep(entry.write, entry.accepted)).map(sumOf)))],
+      sums: keep => [...new Set([...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => keep(entry.write, entry.accepted)).map(entry => this.#sum(entry)))
+        .filter((sum): sum is string => sum !== null))],
       refused: () => [...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => !entry.accepted).map(entry => entry.write)),
     };
   }

@@ -591,3 +591,54 @@ test("a concurrent beginning followed by its own handover meets the founder disp
   assert.deepEqual(stAlice.founders, ["alice", "mallory"]);
   assert.equal(alice.roles().maintains("evil"), false);
 });
+
+test("a removed maintainer who reuses a pinned act ID in another collection approves no build after reopening", async t => {
+  const world = await SigningWorld.withPeople(9605, ["gh-alice", "gh-bob"]);
+  const hub = new Hub(world);
+  const gitSnap: GitMaintainerSnapshot = { verified: true, genesis: "a".repeat(40), maintainers: ["gh-alice"], diverged: false, terms: [] };
+  const alice = await openSeat(t, world, "gh-alice", { gitSnap });
+  const bob = await openSeat(t, world, "gh-bob", { gitSnap });
+
+  await world.finish(alice.orbit.me.call(handOverMaintainers, { add: ["gh-bob"] }, { press: alice.orbit.press() }));
+  await syncPair(world, hub, alice, bob);
+  await world.finish(bob.orbit.me.call(updateProtectedPaths, { paths: ["Config/"], allow: [], topLevel: true, gitHook: false }, { press: bob.orbit.press() }));
+  await world.finish(bob.orbit.still());
+  await syncPair(world, hub, bob, alice);
+
+  const bobFiles = bob.dev.disk.names("log/");
+  const bobOrigAct = JSON.parse(bob.dev.disk.peek(bobFiles[0]!)!.split("\n")[0]!);
+  world.now += 60_000;
+  await world.finish(alice.orbit.me.call(handOverMaintainers, { remove: ["gh-bob"] }, { press: alice.orbit.press() }));
+  await world.finish(alice.orbit.still());
+  await syncPair(world, hub, alice, bob);
+  const evilActObj = {
+    v: 1, act: bobOrigAct.act, n: 999, at: new Date(world.now).toISOString(),
+    device: bobOrigAct.device, by: { person: "gh-bob" }, via: "window", op: "guard.approve-build",
+    do: [{
+      in: approvedBuilds.id, id: "plugin:evil-tool", made: true, seen: [],
+      set: { pluginId: "evil-tool", "assets/main.js": "1".repeat(64), "assets/manifest.json": "1".repeat(64), source: "orbit" },
+    }],
+  };
+  const bobKeys = world.keys("gh-bob");
+  const actLine = JSON.stringify(evilActObj) + "\n";
+  const sig = await bobKeys.sign("orbit/log/1\n" + actLine);
+  const sealLine = JSON.stringify({ seal: bobKeys.id, of: 1, sum: sha20(actLine), sig }) + "\n";
+  const evilBody = actLine + sealLine;
+  const [writer, num] = bobOrigAct.act.split(".");
+  const evilPath = `log/${bobOrigAct.device}/${writer}-${num}-${num}.${sha20(evilBody)}.jsonl`;
+
+  bob.dev.disk.put(evilPath, evilBody);
+  await syncPair(world, hub, bob, alice);
+  await alice.dev.close();
+  const a2 = await alice.dev.open();
+  t.after(() => alice.dev.close());
+  const stop2 = new AbortController();
+  t.after(() => stop2.abort());
+  attachRole(a2, stop2.signal);
+  await world.finish(a2.part("identity").start());
+  await world.finish(a2.part("guard").start());
+  await world.finish(a2.still());
+
+  const evilBuild = a2.me.get(approvedBuilds, "plugin:evil-tool");
+  assert.equal(evilBuild, undefined, "removed maintainer MUST NOT borrow H_good via #acts Map to inject plugin:evil-tool!");
+});
