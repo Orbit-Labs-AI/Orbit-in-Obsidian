@@ -1,0 +1,70 @@
+import { folderTemplates, openTemplates, templateRuns } from "../../contracts/template.ts";
+import { files, filesChanged, type Context } from "../../kernel/index.ts";
+import { asWritten, fill, screens, toast } from "../../ui/index.ts";
+import { cleanPath, getTemplateHost } from "./list.ts";
+
+function folderOf(path: string): string {
+  const idx = path.lastIndexOf("/");
+  return idx < 0 ? "" : path.slice(0, idx);
+}
+
+export function startFolderTemplates(context: Context): void {
+  const offerInterrupted = () => {
+    if (!context.has(screens)) return;
+    const ui = context.use(screens);
+    for (const row of context.own.all(templateRuns)) {
+      if (row.state !== "noted") continue;
+      toast(ui.here, {
+        key: `template.resume.${row.run}`,
+        text: fill(["“{path}”上次中断时有任务尚未创建。", "Some tasks for {path} weren't made after an interruption."], { path: asWritten(row.path) }),
+        action: {
+          label: ["打开模板", "Open template"],
+          onPress: () => {
+            void Promise.resolve(context.own.call(openTemplates, { as: row.isNew ? "note" : "insert", path: row.path, template: row.template })).catch(() => {});
+          },
+        },
+        lasting: true,
+      });
+    }
+  };
+
+  offerInterrupted();
+
+  context.hear(filesChanged, change => {
+    const map = context.setting(folderTemplates);
+    if (!map || !Object.keys(map).length) return;
+    if (!context.has(files)) return;
+    const store = context.use(files);
+    const host = getTemplateHost(context);
+    const templaterFolders = new Set(Object.keys(host.ofFolders).map(cleanPath));
+
+    for (const entry of change.files) {
+      if (entry.is !== "created") continue;
+      if (entry.origin.is !== "typed") continue;
+      if (!entry.path.endsWith(".md")) continue;
+      const info = store.get(entry.path);
+      if (!info || info.folder || info.bytes > 4) continue;
+      const dir = cleanPath(folderOf(entry.path));
+      if (!dir || templaterFolders.has(dir)) continue;
+
+      let matchedTemplate: string | undefined;
+      let bestLen = -1;
+      for (const [folder, tpl] of Object.entries(map)) {
+        const cleanFolder = cleanPath(folder);
+        if (!cleanFolder || templaterFolders.has(cleanFolder)) continue;
+        if (dir === cleanFolder || dir.startsWith(cleanFolder + "/")) {
+          if (cleanFolder.length > bestLen) {
+            bestLen = cleanFolder.length;
+            matchedTemplate = tpl;
+          }
+        }
+      }
+      if (!matchedTemplate) continue;
+      void Promise.resolve(context.own.call(openTemplates, {
+        as: "insert",
+        path: entry.path,
+        template: matchedTemplate,
+      })).catch(() => {});
+    }
+  });
+}

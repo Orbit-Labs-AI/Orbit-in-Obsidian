@@ -68,7 +68,7 @@ export function keyOf(tree: MarkdownTree, block: Block): string {
   return known
 }
 
-export interface Units { readonly tree: MarkdownTree; readonly all: readonly Unit[]; readonly of: ReadonlyMap<Block, Unit>; readonly by: ReadonlyMap<string, readonly Unit[]> }
+export interface Units { readonly tree: MarkdownTree; readonly all: readonly Unit[]; readonly of: ReadonlyMap<Block, Unit>; readonly by: ReadonlyMap<string, readonly Unit[]>; near?: Map<string, Unit[]> }
 
 /** Its position is looked up when somebody asks: most units of a long note are only counted. */
 class Placed implements Unit {
