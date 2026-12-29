@@ -4,8 +4,13 @@ import { APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
 
 export { APPROVED_LICENSES };
 export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
-export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui", "rest"];
-const namedPackageTestGroups = new Set(["kernel", "modules", "ui"]);
+export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"];
+const uiPageGroups = new Map([
+  ["test/ui/page-actions.test.ts", "ui-1"],
+  ["test/ui/page-parts.test.ts", "ui-2"]
+]);
+const uiGroups = new Set(["ui-1", "ui-2", "ui-3"]);
+const uiPageTest = /^test\/ui\/page-[^/]+\.test\.[cm]?[jt]s$/;
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -24,7 +29,9 @@ export function packageTestGroupOf(file) {
   const parts = file.split("/");
   if (parts[0] !== "test") throw new Error(`Expected path under test/: ${file}`);
   const folder = parts.length > 2 ? parts[1] : null;
-  return folder && namedPackageTestGroups.has(folder) ? folder : "rest";
+  if (folder === "kernel" || folder === "modules") return folder;
+  if (folder === "ui") return uiPageGroups.get(file) ?? "ui-3";
+  return "rest";
 }
 
 export function partitionPackageTests(files) {
@@ -33,6 +40,18 @@ export function partitionPackageTests(files) {
     groups[packageTestGroupOf(file)].push(file);
   }
   return groups;
+}
+
+export function hostedTestGroups(files, fullTests = false) {
+  if (fullTests) return [...PACKAGE_TEST_GROUPS];
+  const unique = [...new Set(files)].sort();
+  if (!unique.length) return [];
+  const groups = partitionPackageTests(unique);
+  const active = PACKAGE_TEST_GROUPS.filter(name => groups[name].length > 0);
+  const uiPageCount = unique.filter(file => uiPageTest.test(file)).length;
+  const hasUiGroup = active.some(name => uiGroups.has(name));
+  if (uiPageCount > 1 || (hasUiGroup && active.length > 1)) return active;
+  return [];
 }
 
 export function checkLicenses(manifests, lock) {
@@ -184,12 +203,26 @@ export function plan(files, changed, reads = () => "") {
     file.startsWith(dir + "test/registry/") ||
     (file.startsWith(dir + "src/modules/") && file.endsWith("/features.ts"))
   );
+  const isWindowsFile = file => !docs.test(file) && (
+    file === ".gitattributes" ||
+    file === ".github/workflows/verify.yml" ||
+    file === ".github/workflows/next-daily.yml" ||
+    file.startsWith("scripts/") ||
+    file === "Obsidian/install.sh" ||
+    file.startsWith("Obsidian/installer/") ||
+    Boolean(oldRoot && (file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/"))) ||
+    tsRoots.some(dir =>
+      file.startsWith(dir + "src/platform/") ||
+      file.startsWith(dir + "test/platform/")
+    )
+  );
   const scripts = root && (self || fullTests || product.length > 0);
   const docsEnabled = root && checkDocs;
   const registry = root && (scripts || checkDocs);
   const registryTests = root && !fullTests && changed.some(isRegistryFile);
+  const windowsChecks = root && changed.some(isWindowsFile);
   return {
-    scripts, docs: docsEnabled, registry, registryTests, fullTests,
+    scripts, docs: docsEnabled, registry, registryTests, fullTests, windowsChecks,
     oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };

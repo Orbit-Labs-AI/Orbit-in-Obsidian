@@ -132,7 +132,7 @@ export const SettingListEditor = component({
   };
   const remove = (at: number) => {
     ui.props.peek().onRemove(at);
-    (ui.ground.win.peek().matchMedia("(hover: none)").matches ? box.current : field())?.focus({ preventScroll: true });
+    (ui.host.hands.peek().keyboard === "screen" ? box.current : field())?.focus({ preventScroll: true });
   };
   return ({ label, items, max, entry, keep }) => {
     const full = items.length >= max;

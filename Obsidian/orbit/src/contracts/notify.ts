@@ -152,7 +152,7 @@ export const told = collection({
 export const here = collection({
   id: "notify.here", feature: "notify.initial-baseline", name: { zh: "这台设备上的通知", en: "Notifications on this device" }, place: "device",
   key: { here: key("here") },
-  fields: { sources: maybe(list(text(100), limits.sources)), test: maybe(one(["sent", "seen", "missed"])), refused: maybe(moment()) },
+  fields: { sources: maybe(list(text(100), limits.sources)), test: maybe(one(["sent", "seen", "missed"])), refused: maybe(moment()), receipts: maybe(flag()) },
 });
 export const thisDevice = "here:notify" satisfies Key<"here">;
 
@@ -165,8 +165,9 @@ export const rememberTold = operation({
     told: list(shape({ matter, group: text(40), inboxItem: maybe(text(40)), quiet: maybe(flag()) }), limits.remembered),
     test: maybe(one(["seen", "sent"])),
     sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
+    receipts: maybe(flag()),
   }),
-  writes: [writes(told, { create: true, fields: ["group", "inboxItem", "at"] }), writes(here, { create: true, fields: ["sources", "refused", "test"] })],
+  writes: [writes(told, { create: true, fields: ["group", "inboxItem", "at"] }), writes(here, { create: true, fields: ["sources", "refused", "test", "receipts"] })],
 });
 
 export const withdrawTold = operation({

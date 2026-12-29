@@ -25,9 +25,20 @@ export class Session implements Entry {
     if (saved?.copies?.length && context.has(secrets) && context.has(net)) this.#loading = this.#restore(saved.revision);
   }
   get login() { return this.#login; }
+  get problem(): Problem { return this.#problem; }
   get account(): Identity | undefined {
     const connection = this.#sync();
     return this.#login ? { host: "github.com", login: this.#login, connection } : undefined;
+  }
+
+  async openLine(refresh = false): Promise<{ readonly line: Line } | { readonly problem: Problem }> {
+    const revision = this.#sync();
+    if (revision && !this.#client && (this.#problem === "signed-out" || (refresh && this.#retryRead))) await (this.#loading ??= this.#restore(revision));
+    const client = this.#client, login = this.#login;
+    if (revision !== this.#sync() || !client || !login) return { problem: this.#problem };
+    const identity = Object.freeze({ host: "github.com", login, connection: revision });
+    const current = () => this.#sync() === revision && !!this.#login && this.#login === login && this.#client === client;
+    return { line: client.line(identity, current) };
   }
 
   lineOf = async (confirmed: Identity): Promise<Line> => {
@@ -124,6 +135,16 @@ export class Session implements Entry {
     }
   }
   find(repo: string, number: number) { return this.#login ? this.#client?.find(repo, number) : undefined; }
+  async refreshAfterAct(repo: string, number?: number): Promise<void> {
+    const point = { repository: repo, ...(number ? { number } : {}), reset: false };
+    try {
+      if (this.#login && this.#client && this.#ctx.has(net)) {
+        const answer = await this.read(repo, number, "refresh");
+        if (answer.source === "live") return;
+      }
+    } catch {}
+    if (!this.#ctx.signal.aborted) this.#ctx.emit(changed, point);
+  }
   async read(repo: string, number?: number, mode?: Mode) {
     const revision = this.#sync();
     if (revision && !this.#client && (this.#problem === "signed-out" || (mode === "refresh" && this.#retryRead))) await (this.#loading ??= this.#restore(revision));
