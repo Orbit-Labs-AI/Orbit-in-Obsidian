@@ -3,12 +3,13 @@ import {
   getTask, limits, nameOfAssignee, parts, solo, taskRights, tasks,
   type Assignee, type Task, type TaskAction, type TaskKey, type TaskLine, type TaskProfile, type taskModule,
 } from "../../contracts/task.ts";
-import { Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Implementation, type Of, type Stamp } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts";
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
+import { previewText, stripPreview } from "../../shared/whole-text.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, need, type Work } from "./work.ts";
@@ -56,7 +57,10 @@ function bounded(profile: TaskProfile) {
     result[part] = { rows: [], more: "*" };
     if (bytes(result) < limits.profileBytes) return result;
   }
-  if (result.fields) result.fields = { ...result.fields, description: { text: "", more: !!result.fields.description.text } };
+  if (result.fields) {
+    const stripped = stripPreview(result.fields.descriptionPreview?.length ?? result.fields.description?.length ?? 0);
+    result.fields = { ...result.fields, description: stripped.whole, descriptionPreview: stripped.preview };
+  }
   return result;
 }
 
@@ -119,14 +123,14 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
     const { title, rank, status, due } = index.rows.get(key)!;
     return { place: JSON.stringify([rank, key]), row: { key, title, status, due, ready: index.ready.has(key) } };
   }).sort(ordered);
-  const text = words?.text ?? "";
+  const text = words?.text ?? "", shown = previewText(text, limits.firstWords);
   const { title, status, priority, start, due, estimate, archived } = row;
   const waiting = !part || part === "waiting" ? index.waiting(key) : [];
   const result: TaskProfile = {
     task: key, revision: row.$.revision,
     fields: part ? null : {
       title, status, priority, start, due, estimate, repeat: row.repeat ? { rule: row.repeat.rule, from: row.repeat.from } : null, archived, created: writtenAt(row.$.made), private: row.$.private,
-      description: { text: text.slice(0, limits.firstWords).toWellFormed(), more: text.length > limits.firstWords },
+      description: shown.whole, descriptionPreview: shown.preview,
     },
     project: part ? null : belongs(row, index, eye),
     parents: part ? [] : path.slice(-limits.levels).map(key => ({ key, title: index.rows.get(key)!.title })),
@@ -171,7 +175,7 @@ export function reads(work: Work): Reads {
       need(eye, task);
       const { text, revision, clashes } = await eye.text(tasks, task, "description");
       if (need(eye, task).$.revision !== revision) throw changed();
-      return { text, revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
+      return { text, digest: digest(text), revision, clashes: clashes.map(({ mine, theirs }) => ({ mine, theirs })) };
     },
     deletedPlaces(_, eye) {
       let all = 0;

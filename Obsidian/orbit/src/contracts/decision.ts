@@ -19,7 +19,10 @@ export type Option = Of<typeof option>;
 export const sides = { for: { zh: "优点", en: "For" }, against: { zh: "缺点", en: "Against" } } as const satisfies Record<string, Name>;
 const point = shape({ id: text(40), option: optionId, side: one(sides), words: text(limits.point) });
 export type Point = Of<typeof point>;
-const correction = shape({ from: text(40), to: text(40) });
+const wordingChange = shape({ was: text(limits.question), now: text(limits.question) });
+const optionChange = shape({ id: optionId, was: text(limits.option), now: text(limits.option) });
+const correction = shape({ from: text(40), to: text(40), question: maybe(wordingChange), options: maybe(list(optionChange, limits.options)) });
+export type Correction = Of<typeof correction>;
 const preparedBy = maybe(shape({ agent: orNull(text(80)) }, { zh: "由本人拟好时，agent 为空；由自己的 Agent 拟好时，写它的名称", en: "Names the decider’s agent when it prepared the answer, or null for the decider in person" }));
 const outcome = shape({ tie: maybe(flag()), preparedBy, options: list(optionId, limits.options), chosen: maybe(list(option.fields.words, limits.options)), words: maybe(text(limits.option)), wording: text(40) });
 export type Outcome = Of<typeof outcome>;
@@ -76,12 +79,156 @@ export const decisionFields = {
 type Wording = Pick<Decision, "question" | "options" | "same"> & Partial<Pick<Decision, "several" | "own">>;
 export const plain = (words: string): string => words.normalize("NFC").trim().replace(/\s+/gu, " ");
 /** The wording that an answer belongs to: the question and its options, whatever their order. */
+type NormalizedWording = { readonly question: string; readonly options: readonly (readonly [string, string])[] };
+const normalizeWording = ({ question, options }: Pick<Wording, "question" | "options">): NormalizedWording => ({
+  question: plain(question),
+  options: options.map(({ id, words }) => [id, plain(words)] as const).sort(([a], [b]) => a < b ? -1 : 1),
+});
+const hashWording = (state: NormalizedWording, several?: boolean, own?: boolean): string =>
+  digest(JSON.stringify([state.question, state.options, ...several ? ["several"] : [], ...own ? ["own"] : []]));
 export const wordingOf = ({ question, options, several, own }: Omit<Wording, "same">): string =>
-  digest(JSON.stringify([plain(question), options.map(({ id, words }) => [id, plain(words)]).sort(([a], [b]) => a! < b! ? -1 : 1), ...several ? ["several"] : [], ...own ? ["own"] : []]));
+  hashWording(normalizeWording({ question, options }), several, own);
+export function correctionBetween(before: Pick<Wording, "question" | "options">, after: Pick<Wording, "question" | "options">, from: string, to: string): Correction {
+  const question = plain(before.question) !== plain(after.question) ? { was: before.question, now: after.question } : undefined;
+  const prior = new Map(before.options.map(one => [one.id, one.words]));
+  const options = after.options.flatMap(({ id, words }) => {
+    const was = prior.get(id);
+    return was !== undefined && plain(was) !== plain(words) ? [{ id, was, now: words }] : [];
+  });
+  return { from, to, ...question && { question }, ...options.length && { options } };
+}
+const addEdge = (map: Map<string, Set<string>>, from: string, to: string) => {
+  if (from === to) return;
+  let set = map.get(from);
+  if (!set) map.set(from, set = new Set());
+  set.add(to);
+};
+const reachable = (start: string, edges?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
+  const seen = new Set([start]);
+  if (edges) for (const value of seen) for (const next of edges.get(value) ?? []) seen.add(next);
+  return [...seen];
+};
+const rootsOf = (start: string, back?: ReadonlyMap<string, ReadonlySet<string>>): string[] => {
+  const seen = reachable(start, back);
+  const roots = seen.filter(value => !(back?.get(value)?.size));
+  return roots.length ? roots : seen;
+};
+const combineWordings = (questions: readonly string[], options: readonly (readonly [string, readonly string[]])[], cap: number): NormalizedWording[] => {
+  let states: NormalizedWording[] = questions.slice(0, cap).map(question => ({ question, options: [] }));
+  for (const [id, values] of options) {
+    const next: NormalizedWording[] = [];
+    for (const state of states) {
+      for (const words of values) {
+        next.push({ question: state.question, options: [...state.options, [id, words]] });
+        if (next.length >= cap) break;
+      }
+      if (next.length >= cap) break;
+    }
+    states = next;
+  }
+  return states;
+};
 /** Every wording that means the same as the one that stands, by the corrections that people marked as such. */
 export function sameWordings(row: Wording): ReadonlySet<string> {
-  const found = new Set([wordingOf(row)]);
-  for (const one of found) for (const { from, to } of row.same) { if (from === one) found.add(to); if (to === one) found.add(from); }
+  const initial = normalizeWording(row), current = hashWording(initial, row.several, row.own);
+  const found = new Set([current]);
+  if (!row.same.length) return found;
+  const incident = new Map<string, number[]>();
+  const link = (hash: string, index: number) => {
+    let list = incident.get(hash);
+    if (!list) incident.set(hash, list = []);
+    list.push(index);
+  };
+  for (let i = 0; i < row.same.length; i++) {
+    const { from, to } = row.same[i]!;
+    link(from, i);
+    link(to, i);
+  }
+  const visited = new Uint8Array(row.same.length);
+  const components: {
+    hashes: Set<string>;
+    edges: Correction[];
+    qBack: Map<string, Set<string>>;
+    oBack: Map<string, Map<string, Set<string>>>;
+  }[] = [];
+  for (let i = 0; i < row.same.length; i++) {
+    if (visited[i]) continue;
+    const hashes = new Set<string>(), edges: Correction[] = [];
+    const qBack = new Map<string, Set<string>>(), oBack = new Map<string, Map<string, Set<string>>>();
+    const queue = [i];
+    visited[i] = 1;
+    while (queue.length) {
+      const edge = row.same[queue.pop()!]!;
+      edges.push(edge);
+      hashes.add(edge.from);
+      hashes.add(edge.to);
+      if (edge.question) addEdge(qBack, plain(edge.question.now), plain(edge.question.was));
+      for (const opt of edge.options ?? []) {
+        let map = oBack.get(opt.id);
+        if (!map) oBack.set(opt.id, map = new Map());
+        addEdge(map, plain(opt.now), plain(opt.was));
+      }
+      for (const hash of [edge.from, edge.to]) {
+        for (const next of incident.get(hash) ?? []) if (!visited[next]) { visited[next] = 1; queue.push(next); }
+      }
+    }
+    components.push({ hashes, edges, qBack, oBack });
+  }
+  const rewind = (state: NormalizedWording, qBack: ReadonlyMap<string, ReadonlySet<string>>, oBack: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>) =>
+    combineWordings(rootsOf(state.question, qBack), state.options.map(([id, words]) => [id, rootsOf(words, oBack.get(id))] as const), 64);
+  const matched = new Set<number>();
+  const known = new Map<string, NormalizedWording>([[current, initial]]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (let i = 0; i < components.length; i++) {
+      if (matched.has(i)) continue;
+      const comp = components[i]!;
+      let hits = false;
+      for (const hash of found) if (comp.hashes.has(hash)) { hits = true; break; }
+      const discovered: [string, NormalizedWording][] = [];
+      for (const state of known.values()) {
+        for (const cand of rewind(state, comp.qBack, comp.oBack)) {
+          const hash = hashWording(cand, row.several, row.own);
+          if (comp.hashes.has(hash)) {
+            hits = true;
+            discovered.push([hash, cand]);
+          }
+        }
+      }
+      if (!hits) continue;
+      matched.add(i);
+      grew = true;
+      for (const hash of comp.hashes) found.add(hash);
+      for (const [hash, state] of discovered) if (!known.has(hash)) known.set(hash, state);
+    }
+  }
+  if (matched.size) {
+    const qAdj = new Map<string, Set<string>>(), oAdj = new Map<string, Map<string, Set<string>>>();
+    for (const i of matched) {
+      for (const edge of components[i]!.edges) {
+        if (edge.question) {
+          const was = plain(edge.question.was), now = plain(edge.question.now);
+          addEdge(qAdj, was, now);
+          addEdge(qAdj, now, was);
+        }
+        for (const opt of edge.options ?? []) {
+          let map = oAdj.get(opt.id);
+          if (!map) oAdj.set(opt.id, map = new Map());
+          const was = plain(opt.was), now = plain(opt.now);
+          addEdge(map, was, now);
+          addEdge(map, now, was);
+        }
+      }
+    }
+    const qVals = reachable(initial.question, qAdj);
+    const oVals = initial.options.map(([id, words]) => [id, reachable(words, oAdj.get(id))] as const);
+    let total = qVals.length;
+    for (const [, values] of oVals) total *= values.length;
+    if (total > 1 && total <= 512) {
+      for (const combo of combineWordings(qVals, oVals, 512)) found.add(hashWording(combo, row.several, row.own));
+    }
+  }
   return found;
 }
 /** The outcome, as long as it answers the wording that stands. */

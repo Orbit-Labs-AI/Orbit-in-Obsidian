@@ -378,7 +378,7 @@ test("#4356: an assignee on an asker-edited task gets a give-back step across to
     sees: () => true,
     may: ({ operation }) => denyAssign && operation === assignTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
   } })) }) };
-  const world = new World(29), device = new Member(world, [...taskModules, guard], "gh-alice"), orbit = await device.open();
+  const world = new World(29), device = new Member(world, [...taskModules.filter(m => m.of.id !== "access"), guard], "gh-alice"), orbit = await device.open();
   await world.finish(orbit.part("task").start());
   const bob = orbit.stay(orbit.as({ person: "gh-bob" }, "window"), new AbortController().signal);
   const alice = orbit.stay(orbit.me, new AbortController().signal);

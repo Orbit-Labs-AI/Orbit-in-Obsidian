@@ -7,6 +7,14 @@ export const appParts = ["wide", "phone"] as const;
 const [form = appParts[0], language = "en", shots] = process.argv.slice(2) as [(typeof appParts)[number]?, ("zh" | "en")?, string?];
 const stand = await Stand.open(language, shots && join(shots, `${language}-${form}-`)), began = Date.now();
 let failed = 0;
+async function titleRoom() {
+  return stand.hand.run(() => {
+    const title = document.querySelector<HTMLElement>(".orbit-dialog-title .orbit-text")!.getBoundingClientRect();
+    const controls = [...document.querySelectorAll<HTMLElement>(".orbit-dialog-controls button")].map(button => button.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+    if (!controls.length) throw new Error("The task has no visible window controls");
+    return { width: innerWidth, overlaps: controls.filter(rect => rect.top < title.bottom && rect.bottom > title.top && rect.left < title.right && rect.right > title.left).map(rect => title.right - rect.left) };
+  });
+}
 try {
   await stand.start(language);
   await stand.size(form);
@@ -16,6 +24,18 @@ try {
     try {
       await stand.go(place);
       await stand.hand.picture(name);
+      if (place.id === "dialog/plates" && form === "phone") {
+        const resize = async (width: number) => {
+          await stand.app.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 2, mobile: true });
+          await stand.rest();
+        };
+        const rooms = [await titleRoom()];
+        try {
+          await resize(360);
+          rooms.push(await titleRoom());
+        } finally { await resize(390); }
+        assert.deepEqual(rooms, [{ width: 390, overlaps: [] }, { width: 360, overlaps: [] }], JSON.stringify(rooms));
+      }
       if (place.of === "dialog") {
         const { sizes, room } = await stand.hand.run(() => {
           const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, title = dialog.querySelector<HTMLElement>(".orbit-dialog-title")!, size = (one: Element) => parseFloat(getComputedStyle(one).fontSize);
