@@ -36,7 +36,7 @@ If Orbit cannot tell whether it added the row, look in the table first. Choose *
 
 ## Change or repair a block
 
-Inside an `orbit` code block, start typing a block name in English or Chinese. For example, type `cha` and choose **Chart**. Add a title after `chart:`. On the next line, choose **As**, then **Bars** to write `as: bars`. Orbit suggests only keys you haven't used yet.
+Inside an `orbit` code block, start typing a block name in English or Chinese. For example, type `cha` and choose **Chart**. Add a title after `chart:`. On the next line, type `as: b` and choose Bars to complete `as: bars`. Orbit suggests only keys you haven't used yet.
 
 To change the fields, edit the column names. Give each column a different name so that Orbit knows where to put each answer. If the block shows its lines instead of the form, read the message beside the marked line. Use the suggested correction if it fits, or edit the line in source mode.
 
