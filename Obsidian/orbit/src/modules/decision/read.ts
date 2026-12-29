@@ -4,6 +4,7 @@ import {
 } from "../../contracts/decision.ts";
 import { tasks, type Task, type TieSource } from "../../contracts/task.ts";
 import { Refusal, type Context, type Implementation, type Key, type Look } from "../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 
 export const answer = (row: Decision, result: Outcome | null = standing(row)): string[] =>
@@ -58,7 +59,7 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
       const named = (key: Key) => ({ key, title: eye.nameOf(key).slice(0, 300) });
       const replacedBy = links(eye.all(decisions)).get(decision) ?? [], outcome = standing(row);
       const state = stateOf(row, !!replacedBy.length), stamp = eye.wrote(decisions, decision, "outcome") ?? row.$.last;
-      const by = { person: stamp.by.person, agent: stamp.by.agent?.id ?? null, at: stamp.at };
+      const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
       const related = new Set(row.related);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
@@ -93,7 +94,8 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
         const outcome = answer(row);
         if (states && !states.includes(state) || onlyDue && !soon || query && ![question, ...row.options.map(o => o.words), ...outcome, background?.get(key), reason?.get(key)].some(s => s && fold(s).includes(query))) return [];
         const group = state === "open" ? 0 : soon ? 1 : state === "decided" ? 2 : 3;
-        const at = group === 0 ? (closes ? Date.parse(closes) : Infinity) : group === 1 ? Date.parse(again!) : -Date.parse((eye.wrote(decisions, key, "outcome") ?? row.$.last).at);
+        const date = group === 0 ? closes : group === 1 ? again : writtenAt(eye.wrote(decisions, key, "outcome") ?? row.$.last);
+        const at = date ? Date.parse(date) * (group < 2 ? 1 : -1) : Infinity;
         return [{ group, at, row: { key, revision: row.$.revision, state, question, outcome, priority, closes, again, archived, due: soon, waiting: counts.get(key) ?? 0 } }];
       }).sort((a, b) => a.group - b.group || a.at - b.at || rank[a.row.priority] - rank[b.row.priority] || a.row.key.localeCompare(b.row.key));
       const start = after ? found.findIndex(one => one.row.key === after) + 1 : 0;

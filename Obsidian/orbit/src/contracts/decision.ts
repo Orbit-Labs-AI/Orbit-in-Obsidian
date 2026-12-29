@@ -200,7 +200,7 @@ export const restoreDecision = operation({
   replaces: ["personal/orbit-personal/operation/choice.restore"],
 });
 
-const named = shape({ key: text<Key>(400), title: text(limits.question) }), stamp = shape({ person: text(80), agent: orNull(text(80)), at: moment() });
+const named = shape({ key: text<Key>(400), title: text(limits.question) }), stamp = shape({ person: orNull(text(80)), agent: orNull(text(80)), at: orNull(moment()) });
 const pointShown = list(shape({ id: text(40), words: text(limits.point) }), limits.points);
 export const optionShown = shape({ id: optionId, words: text(limits.option), for: pointShown, against: pointShown });
 export const decisionShown = shape({

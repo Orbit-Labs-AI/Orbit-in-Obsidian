@@ -150,6 +150,7 @@ export interface Choice { readonly value: unknown; readonly title: string; reado
 export interface ItemCode {
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
+  readonly now?: (item: Key, stay: Stay) => ItemNow;
   readonly parts: Readonly<Record<string, PartCode>>;
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;

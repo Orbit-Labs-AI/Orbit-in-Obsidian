@@ -323,7 +323,7 @@ export class Page {
   #compare(): void {
     const question = this.question.peek(), now = this.now.peek();
     if (!question || !now || this.#confirming) return;
-    const { step } = question, steps = now.fate === "here" ? now.steps : [];
+    const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
     const next = compared(question, fresh, revision => this.#newest(revision));

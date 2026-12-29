@@ -363,4 +363,28 @@ export const parts: readonly Proof[] = [
     }, FIFTY.map(({ parts }) => parts), parts, half, quarter);
     assert.deepEqual(await remains(screen, once), []);
   } })),
+  { name: "Tooltip meets the 44 px touch target on a touch screen without overlapping neighbors", async run({ screen }) {
+    await screen.size(360, 760, true);
+    await screen.run(() => {
+      document.body.style.setProperty("--font-text-size", "20px");
+      orbit.stand("tip-touch", () => orbit.createElement("div", { class: "orbit", style: { display: "flex", alignItems: "center", gap: "8px" } },
+        orbit.createElement(orbit.Tooltip, { says: ["说明文字", "Explanation text"] }, orbit.createElement(orbit.Chip, { label: ["详情", "Details"] })),
+        orbit.createElement(orbit.Chip, { label: ["相邻", "Neighbor"] }),
+      ), "width:328px;padding:8px");
+    });
+    await screen.rest(50);
+    const geo = await screen.run(() => {
+      const tip = document.querySelector<HTMLElement>("#tip-touch .orbit-tooltip")!;
+      const chips = document.querySelectorAll<HTMLElement>("#tip-touch .orbit-chip");
+      const tr = tip.getBoundingClientRect(), nr = chips[1]!.getBoundingClientRect();
+      return {
+        w: Math.round(tr.width),
+        h: Math.round(tr.height),
+        overlapsNeighbor: tr.right > nr.left + 0.5,
+      };
+    });
+    await screen.run(() => { document.body.style.removeProperty("--font-text-size"); });
+    assert.ok(geo.h >= 44 && geo.w >= 44, `Tooltip touch target must be >= 44 px: ${JSON.stringify(geo)}`);
+    assert.equal(geo.overlapsNeighbor, false, `Tooltip must not overlap neighbor: ${JSON.stringify(geo)}`);
+  } },
 ];
