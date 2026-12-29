@@ -27,7 +27,7 @@ function digestOf(tree: MarkdownTree): string {
 
 const RECENT = 64, VERSIONS = 16, CHARACTERS = 8_000_000, EDITS = 10_000, TRIES = 8
 /** What led from one text to the next: every edit, or null if two texts were compared, which can take one of two equal blocks for the other. */
-interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null; undo?: { readonly after: string; readonly changes: readonly Change[] } }
+interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null; repaired?: MarkdownTree; undo?: { readonly after: string; readonly changes: readonly Change[] } }
 interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited>; readonly drafts: Set<Draft>; readonly standing: Map<string, Standing>; readonly told: WeakMap<MarkdownTree, Version>; readonly times: Map<string, number> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
@@ -255,7 +255,11 @@ export class Notes {
 
   async patch({ path, since, edits, by, key, dryRun, life, check, ask }: PatchRequest): Promise<Patched> {
     return this.#write(path, { by, key, dryRun, life, check, ...(ask && { ask }), module: "docmodel", request: hash(JSON.stringify(["patch", since, edits]), 10) },
-      (live, prepareRaw) => plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw))
+      (live, prepareRaw) => {
+        const previous = live.past.at(-1)
+        const original = since && since === live.told.get(live.tree) && previous?.repaired === live.tree ? previous.tree.text : undefined
+        return plan(live.tree, edits, place => this.#prove(live, place, since), this.#host.guards(), prepareRaw, original)
+      })
   }
   /** For modules that work their changes out from the text of the moment. The same checks, except those of their own regions. */
   async write({ path, by, key, module, undo, work, life, check, ask, askFor, make, rawBack }: WriteRequest): Promise<Patched> {
@@ -409,6 +413,7 @@ export class Notes {
           for (const one of live.standing.values()) one.step(moves, doc)
           this.#advance(live, after, [moves], true)
           const previous = live.past.at(-1)
+          if (previous?.tree === tree && tree.issues.length > after.issues.length) previous.repaired = after
           if (previous?.tree === tree && made.file?.undo) previous.undo = { after: after.text, changes: made.file.undo }
           this.#mark(live, panes)
         }

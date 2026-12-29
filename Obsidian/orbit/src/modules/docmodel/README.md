@@ -22,6 +22,7 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 
 ## Behaviour
 
+- A repair may fix an unclosed block, a duplicate ID or a broken table. The inverse may restore that otherwise invalid Markdown only if the just-repaired version is still current and the entire result matches the original text exactly. Permissions and protected regions are still checked.
 - With a merge conflict in a note, Orbit refuses a write with `in-conflict` unless it resolves at least one conflict. This includes agent patches, checkboxes, property edits and answers. Typing in Obsidian is unaffected. Markers inside fenced examples and quoted text do not count. Old task records still contribute both versions.
 
 - Whoever may not know a note is answered as if it weren't there: with the same `no-note` in the same words, whether he asks by key, path or name, for a place, a preview or an undo. This is asked before the note is read and again before anything of it is told, also for `managedNotes` and for how a growing answer stands. An agent whose answer others may read knows only the notes that are certainly shared. The person knows all of them, and so does his agent in a conversation that only he reads.
