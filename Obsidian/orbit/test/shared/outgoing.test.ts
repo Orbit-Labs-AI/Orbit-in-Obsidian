@@ -609,3 +609,54 @@ test("1 MB adversarial bracket and delimiter inputs finish in bounded time", { t
     ok(ms < 5000, `${name} took ${Math.round(ms)}ms`);
   }
 });
+
+test("ordinary prose with a scheme word and no slash or query stays, real local URIs go", { tags: ["export.redact"] }, () => {
+  const lines = [
+    "Set cursor:pointer on the button.",
+    "Label the field app:name in the form.",
+    "Error in file:main.ts line 3.",
+    "Bring the vscode:latest image",
+    "Cite with zotero:key",
+  ];
+  const prose = assertIdempotent(lines.join("\n"), undefined, "prose with scheme words");
+  strictEqual(prose.text, lines.join("\n"));
+  strictEqual(prose.cuts.length, 0);
+  const local = assertIdempotent([
+    "file:///Users/me/Work",
+    "file:Users/me/Work",
+    "obsidian:open?vault=Elsewhere",
+    "zotero:select/items/A1",
+    "<file:main.ts>",
+    "<vscode-insiders:open>",
+  ].join("\n"), undefined, "local uris");
+  ok(!/file:|Users|obsidian:|zotero:|vscode/i.test(local.text), local.text);
+});
+
+test("long text full of scheme words, angle brackets and dashes is scanned in linear time", { tags: ["export.redact"] }, () => {
+  for (const text of ["cursor:pointer;".repeat(12000), "<a:".repeat(30000), "-a".repeat(40000) + ":"]) {
+    const started = performance.now();
+    const res = outgo(text);
+    const elapsed = performance.now() - started;
+    ok(res.text === text, "text changed");
+    ok(elapsed < 2000, "scanning " + text.length + " characters took " + elapsed.toFixed(1) + " ms");
+  }
+});
+
+test("Windows backslash paths and encoded local URIs behind a scheme word are removed", { tags: ["export.redact"] }, () => {
+  const local = assertIdempotent([
+    "file:C:\\Users\\ann",
+    "file:\\\\Users\\ann",
+    "file:Users\\me\\Work",
+    "file:%2fUsers%2fme",
+    "file:%5cUsers%5cme",
+    "obsidian:open%3fvault=x",
+    "obsidian:open&quest;vault=x",
+    "vscode:file\\Users\\a",
+    "file:&sol;Users&sol;ann",
+    "file:&bsol;Users&bsol;ann",
+    "file:Users%2fme%zz",
+  ].join("\n"), undefined, "encoded local uris");
+  ok(!/file:|obsidian:|vscode:|Users|Work|ann/.test(local.text), local.text);
+  const prose = assertIdempotent("Scale app:name% to 50% and keep file:main.ts.", undefined, "prose with percent signs");
+  strictEqual(prose.text, "Scale app:name% to 50% and keep file:main.ts.");
+});

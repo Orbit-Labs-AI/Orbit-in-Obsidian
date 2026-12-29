@@ -334,7 +334,7 @@ export const Plane = component({
       },
         createElement("div", {
           ...at("stage"),
-          style: { transform: "translate(" + pan.value.x + "px, " + pan.value.y + "px) scale(" + scale.value + ")" },
+          style: { inlineSize: `${Math.max(0, ...[...positions.values()].map(at => at.x)) + PLANE_CARD_WIDTH}px`, blockSize: `${Math.max(0, ...[...positions.values()].map(at => at.y)) + PLANE_CARD_HEIGHT}px`, transform: "translate(" + pan.value.x + "px, " + pan.value.y + "px) scale(" + scale.value + ")" },
         },
           createElement("svg", { ...at("lines"), width: "1", height: "1" },
             visibleLines.map(line => {
