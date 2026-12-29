@@ -3,6 +3,7 @@ import {
   type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import { implement, Refusal, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { isDurableKey, namesFit, sameSending, unsettled } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
@@ -23,6 +24,7 @@ export interface CommentOptions {
   readonly draw?: Draw;
   readonly privacy?: PrivacyCheck;
   readonly same?: (a: Key, b: Key) => boolean;
+  readonly nameOf?: NameOfTarget;
 }
 
 const invalidTarget: Words = {
@@ -74,7 +76,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
   });
 
-  return implement(commentModule, () => ({
+  return implement(commentModule, context => ({
     operations: {
       createComment: {
         async look(input: Of<typeof createComment.input>, eye: Eye): Promise<Key | null> {
@@ -190,6 +192,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }),
     },
     gives: {
+      "comment.waiting": waitingThreads(context, options.nameOf),
       "comment.window": (screen, stay) => {
         if (!options.draw) throw new Refusal("off", windowUnavailable);
         return options.draw(screen, stay);

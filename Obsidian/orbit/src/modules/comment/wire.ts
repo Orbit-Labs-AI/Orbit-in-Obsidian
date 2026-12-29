@@ -156,7 +156,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, same })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy, same, async nameOf(on) { await registerReady; return about(on)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

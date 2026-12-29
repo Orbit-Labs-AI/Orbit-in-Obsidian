@@ -1,0 +1,156 @@
+import {
+  collection, command, contract, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+} from "../kernel/index.ts";
+import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
+import type { Act, Step } from "./detail.ts";
+import type { ComposerOptions } from "./editor.ts";
+
+export const kinds = {
+  accept: { zh: "等你验收", en: "To accept", calls: true },
+  review: { zh: "等你审阅", en: "To review", calls: true },
+  decide: { zh: "等你决定", en: "To decide", calls: true },
+  mention: { zh: "提到了你", en: "Mentions", calls: true },
+  answer: { zh: "等你回复", en: "To answer", calls: true },
+  message: { zh: "给你的留言", en: "Messages", calls: true },
+  assigned: { zh: "交给你的", en: "Given to you", calls: false },
+  due: { zh: "快到期的", en: "Due soon", calls: false },
+} as const satisfies Record<string, Name & { readonly calls: boolean }>;
+export type Kind = keyof typeof kinds;
+
+export const limits = { entry: 400, round: 400, title: 300, line: 400, page: 100, most: 10_000, atOnce: 500, laterDays: 30 } as const;
+
+const entryKey = text(limits.entry, { zh: "哪一条，来自 inbox.list", en: "Which entry, from inbox.list" });
+const round = text(limits.round, { zh: "这一条的哪一轮，来自 inbox.list；有新的回复或再次提交就是新的一轮", en: "Which round of it, from inbox.list; a new reply or another submission begins a new one" });
+const kind = one(Object.fromEntries(Object.entries(kinds).map(([id, { zh, en }]) => [id, { zh, en }])) as Record<Kind, Name>);
+
+const fromWhom = shape({ person: text(80), agent: orNull(text(80)) });
+const found = {
+  entry: entryKey, round, kind,
+  item: text<Key>(400, { zh: "它是哪个条目", en: "The item that it is about" }),
+  title: text(limits.title), line: orNull(text(limits.line, { zh: "其中的一句话", en: "One line of what it says" })), where: orNull(text(limits.title, { zh: "在哪篇笔记或哪个条目里", en: "The note or item in which it stands" })),
+  since: orNull(moment({ zh: "从什么时候开始等", en: "Since when it has waited" })), due: orNull(text(10, { zh: "截止日期", en: "The due date" })),
+  from: orNull(fromWhom, { zh: "谁在等；个人空间里只写 Agent", en: "Who waits; alone only an agent is named" }),
+  revision: orNull(text<Revision>(1_600)),
+};
+const foundEntry = shape(found);
+export type Found = Of<typeof foundEntry>;
+const listed = shape({
+  ...found, source: text(100, { zh: "由谁给出", en: "What gave it" }), read: flag({ zh: "调用者已读", en: "The caller has read it" }),
+  until: orNull(moment({ zh: "推迟到什么时候", en: "Put off until then" })),
+});
+export type Listed = Of<typeof listed>;
+
+/** All that waits now, one matter once. `next`: when the clock alone will change it, such as a day that begins. */
+export interface Waiting { readonly entries: readonly Found[]; readonly next?: string | null }
+export interface WaitingSource {
+  read(look: Eye): Waiting | Promise<Waiting>;
+  opens?(one: Listed): Act;
+  steps?(one: Listed, stay: Stay): readonly Step[];
+  reply?(one: Listed, stay: Stay): Pick<ComposerOptions, "draft" | "send">;
+}
+export const waiting = point<Record<never, never>, WaitingSource>({ id: "inbox.waiting", feature: "inbox.open", name: { zh: "等人处理的事", en: "What waits for a person" } });
+
+export const marks = collection({
+  id: "inbox.marks", feature: "inbox.account-marks", name: { zh: "收件箱的标记", en: "Marks of the inbox" },
+  key: { mark: key("mark") },
+  fields: { person: text(80), round: text(limits.round), read: flag(), away: flag(), until: maybe(moment()) },
+  quiet: ["person", "round", "read", "away", "until"],
+  replaces: ["team/orbit-notify/state/accounts/<login>/notify--<device>.json", "personal/orbit-notify/state/notify--<device>.json"],
+});
+export type MarkKey = Key<"mark">;
+
+export const clock = collection({
+  id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",
+  key: { clock: key("clock") }, fields: { rang: maybe(moment()) },
+});
+export const theClock = "clock:inbox" satisfies Key<"clock">;
+
+export const ring = operation({
+  id: "inbox.ring", feature: "inbox.snooze", does: "write", silent: true, agent: "may",
+  name: { zh: "收件箱到点", en: "The hour has come" },
+  what: { zh: "推迟的条目到点或新的一天开始时，在这台设备上重新读取收件箱。", en: "Reads the inbox of this device again when a put off entry is due or a new day begins." },
+  input: shape({ at: moment({ zh: "到点的时间", en: "The hour that has come" }) }),
+  writes: [writes(clock, { create: true, fields: ["rang"] })],
+});
+
+export const listWaiting = operation({
+  id: "inbox.list", feature: "inbox.agent-list", does: "read", agent: "may",
+  name: { zh: "查看收件箱", en: "List what waits" },
+  what: { zh: "列出等使用者处理的事；已收起和推迟的另外列出。", en: "Lists what waits for the person. What was put away or put off is a list of its own." },
+  input: shape({
+    of: maybe(one({ waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } }, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
+    search: maybe(text(200, { zh: "标题、内容、位置或名字里的文字", en: "Words in the title, the line, the place or the name" })),
+    limit: maybe(whole(1, limits.most, { zh: "最多几条", en: "How many at most" })),
+  }),
+  output: shape({
+    entries: list(listed, limits.most), all: whole(0, 10_000_000, { zh: "一共有多少条符合", en: "How many there are in all" }),
+    counts: shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) }),
+    missing: list(shape({ source: text(100), why: text(2_000) }), 50, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
+  }),
+  replaces: ["team/orbit-identity/operation/notify.list", "personal/orbit-personal/operation/notify.list", "team/orbit-identity/operation/reminders.list", "personal/orbit-personal/operation/reminders.list"],
+  example: { input: { limit: 20 } },
+});
+
+export const countWaiting = operation({
+  id: "inbox.count-waiting", feature: "inbox.badge", does: "read", agent: "may",
+  name: { zh: "有多少事等处理", en: "Count what waits" },
+  what: { zh: "数出处理后就会消失的条目；快到期的任务不算，它们在看板上。", en: "Counts what goes away when the person acts. Tasks that are due soon stand on the board and are not counted." },
+  input: shape({}),
+  output: shape({ count: whole(0, 10_000_000) }),
+  example: { input: {} },
+});
+
+export const updateEntries = operation({
+  id: "inbox.update", feature: "inbox.todo-read", does: "write", agent: "may",
+  name: { zh: "整理收件箱", en: "Sort the inbox" },
+  what: { zh: "把条目标为已读或未读、收起、放回或推迟。事情本身不变；有新的一轮时会再次出现。Agent 的已读与使用者的分开。", en: "Marks entries as read or unread, puts them away, back or off. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read." },
+  input: shape({
+    entries: list(shape({ entry: entryKey, round }), limits.atOnce, { zh: "哪些条目", en: "Which entries" }),
+    set: either(
+      shape({ read: flag({ zh: "是否已读", en: "Whether it has been read" }) }),
+      shape({ away: flag({ zh: "收起，或放回列表", en: "Put away, or back into the list" }) }),
+      shape({ until: moment({ zh: "推迟到什么时候，最多 30 天", en: "Put off until then, 30 days at most" }) }),
+    ),
+  }),
+  writes: [writes(marks, { create: true, fields: ["round", "read", "away", "until"] })],
+  refuses: { "wrong-time": { zh: "只能推迟到之后 30 天以内的时间", en: "It can be put off for up to 30 days" } },
+  says: ({ entries, set }, language) => {
+    const [zh, en] = "read" in set ? set.read ? ["标为已读", "Mark as read"] : ["标为未读", "Mark as unread"] : "away" in set ? set.away ? ["收起", "Put away"] : ["放回收件箱", "Put back"] : ["推迟", "Put off"];
+    return language === "zh" ? `${zh} ${entries.length} 条` : `${en}: ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
+  },
+  replaces: [
+    "team/orbit-identity/operation/notify.read", "personal/orbit-personal/operation/notify.read", "team/orbit-identity/operation/notify.ack", "team/orbit-identity/operation/notify.archive",
+    "team/orbit-identity/operation/notify.restore", "team/orbit-identity/operation/reminders.ack", "personal/orbit-personal/operation/reminders.ack",
+  ],
+  example: { input: { entries: [{ entry: "accept/task:it12bhwxblp5xmmv", round: "1" }], set: { read: true } } },
+});
+
+export const openInbox = operation({
+  id: "inbox.open", feature: "inbox.open", does: "read", agent: "may",
+  name: { zh: "打开收件箱", en: "Open the inbox" },
+  what: { zh: "在右侧边栏打开收件箱。", en: "Opens the inbox in the right sidebar." },
+  input: shape({}),
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  example: { input: {}, output: { shown: "here" } },
+});
+
+export const inboxView = view({
+  id: "inbox.main", feature: "inbox.open", name: { zh: "收件箱", en: "Inbox" }, icon: "inbox", place: "side", type: "orbit-inbox", rank: 10,
+  replaces: ["team/orbit-notify/view/orbit-notify-inbox", "personal/orbit-notify/view/orbit-notify-inbox"],
+});
+
+export const inboxModule = contract({
+  id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
+  collections: [marks, clock],
+  operations: { countWaiting, listWaiting, openInbox, ring, updateEntries },
+  points: [waiting],
+  gives: [
+    inboxView,
+    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox"] }),
+    way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
+  ],
+  skill: {
+    zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或推迟，entry 和 round 原样取自 inbox.list。",
+    en: "Use inbox.list when the person asks what there is to do. Reading is not doing: putting an entry away or marking it as read neither finishes a task nor answers a comment. Put entries away or off only when the person asks for it, with entry and round as inbox.list gave them.",
+  },
+});
