@@ -3,7 +3,7 @@ import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
-export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision }
+export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
@@ -149,6 +149,8 @@ export interface Step {
   /** What goes along, always all of it, and its words behind what came of it: "with 12 subtasks". */
   readonly along?: { readonly name: Name; readonly items: readonly Seen[] };
   readonly act: (answer: Answer) => Act;
+  /** What takes it back where the history keeps it and nothing can be undone: a ballot that was withdrawn is cast again. */
+  readonly back?: () => Act;
 }
 const told = ({ words, with: values = {} }: Told, language: "zh" | "en") => words[language].replace(/\{(\w+)\}/g, (place, name: string) => String(values[name] ?? place));
 /** The one line that says a step is done, with everything that went along and what stayed. Nothing is asked before what this line can undo. */
@@ -200,7 +202,7 @@ export interface ItemCode {
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
   /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
-  readonly begins?: (stay: Stay) => Values;
+  readonly begins?: (stay: Stay, known?: Values) => Values;
 }
 
 export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "detail.item", name: { zh: "能打开的条目", en: "Items that open" } });
