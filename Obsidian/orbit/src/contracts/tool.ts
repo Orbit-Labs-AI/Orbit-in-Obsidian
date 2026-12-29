@@ -32,7 +32,7 @@ export const getHelp = operation({
 
 /** One change as an agent asks for it. A person never writes this by hand. */
 export const change = shape({
-  operation: text(200, { zh: "哪个操作，例如 task.create；名称和字段用 tool.get-help 查", en: "Which operation, such as task.create; tool.get-help tells names and fields" }),
+  operation: text(200, { zh: "哪个操作，例如 task.create，也可写它替代的旧名称；名称和字段用 tool.get-help 查", en: "Which operation, such as task.create, or a legacy name it replaces; tool.get-help tells names and fields" }),
   input: json(limits.input, { zh: "这个操作的输入", en: "The input of that operation" }),
   expect: maybe(list(text(1_600), 50, { zh: "读取时的版本号；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
 });
@@ -293,11 +293,31 @@ export const saveSkill = operation({
   says: (_, language) => language === "zh" ? "保存给外部 Agent 的说明" : "Save the instructions for outside agents",
 });
 
+const sideEffectingReadServices: readonly string[] = [
+  "clipboard", "processes", "net", "web", "secrets", "banners", "saveAs", "printing", "privateFiles", "themes",
+  "localDoor", "localEmbeddings", "settingsTab", "config.obsidian-files", "host.note-lock",
+];
+
+export function isSideEffectFreeRead(operation: AnyOperation): boolean {
+  return operation.does === "read" && !(operation.uses ?? []).some(service => sideEffectingReadServices.includes(service.id));
+}
+
+export const outsideRefusals = {
+  unknown: { zh: "找不到操作或旧名称 {name}", en: "No operation has the name or legacy name {name}" },
+  ambiguous: { zh: "这个旧名称对应多个操作，请使用规范操作名称", en: "This legacy name matches more than one operation; use the canonical operation name" },
+  "invalid-operation": { zh: "请写明要调用的操作名称", en: "Name the operation to call" },
+  "read-only": { zh: "read 只能调用只读操作", en: "The read tool only calls read operations" },
+  "read-side-effect": { zh: "只读调用不能执行有副作用的操作（例如写入剪贴板、运行进程或访问网络）", en: "Read cannot run an operation with side effects (such as writing to the clipboard, running processes, or accessing the network)" },
+} as const satisfies Record<string, Name>;
+
 /** The three tools that a model gets, inside Orbit and through MCP; everything else is found with `help` and named in `read` or `change`. */
 export const tools = {
   help: { what: getHelp.what, input: getHelp.input },
   read: {
-    what: { zh: "调用一个只读取的操作，例如 docmodel.get 或 task.list。", en: "Calls one operation that only reads, such as docmodel.get or task.list." },
+    what: {
+      zh: "调用一个无副作用的只读操作（不写剪贴板、不运行进程、不访问网络），例如 docmodel.get 或 task.list；operation 可以是规范操作名或它替代的旧名称。",
+      en: "Calls one side-effect-free read operation (never writes the clipboard, runs processes, or accesses the network), such as docmodel.get or task.list; operation accepts the canonical name or a legacy replaces name.",
+    },
     input: shape({ operation: change.fields.operation, input: change.fields.input }),
   },
   change: { what: runSteps.what, input: runSteps.input },

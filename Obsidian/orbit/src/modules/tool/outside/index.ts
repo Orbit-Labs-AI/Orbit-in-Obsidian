@@ -1,6 +1,6 @@
 import { keepIntent } from "../../../contracts/docmodel.ts";
 import {
-  accesses, change, getHelp, getSteps, localDoor, runSteps, skillTexts,
+  accesses, change, getHelp, getSteps, isSideEffectFreeRead, localDoor, outsideRefusals, runSteps, skillTexts,
   type Outside, type OutsideReply, type OutsideRequest, type Outsider,
 } from "../../../contracts/tool.ts";
 import {
@@ -8,7 +8,7 @@ import {
 } from "../../../kernel/index.ts";
 import { serveSkill } from "../skills.ts";
 import type { Changes } from "../steps.ts";
-import type { Catalogue } from "../catalogue.ts";
+import { OperationNames, type Catalogue } from "../catalogue.ts";
 import {
   constantTimeEqual, createAccessOperations, secretProof, type AccessKey, type AccessRow,
 } from "./access.ts";
@@ -28,7 +28,7 @@ export class OutsideHub implements Outside {
   readonly #changes: Changes;
   readonly #catalogue: Catalogue;
   readonly #accessOps;
-  #operations = new Map<string, AnyOperation>();
+  #names = new OperationNames([]);
   #accessRows: readonly AccessRow[] = [];
   readonly #inflightByAccess = new Map<AccessKey, Set<AbortController>>();
   readonly #ephemeral = new Map<string, EphemeralSession>();
@@ -76,7 +76,7 @@ export class OutsideHub implements Outside {
       for (const { of } of parts) {
         for (const op of Object.values(of.operations ?? {})) next.set(op.id, op);
       }
-      this.#operations = next;
+      this.#names = new OperationNames(next.values());
     }));
     context.defer(context.live(accesses, {}, rows => {
       this.#accessRows = rows;
@@ -240,14 +240,17 @@ export class OutsideHub implements Outside {
     }
     if (toolName === "read") {
       const op = args["operation"];
-      if (typeof op !== "string" || !op) {
-        return { ok: false, code: "invalid", error: "Missing operation name" };
+      if (typeof op !== "string" || !op.trim()) {
+        return { ok: false, code: "invalid", error: this.#context.say(outsideRefusals["invalid-operation"]) };
       }
-      const target = this.#operations.get(op);
-      if (target && target.does !== "read") {
-        return { ok: false, code: "read-only", error: "The read tool only calls read operations" };
+      const hit = this.#names.find(op);
+      if (hit.kind === "unknown") return { ok: false, code: "unknown", error: this.#context.say(outsideRefusals.unknown, { name: op }) };
+      if (hit.kind === "ambiguous") return { ok: false, code: "ambiguous", error: this.#context.say(outsideRefusals.ambiguous) };
+      if (!isSideEffectFreeRead(hit.operation)) {
+        const says = hit.operation.does === "read" ? outsideRefusals["read-side-effect"] : outsideRefusals["read-only"];
+        return { ok: false, code: "read-only", error: this.#context.say(says) };
       }
-      return this.#execute(who, boundRun, { operation: op, input: (args["input"] ?? {}) as Json }, signal);
+      return this.#execute(who, boundRun, { operation: hit.operation.id, input: (args["input"] ?? {}) as Json }, signal);
     }
     return this.#execute(who, boundRun, { operation: runSteps.id, input: args }, signal);
   }
@@ -295,10 +298,12 @@ export class OutsideHub implements Outside {
     request: OutsideRequest,
     signal: AbortSignal,
   ): Promise<OutsideReply> {
-    const operation = this.#operations.get(request.operation);
-    if (!operation) {
-      return { ok: false, code: "unknown", error: `Unknown operation: ${request.operation}` };
+    const hit = this.#names.find(request.operation);
+    if (hit.kind !== "found") {
+      const says = hit.kind === "ambiguous" ? outsideRefusals.ambiguous : outsideRefusals.unknown;
+      return { ok: false, code: hit.kind, error: this.#context.say(says, { name: request.operation }) };
     }
+    const operation = hit.operation;
     if (operation.agent === "never" || ("silent" in operation && operation.silent)) {
       return { ok: false, code: "not-allowed", error: "This operation cannot be called from outside" };
     }
@@ -329,6 +334,9 @@ export class OutsideHub implements Outside {
       }
 
       if (operation.does === "read") {
+        if (!isSideEffectFreeRead(operation)) {
+          return { ok: false, code: "read-only", error: this.#context.say(outsideRefusals["read-side-effect"]) };
+        }
         const { out } = await run.call(operation, request.input, { signal: combined });
         return { ok: true, result: (out ?? null) as Json };
       }
