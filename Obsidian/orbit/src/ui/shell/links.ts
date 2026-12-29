@@ -1,8 +1,8 @@
 import type { Plugin } from "obsidian";
 import { ways, type Contract, type Orbit, type Way } from "../../kernel/index.ts";
 import { bounded, readLink, safe, short, type Params } from "../../contracts/links.ts";
-import type { Words } from "../words.ts";
-import { absence } from "./absence.ts";
+import { pair, type Words } from "../words.ts";
+import { absence, deviceNotice } from "./absence.ts";
 
 export { linkAddress, readLink } from "../../contracts/links.ts";
 
@@ -46,11 +46,21 @@ export function registerLinks(plugin: Receiver, contracts: Iterable<Contract>, l
       let target: Params | null = params;
       if (action !== "orbit") {
         const owner = old.get(action);
-        if (!owner || absence(orbit, owner.module, owner.data.when) || !safe(params) || Object.hasOwn(params, "open")) { say(unavailable); return true; }
+        const ownerAbsent = owner ? absence(orbit, owner.module, owner.data.when) ?? absence(orbit, owner.module, owner.data.invokes.when) : undefined;
+        if (owner && ownerAbsent?.is === "elsewhere" && ownerAbsent.unmet === "device") {
+          say(deviceNotice(pair(owner.data.name ?? owner.data.invokes.name), ownerAbsent.on ?? "computer", owner.data.invokes.feature));
+          return true;
+        }
+        if (!owner || ownerAbsent || !safe(params) || Object.hasOwn(params, "open")) { say(unavailable); return true; }
         target = owner.data.readOld ? owner.data.readOld(params, orbit.me.workspace.kind) : { open: short(owner.id), ...params };
       }
       const [way, other] = links.filter(one => short(one.id) === target?.open);
-      if (!target || !way || other || absence(orbit, way.module, way.data.when)) { say(unavailable); return true; }
+      const wayAbsent = way && !other ? absence(orbit, way.module, way.data.when) ?? absence(orbit, way.module, way.data.invokes.when) : undefined;
+      if (way && !other && wayAbsent?.is === "elsewhere" && wayAbsent.unmet === "device") {
+        say(deviceNotice(pair(way.data.name ?? way.data.invokes.name), wayAbsent.on ?? "computer", way.data.invokes.feature));
+        return true;
+      }
+      if (!target || !way || other || wayAbsent) { say(unavailable); return true; }
       const input = readLink(way, target);
       if (input === null) { say(unavailable); return true; }
       await orbit.me.call(way.data.invokes, input);

@@ -4,7 +4,7 @@ import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { draftPlaces } from "./editor.ts";
 import { reference } from "./reference.ts";
-import { waiting } from "./inbox.ts";
+import { progress, waiting } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
@@ -635,7 +635,7 @@ export const openDecisions = operation({
   input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
 });
 
-export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, type: "orbit-decisions" });
+export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
 const metrics: readonly Metric[] = [
   { id: "decision.started", name: { zh: "提出的决策", en: "Decisions started" }, unit: units.decisions, how: { zh: "记下的待决定问题，算在记下的那一天和记下它的人名下。删除的不算。", en: "Questions that were written down, on that day and for whoever wrote them. Deleted ones don’t count." } },
@@ -659,6 +659,7 @@ export const decisionModule = contract({
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),
     give(waiting, { id: "decision.waiting", feature: "decision.reminders", data: {} }),
