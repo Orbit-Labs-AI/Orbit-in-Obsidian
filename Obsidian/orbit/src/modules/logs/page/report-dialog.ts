@@ -8,7 +8,7 @@ const words = {
   title: ["复制报告", "Copy a report"], copy: ["复制", "Copy"], text: ["将要复制的文字", "The text to copy"],
   names: ["带上名字和路径", "Include names and paths"], namesNote: ["成员、文件路径和条目标题", "Members, file paths and titles of items"],
   contents: ["带上内容和提问", "Include contents and prompts"], contentsNote: ["提问摘要和错误详情。密钥始终不会带上", "Question summaries and error details. Keys are never included"],
-  copied: ["报告已复制", "The report is copied"], byHand: ["这台设备不让 Orbit 使用剪贴板。请选中下面的文字复制。", "This device doesn't let Orbit use the clipboard. Select the text below and copy it."],
+  copied: ["报告已复制", "Report copied"], byHand: ["这台设备不允许 Orbit 访问剪贴板。请选中下面的文字手动复制。", "This device does not allow Orbit to access the clipboard. Select the text below and copy it manually."],
 } as const satisfies Record<string, Words>;
 
 /** Nothing that names or quotes anybody is in it before the person ticks it, and he reads exactly what he copies. */

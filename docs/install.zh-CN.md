@@ -43,7 +43,7 @@ Orbit Test/
 └── Welcome.md
 ```
 
-启用 Orbit 并写入数据后，Orbit 会在 `Orbit Test/Orbit/` 中保存记录。你的笔记仍然是仓库里的普通 Markdown 文件。
+启用 Orbit 并写入数据后，Orbit 会在 `Orbit Test/Orbit-Ob/` 中保存记录。你的笔记仍然是仓库里的普通 Markdown 文件。
 
 ## 各平台验证状态
 
@@ -90,7 +90,7 @@ Obsidian Sync 仅适用于个人仓库（团队空间要求在桌面端使用 Gi
 3. 在 iPhone 或 iPad 上打开 Obsidian，新建或连接同名本地仓库 `Orbit Test`，并连接到同一个可丢弃的远程仓库。
 4. 在桌面端和移动端的设置 → 同步中，同时开启：
    - 已安装的第三方插件（以及已启用的第三方插件），以便 `.obsidian/plugins/orbit/` 同步到移动设备；
-   - 同步其他所有类型（英文 Sync all other types），以便 `Orbit/` 中的 Orbit 记录能够同步。
+   - 同步其他所有类型（英文 Sync all other types），以便 `Orbit-Ob/` 中的 Orbit 记录能够同步。
 5. 等待同步完成后，打开设置 → 第三方插件，退出受限模式，必要时重新加载并打开 Orbit in Obsidian。
 6. 如果 Orbit 询问是否复用之前的设备（Use previous device），请先停止操作，不要在测试设备上确认。
 
@@ -112,11 +112,11 @@ Android 开发与测试当前暂缓，且 Android 版 Orbit 尚未在真机上�
 2. 运行打开看板（“Open the board”），点新建任务（“New task”），输入标题并点新建（“Create”）。
 3. 完全退出 Obsidian 后重新打开 `Orbit Test`，再次打开看板，确认任务依然存在。
 4. 打开设置 → Orbit in Obsidian，确认设置首页能够打开，并显示搜索框与功能（“Features”）列表。
-5. 查看磁盘上的仓库目录：原有 Markdown 笔记保持原样，测试仓库内已生成 `Orbit/` 文件夹。
+5. 查看磁盘上的仓库目录：原有 Markdown 笔记保持原样，测试仓库内已生成 `Orbit-Ob/` 文件夹。
 
 ## 回退与卸载
 
-- 暂时停用 Orbit：在设置 → 第三方插件中关闭 Orbit in Obsidian。Markdown 笔记保持不变，保存在 `Orbit/` 中的任务、评论和决策在重新启用后会回到界面中。
+- 暂时停用 Orbit：在设置 → 第三方插件中关闭 Orbit in Obsidian。Markdown 笔记保持不变，保存在 `Orbit-Ob/` 中的任务、评论和决策在重新启用后会回到界面中。
 - 先移除模型账号：如果连接过 Anthropic、OpenAI 或 Google 的 API 密钥，先在设置 → Orbit in Obsidian → Agent 中移除账号，再删除测试仓库。移除操作会从这台设备的钥匙串中删除密钥；如不再需要该密钥，请在服务商后台另外吊销。
 - 从测试仓库删除插件：退出 Obsidian，删除 `.obsidian/plugins/orbit/`。如需同时清除测试数据，关闭测试仓库并删除整个 `Orbit Test` 文件夹。Obsidian 会在这台设备上保留一小份该仓库的 WebView 本地数据；你的其他仓库不受影响。
 

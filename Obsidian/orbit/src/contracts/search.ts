@@ -330,7 +330,7 @@ export const closedFolders = setting({
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
   says: {
     none: { zh: "搜索 {所有文件夹}。", en: "Search looks through {all folders}." },
-    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {1 folder}." },
+    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {one folder}." },
     some: { zh: "搜索不包括{这些文件夹}。", en: "Search leaves out {these folders}." },
   },
 });

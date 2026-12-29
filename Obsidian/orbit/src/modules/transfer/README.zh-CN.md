@@ -22,6 +22,6 @@
 
 新版 Orbit 运行时，先选择**只检查**，核对历史记录的数量，再点击**导入旧记录**。如果导入中断，可以重新检查后继续。旧文件保持原样。只有本人主动要求时才会导入，旧插件此后写入的内容不会自动同步到新版。**需要核对**列出本机无法读取或有冲突的记录。点击**已核对，保留原样**可以移除一条提示，不改动原文。
 
-智能体可以查看进度（`transfer.status`）、停止本次导入（`transfer.stop`），也可以列出或标记已处理的非私密问题（`transfer.list-remarks` 和 `transfer.update-remark`）。开始检查和导入都需要本人确认。
+Agent 可以查看进度（`transfer.status`）、停止本次导入（`transfer.stop`），也可以列出或标记已处理的非私密问题（`transfer.list-remarks` 和 `transfer.update-remark`）。开始检查和导入都需要本人确认。
 
 在仓库根目录运行 `node --test --test-timeout=20000 Obsidian/orbit/test/modules/transfer/*.test.ts`。[隔离的 Obsidian 测试](../../../test/modules/transfer/takeover.app.check.ts)使用模拟仓库，仅在切换测试时注入就绪结果，预览测试不注入。测试个人版时，将 `PERSONAL_PLUGINS` 设为个人版工作区的 `Obsidian` 目录。

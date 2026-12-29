@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { pairGateArgs } from "./budget.ts";
 import { DEFAULT_ORDER_SEED, makeDayActions } from "./day-of-work.ts";
 import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
@@ -83,12 +84,7 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
   const orders = makeOrders(plans, repository, "peer-host:", adapter);
   const here = JSON.stringify(peerArgv(orders.here));
   const mini = JSON.stringify(peerArgv(orders.mini));
-  const hasDay = plans.some(plan => plan.journey === "day-of-work");
-  const timeoutSeconds = Math.min(900, Math.max(hasDay ? 600 : 300, plans.length * 180 + (hasDay ? 240 : 0)));
-  const args = [
-    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", process.env.ORBIT_PACKAGE_ROUND ? "3600" : "900", "-l", process.env.ORBIT_PACKAGE_ROUND ? "package" : "two-host",
-    "--here", here, "--mini", mini,
-  ];
+  const args = pairGateArgs({ journeys: plans.map(plan => plan.journey), here, mini, packageRound: Boolean(process.env.ORBIT_PACKAGE_ROUND) });
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
   process.once("SIGINT", stop).once("SIGTERM", stop);
