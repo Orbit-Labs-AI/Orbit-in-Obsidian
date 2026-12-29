@@ -21,7 +21,7 @@ export function property(bring: Bring = () => ({})): Module {
       const door = Promise.withResolvers<ManagedNotes>();
       return {
         operations: { ...unbuilt, ...bring(context, door.promise) } as unknown as Doing,
-        gives: { "property.notes": notes => door.resolve(notes), "property.owner": ownerRegions, "property.reads": { of: () => null }, "property.tidy-window": () => {} },
+        gives: { "property.notes": notes => door.resolve(notes), "property.owner": ownerRegions, "property.reads": { of: () => null }, "property.maintenance": () => {}, "property.tidy-window": () => {} },
       } satisfies Built;
     }) }),
   };

@@ -31,9 +31,10 @@
 {"id":"lifecycle.restore","name":{"zh":"恢复这篇归档的笔记","en":"Restore this archived note"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
-{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
+{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
+{"id":"property.open","name":{"zh":"撤销笔记属性整理…","en":"Undo property tidying…"},"when":"in a vault","replaces":["personal/orbit-personal/command/undo-normalize-document-properties"]}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
 {"id":"review.approve","name":{"zh":"通过","en":"Approve"},"when":"a note is open"}
 {"id":"review.reopen","name":{"zh":"重新打开审阅","en":"Reopen review"},"when":"a note is open"}

@@ -230,6 +230,24 @@ test("an agent tidies at once, without a question, and a note that he may not ed
   await desk.close();
 });
 
+test("a maintainer can tidy team notes; losing that role blocks continuation but not undo", { tags: ["property.normalize-all", "property.undo"] }, async () => {
+  const desk = await new TidyDesk("team").start(NOTES);
+  desk.orbit.setRole("maintainer");
+  const { choice } = await desk.look(), call = desk.orbit.me.call(tidyAll, choice);
+  desk.pages.meanwhile = moment => { if (moment === "replaced") call.cancel(); };
+  assert.notEqual(await codeOf(desk, call), null);
+  desk.pages.meanwhile = () => {};
+  const [run] = desk.all(), half = textsOf(desk);
+  assert.notDeepEqual(half, NOTES);
+  assert.equal(run!.state, "writing");
+  desk.orbit.setRole(null);
+  assert.equal(await codeOf(desk, desk.orbit.me.call(continueTidy, { run: run!.key })), "not-yours");
+  assert.deepEqual(textsOf(desk), half);
+  await desk.done(desk.orbit.me.call(undoTidy, { run: run!.key }));
+  assert.deepEqual(textsOf(desk), NOTES);
+  await desk.close();
+});
+
 test("in a team nobody tidies all notes before rights are known, and one note is open to whoever may edit it", { tags: ["property.normalize-all", "property.normalize-note"] }, async () => {
   const desk = await new TidyDesk("team").start(NOTES), { choice } = await desk.look();
   assert.equal(await codeOf(desk, desk.orbit.me.call(tidyAll, choice)), "not-yours");

@@ -3,7 +3,8 @@ import test from "node:test";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
 import type { NoteChange } from "../../../src/contracts/docmodel.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { creditNote, handOver, listChanges, runs, RUNS, saveHandover, saveRun, tidyAll, undoTidy, updatePeople } from "../../../src/contracts/property.ts";
+import { LEGACY_COMMAND_MAP } from "../../../src/modules/transfer/commands.ts";
+import { creditNote, handOver, listChanges, openTidy, propertyModule, runs, RUNS, saveHandover, saveRun, tidyAll, undoTidy, updatePeople } from "../../../src/contracts/property.ts";
 import type { RunKey, SavedRun, Tidied } from "../../../src/contracts/property.ts";
 import { contract, implement, Refusal, signal } from "../../../src/kernel/index.ts";
 import type { Caller, Context, Module } from "../../../src/kernel/index.ts";
@@ -152,6 +153,13 @@ test("the module itself writes the owner and the lines beside it", { tags: ["pro
   await desk.world.finish(desk.orbit.me.call(handOver, { path: DELTA, to: "bo", from: "ada" }));
   assert.equal(desk.text(DELTA), OWNED.replace("28", "29").replace("ada", "bo") + BODY);
   await desk.close();
+});
+
+test("the Personal undo shortcut opens the tidy history, never the record undo operation", { tags: ["property.undo"] }, () => {
+  const old = "undo-normalize-document-properties", target = LEGACY_COMMAND_MAP.get(`orbit-personal:${old}`);
+  assert.equal(target?.newFullId, `orbit:${openTidy.id}`);
+  const command = propertyModule.gives.find(item => item.id === openTidy.id);
+  assert.deepEqual(command?.replaces, [`personal/orbit-personal/command/${old}`]);
 });
 
 test("what a person agrees to names every tag and property that goes, and the run that is taken back", { tags: ["property.normalize-all"] }, async () => {

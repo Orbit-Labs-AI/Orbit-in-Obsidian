@@ -1,5 +1,6 @@
 import { continueTidy, MOST, reasons, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
 import type { RunKey, SavedRun, Step, Tidied } from "../../contracts/property.ts";
+import { localRights } from "../../contracts/access.ts";
 import { startsWithOrbit } from "../../contracts/config.ts";
 import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
@@ -59,8 +60,8 @@ export const tidy: TidyPart = desk => {
   }
 
   /** The way back is on the disk before the first note is touched, or no note is. */
-  async function begin(run: RunKey, name: string, steps: readonly Step[]): Promise<void> {
-    try { await keep(run, { name, state: "writing", steps, stopped: false }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
+  async function begin(run: RunKey, name: string, steps: readonly Step[], single = false): Promise<void> {
+    try { await keep(run, { name, state: "writing", steps, stopped: false, single }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
   }
   async function newerSteps(run: Run) {
     const byPath = new Map<string, Step[]>();
@@ -104,6 +105,7 @@ export const tidy: TidyPart = desk => {
       const newer = to === "before" ? await newerSteps(run) : null;
       const one = async (step: Step): Promise<Step["left"]> => {
         turn.signal.throwIfAborted();
+        if (to === "after" && !run.single && !localRights(context, turn.by).maintains) throw new Refusal("not-yours", refuse["not-yours"]);
         if (!mayRead(step.path)) return "right";
         if (newer?.(step)) return "newer";
         if (desk.isLeftAlone(step.path)) return "alone";
@@ -177,7 +179,7 @@ export const tidy: TidyPart = desk => {
       const step = { ...stepOf(path, text, plan), scheme }, run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
       start();
       try {
-        await begin(run, name, [step]);
+        await begin(run, name, [step], true);
         let left: Step["left"], finished = false;
         try {
           const stood = await bring(door, step, "after", { operation: tidyNote, input, turn }).catch((error: unknown) => {
@@ -197,7 +199,7 @@ export const tidy: TidyPart = desk => {
     } },
     tidyAll: { async *run(input, turn) {
       const { look, notes: many, folder = null, removeTags, removeProperties } = input, run: RunKey = `run:${digest(JSON.stringify([look, many, folder, removeTags, removeProperties]))}`, before = context.own.get(runs, run);
-      if (context.workspace.kind === "team") throw new Refusal("not-yours", refuse["not-yours"]);
+      if (!localRights(context, turn.by).maintains) throw new Refusal("not-yours", refuse["not-yours"]);
       const mayRead = await looks.forCaller(turn);
       if (before && !visible(before, mayRead)) throw lookAgain();
       if (before?.state === "done") return told(before);
