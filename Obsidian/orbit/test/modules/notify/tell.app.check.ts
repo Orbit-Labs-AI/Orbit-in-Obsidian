@@ -97,7 +97,6 @@ await walk(session, hand, "notify", ready, [["Inbox, foreground toast, backgroun
   assert.equal((await notices()).length, 3);
 }], ["the test page, the person's answer and platform help", async () => {
   await front(true);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await call("config.open", { page: "notify" });
   await hand.until("send a test banner", () => document.body.innerText.includes("Send a test banner"));
   await hand.press("test banner", "Send a test banner");
