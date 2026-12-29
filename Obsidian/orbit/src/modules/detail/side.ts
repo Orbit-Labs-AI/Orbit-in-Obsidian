@@ -1,7 +1,7 @@
 import { place, sideView, type Place } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Json, Screen as ViewScreen, Stay } from "../../kernel/index.ts";
-import { asWritten, EmptyState, fill, h, mount, Native, Page as Frame, state, Toolbar, type Child, type Life, type Screens, type ToolbarAction, type Words } from "../../ui/index.ts";
+import { asWritten, component, EmptyState, fill, h, mount, Native, Page as Frame, s, state, Toolbar, type Child, type Life, type Screens, type ToolbarAction, type Words } from "../../ui/index.ts";
 import type { Shown } from "./desk.ts";
 import type { Pair, Seat } from "./pair.ts";
 import { Screen, type Around } from "./screen.ts";
@@ -11,6 +11,10 @@ const words = {
   release: ["放回弹窗", "Back to a dialog"], back: ["回到“{title}”", "Back to “{title}”"], tools: ["对这个条目的操作", "What can be done with it"],
   empty: ["点开一条任务或决策，就会显示在这里。", "Open a task or a decision, and it shows here."],
 } as const satisfies Record<string, Words>;
+const Held = component({
+  id: "detail-side", name: ["侧边的详情", "Details at the side"], purpose: ["在笔记旁边显示一个条目，可以返回，也可以放回弹窗。", "Shows one item beside the notes, with a way back and one into a dialog."],
+  props: { draw: s.own<() => Child>() }, words: {}, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
+}, () => ({ draw }) => draw());
 interface Leaf { readonly shown: Shown; readonly view: PageView | BlankView; readonly life: Life; readonly from: HTMLElement | null }
 
 /** The page of an item as a view beside the notes. The open view is the whole state: while it is there items open in it, and once it is closed they open in a dialog again. */
@@ -28,7 +32,7 @@ export class Side extends Screen implements Seat {
 
   override show(shown: Shown, how: "open" | "into" | "instead"): void {
     const { element, life: whole } = this.#around!, before = this.#leaves.peek(), top = before.at(-1), life = whole.child(), active = element.ownerDocument.activeElement;
-    const leaf: Leaf = { shown, life, view: this.viewOf(shown, life), from: active instanceof HTMLElement && element.contains(active) ? active : null };
+    const leaf: Leaf = { shown, life, view: this.viewOf(shown, life), from: active && element.contains(active) ? active as HTMLElement : null };
     this.#leaves.value = [...how === "instead" ? before.slice(0, -1) : before, leaf];
     if (how === "instead") top?.life.end();
     this.#named();
@@ -78,7 +82,7 @@ export class Side extends Screen implements Seat {
 
   /** Ends with the view: words that are being typed stay as drafts, like those of a dialog that is closed. */
   begin(stay: Stay): void {
-    const { element, life } = mount(this.#view, stay, () => this.#draw());
+    const draw = () => this.#draw(), { element, life } = mount(this.#view, stay, () => h(Held, { draw }));
     this.#around = { element, life };
     this.keys(this.#around);
     this.pair.side = this;
@@ -87,6 +91,6 @@ export class Side extends Screen implements Seat {
       for (const { shown } of [...this.#leaves.peek()].reverse()) void this.desk.closed(shown);
     });
     const last = place.check(this.#view.look ?? this.#view.input);
-    if (last.ok) void this.desk.open(last.value);
+    if (last.ok) this.desk.open(last.value).catch(error => { this.ui.host.report(error); });
   }
 }

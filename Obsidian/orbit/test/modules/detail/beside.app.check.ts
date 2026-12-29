@@ -17,7 +17,7 @@ const titles = () => hand.run(() => [...document.querySelectorAll<HTMLElement>("
 const count = (n: number) => hand.until(n + " dialogs", (n: number) => [...document.querySelectorAll(".orbit-dialog")].filter(one => one.getClientRects().length).length === n, n);
 const glows = () => hand.until("the place is marked", () => [...((window as any).CSS.highlights.get("orbit-place") ?? [])].length === 1);
 const marked = () => hand.run(() => { const [range] = [...((window as any).CSS.highlights.get("orbit-place") ?? [])] as Range[]; const box = range?.getBoundingClientRect(); return range && box ? { words: range.toString(), seen: box.top >= 0 && box.bottom <= innerHeight && box.height > 0 } : null; });
-const side = (words: string) => hand.until("at the side: " + words, (words: string) => document.querySelector('.workspace-leaf-content[data-type*="detail"]')?.textContent?.includes(words), words);
+const side = (words: string) => hand.until("at the side: " + words, (words: string) => document.querySelector<HTMLElement>('.workspace-leaf-content[data-type*="detail"] .orbit-view')?.innerText.includes(words), words);
 let one = "", two = "", file = "";
 
 const steps: [string, () => Promise<void>][] = [
