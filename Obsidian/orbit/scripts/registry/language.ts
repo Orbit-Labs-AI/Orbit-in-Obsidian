@@ -47,6 +47,7 @@ const names: Readonly<Record<string, string>> = {
   "Orbit/private/": "The vault directory to check before sharing",
   "Orbit/log": "The on-disk record directory",
   ".git/orbit-sync/kept": "The legacy backup directory",
+  ".trash": "The name of the vault trash folder",
   ".gitignore": "The name of Git's exclusion file",
   ".claude": "The configuration directory",
   "!node_modules": "A literal exclusion rule",

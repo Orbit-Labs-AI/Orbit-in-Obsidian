@@ -1,7 +1,7 @@
 import { registeredFiles, type FileRegister } from "../../contracts/document.ts";
 import type { NoteMark, NoteMarkHost, NoteMarksCode, NoteSpan } from "../../contracts/editor.ts";
 import { archiveFolder, archiveOf, inArchive, moves, noteLinks, outcomes, type NoteLinks } from "../../contracts/lifecycle.ts";
-import { surroundings, surroundingsChanged } from "../../contracts/services.ts";
+import { surroundingsChanged } from "../../contracts/services.ts";
 import { files, filesChanged, type Context, type Files, type Stop, type Words } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts";
@@ -442,10 +442,6 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
   let snapshot: StateSnapshot | null = null;
   let serial = 0;
 
-  const currentLanguage = (): "en" | "zh" => {
-    if (context.has(surroundings)) return context.use(surroundings).language;
-    return context.say({ en: "en", zh: "zh" }) === "en" ? "en" : "zh";
-  };
 
   const archiveRoot = (): string => {
     try {
@@ -722,7 +718,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
         const ranges = host.visible();
         const links = collectVisibleLinks(ranges);
         const snap = getSnapshot();
-        const lang = currentLanguage();
+
         const nextMarks: NoteMark[] = [];
 
         for (const link of links) {
@@ -736,12 +732,12 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
             kind: "inline",
             tone: look.tone,
             className: "orbit-link-state",
-            title: look.title[lang],
+            title: context.say(look.title),
             attrs: { "data-link-state": state },
             badge: {
-              text: look.text[lang],
+              text: context.say(look.text),
               icon: look.icon,
-              label: look.aria[lang],
+              label: context.say(look.aria),
               tone: look.tone,
             },
           });
