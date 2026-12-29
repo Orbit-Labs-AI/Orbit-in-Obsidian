@@ -720,14 +720,15 @@ test("every sentence in alphaino words is bilingual and non-empty", { tags: ["al
   }
 });
 
-test("chat attachment remove buttons stay in static flex flow without horizontal overflow", { tags: ["alphaino.attach"] }, () => {
+test("chat attachment remove buttons stay in static flex flow on hover devices without overriding touch display:none", { tags: ["alphaino.attach"] }, () => {
   const css = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
-  const rule = css.match(/\.orbit-thread-foot\s+\.orbit-action-row\s*>\s*\.orbit-sentence-pattern\s*>\s*\.orbit-sentence-pattern-place\s*>\s*\.orbit-unfolding-action\s*\{([^}]*)\}/);
-  assert.ok(rule, "page.css must keep attachment remove actions out of absolute corner positioning");
-  assert.match(rule[1]!, /position\s*:\s*static\b/);
-  assert.match(rule[1]!, /inset\s*:\s*auto\b/);
-  assert.match(rule[1]!, /opacity\s*:\s*1\b/);
-  assert.match(rule[1]!, /display\s*:\s*inline-flex\b/);
+  const media = css.match(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\.orbit-thread-foot\s+\.orbit-action-row\s*>\s*\.orbit-sentence-pattern\s*>\s*\.orbit-sentence-pattern-place\s*>\s*\.orbit-unfolding-action\s*\{([^}]*)\}[\s\S]*?\}/);
+  assert.ok(media, "page.css must scope attachment remove static-flow override to @media (hover: hover)");
+  assert.match(media[1]!, /position\s*:\s*static\b/);
+  assert.match(media[1]!, /inset\s*:\s*auto\b/);
+  assert.match(media[1]!, /opacity\s*:\s*1\b/);
+  assert.match(media[1]!, /background\s*:\s*none\b/);
+  assert.doesNotMatch(media[1]!, /\bdisplay\s*:/, "must not override sentence-pattern.css @media (hover: none) display: none on touch devices");
 });
 
 test("duplicating an AlphainO chat tab preserves All chats list view and header search input via screen.keep", { tags: ["alphaino.chat-list"] }, async t => {

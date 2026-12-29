@@ -168,49 +168,31 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.picture("3-undone");
   }],
 ], stop: [
-  ["Stop from the keyboard ends it, writes nothing and keeps what was written so far", async () => {
+  ["Stop from the keyboard ends it, places the safe partial reply once and keeps focus at the question", async () => {
     await first("and at night?");
     await said("AlphainO · Working");
     await standIn("say", "Twice as much, because");
     await said("Twice as much");
     await hand.run((surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.innerText.trim() === "Stop")!.focus(), SURFACE);
     await hand.key("Enter", "Enter", 13);
-    await said("AlphainO · Stopped");
-    await said("What was written so far");
+    await said("AlphainO · Stopped; the unfinished answer was added");
     await hand.until("no Stop", (surface: string) => ![...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.innerText.trim() === "Stop"), SURFACE);
-    assert.equal(await entries(), 1);
+    await hand.until("the partial reply", (surface: string) => (document.querySelector(surface)?.querySelectorAll("[data-entry]").length ?? 0) === 2 && Boolean(document.querySelector<HTMLElement>(surface)?.innerText.includes("Twice as much, because")), SURFACE);
+    assert.equal(await entries(), 2);
     assert.equal(await hand.run(() => !!document.activeElement?.closest("[data-entry]")), true, "the focus stays at the question");
     await looks("4-stopped");
   }],
-  ["what was written so far opens, and goes with one press", async () => {
-    await hand.press("part", "What was written so far");
-    await said("Twice as much, because");
-    await hand.picture("5-part");
-    await hand.run((surface: string) => [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.innerText.includes("Throw it away"))!.scrollIntoView({ block: "center" }), SURFACE);
-    await hand.press("drop", "Throw it away");
-    await gone("What was written so far");
-    await said("The answer was thrown away");
-    await looks("6-dropped");
-  }],
-  ["what was written until Stop can be posted, and Undo stands beside it at once", async () => {
-    await ask("and by day?", "Reply");
-    await said("AlphainO · Working");
-    await standIn("say", "Half as much, because");
-    await said("Half as much");
-    await hand.press("stop", "Stop");
-    await said("Post partial reply");
-    await hand.press("post", "Post partial reply");
-    await said("Stopped; the unfinished answer was added");
-    assert.equal(await entries(), 3);
+  ["Undo stands beside the partial reply at once, and takes it back from the keyboard", async () => {
     await hand.until("Undo beside the answer", (surface: string) => !!document.querySelector(surface + " [data-entry] .orbit-thread-entry-actions button .orbit-unfolding-action-words") && [...document.querySelectorAll<HTMLElement>(surface + " button")].some(one => one.textContent!.trim() === "Undo the answer"), SURFACE);
     await looks("6-partial-placed");
     await hand.run((surface: string) => { [...document.querySelectorAll<HTMLElement>(surface + " button")].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); }, SURFACE);
     await hand.key("Enter", "Enter", 13);
     await said("The answer was taken back");
-    await hand.until("the partial reply is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("Half as much"), SURFACE);
+    await hand.until("the partial reply is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("Twice as much"), SURFACE);
+    assert.equal(await entries(), 1);
     await hand.picture("6-partial-undone");
   }],
-  ["after Stop, an unfinished replacement says so in its button, also after the passage changed", async () => {
+  ["after Stop, a partial answer for a changed passage opens under What was written so far and goes with one press", async () => {
     if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
       await hand.key("Escape", "Escape", 27);
       await hand.until("the page is closed", () => !document.querySelector(".orbit-dialog"));
@@ -219,11 +201,29 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
     task = await taskPage();
+    await askOnTask(task, "below");
+    await standIn("say", "Half as much, because");
+    await said("Half as much");
+    await edit("nine of them pay", "ten of them pay");
+    await requestButton("Stop");
+    await said("AlphainO · Stopped");
+    await said("What was written so far");
+    assert.ok(!(await note()).includes("Half as much"));
+    await requestButton("What was written so far");
+    await said("Half as much, because");
+    await hand.picture("5-part");
+    await requestButton("Throw it away");
+    await gone("What was written so far");
+    await said("The answer was thrown away");
+    await looks("6-dropped");
+    await edit("ten of them pay", "nine of them pay");
+  }],
+  ["after Stop, an unfinished replacement says so in its button, also after the passage changed", async () => {
     await askOnTask(task, "instead");
     await standIn("say", "The other boats");
     await said("The other boats");
     await requestButton("Stop");
-    await said("AlphainO · Stopped");
+    await said("AlphainO · Waits for your decision");
     await said("Replace the passage with partial answer");
     const buttons = () => hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].map(one => one.innerText.trim()));
     assert.equal((await buttons()).includes("Replace the passage"), false);
