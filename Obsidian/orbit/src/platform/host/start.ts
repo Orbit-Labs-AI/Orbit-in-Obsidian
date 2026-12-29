@@ -22,7 +22,8 @@ import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { attachRole } from "./role.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void) {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void,
+  renamed: (from: string, to: string, folder: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
   const brought = (path: string) => { if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6)); else arrived(path); };
@@ -31,7 +32,7 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
     vault.on("create", file => notify(file.path)),
     vault.on("modify", file => notify(file.path)),
     vault.on("delete", file => notify(file.path, "children" in file, true)),
-    vault.on("rename", (file, old) => { notify(old, "children" in file); notify(file.path); }),
+    vault.on("rename", (file, old) => { renamed(old, file.path, "children" in file); brought(old); brought(file.path); }),
     (vault as Events).on("raw", path => {
       if (typeof path !== "string") return;
       if (path.startsWith(vault.configDir + "/")) arrived(path);
@@ -184,7 +185,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
     const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
     const git = gitHost?.carrier;
-    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder, deleted) => git?.touched(path, { folder, deleted }));
+    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder, deleted) => git?.touched(path, { folder, deleted }),
+      (from, to, folder) => git?.renamed(from, to, folder));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);

@@ -57,6 +57,8 @@ export interface CarrierPort {
 export const heldReasons = {
   ...guardReasons,
   unsigned: guardTeamReasons.unsigned,
+  "move-blocked": { zh: "新名称暂时不能同步，旧名称和相关修改都保留在原处。请检查改名涉及的文件。", en: "A new name cannot travel yet. The old name and related edits stay in place. Check the files in this move." },
+  "kept-copy": { zh: "本机原文件保存在此副本中。请打开并核对，内容不会发出。", en: "Open this copy to review the original local file. It stays on this device." },
   "too-large": { zh: "超过 50 MB，无法随仓库同步", en: "It is larger than 50 MB, more than this carrier takes" },
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },

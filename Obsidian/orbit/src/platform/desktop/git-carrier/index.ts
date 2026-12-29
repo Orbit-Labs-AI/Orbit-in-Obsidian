@@ -12,6 +12,7 @@ import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
 import { WorkingCopy } from "./working-copy.ts";
+import { isKeptCopy } from "./aside.ts";
 import { EditWindow, recordDelay, RemoteChecks } from "./timing.ts";
 import { explained, Trouble } from "./trouble.ts";
 
@@ -23,6 +24,7 @@ export interface GitCarrierOptions extends NoteHost {
   readonly runningGit?: () => RunningGit | null;
   readonly reloadGit?: () => Promise<void>;
   readonly openPaths?: () => readonly string[];
+  readonly branch?: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -89,6 +91,7 @@ export class GitCarrier implements Carrier, Transport {
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
+  readonly #moves: { from: string; to: string; folder: boolean }[] = [];
   #failures = 0;
   #busy = 0;
   #holds = 0;
@@ -215,10 +218,22 @@ export class GitCarrier implements Carrier, Transport {
     this.#bell.abort();
   }
 
+  renamed(from: string, to: string, folder = false) {
+    if (this.#run) {
+      if (this.#opened) this.#opened.exchange.renamed(from, to, folder);
+      else this.#moves.push({ from, to, folder });
+    }
+    this.touched(from, { folder, deleted: true });
+    this.touched(to, { folder });
+  }
+
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
     if (!this.#run && !this.#backup) return;
     const reason = neverMoves(path);
-    if (reason === "excluded") return;
+    if (reason === "excluded") {
+      if (this.#run && deleted && isKeptCopy(path)) this.#arm(recordDelay, { all: true });
+      return;
+    }
     if (/(^|\/)\.(gitignore|gitattributes)$|^\.git\/info\/(exclude|attributes)$/.test(path)) {
       this.#opened?.exchange.invalidateRules();
       return this.#arm(recordDelay, { all: true });
@@ -299,7 +314,9 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   *held(): Generator<readonly [string, HeldWhy]> {
-    if (this.#run && this.#opened) yield* this.#opened.exchange.held;
+    if (!this.#run || !this.#opened) return;
+    yield* this.#opened.exchange.held;
+    for (const path of this.#opened.exchange.copies) yield [path, "kept-copy"];
   }
 
   #arm(ms: number, { all = false } = {}): void {
@@ -426,7 +443,7 @@ export class GitCarrier implements Carrier, Transport {
     try {
       release = await ownWorktree(this.#is, repo, signal);
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
-      const settings = await copy.bind(this.#wasOff, signal);
+      const settings = await copy.bind(this.#wasOff, signal, this.#choice?.branch ?? this.#is.branch);
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
@@ -435,6 +452,7 @@ export class GitCarrier implements Carrier, Transport {
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
       for (const path of this.#touched) exchange.touch(path);
+      for (const { from, to, folder } of this.#moves.splice(0)) exchange.renamed(from, to, folder);
       this.#touched.clear();
       const checks = new RemoteChecks(clock, settings.remote, this.#choice ?? undefined);
       return { repo, exchange, checks, release };

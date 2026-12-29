@@ -311,6 +311,10 @@ export abstract class Recorder {
     }
   }
 
+  async emptyRemote(remote: string, options: Transfer, ref?: string) {
+    return !await this.#transfer(remote, ["ls-remote", "--refs", "orbit", ...ref ? [ref] : []], options);
+  }
+
   async fetch(remote: string, branch: string, options: Transfer & { head?: string } = {}) {
     const ref = refName("refs/heads/" + branch);
     const head = options.head ?? await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal: options.signal, ok: [0, 1] });
@@ -336,8 +340,7 @@ export abstract class Recorder {
     const next = oid(commit, this.objectFormat), lease: string[] = [];
     if (options.expected === null) {
       if (!env.GIT_OBJECT_DIRECTORY) throw new GitError("invalid-input");
-      const names = options.create === "backup" ? [ref] : [];
-      if (await this.#transfer(remote, ["ls-remote", "--refs", "orbit", ...names], options)) throw new GitError("rejected");
+      if (!await this.emptyRemote(remote, options, options.create === "backup" ? ref : undefined)) throw new GitError("rejected");
       lease.push("--force-with-lease=" + ref + ":");
     } else if (options.expected !== undefined) {
       const base = oid(options.expected, this.objectFormat);
