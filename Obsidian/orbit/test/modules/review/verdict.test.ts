@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
-import { approveReview, checkReview, keepSeen, listReviews, reviews, reviewSeen, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { approveReview, checkReview, keepSeen, listReviews, reviews, reviewSeen, reviewTexts, reviseReview, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
@@ -16,7 +17,7 @@ import { attachReviewLine } from "../../../src/modules/review/line.ts";
 import { Names } from "../../../src/modules/review/names.ts";
 import { remember } from "../../../src/modules/review/seen.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
-import { state } from "../../../src/ui/index.ts";
+import { screens, state, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
@@ -33,7 +34,7 @@ const agentHostContract = contract({
   what: { en: "Agent", zh: "智能体" },
 });
 
-async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") {
+async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo", shown?: Screens["notes"]["text"]) {
   const world = new World(51);
   let emitChange: ((c: FileChange) => void) | undefined;
   let entry!: AgentEntry;
@@ -64,8 +65,11 @@ async function privacyDesk(t: TestContext, workspace: "solo" | "team" = "solo") 
   let reviewContext!: Context;
   const parts = modules.filter(m => m.of.id !== "agent").map((m): Module => m.of.id !== "review" ? m : {
     ...m, load: async () => ({ default: async (ctx, caller) => {
-      reviewContext = ctx;
-      return (await m.load()).default(ctx, caller);
+      reviewContext = shown ? Object.create(ctx, {
+        has: { value: (service: typeof screens) => service === screens || ctx.has(service) },
+        use: { value: (service: typeof screens) => service === screens ? { notes: { text: shown }, stay: () => dev.orbit.me } : ctx.use(service) },
+      }) as Context : ctx;
+      return (await m.load()).default(reviewContext, caller);
     } }),
   });
   const dev = new Device(world, [...parts, bridge, agentHost], "me");
@@ -337,6 +341,56 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(liveCount, 0);
   assert.equal(rightsCount, 0);
   assert.equal(itemsCount, 0);
+});
+
+test("a press waits on the note's own save, for at most five seconds, without approving stale disk text", {
+  tags: ["review.in-order", "review.approve", "review.changes"],
+}, async t => {
+  const path = "Notes/Public.md", shown = "# Changes in the editor\n";
+  let reads = 0;
+  const { world, orbit, vault } = await privacyDesk(t, "solo", async p => { assert.equal(p, path); reads++; return shown; });
+  const before = (await world.finish(orbit.me.call(submitReview, { path }))).out;
+  const press = (version: string) => orbit.me.call(approveReview, { path, version }, { press: orbit.press() });
+  const start = world.now;
+  await assert.rejects(world.finish(press(before.version)), { code: "unsaved" });
+  assert.ok(world.now - start >= 5_000);
+  assert.ok(reads <= 3, "no polling the editor");
+  assert.equal(orbit.me.get(reviews, before.review)?.decisions.length, 0);
+  world.later(500, () => vault.edit(path, "# Intermediate\n"));
+  world.later(1_500, () => vault.edit(path, shown));
+  const started = world.now;
+  let at = 0;
+  const done = await world.finish(press(versionOf(shown)).then(done => { at = world.now; return done; }));
+  assert.equal(done.out.version, versionOf(shown));
+  assert.ok(at - started >= 1_500 && at - started < 5_000, "the save wakes the operation before the deadline");
+  await assert.rejects(world.finish(orbit.me.call(sendBackReview, { path, version: before.version, reason: "Earlier text" }, { press: orbit.press() })), { code: "changed" });
+  assert.equal((await world.finish(orbit.me.call(checkReview, { path }))).out.approved, true);
+});
+
+test("only my own visible remarks on this note in this round can stand in for a reason, including a reply", {
+  tags: ["review.changes", "review.people-decide"],
+}, async t => {
+  const { world, orbit, vault } = await privacyDesk(t);
+  const path = "Notes/Public.md";
+  const { file, version } = (await world.finish(orbit.me.call(submitReview, { path }))).out;
+  const send = () => world.finish(orbit.me.call(sendBackReview, { file, version }, { press: orbit.press() }));
+  const noReason = () => assert.rejects(send(), { code: "no-reason" });
+  await noReason();
+  const other = "Notes/Other.md";
+  vault.seed(other, "# Another\n", 1_000);
+  const elsewhere = (await world.finish(orbit.me.call(ensureFile, { path: other }))).out.file;
+  await world.finish(orbit.me.call(createComment, { on: { item: elsewhere }, text: "Wrong file" }));
+  await noReason();
+  await world.finish(orbit.as({ person: "me", agent: { id: "alphaino" } }, "agent").call(createComment, { on: { item: file }, text: "Not a human remark" }));
+  await noReason();
+  const { thread } = (await world.finish(orbit.as({ person: "carol" }, "window").call(createComment, { on: { item: file }, text: "Another reviewer" }))).out;
+  await noReason();
+  await world.finish(orbit.me.call(replyTo, { thread, text: "Check the dates" }));
+  assert.equal((await send()).out.state, "sent-back");
+  await world.finish(orbit.me.call(reviseReview, { file }));
+  await noReason();
+  await world.finish(orbit.me.call(createComment, { on: { item: file }, text: "Also fix the title" }));
+  assert.equal((await send()).out.state, "sent-back");
 });
 
 const alterText = operation({

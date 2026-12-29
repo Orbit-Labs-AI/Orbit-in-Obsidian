@@ -13,9 +13,8 @@ import { checked, follow, type News } from "./follow.ts";
 import { lookerOf, stateMarkOf } from "./page.ts";
 import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
-import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
-import { remarksOn, type Remark } from "./threads.ts";
+import type { Remark } from "./threads.ts";
 import { toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
@@ -80,8 +79,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     /** The one thing that everybody waits for from him, else the way into the review where there is room; the rest is behind More. Who has judged this note before looks at what has changed first. */
     const offers = (out: ReviewCheckOutput): { readonly first: Doing | null; readonly main: boolean; readonly rest: readonly Doing[] } => {
       const review = out.review!, item: Seen = { key: review, title: out.title, revision: out.revision! };
-      const { steps, next } = offeredOf({ ...out, review }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
-      const open = remarks.value.filter(one => !one.resolved), compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
+      const hasRemarks = remarks.value.some(one => one.writers.has(stay.me));
+      const { steps, next } = offeredOf({ ...out, review, hasRemarks }, item, lookerOf(context, stay, names), by => stay.may(by).yes);
+      const by = stay.workspace.kind === "solo" ? [stay.me] : out.people.filter(one => one.is === "sent-back").map(one => one.person);
+      const open = out.state === "sent-back" ? remarks.value.filter(one => !one.resolved && by.some(who => one.writers.has(who))) : [], compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
       const said: Doing | null = open[0] ? { id: "comments", icon: "message-square", label: counted(open.length, "段讨论", "thread", "threads"), onPress: calls(openThread, { thread: open[0].thread }) } : null;
       const details: Doing = { id: "details", icon: "panel-top-open", label: words.details, onPress: calls(openItem, { item: review }) };
       const acts = steps.map((step): Doing => ({ id: step.id, icon: step.icon, label: pair(step.name), ...step.says && { note: saidOf(step)! }, onPress: pressOf(step) }));
@@ -93,11 +94,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
 
     life.effect(() => {
       talk.value;
-      const out = now.value, at = out?.state === "sent-back" ? out.file : null, by = stay.workspace.kind === "solo" ? [stay.me] : out?.people.filter(one => one.is === "sent-back").map(one => one.person) ?? [];
+      const out = now.value, visible = seen.value;
       void reads.register().then(register => {
-        if (life.ended || now.peek() !== out) return;
-        const file = at && canonicalFileKey(register, at, stay), began = file && reviewsOf(stay, register, file).flatMap(one => one.requests.filter(({ kind }) => kind !== "give-back").map(step => step.at)).toSorted().at(-1);
-        remarks.value = file ? remarksOn(stay, register, file, began || "").filter(one => !one.agent && by.includes(one.person)) : [];
+        if (life.ended || now.peek() !== out || seen.peek() !== visible) return;
+        remarks.value = visible && out?.file && out.round && (out.state === "sent-back" || out.can.includes("send-back")) ? reads.remarks(stay, register, out.file, out.round) : [];
       });
     });
 

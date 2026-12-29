@@ -117,7 +117,7 @@ test("agent submits, person sends back with reason, agent revises, person approv
   assert.equal(listed1.reviews[0]!.waiting, true);
   assert.equal(listed1.reviews[0]!.note, "Added rollout steps");
 
-  await assert.rejects(a.call(sendBackReview, { path: "Notes/Plan.md", reason: "   " }), only("no-reason"));
+  await assert.rejects(a.call(sendBackReview, { path: "Notes/Plan.md", version: submitted.version, reason: "   " }), only("no-reason"));
   const sent = (await a.call(sendBackReview, { path: "Notes/Plan.md", version: submitted.version, reason: "Clarify timeline" })).out;
   assert.equal(sent.state, "sent-back");
 

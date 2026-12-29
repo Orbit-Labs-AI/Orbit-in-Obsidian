@@ -74,6 +74,9 @@ test("a step stands there only when he may take it, the one that everybody waits
   assert.deepEqual(offered(mine, looker("alice")), [["revise", "withdraw"], "revise"]);
   assert.deepEqual(offeredOf({ ...mine, can: ["revise", "approve", "send-back", "withdraw"] }, item, looker("alice"), () => true).steps.map(one => one.rare ?? false), [false, false, true, true], "two in the open at most, and taking the review back is never one of them");
   const block = stands("sent-back", { bob: "sent-back", carol: "waiting" }, ["alice"], { can: ["approve", "send-back"] }), settles = (by: string, now = block) => offeredOf(now, item, looker(by), () => true).steps.find(one => one.id === "approve")!.says;
+  const needed = (hasRemarks: boolean) => offeredOf({ ...block, hasRemarks }, item, looker("carol"), () => true).steps.find(one => one.id === "send-back")!.words?.needed;
+  assert.equal(needed(false), true);
+  assert.ok(!needed(true));
   assert.match(JSON.stringify(settles("carol")), /settled.*Bob/);
   assert.equal(settles("bob"), undefined, "his own request falls with his approval, which needs no word");
   assert.equal(settles("carol", { ...block, enough: "every" }), undefined, "there it settles nothing");

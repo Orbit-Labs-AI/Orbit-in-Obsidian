@@ -3,7 +3,8 @@ import { registeredFiles, type FileKey, type FileRegister } from "../../contract
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
-import { canonicalFileKey, inOrder, notePrivacy, noteTitle } from "./state.ts";
+import { remarksOn, type Remark } from "./threads.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle, reviewsOf } from "./state.ts";
 import { seenVersionOf } from "./seen.ts";
 import { Versions } from "./versions.ts";
 
@@ -35,6 +36,11 @@ export class Reviews {
   standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {
     const { me, device } = this.#context, { solo } = this, held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), team = solo ? undefined : teamOf(held);
     return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
+  }
+  remarks(look: Look, register: FileRegister | undefined, file: FileKey, round: number, held?: Held): readonly Remark[] {
+    const { requests } = held ?? this.standing(look, reviewsOf(look, register, file), null).held;
+    const began = requests.filter(one => one.round === round && one.kind !== "give-back").map(one => one.at).toSorted()[0];
+    return began ? remarksOn(look, register, file, began) : [];
   }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {

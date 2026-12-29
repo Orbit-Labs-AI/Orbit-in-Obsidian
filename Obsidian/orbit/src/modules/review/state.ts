@@ -32,7 +32,7 @@ export async function readVaultFile(
   if (info.folder) return { is: "folder" };
   const raw = await vault.read(info.path);
   if (notePrivacy(info.path, look, register) !== scope) return { is: "missing" };
-  return { is: "ok", note: { path: info.path, raw, version: versionOf(raw), versionAt: info.changed }, private: scope === "private" };
+  return { is: "ok", note: { path: info.path, raw, version: versionOf(raw), versionAt: Math.trunc(info.changed) }, private: scope === "private" };
 }
 
 /** The record that every device finds first, then those that another device made of the same note before both had met. */

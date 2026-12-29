@@ -1,7 +1,8 @@
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
-import { keepSeen, reviewSeen } from "../../contracts/review.ts";
-import type { Context, Look, Of, Tx } from "../../kernel/index.ts";
-import { refuse } from "./state.ts";
+import { countedText, keepSeen, reviewSeen } from "../../contracts/review.ts";
+import { filesChanged, type Context, type Eye, type FileChange, type Files, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { screens } from "../../ui/index.ts";
+import { prepare, refuse, type Seen, type TargetInput } from "./state.ts";
 
 const showing = new WeakMap<Context, Map<FileKey, string>>();
 
@@ -37,4 +38,43 @@ export function seenVersionOf(look: Look, register: FileRegister | undefined, fi
     }
   }
   return version;
+}
+
+export function waitForSave(context: Context) {
+  const notes = context.has(screens) ? context.use(screens).notes : null;
+  const waiting = new Set<(change: FileChange) => void>();
+  let serial = 0;
+  if (notes) context.hear(filesChanged, change => { for (const tell of waiting) tell(change); });
+
+  const saved = async ({ note }: Seen) => {
+    const text = await notes!.text(note.path);
+    return text === null || countedText(text) === countedText(note.raw);
+  };
+  return async (seen: Seen, input: TargetInput, eye: Eye, vault: Files): Promise<Seen> => {
+    if (!notes || await saved(seen)) return seen;
+    const key = "save:" + ++serial, path = seen.note.path, signal = AbortSignal.any([context.signal, eye.signal]);
+    let wake = Promise.withResolvers<void>(), expired = false;
+    const resume = () => wake.resolve();
+    const changed = ({ files, moved }: FileChange) => {
+      if (files.some(one => one.path === path) || moved.some(one => one.from === path || one.to === path)) resume();
+    };
+    waiting.add(changed);
+    signal.addEventListener("abort", resume);
+    context.work.after(5_000, key, () => { expired = true; resume(); });
+    try {
+      while (!signal.aborted) {
+        const current = await prepare(input, eye, seen.register, vault);
+        if (current.note.path !== path || current.file !== seen.file) refuse("changed");
+        if (await saved(current)) return current;
+        if (expired) break;
+        await wake.promise;
+        wake = Promise.withResolvers<void>();
+      }
+      refuse("unsaved");
+    } finally {
+      signal.removeEventListener("abort", resume);
+      waiting.delete(changed);
+      context.work.forget(key);
+    }
+  };
 }
