@@ -1,18 +1,13 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { stream } from "@earendil-works/pi-ai/api/anthropic-messages";
-import { stream as streamGoogle } from "@earendil-works/pi-ai/api/google-generative-ai";
-import { stream as streamOpenai } from "@earendil-works/pi-ai/api/openai-responses";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
-import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
-import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { drivers } from "../../../src/workers/alphaino/providers.ts";
 import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
 import { anthropic } from "../../../src/shared/model/routes.ts";
 import { catalogue, facts, googleWork, opus, own, work } from "./pi.ts";
 
-const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
+const piModels = [...drivers.values()].flatMap(({ models }) => Object.values(models));
 const plan = (more: Partial<Facts> = {}, wanted: Wanted = {}) => selection(facts(more)).plan(wanted);
 const why = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); return "why" in found ? found.why : null; };
 const planned = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); if ("why" in found) throw new Error(found.says.en); return found; };
@@ -103,7 +98,8 @@ test("the list has every chat model once, with its own levels and the reason why
   strictEqual(all.length, piModels.length);
   strictEqual(new Set(all.map(({ model }) => model)).size, all.length);
   deepStrictEqual(all.filter(({ chosen }) => chosen).map(({ model, blocked }) => [model, blocked]), [[opus.model, null]]);
-  deepStrictEqual([...new Set(all.map(({ provider, blocked }) => `${provider} ${blocked?.why}`))].sort(), ["anthropic undefined", "google no-account", "openai no-account"]);
+  deepStrictEqual([...new Set(all.map(({ provider, blocked }) => `${provider} ${blocked?.why}`))].sort(),
+    [...drivers.keys()].map(id => id + (id === "anthropic" ? " undefined" : " no-account")).sort());
   deepStrictEqual(selection(facts()).models("OPUS 5.6").map(({ name }) => name), ["Claude Opus 5.6"]);
 });
 
@@ -126,13 +122,11 @@ test("the shown address is where Pi itself would send, for every model", { tags:
     urls.set("last", input instanceof Request ? input.url : String(input));
     return new Response("{}", { status: 400 });
   }) as typeof fetch;
-  const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] } as unknown as TranscriptContext;
+  const context = normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 0 }] });
   for (const model of piModels) {
     const options = { apiKey: "synthetic", fetch: catchUrl, maxRetries: 0 };
     urls.clear();
-    if (model.api === "anthropic-messages") await stream(model, context, options).result();
-    else if (model.api === "google-generative-ai") await streamGoogle(model, context, options).result();
-    else await streamOpenai(model, context, options).result();
+    await drivers.get(model.provider)!.streamSimple(model, context, options).result();
     const payer = { ...work, provider: model.provider };
     const { destination } = planned({ accounts: [payer], payers: [{ provider: model.provider, account: payer.account, label: payer.label }] },
       { model: `${model.provider}/${model.id}`, level: selection(facts()).models().find(one => one.model === `${model.provider}/${model.id}`)!.levels[0]! });

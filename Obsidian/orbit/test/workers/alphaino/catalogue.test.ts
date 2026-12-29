@@ -7,10 +7,17 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { moonshotaiProvider } from "@earendil-works/pi-ai/providers/moonshotai";
+import { minimaxProvider } from "@earendil-works/pi-ai/providers/minimax";
+import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
+import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
 import { listing } from "../../../src/contracts/door.ts";
 import type { AccountFacts } from "../../../src/contracts/model.ts";
 import { selection, type Wanted } from "../../../src/modules/model/selection.ts";
-import { routes } from "../../../src/shared/model/routes.ts";
+import { routerModels, routes } from "../../../src/shared/model/routes.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
 
@@ -49,10 +56,13 @@ test("the bundled worker lists what Pi's own providers offer without storage, ne
   const { snapshot, missing } = await ask({ kind: "list" });
   assert.deepEqual(missing, []);
   assert.equal(snapshot.revision, getBuiltinModelDataGeneratedAt());
-  const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider()];
-  assert.deepEqual(snapshot.providers.map(({ id, name }) => [id, name]), providers.map(({ id, name }) => [id, name]));
+  const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider(), deepseekProvider(), moonshotaiProvider(), minimaxProvider(), xaiProvider(), openrouterProvider(), groqProvider(), mistralProvider()];
+  assert.deepEqual(snapshot.providers.map(({ id, name }) => [id, name]), routes.map(({ provider, name }) => [provider, name]));
+  assert.deepEqual(snapshot.providers.map(({ id }) => id), providers.map(({ id }) => id));
   for (const provider of providers) {
-    const expected = provider.getModels().filter(model => isModelType(model, "chat")).map(model => ({
+    const models = provider.getModels().filter(model => isModelType(model, "chat"));
+    const offered = provider.id === "openrouter" ? routerModels.map(id => models.find(model => model.id === id)!) : models;
+    const expected = offered.map(model => ({
       id: model.id, name: model.name, provider: provider.id, api: model.api, input: model.input, reasoning: model.reasoning,
       supportedThinkingLevels: getSupportedThinkingLevels(model), contextWindow: model.contextWindow, maxTokens: model.maxTokens, cost: model.cost,
       inputLimits: { maxRequestBytes: model.inputLimits?.maxRequestBytes, images: { maxPerRequest: model.inputLimits?.images?.maxPerRequest } },
@@ -83,11 +93,11 @@ test("the catalogue message holds plain facts only", async () => {
 
 test("a requested subset comes alone and a provider outside the catalogue is named as missing", async () => {
   const all = await ask({ kind: "list" });
-  const some = await ask({ kind: "list", providers: ["openai", "openrouter", "anthropic", "openrouter"] });
+  const some = await ask({ kind: "list", providers: ["openai", "kimi-coding", "anthropic", "kimi-coding"] });
   assert.deepEqual(some.snapshot, {
-    revision: all.snapshot.revision, providers: all.snapshot.providers.filter(({ id }) => id !== "google"),
+    revision: all.snapshot.revision, providers: all.snapshot.providers.filter(({ id }) => id === "anthropic" || id === "openai"),
   });
-  assert.deepEqual(some.missing, ["openrouter"]);
+  assert.deepEqual(some.missing, ["kimi-coding"]);
   const none = await ask({ kind: "list", providers: ["constructor"] });
   assert.deepEqual(none.snapshot.providers, []);
   assert.deepEqual(none.missing, ["constructor"]);
@@ -122,13 +132,13 @@ test("the host takes no list that carries an address or anything else that it do
   assert.equal(listing.check({ ...said, snapshot: { ...said.snapshot, providers: leaking } }).ok, false);
 });
 
-test("the worker carries all three supported provider APIs via shims and none of the vendor SDKs or sign-in clients", () => {
+test("the worker carries the supported provider APIs and none of the vendor SDKs or sign-in clients", () => {
   assert.deepEqual(bundle.imports, []);
   assert.deepEqual(bundle.shipped.filter(file =>
     /\/pi-ai\/dist\/auth\//.test(file) ||
     (/\/pi-ai\/dist\/providers\//.test(file) && !/\/providers\/(data\/|[\w-]+\.models\.js|model-data-)/.test(file)) ||
     /node_modules\/(@google|@anthropic-ai|@aws-sdk|openai)\//.test(file)), []);
-  for (const apiFile of ["google-generative-ai.js", "anthropic-messages.js", "openai-responses.js"]) {
+  for (const apiFile of ["google-generative-ai.js", "anthropic-messages.js", "openai-responses.js", "openai-completions.js", "mistral-conversations.js"]) {
     assert.ok(bundle.shipped.some(file => file.endsWith(`/pi-ai/dist/api/${apiFile}`)), apiFile);
   }
 });

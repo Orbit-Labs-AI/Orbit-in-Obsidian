@@ -661,7 +661,7 @@ test("unsupported provider, model, method, level, invalid route and oversized in
   await peer.open();
 
   const cases: readonly { id: string; model: string; text?: string; route: ModelRoute; expected: string }[] = [
-    { id: "bad-prov", model: "openrouter/model-x", route: googleRoute({ model: "openrouter/model-x" }), expected: "unsupported-provider" },
+    { id: "bad-prov", model: "kimi-coding/model-x", route: googleRoute({ model: "kimi-coding/model-x" }), expected: "unsupported-provider" },
     { id: "bad-bedrock", model: "amazon-bedrock/claude", route: googleRoute({ model: "amazon-bedrock/claude" }), expected: "unsupported-provider" },
     { id: "bad-model", model: "google/does-not-exist", route: googleRoute({ model: "google/does-not-exist" }), expected: "unsupported-model" },
     { id: "bad-method", model: neon, route: googleRoute({ method: "plan" }), expected: "unsupported-method" },
