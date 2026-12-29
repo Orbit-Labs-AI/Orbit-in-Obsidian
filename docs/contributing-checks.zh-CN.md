@@ -57,14 +57,13 @@
 
 ## 语言与文档规范
 
-标识符、文件名、分支名、提交信息、拉取请求标题与仓库元数据以英文为源语言。Obsidian 界面支持英文和简体中文，默认显示中文。
+标识符、文件名、分支名、提交信息、拉取请求标题与仓库元数据以英文为源语言。Orbit 界面默认跟随 Obsidian 的语言，也可以在**界面语言**设置中改为**简体中文**或**英文**；笔记内容不会被翻译。
 
 仓库里面向人阅读的内容都有英文和简体中文两个版本，且结构与内容一致：
 
 | 内容 | 英文 | 简体中文 |
 | --- | --- | --- |
 | 根目录文档、指南与 README | `<name>.md` | 同级 `<name>.zh-CN.md` |
-| 旧版成员指南 | `docs/human/en-US/` | `docs/human/zh-CN/` 下的对应路径 |
 | 更新日志 | `CHANGELOG.md` | `CHANGELOG.zh-CN.md` |
 | 拉取请求、发布说明与 `.github/` 双语文件 | 位于前半部分 | 位于 `---` 分隔线下方 |
 
@@ -72,7 +71,7 @@
 - 在标题正下方放置对应语言的互链；中文页面在中文目标存在时链接中文页面。
 - 中文加粗文本若起止于标点且紧邻字母，请在星号外侧留空格，确保 GitHub 正确渲染加粗。
 - 反引号用于代码标识符与路径，加粗用于与界面词表完全一致的文字。
-- 在更新日志以外的活跃文档中，只在标题为 `Older builds`（或 `旧版本`）的小节下出现 Orbit 版本号字符串，以通过名称检查。
+- 在更新日志以外的活跃文档中，Orbit 版本号字符串只出现在 `allowsVersionStrings`（见 `Obsidian/orbit-collab-core/test/rule-docs-names.test.mjs`）允许的文件里：`README`、`THIRD_PARTY_NOTICES`、`ROADMAP`、`docs/install`、`docs/update`、`docs/faq`、`docs/releases`、`docs/team`、`docs/maintainers`、`docs/release-notes/` 以及已退休插件的 README；其余文件只在标题为 `Older builds`（或 `旧版本`）的小节下出现。
 - 不要编辑或翻译 `docs/archive/`；已废止的页面移入该目录，并注明替代它的页面。
 - 禁止链接私密团队仓库；示例使用虚构名称。
 - 配图使用存放在 `docs/assets/` 下的 SVG（或压缩 PNG），通过 `<picture>` 同时提供浅色和深色版本，并附带说明性替代文本。

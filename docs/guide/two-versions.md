@@ -25,7 +25,7 @@ Run **Show the state of sync** and check **Files for you to decide** for held fi
 
 ## When a picture, PDF or canvas was changed twice
 
-On a canvas with a common base, Orbit joins changes to different cards and can let you resolve conflicting cards individually; otherwise it falls back to whole-file copies. Close an open canvas before applying changes so you do not lose its undo history.
+On a canvas with a common base, Orbit joins changes to different cards and can let you resolve conflicting cards individually; otherwise it falls back to whole-file copies. An idle open canvas merges the changes and keeps its undo history. If the canvas is being edited, dragged or saved, Orbit asks you to close it before applying changes.
 
 For a picture or PDF, Orbit saves separate copies of both versions beside the file so you can use **Open side by side** or **Keep both** (other whole-file conflicts also save copies you can open side by side), and keeps replaced contents on this device for 30 days.
 

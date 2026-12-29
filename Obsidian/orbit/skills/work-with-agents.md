@@ -13,7 +13,7 @@ English | [简体中文](work-with-agents.zh-CN.md)
 3. Say who pays. Before a large or costly run starts, name the account that pays for it and get approval where approval is needed.
 4. Wait without polling. Read an answer with `agent.view-answer` instead of calling again and again. If it has not arrived, say so; invent nothing and send no second request.
 5. Verify and close. Check every result you get back before you merge it into one text. Stop a run that is no longer needed with `agent.stop-request`; deleting a recorded answer with `agent.drop-answer` needs approval first.
-6. Split only what is independent. Swarm divides an active request of your own among your own agents: at most twelve parts, two levels deep, and up to four running at once, with the answers joined once. Start a part with `agent.start-part`, follow the parts with `agent.list-parts`, and stop one part and its children with `agent.stop-part` while other parts continue. Only an active request of the person you work for can be split, and every part’s model use counts toward the cost.
+6. Split only what is independent. Swarm divides an active request of your own among your own agents: at most twelve parts, two levels deep, and up to four running at once, with the answers joined once. Start a part with `agent.start-part`, follow the parts and their cost with `agent.list-parts`, and stop one part and its children with `agent.stop-part` while other parts continue. Only an active request of the person you work for can be split, and every part’s model use counts toward the cost.
 
 <!-- with: delivery -->
 <!-- note: delivery -->

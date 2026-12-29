@@ -57,14 +57,13 @@ Keep the paid Actions budget at 0 and block excess spending. Use `ci: cross-plat
 
 ## Language and documentation policy
 
-English is the source language for identifiers, file names, branch names, commit messages, pull request titles, and repository metadata. The Obsidian interface supports English and Simplified Chinese, defaulting to Chinese.
+English is the source language for identifiers, file names, branch names, commit messages, pull request titles, and repository metadata. Orbit's interface follows Obsidian's language by default; the **Interface language** setting can also set it to **Simplified Chinese** or **English**, and notes are never translated.
 
 Everything people read in the repository exists in both languages and matches in structure and content:
 
 | Content | English | Simplified Chinese |
 | --- | --- | --- |
 | Root docs, guides, and READMEs | `<name>.md` | `<name>.zh-CN.md` beside it |
-| Legacy member guides | `docs/human/en-US/` | Matching path under `docs/human/zh-CN/` |
 | Changelogs | `CHANGELOG.md` | `CHANGELOG.zh-CN.md` |
 | Pull requests, release notes, and `.github/` bilingual files | First | Below the `---` divider |
 
@@ -72,7 +71,7 @@ Everything people read in the repository exists in both languages and matches in
 - Put the reciprocal language link directly below the title. Chinese pages link to Chinese targets when they exist.
 - Place spaces around Chinese bold spans that end or begin with punctuation beside a letter so GitHub renders bold correctly.
 - Use backticks for code identifiers and paths, and bold for exact interface labels matching the catalogs.
-- Name Orbit version strings only under headings titled `Older builds` (or `旧版本`) in active docs outside changelogs, so the name checker passes.
+- Name Orbit version strings only where `allowsVersionStrings` in `Obsidian/orbit-collab-core/test/rule-docs-names.test.mjs` allows them: `README`, `THIRD_PARTY_NOTICES`, `ROADMAP`, `docs/install`, `docs/update`, `docs/faq`, `docs/releases`, `docs/team`, `docs/maintainers`, `docs/release-notes/` and retired plugin READMEs, or under headings titled `Older builds` (or `旧版本`) in other active docs outside changelogs.
 - Do not edit or translate `docs/archive/`; move superseded pages there and note what replaced them.
 - Never link into a private team vault; use synthetic names in examples.
 - Diagrams use SVG (or compressed PNG) stored under `docs/assets/` with light and dark variants via `<picture>` and descriptive alt text.
