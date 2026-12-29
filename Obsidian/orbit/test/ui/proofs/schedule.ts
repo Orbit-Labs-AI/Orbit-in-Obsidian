@@ -31,9 +31,10 @@ const mountSample = (opts: {
   useUgly?: boolean;
   stress?: boolean;
   allowMove?: boolean;
+  place?: string;
 } = {}) => {
   orbit.clear();
-  const { mode = "month", style = "width:1060px;padding:16px", weekStart = 1, holidays = true, solo = false, useUgly = false, stress = false, allowMove = true } = opts;
+  const { mode = "month", style = "width:1060px;padding:16px", weekStart = 1, holidays = true, solo = false, useUgly = false, stress = false, allowMove = true, place } = opts;
   let initial: readonly ScheduleItem[];
   let groups: readonly { readonly id: string; readonly name: readonly [string, string] }[] | undefined;
   let startToday: Day = "2026-12-29";
@@ -62,7 +63,7 @@ const mountSample = (opts: {
       { id: "t2", title: "跨年三季度大项", start: "2026-11-15", due: "2027-02-20", state: "in-progress", group: "guide" },
       { id: "t3", title: "前置冲突任务", start: "2026-12-31", due: "2027-01-03", dependsOn: ["t1"], state: "todo", group: "tidelog", owner: { name: "AlphainO", kind: "agent" } },
       { id: "t4", title: "当天任务二", due: "2026-12-29", time: "09:00", state: "todo", group: "tidelog" },
-      { id: "t5", title: "当天任务三", due: "2026-12-29", state: "todo", group: "tidelog" },
+      { id: "t5", title: "当天任务三", due: "2026-12-29", state: "todo", group: "tidelog", owner: { name: "周牧远", kind: "person" } },
       { id: "t6", title: "当天任务四（折叠在更多里）", due: "2026-12-29", state: "todo", group: "tidelog" },
       { id: "lock1", title: "已锁定里程碑", due: "2026-12-30", state: "todo", group: "guide", locked: ["无权限修改此日程", "No permission to reschedule"] },
       { id: "u1", title: "未排期的后续整理", day: null, state: "backlog", group: "guide" },
@@ -85,7 +86,7 @@ const mountSample = (opts: {
 
   orbit.stand("sched", () => orbit.h(orbit.Schedule, {
     label: ["日程", "Schedule"],
-    place: `proof-${mode}-${Date.now()}`,
+    place: place ?? `proof-${mode}-${Date.now()}`,
     items: items.value,
     groups,
     today: today.value,
@@ -122,7 +123,7 @@ export const schedule: readonly Proof[] = [
   {
     name: "schedule renders ugly.json real tasks with overdue first, undated disclosure, +N more popover movable, and onRange",
     async run({ screen }) {
-      await screen.run(mountSample, { useUgly: true, mode: "month" });
+      await screen.run(mountSample, { useUgly: true, mode: "month", place: "proof-overdue-persist" });
       await screen.rest(80);
       const summary = await screen.run(() => ({
         hasOverdueFirst: Boolean(document.querySelector(".orbit-schedule-overdue")),
@@ -131,15 +132,29 @@ export const schedule: readonly Proof[] = [
           document.querySelector(".orbit-schedule-grid") &&
           (document.querySelector(".orbit-schedule-overdue")!.compareDocumentPosition(document.querySelector(".orbit-schedule-grid")!) & Node.DOCUMENT_POSITION_FOLLOWING),
         ),
+        overdueCollapsed: document.querySelector(".orbit-schedule-overdue .orbit-disclosure-title")?.getAttribute("aria-expanded"),
+        hasFootLine: Boolean(document.querySelector(".orbit-foot-line")),
         undatedCollapsed: document.querySelector(".orbit-schedule-undated .orbit-disclosure-title")?.getAttribute("aria-expanded"),
         ranges: heldSched.ranges.length,
         hasGrid: document.querySelectorAll(".orbit-schedule-cell").length >= 28,
       }));
       assert.equal(summary.hasOverdueFirst, true);
       assert.equal(summary.overdueBeforeGrid, true);
+      assert.equal(summary.overdueCollapsed, "false");
+      assert.equal(summary.hasFootLine, false);
       assert.equal(summary.undatedCollapsed, "false");
       assert.ok(summary.ranges >= 1);
       assert.equal(summary.hasGrid, true);
+
+      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-title"));
+      await screen.rest(60);
+      assert.ok(await screen.run(() => document.querySelectorAll(".orbit-schedule-overdue .orbit-schedule-agenda-item").length > 0));
+      await screen.run(mountSample, { useUgly: true, mode: "month", place: "proof-overdue-persist" });
+      await screen.rest(60);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-title")?.getAttribute("aria-expanded")), "true");
+      await screen.click(await screen.at(".orbit-schedule-overdue .orbit-disclosure-title"));
+      await screen.rest(40);
+      assert.equal(await screen.run(() => document.querySelector(".orbit-schedule-overdue .orbit-disclosure-title")?.getAttribute("aria-expanded")), "false");
 
       await screen.click(await screen.at(".orbit-schedule-undated .orbit-disclosure-title"));
       await screen.rest(60);

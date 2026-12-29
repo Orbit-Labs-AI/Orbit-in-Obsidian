@@ -60,17 +60,6 @@
 
   .orbit-schedule-overdue {
     display: grid;
-    gap: 4px;
-    padding-block-end: 10px;
-    border-block-end: 1px solid var(--orbit-line);
-  }
-
-  .orbit-schedule-overdue-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
   }
 
   .orbit-schedule-empty-banner,
@@ -818,10 +807,7 @@
     color: var(--orbit-crit);
   }
 
-  .orbit-schedule-foot-summary {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
+
 
   @media (hover: none) {
     .orbit-schedule-day-btn,
