@@ -157,7 +157,7 @@ test("a sync-held note refuses placement and quick conversion without creating a
     state: { phase: "stopped", waiting: 1, since: null, says: null, cause: "held" },
     held: () => [[DELTA, "clash"] as const],
     place: file => file === DELTA ? { at: "held-back", why: "clash" } : null,
-    choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
+    choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {}, suspend() {}, async drained() {},
   };
   class HeldDesk extends Desk {
     override setup() { return { ...super.setup(), services: [...super.setup().services!, offer(transport, road)] }; }
@@ -185,7 +185,7 @@ test("a Team quick conversion opens the vote in one reversible act and leaves no
     state: { phase: "settled", waiting: 0, since: null, says: null, cause: null },
     held: () => checks >= holdAfter ? [[DELTA, "clash"] as const] : [],
     place: file => file === DELTA ? (++checks > holdAfter ? { at: "held-back", why: "clash" } : { at: "here", why: null }) : null,
-    choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
+    choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {}, suspend() {}, async drained() {},
   };
   class TeamHeldDesk extends Desk {
     override setup() {
