@@ -35,7 +35,7 @@ export default implement(agentModule, async context => {
           const request = input as NewRequest, { ask, until } = request;
           admit(request, context.me, runs.session, now, tx);
           tx.create(requests, {
-            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(request, Date.parse(tx.now), now),
+            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request),
           }, { key: ask.request });
           return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
         },
