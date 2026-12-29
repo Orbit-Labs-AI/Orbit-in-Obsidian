@@ -1521,6 +1521,32 @@ export const fields: readonly Proof[] = [
     assert.deepEqual(await screen.run(() => (window as unknown as { ds: { extCommits: string[][] } }).ds.extCommits), [["2026-10-20", "09:00", ""]]);
     await screen.run(() => { delete (window as unknown as { ds?: unknown }).ds; });
   } },
+  { name: "Tab and Shift+Tab keep a pending day in the calendar until Apply or Escape", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("2026-10-08"), time = orbit.state("09:30");
+      orbit.stand("calendar", () => [
+        orbit.h(orbit.DateField, { label: ["提醒", "Reminder"], value, time, clearable: false, today: "2026-10-05" }),
+        orbit.h(orbit.Button, { label: ["下一个", "Next"], onPress() {} }),
+      ], "padding:16px;width:400px");
+    });
+    await screen.key("Tab");
+    await screen.key("Enter");
+    await screen.rest();
+    await screen.run(() => document.querySelector<HTMLElement>('[data-day="2026-10-14"]')!.focus());
+    await screen.key("Enter");
+    await screen.rest();
+    const apply = ".orbit-date-field-slip-foot button:last-child";
+    await screen.run((apply: string) => document.querySelector<HTMLElement>(apply)!.focus(), apply);
+    await screen.key("Tab");
+    assert.ok(await screen.run(() => document.activeElement?.matches(".orbit-date-field-slip-phrase")));
+    await screen.key("Shift+Tab");
+    assert.ok(await screen.run((apply: string) => document.activeElement?.matches(apply), apply));
+    await screen.key("Escape");
+    await screen.rest();
+    assert.ok(await screen.run(() => document.activeElement?.matches("#calendar .orbit-date-field-trigger")));
+    await screen.key("Tab");
+    assert.equal(await screen.run(() => document.activeElement?.textContent), "下一个");
+  } },
   { name: "date field with time or repeat commits a picked day on outside press while Escape still discards it", async run({ screen }) {
     await screen.run(() => {
       const due = orbit.state("2026-10-08"), time = orbit.state("09:30"), commits: string[][] = [];
