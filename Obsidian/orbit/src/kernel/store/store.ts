@@ -23,6 +23,7 @@ export interface Head {
 const HEAD = "kernel/head.json";
 export const IMAGES = "kernel:images";
 const DELTA = 200;
+const RETRY_LOAD = "kernel:retry-load";
 const when = (ms: number) => new Date(Math.min(8.64e15, Math.max(0, Number.isFinite(ms) ? ms : 0))).toISOString();
 
 export async function memory(host: Host): Promise<Head | undefined> {
@@ -424,7 +425,8 @@ export class Store {
 
   #pause = 1000;
   #again(): void {
-    this.#work.after(this.#pause, "kernel:retry-load", () => this.#rebuild());
+    if (this.#work.hasTimer(RETRY_LOAD)) return;
+    this.#work.after(this.#pause, RETRY_LOAD, () => this.#rebuild());
     this.#pause = Math.min(300_000, this.#pause * 4);
   }
   async #rebuild(): Promise<void> {
@@ -445,7 +447,7 @@ export class Store {
         table.replay(acts);
         this.#publish(table);
       }
-      this.#work.forget("kernel:retry-load");
+      this.#work.forget(RETRY_LOAD);
       this.#pause = 1000;
       this.#retry.clear();
       this.#late = false;
