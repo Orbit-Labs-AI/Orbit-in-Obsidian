@@ -35,11 +35,11 @@ const kept = () => hand.run(() => { const { orbit } = (window as any).app.plugin
 const typed = (form: number) => hand.run((form: number) => [...[...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form]?.querySelectorAll<HTMLInputElement>("input, textarea") ?? []].map(one => one.value), form);
 const file = (path: string) => hand.run(async (path: string) => { const { app } = window as any; return await app.vault.adapter.read(path) as string; }, path);
 const has = async (path: string, words: string, times: number) => {
-  const count = async (path: string, words: string) => ((await (window as any).app.vault.adapter.read(path)) as string).split(words).length - 1;
   try {
-    await hand.until(`${words} stands ${times} times in ${path}`, async (path: string, words: string, times: number) => await count(path, words) === times, path, words, times);
+    await hand.until(`${words} stands ${times} times in ${path}`, async (path: string, words: string, times: number) => ((await (window as any).app.vault.adapter.read(path)) as string).split(words).length - 1 === times, path, words, times);
   } catch (error) {
-    throw new Error(`${words} stands ${await hand.run(count, path, words)} times in ${path}, not ${times}: ${error instanceof Error ? error.message : error}`);
+    const seen = await hand.run(async (path: string, words: string) => ((await (window as any).app.vault.adapter.read(path)) as string).split(words).length - 1, path, words);
+    throw new Error(`${words} stands ${seen} times in ${path}, not ${times}: ${error instanceof Error ? error.message : error}`);
   }
 };
 const fillIn = async (form: number, species: string, count: string) => {
