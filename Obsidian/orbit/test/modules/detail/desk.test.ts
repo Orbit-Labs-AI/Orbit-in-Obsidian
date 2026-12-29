@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { blanks, copyLink, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { deleteDraft, DRAFTS_KEPT, drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
@@ -21,7 +22,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { Device as TeamDevice } from "../task/fixture.ts";
 
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ];
 type Told = Parameters<DeskPorts["tell"]>[0];
 async function begin(device: Device) {

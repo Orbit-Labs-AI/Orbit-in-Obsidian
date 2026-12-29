@@ -11,7 +11,7 @@ import { Hub, type Kind } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
-const parts = modules.filter(m => ["access", "guard", "project", "task", "detail", "editor"].includes(m.of.id));
+const parts = modules.filter(m => ["access", "anchor", "guard", "project", "task", "detail", "editor"].includes(m.of.id));
 
 class Desk extends VaultDevice {
   readonly team: boolean;

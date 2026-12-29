@@ -5,6 +5,7 @@ import { copyLink, copyLinkMenu, detailModule, itemLink, type Place } from "../.
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, deleteTask, taskModule, tasks, type TaskKey } from "../../../src/contracts/task.ts";
 import { offer, Orbit, Refusal, ways, type Draw, type Json, type Key, type Module, type Stay } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -31,7 +32,7 @@ async function openMember(world: World, person: string, options: { readonly with
   const drawComment: Draw = screen => { drawn.push(screen.input as DrawnComment); };
   const mods: readonly Module[] = [
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ draw: drawComment, privacy: () => "shared" }) }) },

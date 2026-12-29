@@ -14,6 +14,7 @@ const path = "Notes/Plan.md", due = "2027-01-12" as const, notes = { [path]: "# 
 async function desk(t: TestContext) {
   const crew = await teamDesk(t, 75), { world, openDevice } = crew;
   const { orbit, dev, vault, context } = await openDevice("alice", notes);
+  orbit.setRole("maintainer");
   await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
   const who = (person: string) => orbit.as({ person }, "window");
   const agent = (person: string) => orbit.as({ person, agent: { id: "alphaino" } }, "agent");
