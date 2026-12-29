@@ -596,7 +596,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
   let restarted = false;
-  const openHost = () => start(app, guard, {}, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarted = true; } });
+  const openHost = () => start(app, guard, {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarted = true; } });
   const initialHost = openHost();
   try {
     await (await initialHost.ready).changePerson({ kind: "signIn", name: "bob" });
@@ -635,7 +635,7 @@ test("restoring a second profile neither lists nor opens the first person's kept
   const now = new World(3).now;
   let first = "";
   let requested = false;
-  const open = () => start(app, [], {}, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { requested = true; } });
+  const open = () => start(app, [], {}, () => {}, { language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { requested = true; } });
   let session = open();
   try {
     for (const person of ["ada", "ben", "ada"]) {

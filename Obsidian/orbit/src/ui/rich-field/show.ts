@@ -13,7 +13,7 @@ import {
   SAFE_BREAK,
 } from "./safe-markdown.ts";
 import type { Base, FieldHost, Shape, ShowOptions, Tick, Ticked } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { standalone, type FieldLocale, FIELD_WORDS, say } from "./words.ts";
 
 const LINE_BLOCK_LEADER =
   /^(?:[ \t]*#{1,6}(?:[ \t]|$)|[ \t]*[-*+](?:[ \t]|$)|[ \t]*\d{1,9}[.)](?:[ \t]|$)|[ \t]*>|[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$|[ \t]*(?:`{3,}|~{3,})| {4,}|\t|[ \t]*\[[^\]\r\n]+\]:)/;
@@ -34,6 +34,7 @@ export interface DrawOptions {
 }
 
 export interface TickTarget {
+  readonly language?: () => "zh" | "en";
   readonly el: HTMLElement;
   readonly text: () => string;
   readonly onTick: (tick: Tick) => Promise<Ticked>;
@@ -284,7 +285,7 @@ export function handleCheckboxTick(
       outcome =
         raw && typeof raw === "object" && ("done" in raw || "failed" in raw)
           ? raw
-          : { failed: say(FIELD_WORDS.noAnswer, detectLanguage(target.el.ownerDocument.defaultView)) };
+          : { failed: say(FIELD_WORDS.noAnswer, target.language?.() ?? standalone.peek()) };
     } catch (error) {
       outcome = { failed: error instanceof Error ? error.message : String(error) };
     }
@@ -366,6 +367,7 @@ export function lively(
 export class Shown extends Component {
   readonly el: HTMLElement;
   readonly #app: App;
+  readonly #language: FieldLocale;
   readonly #shape: Shape;
   readonly #external: boolean;
   readonly #note: () => string;
@@ -380,6 +382,7 @@ export class Shown extends Component {
     app: App,
     parent: HTMLElement,
     options: {
+      readonly language?: FieldLocale;
       readonly text: string;
       readonly external?: boolean;
       readonly shape?: Shape;
@@ -389,6 +392,7 @@ export class Shown extends Component {
   ) {
     super();
     this.#app = app;
+    this.#language = options.language ?? standalone;
     this.#shape = options.shape ?? "short";
     this.#external = options.external === true;
     this.#note = options.note;
@@ -407,7 +411,7 @@ export class Shown extends Component {
       this.#onTick
         ? (box, event) =>
             handleCheckboxTick(box, event, {
-              el: this.el,
+              el: this.el, language: () => this.#language.peek(),
               text: () => this.#text,
               onTick: this.#onTick!,
               onResult: ({ base, text }) => {
@@ -464,7 +468,7 @@ export class Shown extends Component {
       this.#errorBar.setAttribute("role", "status");
       this.el.after(this.#errorBar);
     }
-    const lang = detectLanguage(doc.defaultView);
+    const lang = this.#language.peek();
     const prefix = say(FIELD_WORDS.notSaved, lang);
     const spacer = lang === "zh" ? "" : " ";
     this.#errorBar.textContent = `${prefix}${spacer}${reason}`;
@@ -480,6 +484,7 @@ export class Shown extends Component {
 
 export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOptions): Shown {
   const shown = new Shown(host.app, parent, {
+    language: host.language ?? standalone,
     text: options.text,
     ...(options.shape ? { shape: options.shape } : {}),
     note: options.external ? () => "" : noteOf(host.app, options.note),

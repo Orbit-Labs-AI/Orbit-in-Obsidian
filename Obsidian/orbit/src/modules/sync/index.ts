@@ -86,6 +86,6 @@ export default implement(syncModule, context => {
         };
       },
     },
-    gives: { ...review.gives, "sync.page": page, "sync.status-item": statusItem(context.say({ zh: "zh", en: "en" }) === "zh" ? 0 : 1) },
+    gives: { ...review.gives, "sync.page": page, "sync.status-item": statusItem },
   };
 });

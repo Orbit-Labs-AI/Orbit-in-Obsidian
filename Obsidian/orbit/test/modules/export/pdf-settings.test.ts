@@ -102,7 +102,7 @@ describe("PDF export settings and legacy migration", () => {
       assert.equal(defaultPaperForLanguage(lang), expected, lang);
       const world = await createMockPdfWorld({ files: NOTES, language: lang });
       try {
-        const direct = new ExportPdfModule({ ...world.adapter, getLanguage: () => lang }, { read: () => null, write: async () => {} });
+        const direct = new ExportPdfModule(world.adapter, { read: () => null, write: async () => {} }, () => lang.startsWith("zh") ? "zh" : "en");
         await direct.load();
         assert.equal(direct.settings.pageSize, expected, lang);
         direct.stop();

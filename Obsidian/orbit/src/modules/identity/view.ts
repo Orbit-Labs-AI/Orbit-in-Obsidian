@@ -346,7 +346,8 @@ const IdentityPage = component(
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
-      return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
+      return h(Page, { title: W.title }, [
+        h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
         fold(
           "agents",

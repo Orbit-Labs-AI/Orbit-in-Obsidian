@@ -32,7 +32,7 @@ const L = zh
       advanced: "高级",
       statusWaitingOne: "“iPad”是你的吗？",
       elsewhereUnknown: "不知道它是否还接受“iPad”",
-      oldRecords: "早先 Personal 版的记录",
+      oldRecords: "早先个人版的记录",
       wrote: "是我写的",
       takeBack: "收回",
     }
