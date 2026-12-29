@@ -498,13 +498,6 @@ test("real identity device removal automatically re-attests accepted erases for 
   await cyLaptop.comment("must stay after bob1 removed", "comment:after");
   await syncAll(...all);
 
-  await bob1.erase("comment:N");
-  await syncAll(...all);
-  await admin1.handOver({ remove: ["bob"] });
-  await syncAll(...all);
-  await admin1.handOver({ add: ["bob"] });
-  await syncAll(...all);
-
   await bob1.erase("comment:L");
   await cyPhone.erase("comment:M");
   await syncAll(...all);
@@ -515,6 +508,11 @@ test("real identity device removal automatically re-attests accepted erases for 
   await cyPhone.remove(cyLaptop.host.key!);
   await syncAll(admin1, admin2, bob2, cyPhone);
   ok(bob2.files().some(f => decode(f).some(a => a.op === keepErases.id && a.by.person === "bob")));
+
+  await bob2.erase("comment:N");
+  await syncAll(admin1, admin2, bob2, cyPhone);
+  await admin1.handOver({ remove: ["bob"] });
+  await syncAll(admin1, admin2, bob2, cyPhone);
   await admin2.remove(admin1.host.key!);
   await syncAll(admin2, bob2, cyPhone);
   ok(admin2.files().some(f => decode(f).some(a => a.op === keepErases.id && a.by.person === "admin")));
