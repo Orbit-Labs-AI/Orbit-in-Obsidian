@@ -29,7 +29,6 @@ export const words = {
   ask: ["请求它", "Ask it"],
   askHere: ["提问", "Ask"],
   askAgain: ["再问一次", "Ask again"],
-  askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
   asked: ["会请求谁", "Who is asked"],
   hide: ["收起", "Hide"],
   hidden: ["已收起请求，回答仍保留在本机。", "Request hidden. Any saved answer stays on this device."],

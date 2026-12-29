@@ -1887,21 +1887,19 @@ test(
   },
 );
 
-test("two names in a line share one action at its end, and a panel beside the text is a sign there and no line below", { tags: ["editor.live-field"] }, async () => {
-  const host = createNoteHost(), hosts: NotePanelHost[] = [];
-  const at: Trigger<string> = { id: "mention.at", opens: "@", find: () => [], show: () => {}, text: name => name, value: name => name, waiting: () => ({ label: "Ask" }), act: () => {} };
+test("an act without words puts no button into the text and is done by Mod+Enter, and a panel beside the text is a sign at the end of its line", { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
+  const host = createNoteHost(), hosts: NotePanelHost[] = [], runs: NotePickRun[] = [], line = "@Ada which paper?", text = line + "\nIts second line\n\nAfterwards";
   host.activate({
-    triggers: () => [at], noteMarks: () => [], isSuggestOpen: () => false,
+    triggers: () => [{ ...mention, waiting: () => ({ label: "" }), act: run => { runs.push(run); } }], noteMarks: () => [], isSuggestOpen: () => false,
     notePanels: () => [{ id: "mention.box", data: {}, code: { watch(panelHost) { hosts.push(panelHost); return () => {}; } } }],
   });
-  const line = "@Ada and @Bob: which paper?", text = line + "\nIts second line\n\nAfterwards", pane = new NotePaneHarness(text, host.extension, { note: "Work.md" });
+  const pane = new NotePaneHarness(text, host.extension, { note: "Work.md" }), placed = (of: string) => pane.mountedWidgets.filter(({ el }) => el.classList.contains(of));
   await flushMicrotasks();
-  pane.dispatch({ effects: addPicks.of([
-    { id: "ada", trigger: "mention.at", value: "Ada", text: "@Ada", from: 0, to: 4 }, { id: "bob", trigger: "mention.at", value: "Bob", text: "@Bob", from: 9, to: 13 },
-  ]) });
-  const placed = (of: string) => pane.mountedWidgets.filter(({ el }) => el.classList.contains(of));
-  assert.deepEqual(placed("orbit-note-pick-action").map(({ from }) => from), [line.length]);
-  const panel = { id: "undo", at: 4, pickId: "ada", render(el: HTMLElement) { el.textContent = "Undo"; } };
+  pane.dispatch({ effects: addPicks.of([{ ...ada, from: 0, to: ada.text.length }]), selection: { anchor: line.length } });
+  assert.deepEqual(placed("orbit-note-pick-action"), []);
+  pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS }));
+  assert.equal(runs.length, 1);
+  const panel = { id: "undo", at: 4, pickId: ada.id, render(el: HTMLElement) { el.textContent = "Undo"; } };
   hosts[0]!.set([{ ...panel, beside: true }]);
   assert.deepEqual(placed("orbit-note-panel").map(({ from, block, el }) => [from, Boolean(block), el.tagName.toLowerCase()]), [[line.length, false, "span"]]);
   hosts[0]!.set([panel]);

@@ -211,6 +211,7 @@ const reads = async (wanted: string) => {
   assert.equal(is, wanted);
 };
 const QUESTION = NOTE + "\n@AlphainO how many boats pay?";
+const ASK = '.orbit-note-panel .orbit-action-row-end > .orbit-button[data-tone="main"]';
 const askBelow = async (words: string) => {
   await hand.run(() => {
     const { editor } = (window as any).app.workspace.activeEditor;
@@ -220,12 +221,12 @@ const askBelow = async (words: string) => {
   await hand.key("Enter", "Enter", 13);
   await hand.key("Enter", "Enter", 13);
   await mention(words);
-  await hand.until("Ask", () => {
-    const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")];
+  await hand.until("Ask", (ask: string) => {
+    const all = [...document.querySelectorAll<HTMLElement>(ask)];
     all.forEach((one, at) => { one.toggleAttribute("data-last", at === all.length - 1); });
     return all.length > 0;
-  });
-  await hand.clickOn(".orbit-note-pick-action[data-last]");
+  }, ASK);
+  await hand.clickOn(ASK + "[data-last]");
   return next();
 };
 const note: Steps = [
@@ -241,10 +242,10 @@ const note: Steps = [
     });
     await mention("how many boats pay?");
     await reads(QUESTION);
-    await hand.until("Ask", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")].some(one => one.getClientRects().length));
+    await hand.until("Ask", (ask: string) => [...document.querySelectorAll<HTMLElement>(ask)].some(one => one.getClientRects().length), ASK);
     await hand.picture("1-waits");
     assert.equal(providers.answers.length, 0, "a picked name asks by itself");
-    await hand.clickOn(".orbit-note-pick-action");
+    await hand.clickOn(ASK);
     asking = await next();
     await hand.until("at work", shows, "Working");
     await hand.picture("2-at-work");
@@ -274,7 +275,7 @@ const note: Steps = [
     await reads(QUESTION.replace("Twelve", "Two") + "\n\nNine of the twelve boats pay.");
     await hand.press("undo", "Undo the answer");
     await reads(QUESTION.replace("Twelve", "Two"));
-    await hand.until("the question waits again", () => document.querySelectorAll(".orbit-note-pick-action").length === 1);
+    await hand.until("the question waits again", (ask: string) => document.querySelectorAll(ask).length === 1, ASK);
     await hand.picture("5-undone");
   }],
   ["an untracked change above a final answer gives a reason and leaves both texts", async () => {

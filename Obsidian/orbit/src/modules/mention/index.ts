@@ -183,7 +183,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
     press: event => ui.pressed(event),
     look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
-    nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide, beside, again) {
       let own: Life | null = null;

@@ -103,7 +103,7 @@ class Open extends Desk {
 
 test("a name that was picked waits and starts nothing, whatever is typed, left, undone or restarted", { tags: ["mention.ask-here"] }, async () => {
   const note = await new Open().open(), pick = await note.pick();
-  assert.equal(note.shows(pick)?.label, "Ask");
+  assert.deepEqual(note.shows(pick), { label: "" }, "Mod+Enter finds it, and nothing of it stands in the text");
   note.type("pay?", "pay? \n\nAnother paragraph");
   await note.pass(60_000);
   assert.deepEqual(note.waiting, ["a"]);

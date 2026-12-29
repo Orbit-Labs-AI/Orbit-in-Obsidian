@@ -282,6 +282,7 @@ export interface PicksUpdate {
 }
 
 export interface NotePickAction {
+  /** Empty: its button stands elsewhere, and here only Mod+Enter does it. */
   readonly label: string;
   readonly ariaLabel?: string;
   readonly icon?: string;
