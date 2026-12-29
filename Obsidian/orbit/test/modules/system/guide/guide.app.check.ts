@@ -1,5 +1,6 @@
 // Somebody new goes from the first page through the first steps and the tour of the real product, leaves the tour and comes back after a restart.
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startWay } from "../../../../src/contracts/system-guide.ts";
 import type { Name } from "../../../../src/kernel/index.ts";
@@ -20,8 +21,7 @@ const hand = new Touch(session), folder = process.env.ORBIT_GATE_OUT ?? process.
 const picture = async (name: string) => {
   await new Promise(done => setTimeout(done, 350));
   if (!folder) return;
-  const { data } = await session.host.cdp!.send("Page.captureScreenshot", { format: "png" });
-  const { writeFile } = await import("node:fs/promises");
+  const { data } = await session.host.cdp!.send("Page.captureScreenshot", { format: "png" }) as { readonly data: string };
   await writeFile(join(folder, `guide-${form}-${language}-${name}.png`), Buffer.from(data, "base64"));
 };
 

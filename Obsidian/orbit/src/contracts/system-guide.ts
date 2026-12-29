@@ -35,7 +35,7 @@ export const tourStatus = shape({
 export type TourStatus = Of<typeof tourStatus>;
 export const startTour = operation({
   id: "system.start-tour", feature: tour, does: "read", agent: "may",
-  name: { zh: "带我看看", en: "Show me around" },
+  name: { zh: "开始界面导览", en: "Start the tour" },
   what: { zh: "逐站介绍界面，每一站都可以试一试；从上次停下的地方继续。", en: "Points at one place after another, each of which can be tried, and goes on where it stopped." },
   input: shape({}), output: tourStatus, example: { input: {}, output: { active: true, seen: 1, total: 4 } },
 });
