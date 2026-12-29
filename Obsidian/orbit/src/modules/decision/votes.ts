@@ -49,10 +49,16 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
       const { from, question, options, removed, added, kind } = draft.value!, gone = removed.value, more = added.value.trim(), other = gone.length > 0 || more !== "", stale = wordingOf(from) !== wordingOf(row);
       const changed = options.filter(one => !gone.includes(one.id) && one.words.value.trim() !== from.options.find(old => old.id === one.id)!.words), touched = other || changed.length > 0 || question.value.trim() !== from.question;
       const save = ({ event }: From) => run(async () => {
+        const sent = new Map([["question", question.peek()], ["added", added.peek()], ...options.map(({ id, words }) => [id, words.peek()] as const)]);
         const change = { decision: item, wording: wordingOf(from), question: question.peek().trim(), options: changed.map(({ id, words }) => ({ id, words: words.peek().trim() })) };
         await (count && kind.peek() === "anew" || !count && other ? send({ by: reword, input: { ...change, remove: gone, add: more ? [more] : [] }, expect: [row.$.revision] }, event) : send({ by: correctWording, input: change, expect: [row.$.revision] }, event));
-        for (const id of ["question", "added", ...options.map(one => one.id)]) keep(id).write("draft:plain", null);
-        draft.value = null;
+        let newer = false;
+        for (const [id, text] of sent) {
+          const device = keep(id), held = device.read("draft:plain") as { values: { value: string } } | null;
+          if (held && held.values.value !== text) newer = true;
+          else if (held) device.write("draft:plain", null);
+        }
+        if (!newer && draft.peek()?.from === from) draft.value = null;
       });
       return [
         stale && h(AlertBar, { tone: "warn", text: pair(decisionRefusals.reworded), exits: [{ label: ["从现在的措辞重新改", "Begin again from the new words"], onPress: () => { begin(row); } }] }),

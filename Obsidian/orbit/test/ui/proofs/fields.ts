@@ -66,6 +66,30 @@ export const fields: readonly Proof[] = [
     await screen.rest();
     assert.deepEqual(await values(), [["Handbook"], ""]);
   } },
+  { name: "a secret waiting for the form action still needs confirmation after focus leaves its field", async run({ screen }) {
+    await screen.run(() => {
+      const value = orbit.state("");
+      orbit.stand("account", () => orbit.h(orbit.Button, { label: ["账号", "Account"], onPress: orbit.popover({
+        title: ["提供商", "Provider"], draw: () => [
+          orbit.h(orbit.PlainField, { label: ["密钥", "Key"], first: true, kind: "secret", value }),
+          orbit.h(orbit.Button, { label: ["连接", "Connect"], onPress() {} }),
+        ],
+      }) }), "padding:20px");
+    });
+    await screen.click(await screen.at("#account button"));
+    await screen.rest();
+    await screen.click(await screen.at(".orbit-popover input"));
+    await screen.type("synthetic");
+    const afterBlur = await screen.run(() => {
+      const next = [...document.querySelectorAll<HTMLButtonElement>(".orbit-popover button")].find(button => button.textContent === "连接")!;
+      next.focus();
+      return [next === document.activeElement, document.querySelector<HTMLInputElement>(".orbit-popover input")?.value];
+    });
+    assert.deepEqual(afterBlur, [true, "synthetic"]);
+    await screen.key("Escape");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelectorAll(".orbit-confirm").length), 1);
+  } },
   { name: "Escape with an unrecoverable value asks once and a cancelled question keeps the original field untouched", async run({ screen }) {
     for (const kind of ["secret", "literal"] as const) {
       await screen.run((kind: "secret" | "literal") => {

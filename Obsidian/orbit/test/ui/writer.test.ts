@@ -328,6 +328,19 @@ test("a place whose words go elsewhere is empty after each of them, also for wha
   writer.close(field);
 });
 
+test("a local signal awaiting the form action is not an acknowledgement, including after re-opening", () => {
+  const keep = fakeKeep(), clock = fakeClock();
+  const open = (value = signal("Original")) => Writer.open(value, { may: () => true, left() {} }, keep, clock);
+  const field = {}, first = open();
+  first.type("Recovered");
+  first.ask(false);
+  first.close(field);
+  const question = signal("Original"), restored = open(question);
+  assert.deepEqual([restored.words.peek(), question.peek(), keep.size], ["Recovered", "Recovered", 1]);
+  restored.close(field);
+  assert.equal(open().words.peek(), "Recovered");
+});
+
 test("without a save every letter is stored at once, and giving up brings back what stood before", () => {
   const value = signal("s0"), clock = fakeClock(), told: (Unsaved | null)[] = [], open = () => Writer.open(value, { may: text => !text.startsWith("bad"), left: why => { told.push(why); } }, undefined, clock), writer = open();
   for (const text of ["a", "ab", "", "abc"]) { writer.type(text); assert.equal(value.peek(), text); }
