@@ -15,12 +15,14 @@ Declared in `Obsidian/orbit/src/contracts/docmodel.ts`:
 - `managedNotes` (`docmodel.managed`): for modules that work out by themselves what to write. A module gives a function and is handed notes of its own through it: `read` gives the text of the moment, `write` takes changes with offsets in it, `create` makes a whole new note where none is. Such a module has `needs: [docmodelModule]`.
 - `noteMoments` (`docmodel.moments`): says at once what a note is at this moment, as something to compare. Whoever has read a note can tell without waiting whether it still reads the same.
 - `noteRegions` (`docmodel.region`): a module names the parts of a note that it writes by itself. Everybody else is told which operation to use.
-- `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key.
+- `intents` (`docmodel.intents`): on this device only, the last 300 writes that had a key. A run whose answer others read never sees them. The same key in a private and in a shared answer of one agent is two pieces of work, for writes and for drafts.
 
 Notes are reached only through `Pages` of the host. Without it the operations answer that notes cannot be read or written here.
 
 ## Behaviour
 
+- Whoever may not know a note is answered as if it weren't there: with the same `no-note` in the same words, whether he asks by key, path or name, for a place, a preview or an undo. This is asked before the note is read and again before anything of it is told, also for `managedNotes` and for how a growing answer stands. An agent whose answer others may read knows only the notes that are certainly shared. The person knows all of them, and so does his agent in a conversation that only he reads.
+- What a run has read in private stays private. After that it writes only into notes that the same person alone reads, whichever way it takes, and is refused with `private` everywhere else. The kernel is asked at every write, because a note can leave the private folder, and a run can read something private, while an answer grows. After such a refusal the answer still stands beside its block, and its `text` can be placed elsewhere.
 - What looks alike may be shown, it is never written. A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
 - Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts and proves nothing, however alike the note looks: from there on only an `^id` that stands once leads to a block. The same holds for changes of other plugins that don't say what a person did. In a closed note nothing is seen.
 - A block is what is left of its words. One edit that replaces or deletes all of them makes a new block, whatever it writes there, also the same words; bullets, numbers, `#`, fences and an `^id` don't count as words. After it only the `^id` leads to the block. Words typed into it and a part that is replaced leave it what it is.

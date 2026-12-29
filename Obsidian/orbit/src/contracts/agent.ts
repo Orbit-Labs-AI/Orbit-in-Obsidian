@@ -209,7 +209,7 @@ export const agentModule = contract({
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 90, as: "own" } }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],

@@ -36,15 +36,31 @@ step("the command opens the board in a tab, and the first task is one line and E
   await until("the first task", async () => (await all()).length === 1)
   await hand.until("it stands on the page", shows, "Print the guide")
 })
-step("a subtask and a task that waits stand in the list with their place and what they wait for", async () => {
+step("a subtask and a second task stand in the list at their levels", async () => {
   const { key } = await one("Print the guide")
   await call("task.create", { title: "Check the maps", parent: key })
-  const { tasks } = await call("task.create", { title: "Send it out" }) as { tasks: string[] }
-  await call("task.update", { tasks, set: { prerequisites: { add: [key] } } })
+  await call("task.create", { title: "Send it out" })
   await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
   await hand.until("all three", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 3)
   assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes("Check the maps"))!.getAttribute("aria-level")), "3")
   await hand.picture("list")
+})
+step("Alt+Right nests the next task and Undo restores the two roots", async () => {
+  const selector = ".orbit-list-line[data-kind=row]"
+  const before = await hand.run((selector: string) => {
+    const roots = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getAttribute("aria-level") === "2")
+    roots[1]!.focus()
+    return roots[1]!.dataset.id
+  }, selector)
+  await hand.until("focus on the task", (id: string) => (document.activeElement as HTMLElement)?.dataset.id === id, before!)
+  await hand.key("ArrowRight", "ArrowRight", 39, 1)
+  await hand.until("the focused task is indented", (id: string) => (document.activeElement as HTMLElement)?.dataset.id === id && document.activeElement?.getAttribute("aria-level") === "3", before!)
+  await hand.picture("order")
+  await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
+  await hand.until("both roots again", (selector: string) => document.querySelectorAll(selector + '[aria-level="2"]').length === 2, selector)
+  assert.equal(await hand.run((selector: string) => document.querySelectorAll(selector).length, selector), 3)
+  await call("task.update", { tasks: [(await one("Send it out")).key], set: { prerequisites: { add: [(await one("Print the guide")).key] } } })
+  await hand.until("the prerequisite", () => /Waits for|等待/.test(document.querySelector(".orbit-list")!.textContent!))
 })
 step("the state changes at the word in the row, and Undo in the last line takes it back", async () => {
   await word("Check the maps", /Todo|待处理/)
@@ -67,13 +83,13 @@ step("done with a real click is taken back by the message, and once more by the 
   await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
   await status("todo")
 })
-step("a parent is done together with the open subtask that was named", async () => {
+step("a parent is done at once together with its open subtask, and one line says so", async () => {
   await word("Print the guide", /Todo|待处理/)
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
-  await hand.until("the name of the subtask", () => document.querySelector(".orbit-layer")?.textContent?.includes("Check the maps"))
-  await hand.picture("done")
-  await hand.press("all", "Finish all 2").catch(() => hand.press("all", "全部完成（2 项）"))
+  await hand.until("the name of the subtask without another press", () => document.querySelector(".orbit-foot-line [role=note]")?.textContent?.includes("Check the maps"))
   await until("both done", async () => (await one("Print the guide")).status === "done" && (await one("Check the maps")).status === "done")
+  await hand.until("the line", () => /(with 1 subtask|连同 1 个子任务)/.test(document.querySelector(".orbit-foot-line")!.textContent!) && !document.querySelector("[role=alertdialog]"))
+  await hand.picture("done")
 })
 step("after Obsidian was closed everything stands as it was, in the list and in the columns", async () => {
   const before = await all()
@@ -93,6 +109,23 @@ step("after Obsidian was closed everything stands as it was, in the list and in 
   await hand.press("the columns", "Columns").catch(() => hand.press("the columns", "分列"))
   await hand.until("the columns", () => Boolean(document.querySelector(".orbit-columns")))
   await hand.picture("columns")
+})
+step("whoever types in the search goes on while the pane gets narrower and wide again", async () => {
+  const wide = async (width: number) => { await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false }); await new Promise(done => setTimeout(done, 250)) }
+  const field = () => hand.run(() => { const at = document.querySelector<HTMLInputElement>(".orbit-page-find input")!, { left, right, width } = at.getBoundingClientRect(); return { here: document.activeElement === at, seen: width > 100 && left >= 0 && right <= innerWidth, says: at.value } })
+  await wide(1400)
+  await hand.run(() => { const { workspace } = (window as any).app; workspace.leftSplit.collapse(); workspace.rightSplit.collapse() })
+  await hand.press("the list", "List").catch(() => hand.press("the list", "列表"))
+  await hand.run(() => { document.querySelector<HTMLElement>(".orbit-page-find input")!.focus() })
+  await hand.type("Print")
+  for (const width of [900, 620, 404]) await wide(width)
+  await hand.type(" the")
+  assert.deepEqual(await field(), { here: true, seen: true, says: "Print the" })
+  await hand.picture("typing-narrow")
+  await wide(1400)
+  await hand.type(" guide")
+  assert.deepEqual(await field(), { here: true, seen: true, says: "Print the guide" })
+  await hand.picture("typing-wide")
 })
 
 await walk(session, hand, "board", ready, steps)
