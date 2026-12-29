@@ -156,6 +156,7 @@ test("notes are read in bounded batches, searched beyond the first 150 and check
   let read = 0;
   const latest = { path: "Shore/候鸟手册.md", changed: 8000, also: ["East flyway"] };
   function *files() {
+    yield { path: "Archive/Last spring.md", changed: 9000 };
     for (; read < 1024; read++) yield { path: "Log/" + read + ".md", changed: read };
     yield latest;
   }
