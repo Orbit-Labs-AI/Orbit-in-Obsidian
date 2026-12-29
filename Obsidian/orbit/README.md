@@ -77,6 +77,21 @@ Selecting a name from the @ menu inserts the name without sending a question. If
 
 A module can use [the editor contract](src/contracts/editor.ts) to put a panel below a paragraph. A panel keeps its input across edits by `id`; change `key` to redraw it. A failed render shows a short message in place, without changing the note. A call to `set()` during an editor update takes effect after that update.
 
+## The server for usage data
+
+[`server/telemetry/`](server/telemetry/pulse.ts) is a program of its own for the maintainer's machine and never part of the plugin. It shares only `src/shared/usage.ts`, the one check that every message has to pass on both sides. It needs macOS, Node.js 26 and a disk of its own for the messages, and listens on `127.0.0.1` only.
+
+```sh
+node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse
+node Obsidian/orbit/server/telemetry/pulse.ts password
+node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map
+node Obsidian/orbit/server/telemetry/pulse.ts serve
+```
+
+The first two commands are needed once: they make the store and a pass phrase for the maintainer's page, which is shown only once. `build` announces a release before it goes out, and `serve` receives. Without a command the program lists all of them.
+
+`npm test -- telemetry` runs its tests. Three heavier checks run by name with `node --test`: [`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) tears out, exchanges and fills a disk image, [`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) floods the server, and [`day.load.check.ts`](test/server/telemetry/day.load.check.ts) adds up the fullest days.
+
 ## Third-party data notices
 
 Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
