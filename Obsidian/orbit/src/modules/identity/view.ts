@@ -51,6 +51,7 @@ import {
   type Surface,
   type Words,
 } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
@@ -64,6 +65,9 @@ const nameProblem = (raw: string): Words | undefined => {
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
+
+const deviceLabel = (name: string): Words =>
+  !isOpaqueId(name) ? asWritten(name) : ["另一台设备", "Another device"];
 
 const elsewhereWords = (entry: ElsewhereEntry): Words =>
   entry.state === "stopped"
@@ -106,11 +110,8 @@ const IdentityPage = component(
     const remotePlaces = state<readonly Place[]>([]);
     const error = state<unknown>(null);
     const oldMe = state<"mine" | "open" | null>(null);
-    const localOpen = state(true);
-    const remoteOpen = state(true);
-    const devicesOpen = state(true);
-    const removedOpen = state(true);
 
+    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, waits: true, draw }] });
     let refreshSerial = 0;
     const refresh = async () => {
       const at = ++refreshSerial;
@@ -184,19 +185,21 @@ const IdentityPage = component(
         ),
       });
 
-    const openRemove = (row: DeviceRow) =>
-      confirm({
-        title: fill(W.removeTitle, { name: row.name }),
+    const openRemove = (row: DeviceRow) => {
+      const label = deviceLabel(row.name);
+      return confirm({
+        title: fill(W.removeTitle, { name: label }),
         says: W.removeSays,
         tone: "danger",
         act: {
           label: W.removeConfirm,
           onPress: async from => {
             await stay.call(removeDevice, { key: row.source }, { press: press(from) });
-            toast(ground, { text: fill(W.removedToast, { name: row.name }) });
+            toast(ground, { text: fill(W.removedToast, { name: label }) });
           },
         },
       });
+    };
 
     const openRenew = () =>
       Object.assign(
@@ -316,9 +319,7 @@ const IdentityPage = component(
       }
 
       children.push(
-        h(
-          Disclosure,
-          { title: W.localAgentsHead, open: localOpen },
+        fold("agents", W.localAgentsHead, () =>
           info.agents.map(agent => {
             const paused = info.stoppedBy.length > 0 || info.restoredConflict;
             const beside: Words = paused ? W.agentPaused : agent.answers ? W.agentOn : W.agentOff;
@@ -348,9 +349,7 @@ const IdentityPage = component(
 
       if (asking) {
         children.push(
-          h(
-            Disclosure,
-            { title: W.remoteAgentsHead, open: remoteOpen },
+          fold("elsewhere", W.remoteAgentsHead, () =>
             remotePlaces.value.length > 0
               ? remotePlaces.value.map(p =>
                   h(SettingItemRow, {
@@ -376,10 +375,10 @@ const IdentityPage = component(
         deviceItems.push(
           h(
             SettingItemRow,
-            { key: row.source, icon: deviceIcon(row.form), name: asWritten(row.name), beside, waits: true },
+            { key: row.source, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside, waits: true },
             h(
               ActionRow,
-              { label: asWritten(row.name) },
+              { label: deviceLabel(row.name) },
               h(Button, {
                 label: W.itsMine,
                 tone: "main",
@@ -418,13 +417,13 @@ const IdentityPage = component(
             {
               key: row.source,
               icon: deviceIcon(row.form),
-              name: asWritten(row.name),
+              name: deviceLabel(row.name),
               beside: fill(W.stoppedBeside, { code: row.code ?? "" }),
               waits: true,
             },
             h(
               ActionRow,
-              { label: asWritten(row.name) },
+              { label: deviceLabel(row.name) },
               h(Button, {
                 label: W.stillMine,
                 tone: "main",
@@ -450,17 +449,18 @@ const IdentityPage = component(
       }
 
       for (const row of trustedRows) {
+        const label = deviceLabel(row.name);
         const beside: Words = row.is === "other"
           ? fill(W.otherDeviceBeside, { code: row.code ?? "" })
           : !row.code
             ? W.trustedNoCode
             : row.knowsMe
               ? fill(W.trustedBoth, { code: row.code })
-              : fill(W.trustedOneSide, { name: row.name, code: row.code });
+              : fill(W.trustedOneSide, { name: label, code: row.code });
         deviceItems.push(
           h(
             SettingItemRow,
-            { key: row.source, icon: deviceIcon(row.form), name: asWritten(row.name), beside },
+            { key: row.source, icon: deviceIcon(row.form), name: label, beside },
             h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: openRemove(row) }),
           ),
         );
@@ -473,12 +473,12 @@ const IdentityPage = component(
             {
               key: row.source,
               icon: deviceIcon(row.form),
-              name: asWritten(row.name),
+              name: deviceLabel(row.name),
               beside: row.is === "was-mine" ? W.wasMineBeside : W.notMineBeside,
             },
             h(
               ActionRow,
-              { label: asWritten(row.name) },
+              { label: deviceLabel(row.name) },
               h(Button, {
                 label: W.itsMine,
                 onPress: async from => {
@@ -491,7 +491,7 @@ const IdentityPage = component(
         );
       }
 
-      children.push(h(Disclosure, { title: W.myDevices, open: devicesOpen }, deviceItems));
+      children.push(fold("devices", W.myDevices, () => deviceItems));
 
       if (halfPaired && info.code) {
         children.push(
@@ -514,7 +514,7 @@ const IdentityPage = component(
             h(SettingItemRow, {
               key: row.source,
               icon: deviceIcon(row.form),
-              name: asWritten(row.name),
+              name: deviceLabel(row.name),
               beside: W.goneBeside,
             }),
           );
@@ -523,14 +523,14 @@ const IdentityPage = component(
               h(SettingItemRow, {
                 key: `else:${row.source}:${entry.source}`,
                 icon: entry.state === "stopped" ? "check" : entry.state === "lets" ? "clock" : "circle-help",
-                name: asWritten(entry.device),
+                name: deviceLabel(entry.device),
                 beside: elsewhereWords(entry),
               }),
             );
           }
         }
         removedItems.push(h(SettingIntro, { text: W.elsewhereVaultNote }));
-        children.push(h(Disclosure, { title: W.removedDevices, open: removedOpen }, removedItems));
+        children.push(fold("removed", W.removedDevices, () => removedItems));
       }
 
       children.push(
@@ -550,7 +550,7 @@ const IdentityPage = component(
           silentRows.map(row =>
             h(
               SettingItemRow,
-              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
+              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
               h(Button, { label: W.remove, tone: "danger", onPress: openRemove(row) }),
             ),
           ),

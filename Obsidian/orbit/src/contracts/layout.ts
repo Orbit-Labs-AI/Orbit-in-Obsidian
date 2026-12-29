@@ -1,6 +1,6 @@
 import {
   collection, command, contract, dialog, event, flag, give, json, list, maybe, moment, named, one,
-  operation, orNull, property, service, setting, shape, signal, statusItems, text, whole, writes,
+  operation, orNull, property, service, setting, shape, signal, statusItems, text, way, whole, writes,
   type Given, type Json, type Of, type Rec, type Service,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
@@ -68,6 +68,8 @@ export type TeamOffer = Of<typeof teamOfferShape>;
 
 export interface TextWidthSliderState {
   readonly resolved: ResolvedTextWidth;
+  /** The width that this step of the slider means, in words. */
+  words(value: number): string;
   onPreview(value: number): void;
   onCommit(value: number): void;
   onReset(): void;
@@ -120,6 +122,9 @@ export interface LayoutHost {
   guardSideLeaf?(shouldRefuse: (type: string, side: string, options: unknown) => boolean): () => void;
   applyRibbonPrefs?(order: readonly string[], hidden: Readonly<Record<string, boolean>>): void;
   bindContextMenus?(collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en"): () => void;
+  /** What the program calls a panel of its own, in its language. */
+  viewName?(type: string): string | null;
+  hasNote?(path: string): boolean;
   watchWorkspace?(handlers: { onLayoutChange(): void; onActiveLeafChange(type: string | null, inRight: boolean): void; onNoteWidthChange(): void; onIdleBlur(): void }): () => void;
 }
 
@@ -237,10 +242,10 @@ export const openDeviceTabs = operation({
 });
 export const openOffers = operation({
   id: "layout.open-offers", feature: "layout.team-sidebars", does: "reach", agent: "may",
-  name: { zh: "打开窗口布局与接续标签页", en: "Open window layout and tab offers" },
+  name: { zh: "打开窗口布局和标签页", en: "Open window layout and tabs" },
   what: { zh: "打开待选团队布局方案、撤销条与其他设备接续标签页对话框。", en: "Opens the dialog showing team layout offers, Undo restore, and cross-device tab handoffs." },
   input: emptyInput, output: shape({ opened: flag() }),
-  says: (_input, lang) => lang === "zh" ? "打开窗口布局与接续标签页" : "Open window layout and tab offers",
+  says: (_input, lang) => lang === "zh" ? "打开窗口布局和标签页" : "Open window layout and tabs",
 });
 export const openStartupViews = operation({
   id: "layout.open-startup-views", feature: "layout.startup-views", does: "reach", agent: "may",
@@ -381,7 +386,9 @@ export const settingTextWidthDefault = setting({
 });
 
 export const cmdNarrowText = command(setTextWidth, { id: "layout.narrow-text", name: { zh: "收窄正文", en: "Make text narrower" }, input: { delta: -TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-narrower", "personal/orbit-personal/command/text-width-narrower"] });
-export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局与接续标签页", en: "Window layout and tab offers" }, icon: "layout-panel-left", size: "medium" });
+export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局和标签页", en: "Window layout and tabs" }, icon: "layout-panel-left", size: "medium" });
+export const statusOffers = give(statusItems, { id: "layout.offers-status", feature: "layout.team-sidebars", order: 30, when: { device: "computer" }, data: { id: "layout.offers-status", feature: "layout.team-sidebars", name: dialogOffers.name, icon: "layout-panel-left", opens: dialogOffers } });
+export const placeOffers = way("menu", openOffers, { id: "layout.places", at: "places", order: 40, icon: "layout-panel-left", name: dialogOffers.name });
 export const cmdResetTextWidth = command(resetTextWidth, { needs: "note", replaces: ["team/orbit-identity/command/text-width-reset", "personal/orbit-personal/command/text-width-reset"] });
 export const statusTextWidth = give(statusItems, { id: "layout.text-width-status", feature: "layout.text-width", order: 20, when: { device: "computer" }, data: { id: "layout.text-width-status", feature: "layout.text-width", name: { zh: "正文宽度", en: "Text width" }, icon: "move-horizontal" } });
 export const cmdWidenText = command(setTextWidth, { id: "layout.widen-text", name: { zh: "加宽正文", en: "Make text wider" }, input: { delta: TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-wider", "personal/orbit-personal/command/text-width-wider"] });
@@ -395,7 +402,7 @@ export const layoutModule = contract({
   signals: [textWidthChangedSignal],
   settings: [settingStatusBarEntries, settingTextWidthDefault],
   properties: [editorWidthProperty],
-  gives: [give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, cmdResetTextWidth, statusTextWidth, cmdWidenText],
+  gives: [give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, statusOffers, placeOffers, cmdResetTextWidth, statusTextWidth, cmdWidenText],
 });
 
 export type StatusItemOpens = Given;

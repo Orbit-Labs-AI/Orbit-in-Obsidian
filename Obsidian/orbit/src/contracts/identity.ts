@@ -5,6 +5,8 @@ import type { By, Of, Stamp } from "../kernel/index.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
+export const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+export const personOfLogin = (login: string): PersonId => `gh-${login.trim().replace(/^@/, "").toLowerCase()}`;
 export type AgentId = NonNullable<By["agent"]>["id"];
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
 export type DeviceId = NonNullable<Stamp["device"]>;
@@ -84,8 +86,6 @@ const source = text<Source>(200, {
   en: "The key of a device, or a name in old records such as old:personal:me",
 });
 const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" });
-const label = (of: string, language: "zh" | "en") =>
-  language === "zh" ? `设备 ${of.slice(0, 8)}` : `the device ${of.slice(0, 8)}`;
 
 export const identityRefusals = {
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
@@ -224,7 +224,7 @@ export const removeDevice = operation({
   input: shape({ key }),
   writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
-  says: ({ key }, language) => language === "zh" ? `移除${label(key, language)}` : `Remove ${label(key, language)}`,
+  says: (_, language) => language === "zh" ? "移除这台设备" : "Remove this device",
 });
 
 export const renewDevice = operation({
@@ -266,7 +266,7 @@ export const trustDevice = operation({
   input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person) }),
   writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
   refuses: identityRefusals,
-  says: ({ key }, language) => language === "zh" ? `信任${label(key, language)}` : `Trust ${label(key, language)}`,
+  says: (_, language) => language === "zh" ? "信任这台设备" : "Trust this device",
 });
 
 export const unlinkRecords = operation({
@@ -304,9 +304,12 @@ export const updateAgent = operation({
   input: shape({ agent: agentId, name: maybe(text(80)), answers: maybe(flag()) }),
   writes: [writes(known, { create: true, fields: ["self", "card"] })],
   refuses: { unknown: { zh: "请先给它一个名字", en: "Give it a name first" } },
-  says: ({ agent, answers }, language) => answers === undefined || answers === null
-    ? (language === "zh" ? `修改 ${agent}` : `Change ${agent}`)
-    : language === "zh" ? `${agent} 在这里${answers ? "开始" : "停止"}接受其他设备的请求` : `${agent} ${answers ? "answers" : "no longer answers"} other devices here`,
+  says: ({ agent, name, answers }, language) => {
+    const who = name?.trim() || (agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent");
+    return answers === undefined || answers === null
+      ? (language === "zh" ? `修改 ${who}` : `Change ${who}`)
+      : language === "zh" ? `${who} 在这里${answers ? "开始" : "停止"}接受其他设备的请求` : `${who} ${answers ? "answers" : "no longer answers"} other devices here`;
+  },
 });
 
 export const updateKnown = operation({
