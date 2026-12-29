@@ -21,13 +21,14 @@ const modules: readonly Module[] = [
 class NoteDesk extends Desk {
   readonly notes: MemoryPages;
   readonly #writes = Promise.withResolvers<void>();
+  words = TEXT;
   constructor(notes = new MemoryPages(), hasSecret = false) {
     super({ notes, more: modules, hasSecret });
     this.notes = notes;
     if (!notes.files.size) notes.files.set(NOTE, NOW);
     this.program.work = async handoff => {
       const draft = this.begin(handoff);
-      draft.say(TEXT);
+      draft.say(this.words);
       await this.#writes.promise;
       return this.end(draft);
     };
@@ -321,4 +322,55 @@ test("in a note that nobody has open, another program's edit elsewhere doesn't k
   files.set(NOTE, DONE.replace("# Delta", "# Delta, second draft"));
   await desk.soon(undo!(desk.orbit.press()));
   assert.equal(files.get(NOTE), NOW.replace("# Delta", "# Delta, second draft"));
+});
+
+const TWO = "All of them pay. Nine berth here.\n\n- the ferry\n- the pilot";
+const OTHERS: readonly (readonly [string, (text: string) => string])[] = [
+  ["shortened to a sentence of its own", text => text.replace("All of them pay. Nine berth here.", "Nine berth here.")],
+  ["shortened by its last letter", text => text.replace("Nine berth here.", "Nine berth here")],
+  ["a line of its list is gone", text => text.replace("- the ferry\n", "")],
+  ["repeated elsewhere", text => text + "\n" + TWO + "\n"],
+  ["moved to the end", text => text.replace(TWO + "\n\n", "") + "\n" + TWO + "\n"],
+  ["moved before its passage", text => text.replace(TWO + "\n\n", "").replace(LINE, TWO + "\n\n" + LINE)],
+];
+test("in a note that nobody has open, Undo takes nothing that isn't whole and in its place what the agent wrote", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const answer of ["below", "instead"] as const) for (const [what, change] of OTHERS) {
+    const desk = await new NoteDesk().open(), { files } = desk.notes, by = desk.orbit.me;
+    desk.words = TWO;
+    const sent = await desk.askNote(answer), { request } = sent.ask;
+    await desk.go();
+    if (answer === "instead") await desk.place(sent, (await desk.look(sent)).seen!);
+    const undo = await desk.soon(desk.answering.undoing(request, by)), written = files.get(NOTE)!, now = change("Intro.\n\n" + written);
+    assert.ok(written.includes(TWO) && now !== written, what);
+    files.set(NOTE, now);
+    await assert.rejects(desk.soon(undo!(desk.orbit.press())), (error: Error & { says?: { en: string } }) => /changed after it was written/.test(error.says?.en ?? String(error)), `${answer}: ${what}`);
+    assert.equal(files.get(NOTE), now, `${answer}: ${what}`);
+    assert.equal(await desk.soon(desk.answering.undoing(request, by)), null, `${answer}: ${what}`);
+  }
+});
+
+test("in a note that nobody has open, an answer of one paragraph that somebody has shortened stays", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const left of ["Nine berth here.", "All of them pay. Nine berth here"]) {
+    const desk = await new NoteDesk().open(), { files } = desk.notes;
+    desk.words = "All of them pay. Nine berth here.";
+    const sent = await desk.askNote();
+    await desk.go();
+    const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), now = files.get(NOTE)!.replace(desk.words, left);
+    files.set(NOTE, now);
+    await assert.rejects(desk.soon(undo!(desk.orbit.press())), refused("changed"));
+    assert.equal(files.get(NOTE), now);
+  }
+});
+
+test("in a note that nobody has open, Undo takes a whole answer of several blocks back although its neighbours were edited", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const change of [(text: string) => text.replace("Nobody", "Somebody"), (text: string) => "Intro.\n\n" + text.replace("# Delta", "# Gamma"), (text: string) => text.replace(LINE, "The limit is 31 days.")]) {
+    const desk = await new NoteDesk().open(), { files } = desk.notes;
+    desk.words = TWO;
+    const sent = await desk.askNote();
+    await desk.go();
+    files.set(NOTE, change(files.get(NOTE)!));
+    const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+    await desk.soon(undo!(desk.orbit.press()));
+    assert.equal(files.get(NOTE), change(NOW));
+  }
 });

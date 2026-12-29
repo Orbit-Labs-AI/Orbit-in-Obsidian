@@ -54,7 +54,7 @@ export type State = keyof typeof states;
 export const isActive = (state: State): boolean => state === "working" || state === "publishing";
 
 export const reasons = {
-  expired: { zh: "过了最晚开始时间，没有开始处理", en: "Its latest start passed before the agent could begin" },
+  expired: { zh: "请求在开始处理之前已经过期，没有发出任何内容", en: "The request expired before it started; nothing was sent" },
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答", en: "Orbit or the agent closed while it was working; no answer was written" },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
   unavailable: { zh: "Agent 无法继续工作", en: "The agent can’t go on" },

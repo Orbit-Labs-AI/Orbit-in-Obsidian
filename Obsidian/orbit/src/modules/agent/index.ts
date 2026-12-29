@@ -46,9 +46,9 @@ export default implement(agentModule, async context => {
         else if (row.state === "working") tx.change(requests, request, { state: "stopped" });
         else if (row.state === "publishing") throw new Refusal("late", stopRequest.refuses.late);
         else return;
-        trim(tx);
+        answers.forget(trim(tx));
       },
-      moveRequest(tx, input) { runs.move(tx, input); },
+      moveRequest(tx, input) { answers.forget(runs.move(tx, input)); },
     },
   };
 });

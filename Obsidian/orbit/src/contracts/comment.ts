@@ -324,7 +324,8 @@ export interface BelowComment { readonly on: CommentKey }
 export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
 export interface BelowCode {
   readonly draw: Draw;
-  acts?(stay: Stay, show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
+  /** `on`: the comments that are shown; it is asked again when others are. */
+  acts?(stay: Stay, on: readonly CommentKey[], show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
 }
 export const below = point<Record<never, never>, BelowCode>({
   id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,

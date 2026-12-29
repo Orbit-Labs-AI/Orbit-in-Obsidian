@@ -243,7 +243,7 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     assert.equal(await text(), body("@AlphainO how many boats pay? Tell me"));
     await hand.until("what was kept", shows, "Nine of the twelve boats pay.");
     await pictures("kept");
-    await hand.press("the answer", "Put it in its place");
+    await hand.press("the answer", "Insert below the paragraph");
     await states("answered");
     assert.equal(await text(), body("@AlphainO how many boats pay? Tell me", "Nine of the twelve boats pay."));
     await wait(300);

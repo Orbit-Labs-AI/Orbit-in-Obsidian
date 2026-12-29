@@ -102,6 +102,7 @@ export class Answers implements Answering {
     try { await undo(caller, { dry: true }); } catch (error) { if (error instanceof Refusal) return null; throw error; }
     return async press => { await undo(caller, { press }); this.#undos.delete(request); await this.#close(request, "undone"); };
   }
+  forget(old: readonly RequestKey[]): void { for (const request of old) this.#undos.delete(request); }
   tell(request: RequestKey, whole: string | null): void { for (const show of [...this.#watching.get(request) ?? []]) this.#show(show, whole); }
   #show(show: Show, whole: string | null): void { try { show(whole); } catch (error) { this.#report(error); } }
   #report(error: unknown): void { this.#context.work.once("answer-failed", "now", () => { throw error; }); }

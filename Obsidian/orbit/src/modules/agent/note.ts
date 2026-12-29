@@ -88,31 +88,46 @@ async function isSaved(run: Speaker, file: string, { version, back }: Pick<NoteW
 }
 
 const unsaved: Words = { zh: "回答已在打开的笔记中，但还没有存入文件", en: "The answer stands in the open note, but the file doesn’t have it yet" };
-const stays: Words = { zh: "回答写入之后有过修改，因此保留原样", en: "The answer was changed after it was written, so it stays as it is" };
+const stays: Words = { zh: "回答写入之后，它或前后的段落有过修改，因此保留原样", en: "The answer, or the text around it, was changed after it was written, so it stays as it is" };
 const inWords = (error: unknown, moved?: Words): unknown => {
   if (!(error instanceof Refusal)) return error;
   const says = moved && hasMoved(error) ? moved : (patchNote.refuses as Readonly<Record<string, Words>>)[error.code];
   return says ? new Refusal(error.code, says) : error;
 };
 
-/** The same edits in the note as it is now, if each block that is no longer certain has exactly one candidate, and that one still reads as it was written. */
-function sameBlocks(edits: readonly NoteEdit[], { detail }: Refusal, written: string): { readonly since: string; readonly edits: NoteEdit[] } | null {
-  const { version, refused = [] } = (detail ?? {}) as unknown as Partial<NoteRefused>;
-  const now = new Map(refused.flatMap(({ edit, candidates = [] }) => {
-    const [only, more] = candidates.filter(({ text }) => written.includes(text));
-    return only && !more ? [[edit, only.at] as const] : [];
-  }));
-  return version && now.size && now.size === refused.length ? { since: version, edits: edits.map((one, i) => now.has(i) ? { ...one, at: now.get(i)! } : one) } : null;
+/** The answer as it was written: the text of each of its blocks, and of the blocks around it. */
+interface Stood { readonly texts: readonly string[]; readonly before: string | null; readonly after: string | null }
+type Block = Passage["parts"][number];
+const around = (blocks: readonly Block[], from: number, count: number): Pick<Stood, "before" | "after"> => ({ before: blocks[from - 1]?.text ?? null, after: blocks[from + count]?.text ?? null });
+async function wholeOf(caller: Speaker, file: string): Promise<{ readonly version: string; readonly blocks: readonly Block[] }> {
+  const { out: { version, blocks, next } } = await caller.call(getBlocks, { file, budget: MOST });
+  return { version, blocks: next === null && !blocks.some(({ cut }) => cut) ? blocks : [] };
 }
-function undoing(file: string, since: string, edits: readonly NoteEdit[], written: string, key: string): Undo {
+async function stoodAs(caller: Speaker, file: string, since: string, back: readonly NoteEdit[]): Promise<Stood | null> {
+  const [only, more] = back;
+  if (!only?.at || more) return null;
+  try {
+    const { version, blocks } = await wholeOf(caller, file), own = await reading(caller, file, only.at, since);
+    const from = own ? blocks.findIndex(({ at }) => at === own.parts[0]!.at) : -1;
+    return version === since && from >= 0 ? { texts: own!.parts.map(({ text }) => text), ...around(blocks, from, own!.parts.length) } : null;
+  } catch (error) { if (error instanceof Refusal) return null; throw error; }
+}
+/** Its blocks in a note that has changed: each whole as it was written, together nowhere else, and still beside a block that stood beside them. */
+function foundAgain({ texts, before, after }: Stood, blocks: readonly Block[]): readonly Block[] | null {
+  const [from, more] = blocks.flatMap((_, at) => texts.every((text, i) => blocks[at + i]?.text === text) ? [at] : []);
+  if (from === undefined || more !== undefined) return null;
+  const now = around(blocks, from, texts.length);
+  return now.before === before || now.after === after ? blocks.slice(from, from + texts.length) : null;
+}
+function undoing(file: string, since: string, back: readonly NoteEdit[], stood: Stood | null, key: string): Undo {
   return async (caller, how) => {
-    const back = (since: string, edits: readonly NoteEdit[]) => caller.call(patchNote, { file, since, edits: [...edits], ..."dry" in how ? { dryRun: true } : { key } });
+    const patch = (since: string, edits: readonly NoteEdit[]) => caller.call(patchNote, { file, since, edits: [...edits], ..."dry" in how ? { dryRun: true } : { key } });
     try {
-      try { return await back(since, edits); } catch (error) {
-        const again = error instanceof Refusal && sameBlocks(edits, error, written);
-        if (!again) throw error;
-        return await back(again.since, again.edits);
-      }
+      const { version, blocks } = await wholeOf(caller, file);
+      if (version === since) return await patch(since, back);
+      const own = stood && foundAgain(stood, blocks);
+      if (!own) throw new Refusal("changed", stays);
+      return await patch(version, own.map(({ at }, i) => i || back[0]!.do === "remove" ? { do: "remove", at } : { ...back[0]!, at }));
     } catch (error) { throw inWords(error, stays); }
   };
 }
@@ -143,12 +158,12 @@ export function noteWay(to: NotePlacement, text: string, key: string): Way | nul
     },
     async put(run, pause) {
       try {
-        const { out } = await run.call(patchNote, input), { version, back } = out;
+        const { out } = await run.call(patchNote, input), { version, back } = out, stood = await stoodAs(run, file, version, back);
         for (let tries = 1; !out.saved && !await isSaved(run, file, out, text); tries++) {
           if (tries === SAVES || run.signal.aborted) throw new Refusal("uncertain", unsaved);
           await pause();
         }
-        return { answer, undo: undoing(file, version, back, text, `${key}/undo`) };
+        return { answer, undo: undoing(file, version, back, stood, `${key}/undo`) };
       } catch (error) { throw inWords(error); }
     },
   };

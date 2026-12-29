@@ -88,13 +88,13 @@ export class Runs {
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer }: Of<typeof moveRequest.input>): void {
+  move(tx: Tx, { request, run, to, why, answer }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
-    if (!isActive(row.state) && to === "failed") return;
+    if (!isActive(row.state) && to === "failed") return [];
     if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
     tx.change(requests, request, to === "publishing" ? { state: to } : { state: to, why, answer });
-    if (to !== "publishing") trim(tx);
+    return to === "publishing" ? [] : trim(tx);
   }
 
   async #move({ request, run }: Pick<Run, "request" | "run">, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
