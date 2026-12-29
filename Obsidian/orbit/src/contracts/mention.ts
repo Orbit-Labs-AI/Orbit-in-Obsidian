@@ -62,7 +62,13 @@ export interface NewRequest { readonly ask: Ask; readonly until: string }
 
 export type CannotAsk = "off" | "no-home" | "left" | "not-trusted" | "rule" | "limit" | "loop" | "unavailable" | "reused" | "over" | "too-long" | "ask-first";
 
-export interface Offer {
+export interface Runs {
+  readonly model: string;
+  readonly thinking: string | null;
+  readonly account: string;
+  readonly destination: string;
+}
+export interface Offer extends Runs {
   readonly device: string | null;
   readonly pays: string;
   readonly stays: "device" | "workspace";
@@ -72,6 +78,8 @@ export interface Offer {
 export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk; readonly says?: Words };
 
 export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
+/** What stands in the lines above a box at one moment, by agent and wish. The press takes it along, so that nothing runs on what came later. */
+export type TermsShown = ReadonlyMap<string, Runs | Extract<Offered, { readonly cannot: CannotAsk }> | null>;
 
 export type Known = "here" | "never" | "unsure";
 
@@ -158,6 +166,7 @@ export interface Picked extends Span { readonly trigger: string; readonly value:
 export type Taken = Target | { readonly to: "file"; readonly path: string };
 export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
 export const noWish: Wish = { model: null, thinking: null };
+const isWish = ({ model, thinking }: Wish): boolean => model !== null || thinking !== null;
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -219,7 +228,7 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
     if (choice && (choice.target.to !== "agent" || !choice.ask)) continue;
     if (choice?.target.to !== "agent") { lost.push({ pick, who: null }); continue; }
     const { person, agent } = choice.target, who = addressKey(choice.target);
-    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: choice.wish });
+    if (!lapsed.includes(pick) && stands(pick, { person, agent }, syntax)) to.set(who, { agent: { person, agent }, wish: isWish(choice.wish) ? choice.wish : to.get(who)?.wish ?? choice.wish });
     else lost.push({ pick, who });
   }
   const dropped = lost.filter(({ who }) => who === null || !to.has(who)).map(({ pick }) => pick);
@@ -261,11 +270,13 @@ export interface Send extends Instruction {
   readonly at: string;
   readonly signal?: AbortSignal;
   readonly press?: Gesture | undefined;
+  /** `terms()` of the asker, called in the event of the press, before anything is awaited. */
+  readonly terms: TermsShown;
   leave(): Promise<unknown>;
 }
 
 export interface Stopped {
-  readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "other-person" | "not-shared" | "unusable" | CannotAsk;
+  readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "terms" | "other-person" | "not-shared" | "unusable" | CannotAsk;
   readonly to?: Ask["to"];
   readonly dropped?: Chosen["dropped"];
   readonly says?: Words | undefined;
@@ -276,8 +287,11 @@ export interface Outcome { readonly asked: readonly RequestKey[]; readonly open:
 export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[]; readonly why: Unasked | Stopped | null }
 
 export interface Asker {
+  terms(): TermsShown;
+  /** Draws what these requests would run on, as above Send. Whoever offers to ask later stands it beside that offer. */
+  line(asks: readonly Ask[], place: HTMLElement): () => void;
   send(from: Send): Promise<Outcome | Stopped>;
-  again(key: string, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
+  again(key: string, terms: TermsShown, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
 }
@@ -296,6 +310,7 @@ export const stops = {
   "other-person": { zh: "这属于另一个人，没有发给 Agent", en: "This belongs to another person; nothing was sent to the agent" },
   "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发给它", en: "This agent may not read the passage; nothing was sent to it" },
   unusable: { zh: "无法请求这个 Agent，没有发给它", en: "This agent can’t be asked; nothing was sent to it" },
+  terms: { zh: "按下时还没有显示当前的模型、账号和去向，所以没有发送。请看过后再发送", en: "The present model, account and destination weren’t shown yet when you pressed, so nothing was sent. Look at them, then send again" },
 } as const satisfies Record<Exclude<Stopped["stopped"], CannotAsk | "no" | "closed">, Words>;
 
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
@@ -328,6 +343,15 @@ export const sendings = collection({
   place: "device",
   key: { key: sendingKey },
   fields: { asks: allAsked, source: maybe(text<Key>(400)), at: text(40), until: text(40) },
+});
+
+export const putAway = collection({
+  id: "mention.put-away",
+  feature: "mention.ask-here",
+  name: { zh: "在笔记里收起的请求", en: "Requests put away in a note" },
+  place: "device",
+  key: { request: key("request") },
+  fields: { at: text(40) },
 });
 
 export const refusals = {
@@ -371,12 +395,24 @@ export const settleSending = operation({
   refuses: { open: refusals.open, "other-person": refusals["other-person"] },
 });
 
+export const putAwayRequest = operation({
+  id: "mention.put-away-request",
+  feature: "mention.ask-here",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "收起笔记里的请求", en: "Put a request away in its note" },
+  what: { zh: "一个已经结束的请求不再显示在它的笔记里；保留的回答仍在这台设备上。", en: "A request that has ended is no longer shown in its note; an answer that was kept stays on this device." },
+  input: shape({ request: key("request"), at: text(40) }),
+  writes: [writes(putAway, { create: true })],
+});
+
 export const mentionModule = contract({
   id: "mention",
   name: { zh: "提及", en: "Mention" },
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
-  collections: [sendings],
-  operations: { settleSending, storeSending },
+  collections: [putAway, sendings],
+  operations: { putAwayRequest, settleSending, storeSending },
   points: [asking],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),

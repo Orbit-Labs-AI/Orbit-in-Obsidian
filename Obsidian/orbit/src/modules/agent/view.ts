@@ -5,7 +5,7 @@ import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, type Child, type From, type Host, type Life, type Surface, type Words,
+  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
 import { compare, drawPieces, type Compared } from "./compare.ts";
 
@@ -26,6 +26,8 @@ const words = {
   unreadOne: ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"],
   unread: ["有 {n} 条更新的回复没有读到", "{n} newer replies weren’t read"],
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
+  copy: ["复制回答", "Copy the answer"],
+  copied: ["回答已复制", "Answer copied"],
   drop: ["丢弃", "Throw it away"],
   part: ["已写出的部分", "What was written so far"],
   late: ["这个回答已不能撤销：它或前后的文字后来有过修改，或者请求已经太早。现有内容保持不变", "This answer can’t be taken back any more: it or the text around it was changed since, or the request is too old. Everything stays as it is"],
@@ -72,7 +74,7 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 };
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
-function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
+function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
   const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const ids = derived(() => found.value.map(({ request }) => request).join(" "));
@@ -144,6 +146,10 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
           if (press.does === "place") return stay.call(placeAnswer, { request, seen: press.seen }, { press: by });
           reviewed.set(request, press.seen);
           return look(request);
+        }) }),
+        h(Button, { key: "copy", icon: "copy", label: words.copy, onPress: act(request, async () => {
+          await ground.host.home.win.peek().navigator.clipboard.writeText(text);
+          toast(ground, { key: `copy ${request}`, text: words.copied });
         }) }),
         h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
     ];

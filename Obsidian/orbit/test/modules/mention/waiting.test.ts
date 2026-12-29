@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cannot } from "../../../src/contracts/agent.ts";
-import { viewAnswer } from "../../../src/contracts/answer.ts";
+import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { mentionModule, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
+import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
 import { offer, type Gesture, type Point } from "../../../src/kernel/index.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -24,7 +24,7 @@ class Open extends Desk {
   picks: PickedItem[] = [];
   panels: readonly NotePanelSpec[] = [];
   readonly #nth = new Map<number, number>();
-  refreshed = 0;
+  refreshed = 0; unwatch = (): void => {};
   pressed = 0;
   list!: TriggerCode<Row>;
   constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }) {
@@ -47,7 +47,7 @@ class Open extends Desk {
     await super.open();
     this.notes.open(NOTE);
     this.list = await this.given(triggers as Point<any, TriggerCode<Row>>);
-    (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", set: panels => { this.panels = panels; } });
+    this.unwatch = (await this.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p1", mode: "live", set: panels => { this.panels = panels; } });
     await this.pass();
     return this;
   }
@@ -72,13 +72,13 @@ class Open extends Desk {
     this.list.onPicks!({ where: "note", note: NOTE, pane: "p1", picks: why === "closed" ? [] : this.picks, why, refresh: () => { this.refreshed++; } });
     if (why !== "closed") void this.waiting;
   }
-  async pick(id = "a", nth = 0): Promise<PickedItem> {
+  async pick(id = "a", nth = 0, isRested = true): Promise<PickedItem> {
     const [row] = await this.list.find({ query: "", note: NOTE, where: "note", sends: false, inside: [], signal: new AbortController().signal }) as readonly Row[];
     let from = this.text.indexOf(NAME);
     while (nth--) from = this.text.indexOf(NAME, from + 1);
     const pick = { id, trigger: TRIGGER, value: this.list.value!(row!)!, text: NAME, from, to: from + NAME.length };
     this.#nth.set(this.text.slice(0, from).split(NAME).length - 1, this.picks.push(pick) - 1);
-    this.hear("picked");
+    this.hear("picked"); if (isRested) await this.pass();
     return pick;
   }
   type(was: string, now: string): void {
@@ -121,6 +121,57 @@ test("Mod+Enter asks once about the paragraph as it stands, and the answer stand
   assert.deepEqual([ask!.about[0].on.to, ask!.about[0].words, ask!.about.length], ["place", now, 1]);
   assert.equal(note.text, around(`${now}\n\n${TEXT}`));
   assert.deepEqual([note.waiting, note.stored(), [...note.rows()].map(({ state }) => state)], [[], 0, ["answered"]]);
+});
+
+test("a press before the box below shows the terms asks nobody, whatever another box has shown; the next press does", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const note = await new Open(around(`${NAME} first?\n\n${NAME} second?`)).open();
+  await note.pick("a");
+  const { from } = await note.pick("b", 1, false);
+  await note.press(from, "button");
+  assert.deepEqual([note.asked.length, note.stored(), note.waiting], [0, 0, ["a", "b"]]);
+  await note.press(note.picks[1]!.from, "button");
+  assert.deepEqual([note.asked.map(({ words }) => words), note.waiting], [[`${NAME} second?`], ["a"]]);
+});
+
+test("the box stands while the question is still being typed, so one press right after the last letter asks", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open(around(NAME)).open(), { from } = await note.pick("a", 0, false);
+  for (const letter of " why?") { await note.pass(100); note.type(NAME, NAME + letter); }
+  assert.equal(note.panels.length, 1);
+  await note.press(from);
+  assert.equal(note.asked.length, 1);
+});
+
+test("a model that the box shows holds for each name of the agent, also when the first one is deleted and the press comes before the next look", { tags: ["mention.ask-here", "mention.wish"] }, async () => {
+  const note = await new Open(around(`${NAME} and ${NAME} why?`)).open(), { terms } = note.program;
+  note.program.terms = async (request, as) => ({ ...await terms(request, as), model: request.ask.wish.model ?? "small-1" });
+  const first = await note.pick("a");
+  note.picks[0] = { ...first, value: JSON.stringify({ ...JSON.parse(first.value), wish: { model: "large-1", thinking: null } }) };
+  await note.pick("b", 1);
+  const pane = note.notes.panes(NOTE)[0]!, from = pane.text.indexOf(NAME);
+  pane.type({ from, to: from + `${NAME} and `.length, insert: "" });
+  note.picks = [{ ...note.picks[1]!, from, to: from + NAME.length }];
+  note.hear();
+  await note.press(from);
+  assert.deepEqual(note.program.runs.map(({ terms }) => terms.model), ["large-1"]);
+});
+
+test("a box that is attached anew has shown nothing yet", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open().open(), { from } = await note.pick(), panels = await note.given(notePanels as Point<any, NotePanelsCode>);
+  note.unwatch();
+  note.unwatch = panels.watch({ note: NOTE, pane: "p1", mode: "live", set: all => { note.panels = all; } });
+  await note.press(from);
+  assert.equal(note.asked.length, 0);
+  await note.press(from);
+  assert.equal(note.asked.length, 1);
+});
+
+test("terms that changed since the box was drawn ask nobody until they were shown", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const note = await new Open().open(), { from } = await note.pick(), { terms } = note.program;
+  note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+  await note.press(from);
+  assert.deepEqual([note.asked.length, note.waiting], [0, ["a"]]);
+  await note.press(from);
+  assert.deepEqual([note.asked.length, note.program.runs[0]!.terms.account], [1, "account-2"]);
 });
 
 test("one press asks for the names of its own paragraph only, and one agent once", { tags: ["mention.ask-here"] }, async () => {
@@ -173,6 +224,7 @@ test("what the page does by itself is no click: nothing is asked, the reason sta
   const note = await new Open().open(), { from } = await note.pick();
   await note.press(from, "button", "made up");
   assert.deepEqual([note.asked.length, note.waiting, note.panels.length, note.stored()], [0, ["a"], 1, 0]);
+  assert.deepEqual([note.rows().length, [...note.orbit.me.all(registeredFiles)].length], [0, 0]);
   await note.press(from);
   assert.deepEqual([note.asked.length, note.waiting, note.panels.length], [1, [], 1]);
 });
@@ -227,6 +279,8 @@ test("a name that was taken out of the request is only named, and one with anoth
   assert.equal(note.asked.length, 0);
   choose({ wish: { model: "small-1", thinking: null } });
   await note.press(pick.from);
+  assert.equal(note.asked.length, 0, "the box still showed the old choice");
+  await note.press(pick.from);
   assert.deepEqual(note.asked.map(({ wish }) => wish.model), ["small-1"]);
 });
 
@@ -237,4 +291,124 @@ test("in a team a note without a lasting key is refused before anything is writt
   await note.soon(note.orbit.me.call(ensureFile, { path: NOTE }));
   await note.press(from);
   assert.equal(note.asked.length, 1);
+});
+
+/** Asks, and answers only when `go` is called. */
+async function working(note: Open): Promise<{ readonly from: number; go(): Promise<void> }> {
+  const go = Promise.withResolvers<void>(), { from } = await note.pick();
+  note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); await go.promise; return note.end(draft); };
+  await note.press(from);
+  return { from, go: async () => { go.resolve(); await note.pass(); } };
+}
+const cut = async (note: Open, was: string, now = ""): Promise<void> => {
+  const pane = note.notes.panes(NOTE)[0]!, from = pane.text.indexOf(was);
+  pane.type({ from, to: from + was.length, insert: now });
+  note.picks = [];
+  note.hear();
+  await note.pass();
+};
+const boxes = (note: Open): readonly (readonly [string, string])[] => note.panels.map(({ id, at }) => [id, note.text.slice(0, at).split("\n").at(-1)!]);
+
+test("a request whose paragraph or name is cut keeps one box in the note, where it stood, with the answer that could not be written", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  for (const [was, left] of [[`${ASK}\n\n`, around("").replace("\n\n\n\n", "\n\n")], [`${NAME} `, around("how many boats pay?")]] as const) {
+    const note = await new Open().open(), { go } = await working(note);
+    assert.deepEqual(boxes(note), [["a", NAME]]);
+    await cut(note, was);
+    assert.deepEqual([boxes(note), note.rows().map(({ state }) => state)], [[["left", "Twelve boats lie here."]], ["working"]]);
+    await cut(note, "# Harbour\n", "# Harbour\n\nAbove it.\n");
+    await go();
+    assert.equal(note.text, left.replace("# Harbour\n", "# Harbour\n\nAbove it.\n"));
+    assert.deepEqual([boxes(note), note.rows().map(({ why }) => why)], [[["left", "Twelve boats lie here."]], ["not-placed"]]);
+    const { request } = note.rows()[0]!, { out } = await note.soon(note.orbit.me.call(viewAnswer, { request }));
+    assert.equal(out.text, TEXT);
+  }
+});
+
+test("that box is there again after the note was closed and after a restart, until the answer is thrown away", { tags: ["mention.ask-here", "agent.answer-in-note"] }, async () => {
+  const note = await new Open().open(), { go } = await working(note);
+  await cut(note, `${ASK}\n\n`);
+  note.unwatch();
+  note.panels = [];
+  await go();
+  assert.deepEqual(note.panels, []);
+  await note.device.close();
+  await note.open();
+  assert.deepEqual(note.panels.map(({ id }) => id), ["left"]);
+  const { request, $: { revision } } = [...note.orbit.me.all(answers)][0]!;
+  await note.soon(note.orbit.me.call(dropAnswer, { request }, { expect: revision }));
+  await note.pass();
+  assert.deepEqual(note.panels, []);
+  await note.device.close();
+  await note.open();
+  assert.deepEqual(note.panels, []);
+});
+
+test("an end without an answer is told too, also after a restart, until it is put away; an answer in its place needs no box", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
+  const failed = await new Open().open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
+  failed.program.work = () => end.promise;
+  await failed.press(from);
+  await cut(failed, `${ASK}\n\n`);
+  end.resolve("model");
+  await failed.pass();
+  assert.deepEqual([failed.panels.map(({ id }) => id), failed.rows().map(({ why }) => why)], [["left"], ["model"]]);
+  await failed.device.close();
+  await failed.open();
+  assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
+  await failed.soon(failed.orbit.me.call(putAwayRequest, { request: failed.rows()[0]!.request, at: "2026-12-29T00:00:00.000Z" }));
+  await failed.pass();
+  assert.deepEqual(failed.panels, []);
+  await failed.device.close();
+  await failed.open();
+  assert.deepEqual(failed.panels, []);
+
+  const answered = await new Open().open(), { go } = await working(answered);
+  answered.hear("closed");
+  answered.unwatch();
+  answered.picks = [];
+  await answered.device.close();
+  await answered.open();
+  assert.deepEqual([answered.rows().map(({ why }) => why), answered.panels.map(({ id }) => id)], [["interrupted"], ["left"]]);
+  await go();
+  const calm = await new Open().open();
+  await calm.press((await calm.pick()).from);
+  await cut(calm, `${ASK}\n\n`);
+  assert.deepEqual([calm.rows().map(({ state }) => state), calm.panels], [["answered"], []]);
+});
+
+test("a second pane of the note shows no box while the question stands in the first", { tags: ["mention.ask-here"] }, async () => {
+  const note = await new Open().open(), { go } = await working(note);
+  let second: readonly NotePanelSpec[] = [];
+  const stop = (await note.given(notePanels as Point<any, NotePanelsCode>)).watch({ note: NOTE, pane: "p2", mode: "live", set: panels => { second = panels; } });
+  await note.pass();
+  assert.deepEqual(second, []);
+  await cut(note, `${ASK}\n\n`);
+  assert.deepEqual(second.map(({ id }) => id), ["left"]);
+  await go();
+  stop();
+});
+
+test("a pane that was closed is let go: nothing calls it any more, and no refresh is left", { tags: ["mention.ask-here"] }, async () => {
+  const { Waiting } = await import("../../../src/modules/mention/waiting.ts");
+  const note = await new Open().open(), set: number[] = [], timers = new Map<string, () => void>(), pick = await note.pick();
+  const followed = new Set<string>(), language = state<"en" | "zh">("en");
+  const waiting = new Waiting({
+    host: { language }, nameOf: () => ["a", "a"], report: (error: unknown) => { throw error; },
+    after: (_: number, key: string, run: () => void) => { timers.set(key, run); }, forget: (key: string) => { timers.delete(key); },
+    left: (path: string) => { followed.add(path); return () => { followed.delete(path); }; },
+  } as unknown as ConstructorParameters<typeof Waiting>[0]);
+  let calls = 0, reads = 0;
+  for (const early of [false, true]) for (const pane of ["one", "two"]) {
+    const unwatch = waiting.panels.watch({ pane, note: NOTE, mode: "live", set: () => { set.push(1); } });
+    const hear = (why: "picked" | "closed"): void => waiting.code.onPicks({ pane, note: NOTE, where: "note", why, picks: why === "closed" ? [] : [pick], refresh: () => { calls++; } });
+    hear("picked");
+    waiting.code.waiting({ pane, note: NOTE, pick, paragraph: { from: 0, to: 0, text: "" }, text: () => { reads++; return note.text; } });
+    assert.equal(timers.size, 2, "one draws the box at once, one after the typing rests");
+    if (early) unwatch();
+    hear("closed");
+    if (!early) unwatch();
+    assert.deepEqual([timers.size, followed.size], [0, 0]);
+  }
+  reads = 0;
+  waiting.again();
+  assert.deepEqual([calls, reads, set], [0, 0, []]);
 });
