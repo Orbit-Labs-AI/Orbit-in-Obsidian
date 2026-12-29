@@ -10,9 +10,12 @@ import {
 } from "../../../src/contracts/review.ts";
 import {
   agentEntry, contract, implement, undo, updateSettings,
-  type AgentEntry, type Module, type Of, type Operation, type Options, type Setup, type Speaker,
+  type AgentEntry, type Context, type Module, type Of, type Operation, type Options, type Setup, type Speaker,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { reviewFor } from "../../../src/modules/review/index.ts";
+import { remember } from "../../../src/modules/review/seen.ts";
+import { screens } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
@@ -31,8 +34,21 @@ function desk(t: TestContext, text = first) {
       return {};
     }) }) };
     const { when: _when, ...both } = review.of;
+    let context!: Context;
+    const members = [alice, bob].map(key => ({ key, name: key, ids: [key], also: [], left: false }));
+    const pane: { text: string | null } = { text: null };
     const parts = modules.filter(m => m.of.id !== "document" && m.of.id !== "tool")
-      .map(m => m === review && mode !== "solo" ? { ...m, of: both } : m);
+      .map((m): Module => m !== review || mode === "solo" ? m : {
+        of: both, load: async () => ({ default: (ctx, caller) => {
+          context = Object.create(ctx, {
+            has: { value: (service: typeof screens) => service === screens || ctx.has(service) },
+            use: { value: (service: typeof screens) => service !== screens ? ctx.use(service) : {
+              notes: { text: async () => pane.text }, stay: () => device.orbit.me,
+            } },
+          }) as Context;
+          return reviewFor(() => members)(context, caller);
+        } }),
+      });
     const device = new VaultDevice(world, [...parts, tool], person);
     const setup = device.setup.bind(device);
     if (mode !== "solo") device.setup = (): Setup => ({ ...setup(), workspace: { kind: "team", name: "Press" } });
@@ -61,7 +77,7 @@ function desk(t: TestContext, text = first) {
       return call(submitReview, input);
     };
     return {
-      device, call, policy, run, ask, get orbit() { return orbit; }, get entry() { return entry; },
+      device, call, policy, run, ask, pane, get context() { return context; }, get orbit() { return orbit; }, get entry() { return entry; },
       check: async (withText = false) => (await call(checkReview, { path, withText })).out,
       restart: async () => { await device.close(); orbit = await start(); },
     };
@@ -138,7 +154,8 @@ test("a list cannot silently approve an unseen or changed note; a press waits on
   await meet(a, b);
   await assert.rejects(b.call(approveReview, { path }), { code: "unseen" });
   await assert.rejects(world.finish(b.run().call(keepSeen, { file, version })));
-  await a.call(keepSeen, { file, version });
+  await assert.rejects(a.call(keepSeen, { file, version }), { code: "unseen" });
+  await world.finish(remember(a.context, file, version));
   await meet(a, b);
   for (const d of [a, b]) {
     const row = (await d.call(listReviews, {})).out.reviews.find(one => one.file === file)!;
@@ -147,6 +164,7 @@ test("a list cannot silently approve an unseen or changed note; a press waits on
   a.device.vault.seed(path, second, 1000);
   await assert.rejects(a.call(approveReview, { path }), { code: "changed" });
   const edit = { path, version: versionOf(second) };
+  b.pane.text = second;
   const before = world.now;
   await assert.rejects(b.call(approveReview, edit), { code: "unsaved" });
   assert.ok(world.now - before >= 5_000 && world.now - before < 6_000);
@@ -156,9 +174,12 @@ test("a list cannot silently approve an unseen or changed note; a press waits on
 });
 
 test("the publishing check fails closed for mismatched archived words, unreadable files and an old answer with no version", { tags: ["review.check"] }, async t => {
-  const { open } = desk(t), a = await open(alice);
-  const { out: { version, review } } = await a.ask([alice]);
+  const { open, meet, world } = desk(t), a = await open(alice), b = await open(bob);
+  const { out: { version, review } } = await a.ask([alice, bob], "every");
   await a.call(approveReview, { path, version });
+  await meet(a, b);
+  await b.call(approveReview, { path, version });
+  await meet(b, a);
   await a.restart();
   assert.equal((await a.check()).approved, true);
   const archive = a.orbit.store.archive, { text, texts } = archive;
@@ -172,10 +193,17 @@ test("the publishing check fails closed for mismatched archived words, unreadabl
   assert.equal((await a.check()).approved, false, "equal size and modification time");
   a.device.vault.seed(path, first, 1000);
   const failed = t.mock.method(a.device.vault.service, "read", async () => { throw new Error("offline"); });
-  assert.equal((await a.check()).approved, false, "the last good result must not survive a failed read");
+  const approved = await a.check().then(now => now.approved, error => { assert.ok(error instanceof Error); return false; });
+  assert.equal(approved, false, "the last good result must not survive a failed read");
   failed.mock.restore();
-  const row = a.orbit.me.get(reviews, review)!;
-  a.orbit.store.table(reviews).rows.get(review)!.shown = { ...row, decisions: row.decisions.map(d => ({ ...d, version: "" })) };
+  const older = b.orbit.me.get(reviews, review)!.decisions.find(d => d.by === bob)!;
+  await world.finish(b.orbit.store.commit({
+    by: { person: bob }, via: "window", op: approveReview.id,
+    do: [b.orbit.store.table(reviews).change(review, { ["decisions/" + older.id]: { ...older, version: "" } })],
+  }));
+  await meet(b, a);
+  await a.restart();
+  assert.equal(a.orbit.me.get(reviews, review)!.decisions.find(d => d.by === bob)!.version, "");
   assert.equal((await a.check()).approved, false, "an unversioned legacy answer");
 });
 
@@ -197,9 +225,15 @@ test("a change of sharing policy covers paths, registered files and kept answers
   assert.equal((await a.check(true)).answeredText, first);
   await a.policy("Plans");
   const blocked = vault.counts.reads;
+  const disclosed: string[] = [];
   for (const who of [other, a.run("comment:shared")]) {
     const absent = await check(who, { path: "Plans/Missing.md" });
-    for (const target of [{ path }, { file }, { review }]) assert.deepEqual(await check(who, target), absent);
+    for (const target of [{ path }, { file }, { review }]) {
+      const found = await check(who, target);
+      if (JSON.stringify(found) !== JSON.stringify(absent)) disclosed.push(
+        [who.by.agent ? "shared run" : "colleague", Object.keys(target)[0], found.includes(first) ? "text" : "status"].join(": "),
+      );
+    }
   }
   assert.equal(vault.counts.reads, blocked);
   const owner = a.run();
@@ -209,6 +243,7 @@ test("a change of sharing policy covers paths, registered files and kept answers
   assert.equal(a.entry.drew(owner), true);
   vault.seed("Public.md", "public");
   await assert.rejects(world.finish(owner.call(ensureFile, { path: "Public.md" })), { code: "private" });
+  assert.deepEqual(disclosed, []);
 });
 
 test("only remarks by this reviewer in this round replace a reason, and revising preserves the day and people", { tags: ["review.changes", "review.revised"] }, async t => {
@@ -242,19 +277,23 @@ test("independent asks converge; a late approval cannot reinstate a withdrawn ro
   }
   const asker = (await a.check()).askedBy!.person === alice ? a : b;
   const reader = asker === a ? b : a;
-  await asker.call(giveBackReview, { path, note: "I wrote the draft." });
+  const step = async (action: string, work: Promise<unknown>) => {
+    try { await work; }
+    catch (cause) { throw new Error(action + " after concurrent requests", { cause }); }
+  };
+  await step("give back", asker.call(giveBackReview, { path, note: "I wrote the draft." }));
   await meet(asker, reader);
   const waiting = await reader.check();
   assert.deepEqual([waiting.round, waiting.turn], [1, [reader.device.person]]);
-  await reader.call(approveReview, { path, version });
-  await asker.call(withdrawReview, { path });
+  await step("approve", reader.call(approveReview, { path, version }));
+  await step("withdraw", asker.call(withdrawReview, { path }));
   await meet(asker, reader);
   for (const d of [a, b]) {
     await d.restart();
     const row = await d.check();
     assert.deepEqual([row.state, row.approved, row.turn], ["withdrawn", false, []]);
   }
-  await asker.ask([reader.device.person]);
+  await step("ask again", asker.ask([reader.device.person]));
   await meet(asker, reader);
   const fresh = await reader.check();
   assert.deepEqual([fresh.round, fresh.approved, fresh.turn], [3, false, [reader.device.person]]);
