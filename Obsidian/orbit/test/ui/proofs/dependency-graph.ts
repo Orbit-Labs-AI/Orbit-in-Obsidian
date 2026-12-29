@@ -147,6 +147,8 @@ export const dependencyGraph: readonly Proof[] = [
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
     assert.deepEqual(await narrow(), [true, true, true]);
+    await press(screen, leads("ended"));
+    assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);
     assert.deepEqual(await narrow(), [false, false, true]);
     await screen.run(() => { orbit.settings.size.value = "20"; });
@@ -298,6 +300,19 @@ export const dependencyGraph: readonly Proof[] = [
     assert.ok(now[0] === "U-006" && now[1]! > before[1]!, `from ${before} to ${now}`);
     await swipe(300, 600);
     assert.ok((await last())[1]! < now[1]!);
+  } },
+  { name: "by finger the first tap on a card chooses it and one on the name of the chosen one opens it, and whatever can be pressed is 44 px high", async run({ screen }) {
+    await open(screen, 820, { map: "looped", ties: true });
+    await screen.size(820, 900, true);
+    await screen.rest(150);
+    const tap = async (at: string) => { const { x, y } = await screen.at(at); await screen.send("Input.synthesizeTapGesture", { x, y }); await screen.rest(150); };
+    const low = () => screen.run(root => [...document.querySelectorAll<HTMLElement>(`${root} [role="button"], ${root} button, ${root}-word, ${root}-explains ${root}-name`)].map(at => ({ says: at.textContent!.slice(0, 30), high: Math.max(...[...at.getClientRects()].map(box => box.height)) })).filter(({ high }) => high < 43.5).map(({ says, high }) => `${says}: ${Math.round(high)}`), root);
+    await tap(name("U-111"));
+    assert.deepEqual([await chosen(screen), await calls(screen), await low()], ["U-111", [], []]);
+    await tap(name("U-111"));
+    assert.deepEqual(await calls(screen), [["open", "U-111", false]]);
+    await tap(leads("faults"));
+    assert.deepEqual([await low(), await faults(screen)], [[], []]);
   } },
   { name: "one changed task redraws its card and nothing of any other, after one look at the layout", async run({ screen }) {
     await open(screen, 1300);

@@ -69,8 +69,8 @@ export const Told = component({
   };
   return ({ what }) => {
     const [label, says] = told(what), menu = what.is === "task" ? doing.menuOf(what.id) : null;
-    return createElement("aside", { ...at("explains"), "aria-label": ui.say(label), onKeyDown: (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); doing.close(); } } },
-      createElement("div", at("top"), createElement("h4", at("about"), what.is === "task" ? name(what.id) : ui.say(label)), createElement("div", at("close"), createElement(UnfoldingAction, { icon: "x", label: WORDS.close, words: "icon", toward: "start", onPress: doing.close }))),
+    return createElement("aside", { ...at("explains"), "aria-labelledby": ui.id("about"), onKeyDown: (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); doing.close(); } } },
+      createElement("div", at("top"), createElement("h4", { ...at("about"), id: ui.id("about") }, what.is === "task" ? name(what.id) : ui.say(label)), createElement("div", at("close"), createElement(UnfoldingAction, { icon: "x", label: WORDS.close, words: "icon", toward: "start", onPress: doing.close }))),
       createElement("div", at("told"), says as Child),
       menu && createElement("div", at("foot"), createElement(Button, { label: WORDS.actions, icon: "ellipsis", onPress: menu })));
   };

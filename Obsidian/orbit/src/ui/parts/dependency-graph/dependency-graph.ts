@@ -209,12 +209,14 @@ export const DependencyGraph = component({
   const doing: Doing = { at, here, chosen: current, widths: derived(() => tracks.value.css), near }, how = steady<How>(() => { const { name, title, sign, after, belongs, facts, unread, done, day } = props.value; return { name, title, sign, after, belongs, facts, unread, done, day }; });
   const isOn = (way: Way) => { const all = beside.value; return all && way.lines.some(({ from, to }) => all.has(from) && all.has(to)); };
 
+  /** A name fills most of its card and a finger doesn't aim: its first tap chooses, one on the name of the chosen card opens. */
+  const byFinger = () => ground.win.peek().matchMedia("(hover: none)").matches;
   const onClick = (event: MouseEvent) => {
     const target = event.target as Element, part = (name: string) => target.closest<HTMLElement>(`[data-${name}]`)?.dataset[name], beside = event.metaKey || event.ctrlKey, word = part("word"), into = part("into"), id = part("id");
     if (event.defaultPrevented || part("whole") !== undefined || !ground.win.peek().getSelection()?.isCollapsed) return;
     if (word !== undefined) reveal(Number(word));
     else if (into !== undefined) props.peek().onGoal(into);
-    else if (id !== undefined) { if (target.closest("[data-open]")) openIt(id, beside); else choose(id); }
+    else if (id !== undefined) { if (target.closest("[data-open]") && (current.peek() === id || !byFinger())) openIt(id, beside); else choose(id); }
   };
 
   /** The cards whose day contradicts another one, from now to the goal; each press leads to the next. */
@@ -257,7 +259,7 @@ export const DependencyGraph = component({
 
   return ({ map: given, empty, narrow }) => {
     const small = room.value > 0 && room.value < NARROW, what = given ? telling.value : null, { back, goals, loose } = props.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
-    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em`, "--orbit-high": `${high.value}px` } },
+    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
       !given ? createElement("div", at("empty"), drawCell(ui.say, empty)) : [
         createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: ui.id("label"), ...back !== undefined && { back: nameOf(back) }, others: goals.length > 1 || loose !== undefined && loose.count > 0, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
         small ? createElement("div", { ...at("rows"), key: "rows" }, ended(), narrow()) : createElement("div", {
