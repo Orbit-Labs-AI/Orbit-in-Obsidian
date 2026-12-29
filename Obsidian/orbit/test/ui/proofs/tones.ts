@@ -270,7 +270,7 @@ export const tones: readonly Proof[] = [
       stage.className = "orbit orbit-layer";
       stage.dataset.kind = "dialog";
       stage.style.cssText = "position:fixed;left:20px;top:20px;display:flex;gap:12px;padding:16px";
-      stage.innerHTML = '<button type="button" class="orbit orbit-button" data-tone="main">Create</button><div class="orbit-composer"><div class="orbit-composer-foot"><button type="button" class="mod-cta">Reply</button></div></div>';
+      stage.innerHTML = '<button type="button" class="orbit orbit-button" data-tone="main">Create</button><div class="orbit orbit-root"><div class="orbit-composer"><div class="orbit-composer-foot"><button type="button" class="mod-cta">Reply</button></div></div></div>';
       document.body.append(stage);
       const orbitMain = stage.querySelector<HTMLElement>('.orbit-button[data-tone="main"]')!;
       const composerMain = stage.querySelector<HTMLElement>(".orbit-composer button.mod-cta")!;
