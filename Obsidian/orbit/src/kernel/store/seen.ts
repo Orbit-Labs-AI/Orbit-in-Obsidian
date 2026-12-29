@@ -41,8 +41,13 @@ export class Seen {
 
   common(other: Seen): Seen {
     const both = new Seen();
-    for (const [writer, from, to] of this.runs()) for (const [name, start, end] of other.runs()) {
-      if (name === writer && Math.max(from, start) <= Math.min(to, end)) both.add(writer, Math.max(from, start), Math.min(to, end));
+    for (const [writer, mine] of this.#runs) {
+      const theirs = other.#runs.get(writer) ?? [];
+      for (let i = 0, j = 0; i < mine.length && j < theirs.length;) {
+        const from = Math.max(mine[i]!, theirs[j]!), to = Math.min(mine[i + 1]!, theirs[j + 1]!);
+        if (from <= to) both.add(writer, from, to);
+        if (mine[i + 1]! < theirs[j + 1]!) i += 2; else j += 2;
+      }
     }
     return both;
   }

@@ -1,6 +1,9 @@
 import { deepStrictEqual, equal, notEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { seenActs, type Card } from "../../../src/contracts/identity.ts";
+import { Seen } from "../../../src/kernel/index.ts";
 import { Judge } from "../../../src/modules/access/judge.ts";
+import * as rules from "../../../src/modules/identity/rules.ts";
 import { createHarness, orbit, type Seat } from "./exam-harness.ts";
 
 const { access: { localRights, places }, comment: { comments }, guardTeam: { approvedBuilds }, identity: { devices, known, removeDevice, unlinkRecords } } = orbit;
@@ -105,6 +108,26 @@ test("neither an unsigned file nor a leap in the numbers makes an act count that
     notEqual(seat.maint().maintained(stampOf(after)), true, seat.name);
   }
   deepStrictEqual(["After", "Unsigned", "Again", "Nobody"].map(path => ruleOf(cold, path)), [undefined, undefined, undefined, undefined], "a device that hears all of it at the end and in reverse");
+});
+
+test("a flood of acts neither keeps a stolen device from being removed nor pushes out what the team rests on", { tags: ["identity.devices"] }, async t => {
+  const { openSeat, trustMesh } = createHarness(t, "dev23-team");
+  const stolen = await openSeat("admin", "Admin-1"), mine = await openSeat("admin", "Admin-2");
+  await trustMesh(stolen, mine);
+  for (const path of ["Junk", "More", "Most"]) await rule(stolen, path);
+  await mine.receive(stolen.files());
+  const junk = new Set((await mine.store.teamActs()).map((act: any) => act.sum));
+  await stolen.handOver({ add: ["bob"] });
+  await mine.receive(stolen.files());
+  const acts = await mine.store.teamActs();
+  equal(junk.has(acts[0].sum), false, "the roster stands before the rules that were there first");
+
+  const me = { key: "k".repeat(43), device: "here", person: "ann" }, key = "s".repeat(43), card: Card = { n: 1, key, device: "gone", person: "ann", name: "Old", form: "computer", called: "", agents: [], knows: [], gone: [] };
+  const list = rules.begin(me, { name: "New", form: "computer", called: "Ann" }).set(key, { ...rules.blank(key, card), answer: "yes", whose: "ann" });
+  const gaps = Seen.from("run:" + Array.from({ length: 30_000 }, (_, i) => `${2 * i + 1}-${2 * i + 1}`).join(",")), sum = (i: number) => String(i).padStart(32, "0");
+  const named = rules.arrived(list, me, new Map(), key, gaps, Array.from({ length: 6_000 }, (_, i) => ({ key, device: "gone", person: "ann", sum: sum(i) })));
+  equal(seenActs.check(named).ok, true, "it can be written down");
+  deepStrictEqual([named.sums[0], named.sums.length, Seen.from(named.acts).has("run.1"), Seen.from(named.acts).has("run.2")], [sum(0), 5_000, true, false]);
 });
 
 test("an agent has none of its maintainer's rights over folders, notes and what the team does with them", { tags: ["access.check"] }, () => {
