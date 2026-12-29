@@ -9,7 +9,7 @@ import { identityChanged, identityReads, thisDevice, type IdentityReads, type Si
 import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { implement, Refusal, type Context, type Speaker } from "../../kernel/index.ts";
 import { showProblems, underComment } from "./view.ts";
-import { choiceOf, decided, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
+import { choiceOf, decided, fits, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
 
 type Reason = NonNullable<Letter["why"]>;
 const now = (context: Context) => new Date(context.now()).toISOString();
@@ -40,12 +40,21 @@ export default implement(deliveryModule, context => {
     try { await caller.call(remember, { id }); } finally { pending.delete(id); }
   };
   const rememberHere = (caller: Speaker, message: Letter) => record(caller, idOf(message), message);
+  const unfit = new Set<string>();
   const post = async (caller: Speaker, message: Letter) => {
     const id = idOf(message);
     if (!host || !identity?.isHere(message) || message.by.person !== context.me) return;
     if (message.state === "sent") {
       const ask = restore(context, message.route);
       if (!ask || ask === "changed") return;
+    }
+    if (!fits(message)) {
+      outbox.delete(id);
+      if (!unfit.has(id)) {
+        unfit.add(id);
+        context.work.once("delivery:too-long", "now", () => { throw cannot("too-long"); });
+      }
+      return;
     }
     const proof = await host.sign("delivery", JSON.stringify(message));
     if (proof.key !== message.key || !identity.isHere(message)) return;
@@ -235,9 +244,13 @@ export default implement(deliveryModule, context => {
         const route: Route = {
           request: ask.request, digest: ask.digest, until, comment: source(ask), picked: !!ask.wish.at, from: me(),
           to: { ...to, person: place.person, agent: place.agent },
+          ...(ask.wish.model !== null && { model: ask.wish.model }),
+          ...(ask.wish.thinking !== null && { thinking: ask.wish.thinking }),
         };
         if (history(tx, ask.request, context.device).length) throw cannot("reused");
-        keep(tx, signAs(route, "sent", tx.now));
+        const sent = signAs(route, "sent", tx.now);
+        if (!fits(sent)) throw cannot("too-long");
+        keep(tx, sent);
         const payer = place.mine ? identity.here().called : identity.byline({ by: { person: place.person }, device: place.device }).name || place.on;
         return { device: place.device, key: to.key, payer, on: place.on, name: place.name, mine: place.mine };
       },
