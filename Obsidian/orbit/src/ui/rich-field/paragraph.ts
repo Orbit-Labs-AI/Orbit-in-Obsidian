@@ -1,6 +1,7 @@
 import type { EditorState, StateField, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { NotePaneId, NoteParagraph, NoteViewMode } from "../../contracts/editor.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { editorInfoField, editorLivePreviewField } from "./internals.ts";
 
 const MAX_PARAGRAPH_SCAN = 200;
@@ -58,11 +59,14 @@ export function paragraphAt(doc: Text, pos: number): NoteParagraph {
   }
   const from = doc.line(startLine).from;
   const to = doc.line(endLine).to;
-  return {
-    from,
-    to,
-    text: doc.sliceString(from, to),
-  };
+  const text = doc.sliceString(from, to);
+  if (startLine === endLine) return { from, to, text };
+  const tree = parse(text);
+  const offset = clamped - from;
+  const block = tree.blockAt(clamped === anchor.to ? offset - 1 : offset);
+  if (!block) return { from: anchor.from, to: anchor.to, text: anchor.text };
+  const span = tree.locate(block).own;
+  return { from: from + span.from, to: from + span.to, text: text.slice(span.from, span.to) };
 }
 
 export function isVimNormalMode(view: EditorView): boolean {

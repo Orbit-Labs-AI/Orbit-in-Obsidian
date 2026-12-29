@@ -595,6 +595,38 @@ for (const method of ["waiting", "onPicks"] as const) {
   });
 }
 
+for (const [source, accepts, end] of [
+  ["- @Ada here\n- Other", false, 1],
+  ["## @Ada here\nOther", false, 1],
+  ["1. @Ada here\n   - Other", false, 1],
+  ["@Ada here\nOther", true, 2],
+] as const) {
+  test(`Mod+Enter and the panel use the same Markdown block: ${JSON.stringify(source)}`, { tags: ["editor.submit-keys"] }, async () => {
+    const host = createNoteHost();
+    const runs: NotePickRun[] = [];
+    const trigger: Trigger<string> = { ...mention, act: run => { runs.push(run); } };
+    let panels!: NotePanelHost;
+    const contributor: ContributedNotePanels = {
+      id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
+    };
+    host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
+    const pane = new NotePaneHarness(source, host.extension);
+    const from = source.indexOf(ada.text);
+    pane.dispatch({ effects: addPicks.of([{ ...ada, from, to: from + ada.text.length }]), selection: { anchor: source.length } });
+    const key = () => new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS });
+    const other = key();
+    assert.equal(pane.fireDom("keydown", other), accepts);
+    assert.equal(other.defaultPrevented, accepts);
+    assert.equal(runs.length, Number(accepts));
+    panels.set([{ id: "box", at: from, pickId: ada.id, render() {} }]);
+    await flushMicrotasks();
+    assert.equal(pane.mountedWidgets.find(w => w.block)?.from, end === 1 ? source.indexOf("\n") + 1 : source.length);
+    pane.dispatch({ selection: { anchor: source.indexOf("\n") } });
+    assert.equal(pane.fireDom("keydown", key()), true, "end of the line with the pick");
+    pane.destroy();
+  });
+}
+
 test("moving the same file keeps the waiting name, and reusing its old path does not inherit it", { tags: ["editor.live-field"] }, async () => {
   const updates: PicksUpdate[] = [];
   const runs: string[] = [];

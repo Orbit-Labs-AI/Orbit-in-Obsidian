@@ -175,8 +175,11 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     for (const pick of sorted) {
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
-      const paragraph = paragraphFor(pick.from);
-      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({ note, pane, pick, paragraph, text: () => view.state.doc.toString() }));
+      const action = runtime.calls.run(trigger.id, "waiting", () => trigger.waiting?.({
+        note, pane, pick,
+        get paragraph() { return paragraphFor(pick.from); },
+        text: () => view.state.doc.toString(),
+      }));
       if (!action) continue;
       ranges.push(
         Decoration.widget({
