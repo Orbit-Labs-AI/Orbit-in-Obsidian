@@ -5,6 +5,7 @@ import type { Beside, DependencyGraphProps, Ties } from "../../causes.ts";
 import { component, derived, state, type Child, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { drawCell, entryProps, lastWord, type Row } from "../../entries.ts";
+import { hint } from "../../hint.ts";
 import { filling } from "../../filling.ts";
 import { Icon } from "../../icon.ts";
 import { long } from "../../long.ts";
@@ -23,8 +24,8 @@ import { endedWords, faultWords, Told, type Telling, type Tells } from "./told.t
 import { BESIDE, LANE, NARROW, layTracks, openColumns, type Track } from "./tracks.ts";
 import { waysOf, type Way } from "./ways.ts";
 
-const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300;
-const WORDS = { steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], now: ["现在可以开始", "Ready now"], hidden: ["其中有日期互相矛盾", "with dates that contradict each other"] } as const satisfies Record<string, Words>;
+const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 300, FEW_NAMES = 5;
+const WORDS = { steps: ["还有 {count}\u00a0步", "{count} more steps"], step: ["还有 1\u00a0步", "1 more step"], end: ["终点", "Goal"], others: ["，另有 {count} 项", " and {count} more"], now: ["现在可以开始", "Ready now"], hidden: ["其中有日期互相矛盾", "with dates that contradict each other"] } as const satisfies Record<string, Words>;
 const wordsOf = ({ steps }: { readonly steps: number }): Words => steps === 0 ? WORDS.end : steps === 1 ? WORDS.step : fill(WORDS.steps, { count: steps });
 /** About how wide a word for columns is, in letters, with the space around it. */
 const wideOf = (text: string) => [...text].reduce((sum, sign) => sum + (sign > "\u2e80" ? 1 : 0.55), 0) * 0.875 + 1;
@@ -209,6 +210,7 @@ export const DependencyGraph = component({
       let went = 0;
       return { move(dx, dy) { went = Math.abs(dx) > 2 * Math.abs(dy) ? dx : 0; }, drop() { if (Math.abs(went) > SWIPE_PX) turn(went < 0 ? 1 : -1); }, cancel() {} };
     });
+    hint(ground, life, element, { at: target => target.closest<HTMLElement>("[data-word]"), text: part => namesBehind(Number(part.dataset.word)) });
     life.own(attachTies({ ground, life, root: element, scroller: element, getTies: () => props.peek().ties }));
   };
   life.effect(() => {
@@ -241,6 +243,11 @@ export const DependencyGraph = component({
   });
 
   const nameOf = (id: string) => { const { name, other } = props.peek(), row = byId.peek().get(id); return row === undefined ? other(id).name : name(row); };
+  /** The word for columns without room says who stands there to whoever points at it. */
+  const namesBehind = (column: number) => {
+    const piece = sheet.peek().pieces.find(piece => piece.is === "word" && piece.items.some(item => item.column === column)), names = piece?.is === "word" ? piece.items.flatMap(item => item.is === "more" ? item.tasks : [item.task]).map(nameOf) : [], rest = names.length - FEW_NAMES;
+    return names.length ? names.slice(0, FEW_NAMES).map(name => say([`“${name}”`, `“${name}”`])).join(say(["、", ", "])) + (rest > 0 ? say(fill(WORDS.others, { count: rest })) : "") : null;
+  };
   /** What lies on the way of the chosen task, by the names of the cards. */
   const beside = derived(() => { const id = chosen.value; return id === null ? null : new Set([...props.value.near.value, id, goal.value]); });
   const near = derived(() => {

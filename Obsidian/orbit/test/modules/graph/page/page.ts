@@ -162,6 +162,19 @@ function makeMany(count: number): SeedData {
   };
 }
 
+/** One goal behind forty tasks with long names, several of which wait for the same two and are waited for by the same two. */
+function makeDense(): SeedData {
+  const names = ["核对潮汐表与实地记录的时间差", "把 28 个物种页的照片按换羽先后排好", "Confirm the printing schedule with the workshop in Nantong before the holidays", "整理勺嘴鹬和红颈滨鹬的环志编号", "补拍第三章缺少的飞行姿态"], steps = [6, 9, 9, 8, 7];
+  const id = (step: number, at: number) => `D-${step}${at}`, list: SeedRaw[] = [{ id: "D-goal", title: "长江口海岸候鸟手册第二版付印", status: "todo", project: "p1", due: "2027-03-01", estimate: 1, blockedBy: Array.from({ length: 7 }, (_, at) => id(4, at)) }];
+  steps.forEach((many, step) => {
+    for (let at = 0; at < many; at += 1) list.push({
+      id: id(step, at), title: `${names[(step + at) % names.length]}（${step + 1}-${at + 1}）`, status: step === 0 && at < 2 ? "in-progress" : "todo", project: "p1", estimate: 2,
+      ...step > 0 && { blockedBy: [...new Set([at % steps[step - 1]!, (at * 3 + 1) % steps[step - 1]!, ...at % 4 === 0 ? [(at + 4) % steps[step - 1]!] : []])].map(one => id(step - 1, one)) },
+    });
+  });
+  return { today: "2026-12-29", workspace: { name: "Dense", me: "me", solo: true }, people: [{ id: "me", name: "Me" }], agents: [], projects: [{ id: "p1", name: "候鸟手册" }], tasks: list };
+}
+
 async function seed(orbit: Orbit, data: SeedData, me: string): Promise<Map<string, TaskKey>> {
   const { me: caller } = orbit;
   const keys = new Map<string, TaskKey>();
@@ -277,7 +290,9 @@ export async function start() {
   await orbit.caughtUp();
 
   const kind = asked.get("data") ?? "ugly";
-  const data = kind === "loose"
+  const data = kind === "dense"
+    ? makeDense()
+    : kind === "loose"
     ? makeLoose()
     : kind === "contradictions"
       ? makeContradictions()
