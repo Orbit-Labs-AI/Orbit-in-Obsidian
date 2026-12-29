@@ -35,14 +35,14 @@ const WINDOWS_PROCESS_SCRIPT = [
   '  [pscustomobject]@{',
   '    pid = [int]$_.ProcessId',
   '    ppid = [int]$_.ParentProcessId',
-  '    cpuSeconds = [double](($_.KernelModeTime + $_.UserModeTime) / 10000000.0)',
+  '    cpuSeconds = ([double]$_.KernelModeTime + [double]$_.UserModeTime) / 10000000.0',
   '    rssBytes = [int64]$_.WorkingSetSize',
   '    command = [string]$_.CommandLine',
   '  }',
   '})',
-  'if ($rows.Count -eq 0) { "[]" } else { ConvertTo-Json -InputObject $rows -Compress }',
-].join('; ');
-const WINDOWS_PS_ARGS = Object.freeze(['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_SCRIPT]);
+  "if ($rows.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $rows -Compress }",
+].join('\n');
+export const WINDOWS_PS_ARGS = Object.freeze(['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PROCESS_SCRIPT, 'utf16le').toString('base64')]);
 const PROCESS_ROW = /^(\d+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(.*)$/;
 const OVERLAYS = '.modal-container, .menu, .suggestion-container, .orbit-ui-popover, .orbit-ui-overlay';
 const KIT_OVERLAYS_KEY = 'orbit.overlays.v1';

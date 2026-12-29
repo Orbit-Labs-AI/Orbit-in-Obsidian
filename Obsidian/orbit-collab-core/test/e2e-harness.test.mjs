@@ -19,7 +19,7 @@ import {
   chooseScenarios, createInterruptHandler, exitCodeOf, loadScenarios, parseArguments, argumentProblems, pruneResults,
   runScenario, runScenarios, scenarioProblems, settleAll, devicesOf, launchesOf, LaunchFailure, pluginFailures, startProblems,
 } from "../e2e/runner.mjs";
-import { Cdp, cpuSecondsOf, createProcessSampler, launchArgs, mainProcessOf, ownsProcess, parseProcessTable, parseWindowsProcessTable, prepareAttachedTarget, recorderProblems, stopProcess, taskkillArgs } from "../e2e/host.mjs";
+import { Cdp, cpuSecondsOf, createProcessSampler, launchArgs, mainProcessOf, ownsProcess, parseProcessTable, parseWindowsProcessTable, prepareAttachedTarget, recorderProblems, stopProcess, taskkillArgs, WINDOWS_PS_ARGS } from "../e2e/host.mjs";
 import { createEnv, destroyEnv, gitEnv, isolationProblem, PREFIX, ROOT_MARKER } from "../e2e/env.mjs";
 import { startMockGitHub, sampleState, matchesEtag, LOOPBACK_HOST } from "../e2e/mock-github.mjs";
 import { comparePerf, createPerfRecorder, perfTable, summarize } from "../e2e/perf.mjs";
@@ -378,6 +378,10 @@ describe("e2e hosts", () => {
     assert.equal(mainProcessOf(rows, userdata, binary, "win32")?.pid, 401);
     assert.equal(parseWindowsProcessTable(JSON.stringify({ pid: 9, ppid: 1, cpuSeconds: 0.5, rssBytes: 1024, command: "Obsidian.exe" })).length, 1);
     assert.deepEqual(parseWindowsProcessTable("   "), []);
+    assert.equal(WINDOWS_PS_ARGS[2], "-EncodedCommand");
+    const decodedPs = Buffer.from(WINDOWS_PS_ARGS[3], "base64").toString("utf16le");
+    assert.ok(decodedPs.includes("[pscustomobject]@{\n"));
+    assert.ok(!decodedPs.includes("@{;"));
 
     const winArgs = launchArgs({ userdata, port: 9350, platform: "win32" });
     assert.ok(!winArgs.includes("-ApplePersistence"));
