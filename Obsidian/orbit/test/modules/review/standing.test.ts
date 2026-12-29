@@ -141,7 +141,7 @@ test("the numbers count what each person did: giving back and withdrawing are no
   const bob = says("bob", "send-back"), again = says("bob", "approve", { supersedes: [bob.id] }), carol = says("carol", "approve", { supersedes: [bob.id, again.id] });
   const row = { review: "review:1", $: {}, asked: ["bob", "carol"], enough: "every", decisions: [bob, again, carol], requests: [asks("alice"), asks("bob", { kind: "give-back" }), asks("alice", { kind: "withdraw", round: 2 })] } as unknown as Review;
   const look = { all: () => [row], wrote: (_of: unknown, _key: unknown, _field: unknown, member: string) => stamp([...row.requests, ...row.decisions].find(one => one.id === member)?.by ?? "alice") } as unknown as Eye;
-  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "alice", device: "alice", setting: () => "one" } as unknown as Context, async () => undefined));
+  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "alice", device: "alice", setting: () => "one" } as unknown as Context, async () => undefined, () => []));
   assert.deepEqual((await source.read(look)).map(one => [one.metric, one.by?.person, one.to]), [["review.requested", "alice", undefined], ["review.approved", "bob", ["alice"]], ["review.approved", "carol", ["alice"]]]);
   assert.deepEqual(source.now!(look, "2026-12-29"), [{ metric: "review.waiting", n: 0 }]);
 });
