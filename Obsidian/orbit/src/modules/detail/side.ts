@@ -74,6 +74,7 @@ export class Side extends Screen implements Seat {
     return h(Frame, { title: top ? asWritten(top.shown.title) : said(sideView.name), heading: top?.view.heading(), tools: h(Toolbar, { label: words.tools, actions }) },
       ...leaves.map(leaf => h(Native, { key: leaf.shown.key, mount: (element: HTMLElement, life: Life) => {
         const draw = () => leaf.view.body(), drawn = mount(this.ui.host, element, () => h(Held, { draw }));
+        element.classList.add("orbit-dialog-text");
         life.own(() => { drawn.end(); });
         life.effect(() => { element.hidden = element.inert = this.#leaves.value.at(-1) !== leaf; });
       } })),
