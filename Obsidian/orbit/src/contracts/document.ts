@@ -34,6 +34,7 @@ import {
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Speaker, Stop } from "../kernel/index.ts";
+import { touching } from "./access-touches.ts";
 import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
@@ -79,6 +80,7 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
+  startupMoves?(eye: Look): RegisterChange["moved"];
   privacy(path: string, eye: Look): ReturnType<typeof pagePrivacy>;
   keyOf(path: string, eye: Look): FileKey | undefined;
   about(key: FileKey, eye: Look): FileState;
@@ -408,6 +410,7 @@ export const documentModule = contract({
   points: [fileRegister, noteScope, noteBirth],
   gives: [
     give(noteBirth, { id: "document.birth", feature: "document.auto-attribution", data: {} }),
+    touching(createNote, ({ path }, folderOf) => [{ does: "create", path: folderOf(path ?? "") }]),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),

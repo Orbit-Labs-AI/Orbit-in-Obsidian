@@ -25,6 +25,7 @@ switch (name) {
   case "environment":
     process.exitCode = value && process.env.LANG !== value ? 2 : Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"));
     break;
+  case "--version": process.stdout.write("1.12.0\n"); break;
   case "inspect": process.stdout.write(JSON.stringify({ args: process.argv.slice(3), env: Object.keys(process.env) })); break;
   case "pipe": process.stdin.pipe(process.stdout); break;
   case "split": {

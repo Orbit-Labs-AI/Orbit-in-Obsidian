@@ -5,6 +5,7 @@ import { Refusal } from "./store/schema.ts";
 export type Lane = "now" | "soon" | "idle";
 type Run<T> = (caller: Speaker) => T | Promise<T>;
 export interface Jobs {
+  hold(reason: string): () => void;
   run<T>(job: { keys?: readonly string[]; lane?: Lane; signal?: AbortSignal; from?: Speaker }, work: Run<T>): Promise<T>;
   once(key: string, lane: Lane, work: Run<void>, from?: Speaker): void;
   breathe(from?: Speaker): Promise<void>;
@@ -24,6 +25,8 @@ export class Work {
   readonly #clock: Clock;
   readonly #waiting = new Set<Job>();
   readonly #busy = new Set<string>();
+  readonly #active = new Set<{ name: string }>();
+  readonly #activity = new Set<() => void>();
   readonly #running = new Set<Job>();
   readonly #next = new Map<string, Promise<void>>();
   readonly #timers = new Map<string, AbortController>();
@@ -36,6 +39,36 @@ export class Work {
   constructor(clock: Clock, report: (where: string, error: unknown) => void) {
     this.#clock = clock;
     this.report = report;
+  }
+
+  hold(name: string, signal?: AbortSignal): () => void {
+    signal?.throwIfAborted();
+    const token = { name };
+    this.#active.add(token);
+    const release = () => {
+      signal?.removeEventListener("abort", release);
+      if (this.#active.delete(token)) this.#changed();
+    };
+    signal?.addEventListener("abort", release, { once: true });
+    this.#changed();
+    return release;
+  }
+
+  activity(except: string): string | undefined {
+    for (const item of this.#active) return item.name;
+    for (const jobs of [this.#running, this.#waiting]) {
+      for (const job of jobs) if (!job.keys.includes(except)) return job.owner || "kernel";
+    }
+    return;
+  }
+
+  onActivity(run: () => void) {
+    this.#activity.add(run);
+    return () => { this.#activity.delete(run); };
+  }
+
+  #changed() {
+    for (const run of this.#activity) run();
   }
 
   get open(): { jobs: number; timers: number; frames: number } {
@@ -92,6 +125,7 @@ export class Work {
       for (const key of job.keys) wanted.add(key);
       if (free) job.start();
     }
+    this.#changed();
     if (this.#waiting.size + this.#running.size === 0) for (const rest of this.#resting.splice(0)) rest();
   }
 
@@ -163,6 +197,7 @@ export class Work {
     };
     let serial = 0;
     return {
+      hold: reason => this.hold(prefix + reason, owner),
       run: ({ keys: names = [], lane = "soon", signal, from }, work) => {
         const keys = names.map(name => prefix + name);
         const parent = from ? held.get(from.signal) : signal && held.get(signal);

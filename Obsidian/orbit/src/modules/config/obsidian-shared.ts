@@ -1,5 +1,6 @@
+import type { Actor, RecordChange } from "../../contracts/access.ts";
 import type { Maintainers } from "../../contracts/maintainers.ts";
-import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type Of, type Stay, type Tx } from "../../kernel/index.ts";
+import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type May, type Of, type Stay, type Tx } from "../../kernel/index.ts";
 import {
   appearanceState,
   keepOwnAppearance,
@@ -28,6 +29,15 @@ function parseJsonObject(text: string): Record<string, Json> | null {
   } catch {
     return null;
   }
+}
+
+export function mayChangeSharedObsidian(_change: RecordChange<typeof sharedObsidian>, by: Actor): May {
+  if (by.maintains && !by.solo) return { yes: true };
+  return {
+    yes: false,
+    code: "not-allowed",
+    says: { en: "Only a maintainer can change team Obsidian settings.", zh: "只有维护者可以修改团队共享的 Obsidian 设置。" },
+  };
 }
 
 export function shareObsidianHandler(tx: Tx, input: { readonly path: string; readonly content?: string | null }) {

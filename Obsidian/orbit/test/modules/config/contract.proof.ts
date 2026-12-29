@@ -1,7 +1,7 @@
 import { because, flag, list, one, setting, shown, text, whole } from "../../../src/contracts/config.ts";
 
 const words = { zh: "一", en: "One" } as const;
-const common = { feature: "config.search" as const, for: "device" as const, level: "main" as const, name: words, what: words };
+const common = { feature: "config.search" as const, for: "device" as const, agent: "may" as const, level: "main" as const, name: words, what: words };
 
 const method = setting({
   ...common,

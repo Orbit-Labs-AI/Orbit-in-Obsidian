@@ -8,6 +8,7 @@ The inbox lists in the right sidebar what waits for a person and goes away when 
 | --- | --- |
 | `entries.ts` | Asks every source, lays the marks over the answers, sorts into one list (due first, then longest waiting), searches, tracks cached views and leaving flushes, and sets one alarm for the next moment at which the clock changes the list |
 | `index.ts` | The operations `inbox.list`, `inbox.count-waiting`, `inbox.count-panels`, `inbox.update`, `inbox.save-snapshot`, `inbox.ring` and `inbox.open` (with command, ribbon and `inbox.link`) |
+| `mentions.ts` | Filter by note and decision in **More**, optionally omit broadcasts in a team, and keep each conversion error with the affected round until dismissed. Opening a mention does not mark it read |
 | `marks.ts` | Applies read and put-away marks for the visible round in the source's log |
 | `old.ts` | Matches old snapshots and delivery rows to live reminders for the confirmed `inbox.take-over` operation |
 | `page.ts` | The single-list view with one-word kinds in each row, inline deadline picker, cached-view startup and leaving flush |

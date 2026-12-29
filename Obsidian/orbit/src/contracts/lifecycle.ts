@@ -297,6 +297,7 @@ export interface NoteLinks {
   leads(link: string, from: string): string | null;
   follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
   write(path: string, from: string): string;
+  markdown?(path: string, from: string): string | null;
   watch(changed: () => void): Stop;
   remember?(paths: readonly string[]): Promise<unknown>;
   repair?(

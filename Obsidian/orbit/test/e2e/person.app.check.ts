@@ -156,7 +156,7 @@ const comments = async (path: string) => {
 };
 const openThread = async () => {
   await comments(path);
-  await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-item-link"));
+  await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']"));
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {

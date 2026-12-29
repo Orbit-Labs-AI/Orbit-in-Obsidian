@@ -1,0 +1,55 @@
+@layer orbit.parts {
+  .orbit-paste-strip {
+    display: flex;
+    flex-wrap: wrap;
+    max-inline-size: calc(100vw - 16px);
+    align-items: center;
+    gap: 2px;
+  }
+
+  .orbit-paste-strip-offer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    min-inline-size: 24px;
+    min-block-size: var(--orbit-target);
+    padding: 3px 10px;
+    border-radius: var(--radius-s);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-side);
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .orbit-paste-strip-offer:focus-visible {
+    box-shadow: 0 0 0 2px var(--orbit-focus);
+    outline: none;
+  }
+
+  .orbit-paste-strip-offer:hover {
+    background: var(--orbit-near);
+  }
+
+  .orbit-paste-strip-offer[data-current="true"] {
+    color: var(--orbit-here);
+    font-weight: 600;
+  }
+
+  .orbit-paste-strip-offer > .orbit-icon {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-paste-strip-offer[data-current="true"] > .orbit-icon,
+  .orbit-paste-strip-offer:hover > .orbit-icon {
+    color: currentColor;
+  }
+
+  @media (hover: none) {
+    .orbit-paste-strip-offer {
+      min-inline-size: var(--orbit-target);
+    }
+  }
+}

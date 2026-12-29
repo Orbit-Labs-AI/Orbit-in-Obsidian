@@ -1,6 +1,6 @@
-import { choiceFor, choices, choose, type listModels, type modelModule, type status, type Terms } from "../../contracts/model.ts";
+import { type choices, choose, type listModels, type modelModule, type status, type Terms } from "../../contracts/model.ts";
 import { localEmbeddings, surroundings, type LocalInventory } from "../../contracts/services.ts";
-import { Refusal, type Context, type Implementation, type Look, type Of } from "../../kernel/index.ts";
+import { Refusal, type Context, type Implementation, type Look, type Of, type Rec } from "../../kernel/index.ts";
 import { blockedBy } from "./selection.ts";
 
 export const localId = "local/embeddinggemma-2";
@@ -18,8 +18,6 @@ export const storageBlocked = {
 };
 const off = blockedBy("local-off", "本机已有 EmbeddingGemma 2。请在“模型和账号”中启用。", "EmbeddingGemma 2 is installed. Enable it in Model and accounts.");
 export const localOnly = blockedBy("local-only", "本地按意思查找不会把结果交给其他模型排序。", "Local search by meaning does not send results to another model for ranking.");
-const key = choiceFor("vectors");
-export const usingLocal = (look: Look) => look.get(choices, key)?.model === localId;
 export const available = (context: Context) => context.has(localEmbeddings) && context.use(surroundings).form === "computer";
 export const inventory = (context: Context) => available(context) ? context.use(localEmbeddings).inspect() : undefined;
 
@@ -42,7 +40,7 @@ export function localOption(info: LocalInventory, selected: boolean): Of<typeof 
 }
 
 type LocalOperations = Pick<NonNullable<Implementation<typeof modelModule>["operations"]>, "manageLocal" | "localInfo">;
-export function localOperations(context: Context, changed: (now: LocalInventory) => void, stopFor: (ticket: string) => AbortSignal | undefined): LocalOperations {
+export function localOperations(context: Context, selected: (look: Look) => Rec<typeof choices> | undefined, changed: (now: LocalInventory) => void, stopFor: (ticket: string) => AbortSignal | undefined): LocalOperations {
   return {
     localInfo: () => context.use(localEmbeddings).inspect(),
     manageLocal: { async *run({ action, ticket }, turn) {
@@ -50,12 +48,12 @@ export function localOperations(context: Context, changed: (now: LocalInventory)
       if (action === "review") return await here.review();
       if (!ticket) throw new Refusal("changed", unready.says);
       if (action === "install") {
-        const was = turn.get(choices, key)?.model;
+        const was = selected(turn)?.$.revision;
         yield* here.install(ticket, stopFor(ticket));
-        if (context.get(choices, key)?.model === was) await turn.call(choose, { work: "vectors", model: localId });
+        if (selected(context)?.$.revision === was) await turn.call(choose, { work: "vectors", model: localId });
       } else {
         await here.remove(ticket);
-        if (usingLocal(context)) await turn.call(choose, { work: "vectors", model: null });
+        if (selected(context)?.model === localId) await turn.call(choose, { work: "vectors", model: null });
       }
       changed(await here.inspect());
       return null;

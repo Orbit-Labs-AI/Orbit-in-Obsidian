@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 
-for (const mode of ["obsidian", "plain"] as const) {
+for (const mode of ["obsidian", "embed", "path", "plain"] as const) {
   test("quick PDF checks the rendered links before a save in " + mode + " mode", { tags: ["export.pdf-quick", "export.pdf-links"] }, async t => {
     const world = await createMockPdfWorld({
       files: { "One.md": "[[Other]]", "Other.md": "Elsewhere" },
@@ -25,6 +25,24 @@ for (const mode of ["obsidian", "plain"] as const) {
     assert.equal(world.module.activeJobs.size, 0);
   });
 }
+
+test("quick mobile PDF offers the link choices before applying or sending the job", { tags: ["export.pdf-quick", "export.pdf-links"] }, async t => {
+  const world = await createMockPdfWorld({ files: { "One.md": "[[Other]]", "Other.md": "Other" }, available: { available: true, mode: "mobile" } });
+  t.after(() => world.dispose());
+  await world.module.load();
+  const steps: string[] = [];
+  world.onBuild = job => {
+    steps.push("build");
+    job.vaultLinks = () => 1;
+    job.printToNative = async () => { steps.push("sent"); throw new Error("unexpected native print"); };
+  };
+  world.onApply = () => { steps.push("apply"); };
+  world.exports.open = (_, format) => { steps.push("dialog:" + format); };
+  await world.exports.quick(world.note("One.md"));
+  assert.deepEqual(steps, ["build", "dialog:pdf"]);
+  assert.equal(world.module.activeJobs.size, 0);
+  assert.equal(world.resources.openWindows, 0);
+});
 
 test("quick PDF keeps local headings and unresolved targets on the direct path, using the inspected render once", { tags: ["export.pdf-quick", "export.pdf-links"] }, async t => {
   let renders = 0;

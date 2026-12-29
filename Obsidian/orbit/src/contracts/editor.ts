@@ -21,7 +21,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Name, Pane } from "../kernel/index.ts";
+import type { Key, Name, Pane } from "../kernel/index.ts";
 import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
@@ -159,6 +159,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
   readonly asksAgents?: boolean;
+  readonly askAbout?: Key;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -336,7 +337,9 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export type AfterSave = (text: string, sending: Sending) => Promise<void>;
 export interface StripNow {
+  readonly save?: { readonly item: Key; run(after: AfterSave): Promise<void> };
   readonly text: string;
   readonly picks: readonly PickedItem[];
   readonly lapsed: readonly PickedItem[];
@@ -433,6 +436,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly holdDraft?: () => () => void;
   readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;

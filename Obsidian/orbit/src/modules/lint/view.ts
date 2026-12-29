@@ -204,7 +204,7 @@ export const findingsPage = (context: Context, desk: LintDesk): Draw => (screen,
     };
 
     const openFinding = (row: FindingRow) => {
-      void ui?.notes.show(row.checked.path, { from: row.finding.from, to: row.finding.to });
+      void ui?.notes.show(row.checked.path, { span: { from: row.finding.from, to: row.finding.to } });
     };
 
     const findingFacts: readonly Fact<FindingRow>[] = [

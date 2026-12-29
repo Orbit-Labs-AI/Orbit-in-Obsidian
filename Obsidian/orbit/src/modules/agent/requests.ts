@@ -113,7 +113,7 @@ export class Runs {
     return run;
   }
 
-  take(tx: Tx, request: NewRequest, terms: Terms, permit?: Permit): RunKey {
+  take(tx: Tx, request: NewRequest, terms: Terms, permit?: Permit, agreed = false): RunKey {
     const planned = Date.parse(tx.now), run = this.#runOf(request, planned);
     if (!permit) {
       const shown = tx.shown;
@@ -122,10 +122,12 @@ export class Runs {
         this.#previews.set(shown.id, { run, terms });
         return run;
       }
-      const preview = shown && this.#previews.get(shown.id);
-      if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
-      terms = preview.terms;
-      tx.onSaved(() => { this.#previews.delete(shown.id); });
+      if (!agreed) {
+        const preview = shown && this.#previews.get(shown.id);
+        if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
+        terms = preview.terms;
+        tx.onSaved(() => { this.#previews.delete(shown.id); });
+      }
     }
     tx.onSaved(() => {
       if (!this.#context.signal.aborted) this.#asked.set(run, { ask: request.ask, planned, terms, permit });
@@ -311,26 +313,31 @@ export class Runs {
     const live: Run = this.#live = { request, run, ownerAsked: asked?.ask.asker === this.#context.me && !asked.permit, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, restCount: 0, restStarted: null, hadStep: false, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
     this.#schedule(live);
+    const release = work.hold("answer");
     const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
     this.#journal?.(record);
-    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
-    this.#clear();
-    if (live.written && !open.aborted && live.why !== "unclear") {
-      const settled = new AbortController();
-      try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
-      finally { settled.abort(); }
+    try {
+      await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
+      this.#clear();
+      if (live.written && !open.aborted && live.why !== "unclear") {
+        const settled = new AbortController();
+        try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
+        finally { settled.abort(); }
+      }
+      this.#clear();
+      const finalWhy = live.why ?? "no-answer";
+      const retried = await this.#tryAutoRetry(live, until, asked, finalWhy);
+      live.stop.abort();
+      if (!retried) {
+        await this.#end(live, finalWhy);
+        const failed = !open.aborted && asked && !asked.permit && this.#context.get(requests, request);
+        if (failed && failed.state === "failed" && isResumable(failed, this.session)) this.#rememberFailedAsk(asked.ask);
+      }
+    } finally {
+      this.#journal?.({ ...record, ended: this.#context.now() });
+      this.#live = undefined;
+      release();
     }
-    this.#clear();
-    const finalWhy = live.why ?? "no-answer";
-    const retried = await this.#tryAutoRetry(live, until, asked, finalWhy);
-    live.stop.abort();
-    if (!retried) {
-      await this.#end(live, finalWhy);
-      const failed = !open.aborted && asked && !asked.permit && this.#context.get(requests, request);
-      if (failed && failed.state === "failed" && isResumable(failed, this.session)) this.#rememberFailedAsk(asked.ask);
-    }
-    this.#journal?.({ ...record, ended: this.#context.now() });
-    this.#live = undefined;
     if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }
 

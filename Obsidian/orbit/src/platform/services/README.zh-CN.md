@@ -11,8 +11,8 @@
 
 | 服务 | 桌面端 | 手机端 | 缺失时向用户展示的提示（English / 简体中文） |
 | --- | --- | --- | --- |
-| `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | 支持（Obsidian 笔记库与内存索引，`notes` 随文件变动更新 Markdown 笔记数） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式、操作系统、Obsidian 主版本号与次版本号） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
@@ -21,7 +21,7 @@
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
 | `propertyHost`（位于 `src/contracts/property.ts`） | 支持（已打开笔记的 Obsidian 属性区） | 支持（相同） | Properties cannot be read here. / 当前无法读取笔记属性。 |
-| `printing` | 支持（隐藏 Electron 窗口渲染 PDF，仅桌面端） | 不支持 | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `printing` | 支持（隐藏 Electron 窗口渲染 PDF） | 支持（Obsidian 1.16 及以上版本通过原生打印导出单篇笔记，不返回 PDF 字节） | PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile. / PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。 |
 | `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## 信号与保证

@@ -51,6 +51,7 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   };
   const screenService = { here: { win: { peek: () => fakeWin } } } as unknown as Screens;
   const surroundingsService: Surroundings = {
+    app: "1.16",
     platform: form === "computer" ? "mac" : form === "tablet" ? "tablet" : "phone",
     system: form === "computer" ? "mac" : "ios", form, macKeys: form === "computer",
     language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
@@ -229,7 +230,7 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   assert.ok(gift);
   assert.equal(gift.data.tells, tellNews);
   const source = gift.code ?? await h.settle(gift.load());
-  const ask = { before: null, until: null, record: null, visit: null, most: 50 };
+  const ask = { before: null, until: null, record: null, visit: null, most: 50, git: false };
   const page = await source.read(h.orbit.me, ask);
   assert.deepEqual(page.lines.map(l => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
   assert.ok(page.lines.every(l => l.concerns === true && l.by === null && l.from === "outside"));

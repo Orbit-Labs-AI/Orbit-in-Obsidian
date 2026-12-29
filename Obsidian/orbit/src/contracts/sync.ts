@@ -295,6 +295,15 @@ export const syncChoose = operation({
   example: { input: { path: "Plan.md", version: "reviewed", action: "send" } },
 });
 
+export const takeHeld = operation({
+  id: "sync.take-held", feature: "sync.skipped-files", does: "reach", agent: "asks", uses: [transport], when: { device: "computer" },
+  name: { zh: "批量采用另一版本", en: "Take the other versions" },
+  what: { zh: "先在本机保留原文，再逐个采用另一版本。仅处理因权限暂留且已查看的版本；遇到变化立即停止。", en: "Keep each local copy before taking the other version. Applies only to reviewed permission holds. Stop on the first change." },
+  input: shape({ files: list(shape({ path, version: text(200) }), heldPage) }),
+  output: shape({ done: whole(0, heldPage), stopped: orNull(path) }),
+  says: ({ files }, language) => language === "zh" ? `对 ${files.length} 个文件采用另一版本` : `Take the other version of ${files.length} files`,
+});
+
 export const editing = collection({
   id: "sync.editing", feature: "sync.presence-editing",
   name: { zh: "最近编辑的章节", en: "Recently edited sections" },
@@ -355,7 +364,7 @@ export const syncModule = contract({
   operations: {
     syncChoose, chooseDevice, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
     keepBranch, keepConflictReceipt, listConflicts, markEditing, syncNow, openSync, syncPause, syncPresence, readConflict,
-    recordChoice, recordConflict, recordHold, syncRelease, resolveFileConflict, syncResume, syncSettle, showConflicts, syncStatus,
+    recordChoice, recordConflict, recordHold, syncRelease, resolveFileConflict, syncResume, syncSettle, showConflicts, syncStatus, takeHeld,
   },
   gives: [
     give(syncBoundary, { id: "sync.boundary", feature: "sync.settled-check", data: {} }),

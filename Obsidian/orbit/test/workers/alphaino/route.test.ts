@@ -996,6 +996,30 @@ parentPort.on("message", data => self.onmessage({ data }));
   }
 });
 
+test("DeepSeek can finish the SSE response before the host reports EOF without cancelling a complete answer", { tags: ["model.usage", "alphaino.live-answer"] }, async () => {
+  const peer = lab().worker();
+  await peer.open();
+  const model = "deepseek/deepseek-flash";
+  peer.send({ kind: "submit", callId: "early-done", revision: "one", model, text: "East station code?", answerOnly: true,
+    route: { model, level: "off", longest: 512, method: "api-key", handle: "handle:deepseek" } });
+  await peer.next("accepted");
+  const { exchangeId } = await peer.next("send");
+  peer.send({ kind: "status", exchangeId, status: 200 });
+  peer.send({ kind: "bytes", exchangeId, bytes: sseData({ choices: [{ index: 0, delta: { content: "CEDAR" }, finish_reason: null }] }) });
+  await peer.collectUntil("draft");
+  const last = { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 39, completion_tokens: 2, total_tokens: 41 } };
+  peer.send({ kind: "bytes", exchangeId, bytes: enc.encode(`data: ${JSON.stringify(last)}\n\ndata: [DONE]\n\n`) });
+  await peer.next("read");
+  await new Promise<void>(done => setImmediate(done));
+  peer.send({ kind: "end", exchangeId });
+  const { last: reply, seen } = await peer.collectUntil("settled");
+  assert.equal(reply.status, "done");
+  assert.equal(reply.text, "CEDAR");
+  assert.equal(seen.some(event => event.kind === "abort"), false);
+  assert.equal(seen.find(event => event.kind === "used")?.usage.status, "known");
+  await peer.close();
+});
+
 test("stale usage count before later output becomes unknown while a later cumulative count or empty terminator settles cleanly across all three providers", { tags: ["model.usage", "alphaino.program"] }, async () => {
   const { worker } = lab();
   const peer = worker();
