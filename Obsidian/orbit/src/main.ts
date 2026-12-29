@@ -5,6 +5,7 @@ import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
+import { guideHost } from "./contracts/system-guide.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { exportHost } from "./contracts/export.ts";
@@ -163,9 +164,10 @@ export default class OrbitPlugin extends Plugin {
       import("./ui/editor-fields.ts"),
       import("./platform/services/settings-tab.ts"),
       import("./platform/services/layout-host.ts"),
+      import("./platform/services/system-guide.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { createGuideHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
@@ -210,7 +212,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;

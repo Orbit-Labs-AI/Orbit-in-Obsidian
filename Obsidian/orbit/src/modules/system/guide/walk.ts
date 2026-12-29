@@ -1,0 +1,106 @@
+import { type GuideHost } from "../../../contracts/system-guide.ts";
+import { openGuide } from "../../../contracts/system-reader.ts";
+import type { Name, Stay } from "../../../kernel/index.ts";
+import { ActionRow, Button, fill, h, popover, sentence, state, toast, type Life, type Screens, type Words } from "../../../ui/index.ts";
+import { stops, type Stop } from "./stops.ts";
+import { Tour, type Ending, type Shown, type Stage } from "./tour.ts";
+
+const words = {
+  tour: ["界面导览", "Tour"],
+  at: ["第 {at} 处，共 {of} 处", "{at} of {of}"],
+  back: ["上一处", "Back"],
+  next: ["下一处", "Next"],
+  done: ["完成", "Done"],
+  left: ["导览停在“{stop}”，可以随时在指南里继续。", "The tour stopped at “{stop}”. Go on whenever you like from the guide."],
+} satisfies Record<string, Words>;
+const pair = ({ zh, en }: Name): Words => [zh, en];
+
+type Card = ReturnType<ReturnType<typeof popover>>;
+
+/** The tour in the first window, where the signs stand. It holds the one card and all that follows the tour, and ends them together. */
+export class Walk implements Stage {
+  readonly stops = stops;
+  readonly #ui: Pick<Screens, "host">;
+  readonly #host: GuideHost;
+  readonly #stay: Stay;
+  readonly #seen: () => ReadonlySet<string>;
+  readonly #note: (stop: Stop) => void;
+  readonly #over: () => void;
+  readonly #life: Life;
+  readonly #shown = state<Shown | null>(null);
+  readonly #tour: Tour;
+  #card: Card = null;
+
+  constructor({ ui, host, stay, seen, note, over }: {
+    readonly ui: Pick<Screens, "host">; readonly host: GuideHost; readonly stay: Stay;
+    readonly seen: () => ReadonlySet<string>; readonly note: (stop: Stop) => void; readonly over: () => void;
+  }) {
+    this.#ui = ui;
+    this.#host = host;
+    this.#stay = stay;
+    this.#seen = seen;
+    this.#note = note;
+    this.#over = over;
+    this.#life = ui.host.life.child();
+    this.#tour = new Tour(this);
+  }
+
+  begin(): boolean {
+    if (!this.#tour.begin()) { this.#life.end(); return false; }
+    this.#life.own(this.#stay.rights(() => { this.#tour.look(); }));
+    return true;
+  }
+
+  stop() { this.#tour.leave("stopped"); }
+
+  can({ by }: Stop) { return this.#stay.may(by).yes; }
+  seen() { return this.#seen(); }
+  note(stop: Stop) { this.#note(stop); }
+
+  show(shown: Shown) {
+    const before = this.#shown.peek();
+    this.#shown.value = shown;
+    if (before?.stop !== shown.stop) this.#open(shown.stop);
+  }
+
+  ended(how: Ending, stop: Stop) {
+    const { home } = this.#ui.host, guide = () => this.#stay.call(openGuide, {});
+    this.#shown.value = null;
+    this.#card?.close();
+    this.#life.end();
+    this.#over();
+    if (how === "finished") guide().then(undefined, (error: unknown) => { this.#ui.host.report(error); });
+    if (how === "left") toast(home, {
+      key: "system.tour", text: fill(words.left, { stop: this.#stay.say(stop.name) }), action: { label: pair(openGuide.name), onPress: guide },
+    });
+  }
+
+  #open(stop: Stop, lost?: Element) {
+    const at = [this.#host.sign(this.#stay.say(stop.by.name)), this.#host.front()].find(place => place && place !== lost);
+    if (!at) { this.#tour.leave(); return; }
+    const card = this.#card = popover({
+      title: pair(stop.name), stays: true, draw: () => this.#draw(stop),
+      onClose: reason => {
+        if (this.#card !== card || this.#shown.peek()?.stop !== stop) return;
+        if (reason === "anchor") this.#life.frame(() => { if (this.#shown.peek()?.stop === stop) this.#open(stop, at); });
+        else if (reason !== "done" && reason !== "replaced") this.#tour.leave(reason === "owner" || reason === "window" ? "stopped" : "left");
+      },
+    })({ at, ground: this.#ui.host.home, life: this.#life });
+  }
+
+  #draw(stop: Stop) {
+    const shown = this.#shown.value;
+    if (shown?.stop !== stop) return null;
+    const { at, of, back, last } = shown;
+    return [
+      sentence(pair(this.#stay.workspace.kind === "team" ? stop.team ?? stop.says : stop.says), {}),
+      sentence(words.at, { at: String(at), of: String(of) }, "side"),
+      h(ActionRow, {
+        label: words.tour,
+        end: h(Button, { label: last ? words.done : words.next, tone: "main", onPress: () => { this.#tour.next(); } }),
+      },
+      h(Button, { label: pair(stop.by.name), onPress: () => this.#stay.call(stop.by, {}) }),
+      back && h(Button, { label: words.back, onPress: () => { this.#tour.back(); } })),
+    ];
+  }
+}
