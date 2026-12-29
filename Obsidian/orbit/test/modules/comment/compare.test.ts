@@ -46,7 +46,7 @@ test("of a long passage its beginning and its end are compared, and its middle i
 
 /** What anchor says of the passages of the open note, told by the test. */
 async function stand(t: Parameters<typeof side>[0], options: HarnessOptions = {}) {
-  const h = await side(t, { ...options, texts: { [A]: "# Harbour\n\nBoats must pay 40 crowns in winter.\n" } });
+  const h = await side(t, { ...options, texts: options.texts ?? { [A]: "# Harbour\n\nBoats must pay 40 crowns in winter.\n" } });
   if (options.workspace) await h.share("");
   t.after(() => { told.now = []; });
   const file = await h.keyOf(A);
@@ -159,6 +159,70 @@ test("a chosen passage names who chose it and leads back to the original", { tag
   assert.match(h.view.text(), /Original passage/);
   await h.view.press("Go back to the original");
   assert.equal(h.me.get(passages, h.anchor)!.chosen ?? null, null);
+});
+
+test("a comparison stays open and follows a live edit of the passage", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {
+  const text = { [A]: "# Harbour\n\nBoats must pay 40 crowns in winter.\n" };
+  const h = await stand(t, { texts: text });
+  const diff = () => h.view.all(".orbit-diff").map(one => one.textContent).join(" ");
+  await h.tell({ now: { is: "here", version: SINCE, text: "40 crowns", length: 9, headings: [], words: "same", around: "changed" } });
+  await h.open(h.thread);
+  await h.view.press("Same words, but the paragraph around them changed");
+  assert.equal(h.view.all(".orbit-thread-passage-more").length, 1);
+  assert.match(diff(), /40/);
+  text[A] = "# Harbour\n\nBoats must pay 45 crowns in winter.\n";
+  await h.tell({ now: { is: "here", version: SINCE, text: "45 crowns", length: 9, headings: [], words: "changed", around: "changed" } });
+  assert.equal(h.view.all(".orbit-thread-passage-more").length, 1, "a live edit keeps the comparison open");
+  assert.match(diff(), /45/);
+  assert.doesNotMatch(diff(), /40/);
+  await h.tell({ now: { is: "rewritten", version: SINCE, text: "45 crowns", headings: [] } });
+  assert.equal(h.view.all(".orbit-thread-passage-more").length, 1, "a rewritten passage keeps it open");
+  assert.match(diff(), /45/);
+});
+
+test("a cleared comparison folds and forgets its cache, while a looking answer and a filtered place keep it open", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {
+  const h = await stand(t);
+  const more = () => h.view.all(".orbit-thread-passage-more").length;
+  const around = { is: "here", version: SINCE, text: "40 crowns", length: 9, headings: [], words: "same", around: "changed" } as const;
+  await h.tell({ now: around });
+  await h.open(h.thread);
+  await h.view.press("Same words, but the paragraph around them changed");
+  assert.equal(more(), 1);
+  await h.tell({});
+  assert.equal(more(), 0, "when nothing differs the story is gone");
+  await h.tell({ now: { is: "here", version: SINCE, text: "40 crowns", length: 9, headings: [], words: "changed", around: "changed" } });
+  assert.equal(more(), 0, "a different story does not reopen itself");
+  assert.equal(h.view.all(".orbit-diff").length, 0, "no cached comparison is drawn");
+  await h.view.press("Passage changed");
+  assert.equal(more(), 1);
+  assert.ok(h.view.all(".orbit-diff").length > 0);
+  await h.tell({ standing: { is: "looking" }, now: { is: "unknown" } });
+  await h.tell({ now: around });
+  assert.equal(more(), 1, "a transient looking answer keeps the comparison open");
+  await h.tell({ version: "v2", now: around });
+  await h.tell({ now: around });
+  assert.equal(more(), 1, "a place filtered out while its version is checked keeps the comparison open");
+  assert.ok(h.view.all(".orbit-diff").length > 0);
+});
+
+test("undoing a lost passage folds its story and drops its remembered history", { tags: ["comment.passage-state", "anchor.not-found"] }, async t => {
+  const h = await stand(t);
+  const more = () => h.view.all(".orbit-thread-passage-more").length;
+  await h.tell({});
+  await h.open(h.thread);
+  told.now = [{ anchor: h.anchor, choices: [], now: { is: "gone", version: SINCE, last: { version: "v0", at: "2026-12-01T10:00:00.000Z", text: "words 26 and more" } } }];
+  await h.tell({ standing: { is: "gone", near: null }, span: null, now: { is: "gone", version: SINCE, near: null, last: null, history: null } });
+  await h.view.press("Not found again so far");
+  assert.equal(more(), 1);
+  assert.match(h.view.text(), /Still there/);
+  await h.tell({});
+  assert.equal(more(), 0);
+  told.now = [];
+  await h.tell({ standing: { is: "gone", near: null }, span: null, now: { is: "gone", version: SINCE, near: null, last: null, history: null } });
+  assert.equal(more(), 0, "losing the passage again does not reopen its story");
+  await h.view.press("Not found again so far");
+  assert.match(h.view.text(), /Checking the edit history/);
+  assert.doesNotMatch(h.view.text(), /words 26 and more/);
 });
 
 test("a comparison begins folded after leaving the thread and coming back", { tags: ["comment.passage-state", "anchor.compare"] }, async t => {

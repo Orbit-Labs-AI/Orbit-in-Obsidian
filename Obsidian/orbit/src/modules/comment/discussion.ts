@@ -87,12 +87,12 @@ export function discussionOf(around: Around, surface: Surface<KernelScreen, Stay
   const passageSet = createPassages(env, picked, pointed, writing);
 
   const show = (next: WindowInput) => {
-    const thread = next.thread ?? null, selection = next.selection ?? null;
+    const thread = next.thread ?? null, selection = next.selection ?? null, leaving = shown.peek() !== thread;
     env.report(null);
     env.clearPressed();
     if (offered.peek() !== selection) letGo();
-    if (shown.peek() !== thread) passageSet.close();
     together(() => {
+      if (leaving) passageSet.close();
       asked.value = next;
       selected.value = next.selected === true;
       offered.value = thread ? selection : null;

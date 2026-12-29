@@ -65,28 +65,27 @@ export interface StoriesNeed {
 
 export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
   const { around, stay, life, host, on, whoOf, attempt } = env;
-  const opened = state<ReadonlyMap<AnchorKey, string>>(new Map()), compared = state<ReadonlyMap<AnchorKey, { readonly fold: string; readonly before: string; readonly after: string }>>(new Map());
+  const opened = state<ReadonlyMap<AnchorKey, string>>(new Map()), compared = state<ReadonlyMap<AnchorKey, { readonly fold: string; readonly basis: string; readonly before: string; readonly after: string }>>(new Map());
   const evidence = (anchor: AnchorKey): Evidence | null => { const one = row(anchor); return one?.chosen ?? one?.read ?? null; };
   const differs = ({ now }: Shown) => now.is === "rewritten" || now.is === "here" && (now.words === "changed" || now.around === "changed");
   const story = (anchor: AnchorKey, shown: Shown | undefined): string => {
-    const kinds: string[] = [], now = shown?.now;
-    if (shown && differs(shown) && now) {
-      if (now.is === "rewritten") kinds.push("rewritten");
-      else if (now.is === "here") kinds.push(`differs:${now.words}:${now.around}`);
-    }
+    const kinds: string[] = [];
+    if (shown && differs(shown)) kinds.push("differs");
     if (shown?.now.is === "unsure") kinds.push(`unsure:${shown.now.why}:${shown.choices.length > 1 ? "rivals" : "alike"}`);
-    if (now?.is === "gone") kinds.push("gone");
+    if (shown?.now.is === "gone") kinds.push("gone");
     const one = row(anchor), chosen = one?.chosen;
     if (chosen && one?.read && !(shown && shown.choices.length > 1)) kinds.push(`anew:${chosen.version}:${chosen.span?.from ?? ""}:${chosen.span?.to ?? ""}`);
     return kinds.join(" ");
   };
+  const basisOf = (shown: Shown): string => shown.now.is === "rewritten" ? `rewritten:${shown.now.version}:${shown.now.text}`
+    : shown.now.is === "here" ? `here:${shown.now.version}:${shown.version}:${shown.span?.from ?? ""}:${shown.span?.to ?? ""}:${shown.now.words}:${shown.now.around}` : "";
   const unfolded = derived(() => [...opened.value].flatMap(([anchor, fold]) => {
     const shown = shownOf(anchor);
     return story(anchor, shown) === fold ? [{ anchor, shown, fold }] : [];
   }));
   const asked = derived(() => unfolded.value.flatMap(({ anchor, shown, fold }) => {
     const read = evidence(anchor);
-    return shown && read && differs(shown) ? [{ anchor, shown, read, fold }] : [];
+    return shown && read && differs(shown) ? [{ anchor, shown, read, fold, basis: basisOf(shown) }] : [];
   }));
   life.effect(() => {
     const note = on.value, wanted = asked.value;
@@ -94,9 +93,9 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
     let over = false;
     void around.snapshot(note as FileKey).then(seen => {
       if (over || !seen) return;
-      compared.value = new Map([...compared.peek(), ...wanted.flatMap(({ anchor, shown, read, fold }) => {
+      compared.value = new Map([...compared.peek(), ...wanted.flatMap(({ anchor, shown, read, fold, basis }) => {
         const now = shown.now.is === "rewritten" ? { text: cutAs(read, shown.now.text), cut: [false, false] as const } : shown.span && seen.version === shown.version ? nowAround(seen.text, shown.span, read) : null;
-        return now ? [[anchor, { fold, ...sideBySide(thenAround(read), now) }] as const] : [];
+        return now ? [[anchor, { fold, basis, ...sideBySide(thenAround(read), now) }] as const] : [];
       })]);
     }, error => host.report(error));
     return () => { over = true; };
@@ -111,6 +110,18 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
       told.value = new Map(all.map(anchor => [anchor, { is: "gone", version: "", history: "unreadable" }]));
       host.report(error);
     }) : undefined;
+  });
+
+  life.effect(() => {
+    const stale = [...opened.value].filter(([anchor, fold]) => {
+      const shown = shownOf(anchor);
+      return shown !== undefined && shown.standing.is !== "looking" && story(anchor, shown) !== fold;
+    }).map(([anchor]) => anchor);
+    if (!stale.length) return;
+    const drop = new Set(stale);
+    opened.value = new Map([...opened.peek()].filter(([anchor]) => !drop.has(anchor)));
+    compared.value = new Map([...compared.peek()].filter(([anchor]) => !drop.has(anchor)));
+    told.value = new Map([...told.peek()].filter(([anchor]) => !drop.has(anchor)));
   });
 
   const point = (anchor: AnchorKey, to: { readonly span: Span; readonly version: string } | null) => attempt(() => {
@@ -171,7 +182,7 @@ export function storiesOf({ env, row, shownOf }: StoriesNeed): Stories {
       if (!fold) return undefined;
       const draws: (() => Child)[] = [];
       if (shown && differs(shown)) draws.push(() => {
-        const found = compared.value.get(anchor), now = found?.fold === fold ? found : undefined;
+        const found = compared.value.get(anchor), now = found?.fold === fold && found.basis === basisOf(shown) ? found : undefined;
         const middle = shown.now.is === "here" && shown.now.words === "changed" && evidence(anchor)?.end;
         return !now ? sentence(words.looking, {}, "side") : now.before === now.after ? sentence(middle ? words.middle : words.same, {}, "side") : h(Diff, { key: "diff", brief: true, before: now.before, after: now.after, names: { before: words.then, after: words.now } });
       });
