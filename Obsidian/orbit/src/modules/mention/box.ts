@@ -23,7 +23,11 @@ const words = {
   discard: ["放弃", "Discard"],
 } as const;
 
-const reason = (error: unknown): Name => error instanceof Refusal && error.code !== "failed" ? error.says : whyNot("unavailable");
+const reason = (error: unknown): Name => {
+  if (error instanceof Refusal) return error.says;
+  const text = error instanceof Error ? error.message : String(error);
+  return { zh: text, en: text };
+};
 const original = (item: Key): Handle => ({ on: { to: "item", item }, seen: null, words: null, why: "here" });
 const local = (to: Recipient, me: string): boolean => !to.wish?.at && to.agent.person === me;
 const norm = (to: Recipient | null): Recipient | null => to && { agent: { person: to.agent.person, agent: to.agent.agent }, wish: to.wish ?? noWish };
