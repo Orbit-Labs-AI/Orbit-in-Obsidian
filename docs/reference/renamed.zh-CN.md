@@ -481,7 +481,6 @@
 | `team/orbit-sync/record/Tools/obsidian/protection.json` | 记录 | [`guard.protected`](guard.zh-CN.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/sync.json` | 记录 | [`guard.maintainers`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/branch` | 设置 | [`git.branch`](git.zh-CN.md) | — |
-| `team/orbit-sync/setting/enabled` | 设置 | [`sync.method`](sync.zh-CN.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | 设置 | [`git.check-interval`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/gitBinary` | 设置 | [`git.program`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/keepsAppearance` | 设置 | [`config.keep-own-appearance`](config.zh-CN.md) | — |
@@ -601,6 +600,7 @@
 | 团队版 | `orbit-projects` | `openIn` | 自动记住上次选择 |
 | 团队版 | `orbit-projects` | `projects.json` | 改为数据记录 |
 | 团队版 | `orbit-split-explorer` | `author` | 已移除 |
+| 团队版 | `orbit-sync` | `enabled` | 由程序自动决定 |
 | 团队版 | `orbit-sync` | `obsidianGit` | 改为状态记录 |
 | 团队版 | `orbit-sync` | `signersPin` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.defaults` | 合并入 `config.team-policy` |

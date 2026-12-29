@@ -462,7 +462,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       createSnapshot(tx, { name }) {
-        const data = engine.snapshotFrom(tx, name?.trim() || tx.now.slice(0, 16).replace("T", " "));
+        const data = engine.snapshotFrom(tx, name?.trim() || new Date(tx.now).toLocaleString("sv-SE").slice(0, 16));
         const snapshot = tx.create(snapshots, data);
         return { snapshot };
       },
@@ -530,12 +530,12 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         const snaps = [...eye.all(snapshots)];
         const combined = [
           ...moving.history(),
-          ...(engine.readDeviceState(eye).oldHistory ?? []).map(entry => ({ ...entry, summary: entry.summary.en, source: "device-rule" as const, undoable: false })),
+          ...(engine.readDeviceState(eye).oldHistory ?? []).map(entry => ({ ...entry, summary: context.say(entry.summary), source: "device-rule" as const, undoable: false })),
           ...dRules.history.map(entry => ({
             id: entry.id,
             source: "device-rule" as const,
             at: entry.at,
-            summary: entry.summary.en,
+            summary: context.say(entry.summary),
             undoable: entry === dRules.history.at(-1),
           })),
           ...snaps.map(snap => ({

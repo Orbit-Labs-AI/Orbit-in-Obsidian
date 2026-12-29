@@ -54,7 +54,29 @@ function singlePass(look: Look): Look {
   };
 }
 
-export function candidates(check: Check, eye: Look, from: readonly Provider[]): Match[] {
+interface Scan {
+  readonly total: number;
+  readonly matches: Match[];
+}
+
+function keepBy(kept: Match[], match: Match, limit: number): void {
+  if (limit <= 0) return;
+  if (!Number.isFinite(limit)) {
+    kept.push(match);
+    return;
+  }
+  if (kept.length < limit) {
+    let at = kept.length;
+    while (at > 0 && kept[at - 1]!.id > match.id) at--;
+    kept.splice(at, 0, match);
+  } else if (match.id < kept[limit - 1]!.id) {
+    let at = limit - 1;
+    while (at > 0 && kept[at - 1]!.id > match.id) { kept[at] = kept[at - 1]!; at--; }
+    kept[at] = match;
+  }
+}
+
+function scanCandidates(check: Check, eye: Look, from: readonly Provider[], limit: number): Scan {
   const { context, register } = check;
   const folder = archiveOf(context.setting(archiveFolder));
   const away = new Map<FileKey, LostFile>();
@@ -66,31 +88,48 @@ export function candidates(check: Check, eye: Look, from: readonly Provider[]): 
     const lost: Lost = { file: source.file, path: state.path, is: state.is === "deleted" ? "deleted" : "archived" };
     away.set(source.file, { lost, source });
   }
-  if (!away.size) return [];
-  const keys = [...away.keys()], look = singlePass(eye), anyKept = [...eye.all(kept)].length > 0, result: Match[] = [];
+  if (!away.size) return { total: 0, matches: [] };
+  const keys = [...away.keys()], look = singlePass(eye), anyKept = [...eye.all(kept)].length > 0;
+  let total = 0;
+  const matches: Match[] = [];
   for (const { module, read } of from) {
-    const options = new Map<string, Actions>();
-    for (const entry of read(keys, look, "archive")) if (!entry.stays) options.set(entry.id, { archive: entry });
+    const consider = (id: string, archive: Reference | undefined, remove: Reference | undefined): void => {
+      const entry = (archive ?? remove)!;
+      const files = entry.files.length === 1 ? entry.files : [...new Set(entry.files)];
+      if (!files.length) return;
+      const first = away.get(files[0]!);
+      if (!first) return;
+      const mine = first.source.$.private;
+      let fits = true, deleted = first.lost.is === "deleted";
+      for (let i = 1; i < files.length && fits; i++) {
+        const other = away.get(files[i]!);
+        if (!other || other.source.$.private !== mine) fits = false;
+        else if (other.lost.is === "deleted") deleted = true;
+      }
+      if (!fits || !archive && !deleted) return;
+      const left = anyKept ? eye.get(kept, id) : undefined;
+      if (left && files.every(file => left.files.some(saved => file === saved || register.same(saved, file, eye)))) return;
+      total++;
+      if (limit <= 0 || matches.length >= limit && id >= matches[limit - 1]!.id) return;
+      const linked = files.map(file => away.get(file)!);
+      const actions: Actions = archive ? remove ? { archive, remove } : { archive } : { remove: remove! };
+      keepBy(matches, { id, module, actions, private: mine, linked, kept: left?.$.revision }, limit);
+    };
+    const archives = new Map<string, Reference>();
+    for (const entry of read(keys, look, "archive")) if (!entry.stays) archives.set(entry.id, entry);
     for (const entry of read(keys, look, "delete")) {
       if (entry.stays) continue;
-      const actions = options.get(entry.id);
-      if (actions) actions.remove = entry;
-      else options.set(entry.id, { remove: entry });
+      const archive = archives.get(entry.id);
+      if (archive !== undefined) archives.delete(entry.id);
+      consider(entry.id, archive, entry);
     }
-    for (const [id, actions] of options) {
-      const entry = (actions.archive ?? actions.remove)!;
-      const files = entry.files.length === 1 ? entry.files : [...new Set(entry.files)];
-      if (!files.length || files.some(key => !away.has(key))) continue;
-      const linked = files.map(file => away.get(file)!);
-      const mine = linked[0]!.source.$.private;
-      if (linked.some(f => f.source.$.private !== mine)) continue;
-      if (!actions.archive && !linked.some(f => f.lost.is === "deleted")) continue;
-      const left = anyKept ? eye.get(kept, id) : undefined;
-      if (left && files.every(file => left.files.some(saved => file === saved || register.same(saved, file, eye)))) continue;
-      result.push({ id, module, actions, private: mine, linked, kept: left?.$.revision });
-    }
+    for (const [id, archive] of archives) consider(id, archive, undefined);
   }
-  return result;
+  return { total, matches };
+}
+
+export function candidates(check: Check, eye: Look, from: readonly Provider[]): Match[] {
+  return scanCandidates(check, eye, from, Infinity).matches;
 }
 
 export function candidatePage(matches: Match[], limit: number): Candidate[] {
@@ -187,13 +226,13 @@ function checkFiles(check: Check, eye: Eye, issues: Issue[], destinations: Map<s
 
 export async function report(check: Check, { of, limit = limits.page }: Of<typeof listFinds.input>, eye: Eye): Promise<Result> {
   const ready = check.ready();
-  const items = ready ? candidates(check, eye, await providers(check)) : [];
+  const scanned = ready ? scanCandidates(check, eye, await providers(check), of && of !== "loose" ? 0 : limit) : { total: 0, matches: [] };
   const { issues, destinations } = ready ? operationsToCheck(check.context, eye) : { issues: [] as Issue[], destinations: new Map<string, string>() };
   const waits = !ready ? { en: "Orbit is still starting. Check again in a moment.", zh: "Orbit 正在启动，请稍后再检查。" }
     : !of || of === "unused" || of === "twice" ? checkFiles(check, eye, issues, destinations) : null;
   if (ready && check.listIssues && (!of || of === "list")) issues.push(...await check.listIssues(eye));
-  const shown = of && of !== "loose" ? [] : candidatePage(items, limit);
-  const totals = new Map<Find, number>([["loose", items.length]]);
+  const shown = of && of !== "loose" ? [] : candidatePage(scanned.matches, limit);
+  const totals = new Map<Find, number>([["loose", scanned.total]]);
   for (const issue of issues) totals.set(issue.of, (totals.get(issue.of) ?? 0) + 1);
   return {
     stamp: stampFor(shown, false) + "." + stampFor(shown, true),

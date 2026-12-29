@@ -97,6 +97,24 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
   });
+  it("Orbit Sync busy refusal explains how to turn it off and refresh; other busy plugins keep the short message", () => {
+    const syncDev = setup();
+    syncDev.machine.busy = () => "Orbit Sync";
+    assert.throws(() => syncDev.start().check(), (err: unknown) => {
+      const says = (err as { says?: { zh: string; en: string } })?.says;
+      assert.equal(says?.zh, "Orbit Sync 尚未保存或同步完毕，请稍后重试。如果一直如此，请在“设置 → 第三方插件”中关闭 Orbit Sync，再点“刷新”。");
+      assert.equal(says?.en, "Orbit Sync has not finished saving or syncing. Try again shortly. If it stays like this, turn off Orbit Sync under Settings → Community plugins, then press Refresh.");
+      return true;
+    });
+    const otherDev = setup();
+    otherDev.machine.busy = () => "Obsidian";
+    assert.throws(() => otherDev.start().check(), (err: unknown) => {
+      const says = (err as { says?: { zh: string; en: string } })?.says;
+      assert.equal(says?.zh, "Obsidian 尚未保存或同步完毕，请稍后重试。");
+      assert.equal(says?.en, "Obsidian has not finished saving or syncing. Try again shortly.");
+      return true;
+    });
+  });
   it("an incoming list, a running but unlisted plugin and an unreadable list each forbid a writer", async () => {
     const d = setup();
     d.files.set(plugins, '["orbit"]');

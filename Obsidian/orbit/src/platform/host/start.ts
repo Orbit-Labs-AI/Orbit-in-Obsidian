@@ -533,7 +533,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const who = { id: current.id, name: current.name ?? (options.language() === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
-      disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
+      disk, carrier: forRecords(git ?? carrier, sync, { syncCarries: space.kind === "solo" }),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
       privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell, {

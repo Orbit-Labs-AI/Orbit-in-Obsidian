@@ -119,6 +119,7 @@ export interface DesktopExportFiles {
   writeFile(targetPath: string, bytes: Uint8Array): Promise<void>;
   folder(targetPath: string): Promise<ExportFolder>;
   dirnamePath(targetPath: string): string;
+  checkPrivatePlace?(targetPath: string, kind: "file" | "folder"): Promise<void>;
 }
 
 export interface PdfDesktopBackend extends DesktopExportFiles {
@@ -306,10 +307,15 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     return { available: true, mode: "desktop" };
   };
 
+  const vaultBasePath = (): string | null => {
+    const base = (app.vault.adapter as { getBasePath?: () => unknown }).getBasePath?.();
+    return typeof base === "string" && base ? base : null;
+  };
+
   const loadDesktop = async (): Promise<PdfDesktopBackend | null> => {
     if (isMobileHost()) return null;
     if (!desktopPromise) {
-      desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion }));
+      desktopPromise = import("./desktop/pdf-desktop.ts").then(mod => mod.createDesktopPdfBackend({ requireApiVersion, vaultRoot: vaultBasePath }));
     }
     return desktopPromise;
   };
