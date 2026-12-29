@@ -15,8 +15,10 @@ export const validFolder = (name: unknown): name is string => typeof name === "s
 export const ambiguousPart = (part: string) => !part || /^\.|[:\p{Cc}]|[.\s]$/u.test(part);
 const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
+export const vaultParts = (path: string) => path.split(/[\\/]/);
+
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   if (ignored || parts.slice(0, -1).some(part => {
     const name = folded(part);
     return name === "私有" || name === "私人" || name === "private" ||
@@ -56,7 +58,7 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
   what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
   says: {
@@ -148,7 +150,7 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
-  at: "sync/method", order: 30, level: "advanced",
+  at: "sync/method", order: 30, level: "advanced", agent: "asks",
   name: { zh: "删除限额", en: "Deletion limit" },
   what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },

@@ -100,24 +100,6 @@ export function parseMoment(value: string | number | Date | null | undefined): n
   return Date.UTC(year, month - 1, day, hour, minute, second, ms) - tzOffsetMs;
 }
 
-export function parseRevisitMoment(value: string | null | undefined): number {
-  if (typeof value !== "string") return NaN;
-  if (value.length === 10 && value.charCodeAt(4) === 45 && value.charCodeAt(7) === 45) {
-    const year = fourDigits(value, 0);
-    const month = twoDigits(value, 5);
-    const day = twoDigits(value, 8);
-    if (!isValidCalendarDate(year, month, day)) return NaN;
-    if (year < 100) {
-      const d = new Date(0);
-      d.setUTCFullYear(year, month - 1, day);
-      d.setUTCHours(0, 0, 0, 0);
-      return d.getTime();
-    }
-    return Date.UTC(year, month - 1, day);
-  }
-  return parseMoment(value);
-}
-
 export function formatMoment(ms: number): string {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : "";
 }
@@ -177,6 +159,86 @@ export function checkEarlyCloseClock(
   }
   const stampedMs = latestBallotMs + 1;
   return { ok: true, closeAtMs: stampedMs, closeAt: formatMoment(stampedMs), aheadByMs };
+}
+
+export interface DagEvent {
+  readonly id: string;
+  readonly at: string;
+  readonly parents?: readonly string[] | undefined;
+}
+
+export interface OrderedDag<T extends DagEvent> {
+  readonly ordered: readonly T[];
+  readonly byId: ReadonlyMap<string, T>;
+  readonly times: ReadonlyMap<string, number>;
+  readonly children: ReadonlyMap<string, readonly T[]>;
+}
+
+export function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const al = a?.length ?? 0;
+  const bl = b?.length ?? 0;
+  if (al !== bl) return false;
+  for (let i = 0; i < al; i++) {
+    if (a![i] !== b![i]) return false;
+  }
+  return true;
+}
+
+export function orderDag<T extends DagEvent>(events: readonly T[]): OrderedDag<T> {
+  const byId = new Map<string, T>();
+  const times = new Map<string, number>();
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i]!;
+    byId.set(ev.id, ev);
+    times.set(ev.id, parseMoment(ev.at));
+  }
+
+  const children = new Map<string, T[]>();
+  const inDegree = new Map<string, number>();
+  for (const ev of byId.values()) {
+    let deg = 0;
+    const parents = ev.parents ?? [];
+    for (let i = 0; i < parents.length; i++) {
+      const pid = parents[i]!;
+      if (!byId.has(pid) || pid === ev.id) continue;
+      deg++;
+      let list = children.get(pid);
+      if (!list) {
+        list = [];
+        children.set(pid, list);
+      }
+      list.push(ev);
+    }
+    inDegree.set(ev.id, deg);
+  }
+
+  const byOrder = (a: T, b: T) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id);
+  const ready: T[] = [];
+  for (const ev of byId.values()) {
+    if ((inDegree.get(ev.id) ?? 0) === 0) ready.push(ev);
+  }
+  const ordered: T[] = [];
+  while (ready.length > 0) {
+    ready.sort(byOrder);
+    const cur = ready.shift()!;
+    ordered.push(cur);
+    const nextList = children.get(cur.id);
+    if (nextList) {
+      for (let i = 0; i < nextList.length; i++) {
+        const ch = nextList[i]!;
+        const left = (inDegree.get(ch.id) ?? 1) - 1;
+        inDegree.set(ch.id, left);
+        if (left === 0) ready.push(ch);
+      }
+    }
+  }
+  if (ordered.length < byId.size) {
+    const seen = new Set(ordered);
+    const rest = [...byId.values()].filter(ev => !seen.has(ev)).sort(byOrder);
+    ordered.push(...rest);
+  }
+
+  return { ordered, byId, times, children };
 }
 
 export { DAY_MS };

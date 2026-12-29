@@ -1,6 +1,5 @@
-import { computeAllowedActions, resolveTieBreaker } from "./actions.ts";
-import { computeTally, countVotersAt, prepareBallots, type PreparedBallots } from "./ballots.ts";
-import { compareMoments, formatMoment, laterMoment, parseMoment, parseRevisitMoment } from "./time.ts";
+import { computeTally, countVotersAt, hasOptionId, prepareBallots, type PreparedBallots } from "./ballots.ts";
+import { compareMoments, formatMoment, laterMoment, orderDag, parseMoment } from "./time.ts";
 import {
   DAY_MS,
   EXTENSION_DAYS,
@@ -8,22 +7,15 @@ import {
   VOTE_GRACE_MS,
   isHumanActor,
   type Actor,
-  type AppliedState,
   type BallotEvent,
-  type BallotValidationInput,
-  type BallotValidationResult,
   type CountOptions,
   type CountedDecision,
   type DecidedByKind,
   type DecisionInput,
   type DecisionPhase,
-  type DecisionProposal,
   type ExtensionAct,
   type LifecycleEvent,
   type NextChangeReason,
-  type RevisitState,
-  type Tally,
-  type TallyResult,
   type WaitingFor,
 } from "./types.ts";
 import { resolveWording, type ResolvedWording } from "./wording.ts";
@@ -38,7 +30,6 @@ interface ResolvedLifecycle {
   readonly tallyChangedAtMs: number;
   readonly definitionChangedAtMs: number;
   readonly conflicted: boolean;
-  readonly agentCloseProposals: readonly DecisionProposal[];
 }
 
 function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): ResolvedLifecycle {
@@ -53,18 +44,8 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
     let outcomeOtherText = decision.outcomeOtherText ?? "";
     let closedAtMs = status === "closed" ? parseMoment(decision.closedAt) : NaN;
     let closedBy: Actor | null = status === "closed" ? (decision.closedBy ?? { person: decision.owner }) : null;
-    const proposals: DecisionProposal[] = [];
 
     if (status === "closed" && decision.closedBy && !isHumanActor(decision.closedBy)) {
-      proposals.push({
-        kind: outcome ? "conclude" : "end",
-        id: "close",
-        at: decision.closedAt ?? "",
-        by: decision.closedBy,
-        ...(outcome ? { outcome } : {}),
-        ...(outcomeOtherText ? { outcomeOtherText } : {}),
-        ...(decision.rationale ? { rationale: decision.rationale } : {}),
-      });
       status = "open";
       outcome = "";
       outcomeOtherText = "";
@@ -82,61 +63,10 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
       tallyChangedAtMs: baseTallyMs,
       definitionChangedAtMs: baseDefMs,
       conflicted: false,
-      agentCloseProposals: proposals,
     };
   }
 
-  const byId = new Map<string, LifecycleEvent>();
-  const times = new Map<string, number>();
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i]!;
-    byId.set(ev.id, ev);
-    times.set(ev.id, parseMoment(ev.at));
-  }
-
-  const children = new Map<string, LifecycleEvent[]>();
-  const inDegree = new Map<string, number>();
-  for (const ev of byId.values()) {
-    let deg = 0;
-    const parents = ev.parents ?? [];
-    for (let i = 0; i < parents.length; i++) {
-      const pid = parents[i]!;
-      if (!byId.has(pid) || pid === ev.id) continue;
-      deg++;
-      let list = children.get(pid);
-      if (!list) {
-        list = [];
-        children.set(pid, list);
-      }
-      list.push(ev);
-    }
-    inDegree.set(ev.id, deg);
-  }
-
-  const ready: LifecycleEvent[] = [];
-  for (const ev of byId.values()) {
-    if ((inDegree.get(ev.id) ?? 0) === 0) ready.push(ev);
-  }
-  const ordered: LifecycleEvent[] = [];
-  while (ready.length > 0) {
-    ready.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    const cur = ready.shift()!;
-    ordered.push(cur);
-    const ch = children.get(cur.id);
-    if (ch) {
-      for (let i = 0; i < ch.length; i++) {
-        const next = ch[i]!;
-        const left = (inDegree.get(next.id) ?? 1) - 1;
-        inDegree.set(next.id, left);
-        if (left === 0) ready.push(next);
-      }
-    }
-  }
-  if (ordered.length < byId.size) {
-    const rest = [...byId.values()].filter(ev => !ordered.includes(ev));
-    rest.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    ordered.push(...rest);
-  }
+  const { ordered, byId, times } = orderDag(events);
 
   const isStatusWrite = (ev: LifecycleEvent): boolean => {
     if (ev.kind === "open" || ev.kind === "reopen") return true;
@@ -179,7 +109,6 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
   let openedAtMs = baseOpenedMs;
   let tallyChangedAtMs = baseTallyMs;
   let definitionChangedAtMs = baseDefMs;
-  const agentCloses: LifecycleEvent[] = [];
 
   for (let i = 0; i < ordered.length; i++) {
     const ev = ordered[i]!;
@@ -187,21 +116,17 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
     if (ev.kind === "open" || ev.kind === "reopen") {
       openedAtMs = laterMoment(openedAtMs, evMs);
       closedSinceByEvent.set(ev.id, NaN);
-    } else if (ev.kind === "close") {
-      if (!isHumanActor(ev.by)) {
-        agentCloses.push(ev);
-      } else {
-        const anc = ancestorsOf(ev);
-        const ancStanding = standingFor(anc);
-        if (ancStanding.length > 0 && ancStanding.every(w => statusOf(w) === "closed" && Number.isFinite(closedSinceByEvent.get(w.id)))) {
-          let maxMs = NaN;
-          for (let a = 0; a < ancStanding.length; a++) {
-            maxMs = laterMoment(maxMs, closedSinceByEvent.get(ancStanding[a]!.id) ?? NaN);
-          }
-          closedSinceByEvent.set(ev.id, maxMs);
-        } else {
-          closedSinceByEvent.set(ev.id, evMs);
+    } else if (ev.kind === "close" && isHumanActor(ev.by)) {
+      const anc = ancestorsOf(ev);
+      const ancStanding = standingFor(anc);
+      if (ancStanding.length > 0 && ancStanding.every(w => statusOf(w) === "closed" && Number.isFinite(closedSinceByEvent.get(w.id)))) {
+        let maxMs = NaN;
+        for (let a = 0; a < ancStanding.length; a++) {
+          maxMs = laterMoment(maxMs, closedSinceByEvent.get(ancStanding[a]!.id) ?? NaN);
         }
+        closedSinceByEvent.set(ev.id, maxMs);
+      } else {
+        closedSinceByEvent.set(ev.id, evMs);
       }
     }
     if (ev.tallyFieldsChanged) tallyChangedAtMs = laterMoment(tallyChangedAtMs, evMs);
@@ -245,28 +170,6 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
     }
   }
 
-  const proposals: DecisionProposal[] = [];
-  if (status === "open") {
-    const roundStartMs = laterMoment(openedAtMs, wording.epochAtMs);
-    const validAgentCloses = agentCloses.filter(ev => {
-      const evMs = times.get(ev.id) ?? NaN;
-      return !Number.isFinite(roundStartMs) || !Number.isFinite(evMs) || evMs >= roundStartMs;
-    });
-    validAgentCloses.sort((a, b) => compareMoments(times.get(a.id) ?? NaN, times.get(b.id) ?? NaN, a.id, b.id));
-    for (let i = 0; i < validAgentCloses.length; i++) {
-      const ev = validAgentCloses[i]!;
-      proposals.push({
-        kind: ev.outcome ? "conclude" : "end",
-        id: ev.id,
-        at: ev.at,
-        by: ev.by,
-        ...(ev.outcome ? { outcome: ev.outcome } : {}),
-        ...(ev.outcomeOtherText ? { outcomeOtherText: ev.outcomeOtherText } : {}),
-        ...(ev.rationale ? { rationale: ev.rationale } : {}),
-      });
-    }
-  }
-
   return {
     status,
     outcome,
@@ -277,17 +180,13 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
     tallyChangedAtMs,
     definitionChangedAtMs,
     conflicted,
-    agentCloseProposals: proposals,
   };
 }
 
 function outcomeIsValid(outcome: string, wording: ResolvedWording): boolean {
   if (!outcome) return true;
   if (outcome === "other") return wording.state.allowOther;
-  for (let i = 0; i < wording.state.options.length; i++) {
-    if (wording.state.options[i]!.id === outcome) return true;
-  }
-  return false;
+  return hasOptionId(wording.state.options, outcome);
 }
 
 export interface DeadlineInfo {
@@ -396,103 +295,6 @@ function resolveDeadline(
   };
 }
 
-function resolveRevisit(
-  decision: DecisionInput,
-  nowMs: number,
-  revisitLeadMs: number,
-  active: boolean,
-): RevisitState {
-  const raw = decision.revisitAt ?? "";
-  const atMs = parseRevisitMoment(raw);
-  if (!active || !raw || !Number.isFinite(atMs)) {
-    return { at: null, atMs: null, status: "none", due: false, reviewedAt: null, reviewedBy: null };
-  }
-
-  let latestReview: { readonly at: string; readonly atMs: number; readonly by: Actor; readonly id: string } | null = null;
-  const revisits = decision.revisits ?? [];
-  for (let i = 0; i < revisits.length; i++) {
-    const rv = revisits[i]!;
-    if (!isHumanActor(rv.by)) continue;
-    const rvMs = parseMoment(rv.at);
-    if (!Number.isFinite(rvMs) || rvMs < atMs) continue;
-    if (!latestReview || compareMoments(rvMs, latestReview.atMs, rv.id, latestReview.id) > 0) {
-      latestReview = { at: rv.at, atMs: rvMs, by: rv.by, id: rv.id };
-    }
-  }
-
-  if (latestReview) {
-    return {
-      at: raw,
-      atMs,
-      status: "reviewed",
-      due: false,
-      reviewedAt: latestReview.at,
-      reviewedBy: latestReview.by,
-    };
-  }
-
-  if (nowMs >= atMs) {
-    return { at: raw, atMs, status: "due", due: true, reviewedAt: null, reviewedBy: null };
-  }
-
-  if (revisitLeadMs > 0 && nowMs >= atMs - revisitLeadMs) {
-    return { at: raw, atMs, status: "soon", due: false, reviewedAt: null, reviewedBy: null };
-  }
-
-  return { at: raw, atMs, status: "scheduled", due: false, reviewedAt: null, reviewedBy: null };
-}
-
-function resolveApplied(
-  decision: DecisionInput,
-  decidedSinceMs: number,
-  hasDecision: boolean,
-): { readonly applied: AppliedState | null; readonly agentProposals: readonly DecisionProposal[] } {
-  const apps = decision.applications;
-  if (!apps || apps.length === 0 || !hasDecision) {
-    return { applied: null, agentProposals: [] };
-  }
-
-  let latestHuman: { readonly act: NonNullable<DecisionInput["applications"]>[number]; readonly atMs: number } | null = null;
-  const agentActs: { readonly act: NonNullable<DecisionInput["applications"]>[number]; readonly atMs: number }[] = [];
-
-  for (let i = 0; i < apps.length; i++) {
-    const act = apps[i]!;
-    const actMs = parseMoment(act.at);
-    if (Number.isFinite(decidedSinceMs) && Number.isFinite(actMs) && actMs < decidedSinceMs) continue;
-    if (isHumanActor(act.by)) {
-      if (!latestHuman || compareMoments(actMs, latestHuman.atMs, act.id, latestHuman.act.id) > 0) {
-        latestHuman = { act, atMs: actMs };
-      }
-    } else {
-      agentActs.push({ act, atMs: actMs });
-    }
-  }
-
-  if (latestHuman) {
-    const a = latestHuman.act;
-    return {
-      applied: {
-        id: a.id,
-        at: a.at,
-        by: a.by,
-        ...(a.note !== undefined ? { note: a.note } : {}),
-        ...(a.targetIds !== undefined ? { targetIds: a.targetIds } : {}),
-      },
-      agentProposals: [],
-    };
-  }
-
-  agentActs.sort((a, b) => compareMoments(a.atMs, b.atMs, a.act.id, b.act.id));
-  const proposals: DecisionProposal[] = agentActs.map(({ act }) => ({
-    kind: "apply",
-    id: act.id,
-    at: act.at,
-    by: act.by,
-    ...(act.note !== undefined ? { note: act.note } : {}),
-  }));
-  return { applied: null, agentProposals: proposals };
-}
-
 function pickNextTransition(
   candidates: readonly { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[],
   nowMs: number,
@@ -517,7 +319,6 @@ export function countDecision(
   options: CountOptions,
 ): CountedDecision {
   const nowMs = parseMoment(options.now);
-  const workspace = decision.workspace ?? "team";
   const archived = decision.archived === true;
   const held = Math.max(0, Number(options.heldBallots) || 0);
   const allowExtensions = options.allowExtensions ?? true;
@@ -525,7 +326,6 @@ export function countDecision(
   const extensionMs = (options.extensionDays ?? EXTENSION_DAYS) * DAY_MS;
   const maxExtensions = options.maxExtensions ?? MAX_EXTENSIONS;
   const tiebreakAfterGrace = options.tiebreakAfterGrace ?? true;
-  const revisitLeadMs = Math.max(0, options.revisitLeadMs ?? 0);
 
   const wording = resolveWording(decision);
   const lifecycle = resolveLifecycle(decision, wording);
@@ -536,117 +336,9 @@ export function countDecision(
     lifecycle.conflicted ||
     outcomeInvalid;
 
-  const tieBreaker = resolveTieBreaker(decision, options.tieBreaker);
-  const eligible = workspace === "solo" ? [] : (decision.eligible ?? []);
-  const quorum = workspace === "solo" ? 0 : Math.max(0, decision.quorum ?? 0);
-
-  if (workspace === "solo") {
-    const emptyCounts: Record<string, number> = {};
-    for (let i = 0; i < wording.state.options.length; i++) emptyCounts[wording.state.options[i]!.id] = 0;
-    if (wording.state.allowOther) emptyCounts.other = 0;
-    const emptyResult: TallyResult = {
-      kind: wording.state.mode,
-      empty: true,
-      belowQuorum: false,
-    };
-    const emptyTally: Tally = {
-      counts: emptyCounts,
-      voters: 0,
-      quorumMet: true,
-      ballots: [],
-      void: [],
-      excluded: 0,
-      closed: lifecycle.status !== "open",
-      editedAt: wording.state.lastEditedAt,
-      held: 0,
-      result: emptyResult,
-    };
-
-    const isDraft = lifecycle.status === "draft";
-    const revisit = resolveRevisit(decision, nowMs, revisitLeadMs, !archived && !isDraft && !conflicted);
-    let phase: DecisionPhase = isDraft ? "draft" : "open";
-    let outcome = "";
-    let outcomeOtherText = "";
-    let decidedBy: DecidedByKind = null;
-    let decidedByActor: Actor | null = null;
-    let waiting: WaitingFor = null;
-    let applied: AppliedState | null = null;
-    const proposals: DecisionProposal[] = [...lifecycle.agentCloseProposals];
-
-    if (conflicted) {
-      phase = isDraft ? "draft" : lifecycle.status === "closed" ? "chosen" : "open";
-      waiting = "conflict";
-    } else if (!isDraft && lifecycle.status === "closed" && lifecycle.outcome) {
-      phase = "chosen";
-      outcome = lifecycle.outcome;
-      outcomeOtherText = lifecycle.outcomeOtherText;
-      decidedBy = "person";
-      decidedByActor = lifecycle.closedBy ?? { person: decision.owner };
-      const sinceMs = laterMoment(lifecycle.openedAtMs, wording.epochAtMs);
-      const appRes = resolveApplied(decision, laterMoment(sinceMs, lifecycle.closedAtMs), true);
-      applied = appRes.applied;
-      proposals.push(...appRes.agentProposals);
-      if (applied) phase = "applied";
-      if (revisit.due) waiting = "revisit";
-    } else if (!isDraft) {
-      waiting = revisit.due ? "revisit" : "owner";
-    }
-
-    const transitions: { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[] = [];
-    if (revisit.atMs !== null && revisit.status !== "reviewed") {
-      if (revisitLeadMs > 0 && revisit.status === "scheduled") {
-        transitions.push({ atMs: revisit.atMs - revisitLeadMs, reason: "revisit-soon" });
-      }
-      if (revisit.status === "scheduled" || revisit.status === "soon") {
-        transitions.push({ atMs: revisit.atMs, reason: "revisit-due" });
-      }
-    }
-    const { nextChangeAt, nextChangeReason } = pickNextTransition(transitions, nowMs);
-    const allowed = computeAllowedActions({
-      decision,
-      workspace: "solo",
-      phase,
-      counting: false,
-      conflicted,
-      archived,
-      waiting,
-      result: emptyResult,
-      outcome,
-      hasApplied: applied !== null,
-      tieBreaker,
-      tiebreakUnlocked: false,
-      eligible: [],
-      revisit,
-    });
-
-    return {
-      id: decision.id,
-      workspace: "solo",
-      phase,
-      counting: false,
-      conflicted,
-      archived,
-      wording: wording.state,
-      deadline: "",
-      deadlineMs: null,
-      extensions: 0,
-      unanswered: "",
-      tally: emptyTally,
-      result: emptyResult,
-      outcome,
-      outcomeOtherText,
-      decidedBy,
-      decidedByActor,
-      waiting,
-      needsRevote: [],
-      applied,
-      revisit,
-      proposals,
-      allowed,
-      nextChangeAt,
-      nextChangeReason,
-    };
-  }
+  const tieBreaker = decision.decider || options.tieBreaker || decision.owner;
+  const eligible = decision.eligible ?? [];
+  const quorum = Math.max(0, decision.quorum ?? 0);
 
   const prepared = prepareBallots(decision.id, ballots);
   const isDraft = lifecycle.status === "draft";
@@ -670,32 +362,14 @@ export function countDecision(
     else if (lifecycle.status === "closed") phase = "closed";
     else if (hasRawDeadline && nowMs >= rawDeadlineMs) phase = "ended";
     const waiting: WaitingFor = conflicted ? "conflict" : null;
-    const revisit = resolveRevisit(decision, nowMs, revisitLeadMs, false);
     const transitions: { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[] = [];
     if (conflicted && !isDraft && lifecycle.status === "open" && hasRawDeadline && rawDeadlineMs > nowMs) {
       transitions.push({ atMs: rawDeadlineMs, reason: "deadline" });
     }
     const { nextChangeAt, nextChangeReason } = pickNextTransition(transitions, nowMs);
-    const allowed = computeAllowedActions({
-      decision,
-      workspace: "team",
-      phase,
-      counting: false,
-      conflicted,
-      archived,
-      waiting,
-      result: tally.result,
-      outcome: "",
-      hasApplied: false,
-      tieBreaker,
-      tiebreakUnlocked: false,
-      eligible,
-      revisit,
-    });
 
     return {
       id: decision.id,
-      workspace: "team",
       phase,
       counting: false,
       conflicted,
@@ -713,10 +387,6 @@ export function countDecision(
       decidedByActor: null,
       waiting,
       needsRevote: [],
-      applied: null,
-      revisit,
-      proposals: [],
-      allowed,
       nextChangeAt,
       nextChangeReason,
     };
@@ -777,8 +447,6 @@ export function countDecision(
   let decidedBy: DecidedByKind = null;
   let decidedByActor: Actor | null = null;
   let waiting: WaitingFor = null;
-  let decidedSinceMs = laterMoment(lifecycle.openedAtMs, wording.epochAtMs);
-  const proposals: DecisionProposal[] = [...lifecycle.agentCloseProposals];
   let tiebreakUnlocked = false;
 
   if (isClosed) {
@@ -787,7 +455,6 @@ export function countDecision(
     outcomeOtherText = lifecycle.outcomeOtherText;
     decidedBy = "owner";
     decidedByActor = lifecycle.closedBy ?? { person: decision.owner };
-    decidedSinceMs = laterMoment(decidedSinceMs, lifecycle.closedAtMs);
   } else if (inCountingGrace) {
     phase = "counting";
   } else if (pastDeadline && deadlineInfo.deadlineMs !== null) {
@@ -802,17 +469,14 @@ export function countDecision(
       waiting = "owner";
     } else if (result.kind === "multiple") {
       decidedBy = "votes";
-      decidedSinceMs = laterMoment(decidedSinceMs, deadlineInfo.deadlineMs);
     } else if (result.winner) {
       outcome = result.winner;
       outcomeOtherText = result.otherText ?? "";
       decidedBy = "votes";
-      decidedSinceMs = laterMoment(decidedSinceMs, deadlineInfo.deadlineMs);
     } else if (result.tied && result.tied.length > 1) {
       const tbSinceMs = laterMoment(lifecycle.openedAtMs, laterMoment(lifecycle.definitionChangedAtMs, lifecycle.tallyChangedAtMs));
       const minTbMs = tiebreakAfterGrace ? tiebreakReadyAtMs : deadlineInfo.deadlineMs;
       let winningTiebreak: { readonly act: NonNullable<DecisionInput["tiebreaks"]>[number]; readonly atMs: number } | null = null;
-      const agentTiebreaks: { readonly act: NonNullable<DecisionInput["tiebreaks"]>[number]; readonly atMs: number }[] = [];
 
       const tiebreaks = decision.tiebreaks ?? [];
       for (let i = 0; i < tiebreaks.length; i++) {
@@ -827,8 +491,6 @@ export function countDecision(
           if (!winningTiebreak || compareMoments(tbMs, winningTiebreak.atMs, tb.id, winningTiebreak.act.id) > 0) {
             winningTiebreak = { act: tb, atMs: tbMs };
           }
-        } else {
-          agentTiebreaks.push({ act: tb, atMs: tbMs });
         }
       }
 
@@ -837,39 +499,10 @@ export function countDecision(
         if (outcome === "other" && result.otherText) outcomeOtherText = result.otherText;
         decidedBy = "tiebreak";
         decidedByActor = winningTiebreak.act.by;
-        decidedSinceMs = laterMoment(decidedSinceMs, winningTiebreak.atMs);
       } else {
         waiting = "tiebreak";
-        agentTiebreaks.sort((a, b) => compareMoments(a.atMs, b.atMs, a.act.id, b.act.id));
-        for (let i = 0; i < agentTiebreaks.length; i++) {
-          const tb = agentTiebreaks[i]!.act;
-          proposals.push({
-            kind: "tiebreak",
-            id: tb.id,
-            at: tb.at,
-            by: tb.by,
-            choice: tb.choice,
-          });
-        }
       }
     }
-  }
-
-  const hasDecision =
-    Boolean(outcome) ||
-    (result.kind === "multiple" && (phase === "ended" || phase === "closed") && !result.empty && !result.belowQuorum && !result.incomplete);
-
-  const appRes = resolveApplied(decision, decidedSinceMs, hasDecision);
-  const applied = appRes.applied;
-  if (applied) {
-    phase = "applied";
-  } else {
-    proposals.push(...appRes.agentProposals);
-  }
-
-  const revisit = resolveRevisit(decision, nowMs, revisitLeadMs, !archived);
-  if (revisit.due && waiting === null && (phase === "closed" || phase === "ended" || phase === "applied")) {
-    waiting = "revisit";
   }
 
   const transitions: { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[] = [];
@@ -885,36 +518,10 @@ export function countDecision(
       transitions.push({ atMs: deadlineInfo.deadlineMs + graceMs, reason: "tiebreak-unlock" });
     }
   }
-  if (revisit.atMs !== null && revisit.status !== "reviewed") {
-    if (revisitLeadMs > 0 && revisit.status === "scheduled") {
-      transitions.push({ atMs: revisit.atMs - revisitLeadMs, reason: "revisit-soon" });
-    }
-    if (revisit.status === "scheduled" || revisit.status === "soon") {
-      transitions.push({ atMs: revisit.atMs, reason: "revisit-due" });
-    }
-  }
   const { nextChangeAt, nextChangeReason } = pickNextTransition(transitions, nowMs);
-
-  const allowed = computeAllowedActions({
-    decision,
-    workspace: "team",
-    phase,
-    counting: inCountingGrace,
-    conflicted: false,
-    archived,
-    waiting,
-    result,
-    outcome,
-    hasApplied: applied !== null,
-    tieBreaker,
-    tiebreakUnlocked,
-    eligible,
-    revisit,
-  });
 
   return {
     id: decision.id,
-    workspace: "team",
     phase,
     counting: inCountingGrace,
     conflicted: false,
@@ -932,143 +539,7 @@ export function countDecision(
     decidedByActor,
     waiting,
     needsRevote,
-    applied,
-    revisit,
-    proposals,
-    allowed,
     nextChangeAt,
     nextChangeReason,
   };
-}
-
-export function countDecisions(
-  decisions: readonly DecisionInput[],
-  ballots: readonly BallotEvent[],
-  options: CountOptions,
-): CountedDecision[] {
-  const byDecision = new Map<string, BallotEvent[]>();
-  for (let i = 0; i < ballots.length; i++) {
-    const b = ballots[i]!;
-    let list = byDecision.get(b.decisionId);
-    if (!list) {
-      list = [];
-      byDecision.set(b.decisionId, list);
-    }
-    list.push(b);
-  }
-  const out = new Array<CountedDecision>(decisions.length);
-  for (let i = 0; i < decisions.length; i++) {
-    const d = decisions[i]!;
-    out[i] = countDecision(d, byDecision.get(d.id) ?? [], options);
-  }
-  return out;
-}
-
-export function validateBallot(
-  decision: DecisionInput,
-  ballot: BallotValidationInput,
-  options: {
-    readonly now: number | Date | string;
-    readonly deadline?: string | undefined;
-    readonly heldBallots?: number | undefined;
-    readonly existingBallots?: readonly BallotEvent[] | undefined;
-    readonly allowExtensions?: boolean | undefined;
-  },
-): BallotValidationResult {
-  if ((decision.workspace ?? "team") === "solo") {
-    return { valid: false, code: "solo", reason: "Solo decisions do not accept ballots." };
-  }
-  if (decision.archived) {
-    return { valid: false, code: "archived", reason: "Decision is archived." };
-  }
-  if (!isHumanActor(ballot.by)) {
-    return { valid: false, code: "agent", reason: "An agent cannot cast a ballot." };
-  }
-  if (ballot.decisionId !== decision.id) {
-    return { valid: false, code: "wrong-decision", reason: "Ballot references another decision." };
-  }
-  if (ballot.voter !== ballot.by.person) {
-    return { valid: false, code: "voter-mismatch", reason: "Ballot voter must match its author." };
-  }
-
-  const wording = resolveWording(decision);
-  const state = countDecision(decision, options.existingBallots ?? [], {
-    now: options.now,
-    heldBallots: options.heldBallots,
-    allowExtensions: options.allowExtensions,
-  });
-
-  if (state.conflicted) {
-    return { valid: false, code: "conflicted", reason: "Decision has unresolved conflicts." };
-  }
-
-  const eligible = decision.eligible ?? [];
-  if (eligible.length > 0 && !eligible.includes(ballot.voter)) {
-    return { valid: false, code: "not-eligible", reason: "This person is not eligible for this decision." };
-  }
-
-  const deadlineRaw = options.deadline !== undefined ? options.deadline : state.deadline;
-  const deadlineMs = parseMoment(deadlineRaw);
-  const atMs = parseMoment(ballot.at);
-  if (!Number.isFinite(atMs)) {
-    return { valid: false, code: "invalid-time", reason: "Ballot timestamp is invalid." };
-  }
-  if (state.phase === "counting" && options.deadline === undefined) {
-    return { valid: false, code: "counting", reason: "The deadline has passed and votes are being counted." };
-  }
-  if (state.phase !== "open" && options.deadline === undefined) {
-    if (state.phase === "ended") {
-      if ((options.heldBallots ?? 0) > 0) {
-        return { valid: false, code: "held", reason: "One vote cannot be read on this device; the result waits for it." };
-      }
-      return { valid: false, code: "deadline", reason: "The decision deadline has passed." };
-    }
-    return { valid: false, code: "not-open", reason: "Decision is not open for voting." };
-  }
-  if (deadlineRaw && (!Number.isFinite(deadlineMs) || atMs > deadlineMs)) {
-    if ((options.heldBallots ?? 0) > 0) {
-      return { valid: false, code: "held", reason: "One vote cannot be read on this device; the result waits for it." };
-    }
-    return { valid: false, code: "deadline", reason: "The decision deadline has passed." };
-  }
-
-  if (wording.state.policy === "strict") {
-    if (!ballot.wordingId || !wording.acceptedSet.has(ballot.wordingId)) {
-      return { valid: false, code: "stale-wording", reason: "The wording changed since this ballot was shown." };
-    }
-  }
-
-  const otherText = ballot.otherText ?? "";
-  if (ballot.withdrawn) {
-    if (ballot.choices.length > 0 || otherText !== "") {
-      return { valid: false, code: "invalid-withdrawn", reason: "A withdrawn ballot must have no choices or text." };
-    }
-    return { valid: true };
-  }
-
-  if (ballot.choices.length === 0 || (wording.state.mode !== "multiple" && ballot.choices.length > 1)) {
-    return { valid: false, code: "invalid-choices", reason: "Choose the required number of options." };
-  }
-
-  const seenChoices = new Set<string>();
-  const allowed = new Set<string>();
-  for (let i = 0; i < wording.state.options.length; i++) allowed.add(wording.state.options[i]!.id);
-  if (wording.state.allowOther) allowed.add("other");
-  for (let i = 0; i < ballot.choices.length; i++) {
-    const choice = ballot.choices[i]!;
-    if (seenChoices.has(choice)) {
-      return { valid: false, code: "duplicate-choice", reason: "Duplicate ballot option." };
-    }
-    seenChoices.add(choice);
-    if (!allowed.has(choice)) {
-      return { valid: false, code: "unknown-option", reason: "Unknown ballot option." };
-    }
-  }
-
-  const hasOther = ballot.choices.includes("other");
-  if (hasOther ? otherText.trim().length === 0 : otherText !== "") {
-    return { valid: false, code: "invalid-other", reason: "Other requires text; remove it when not selected." };
-  }
-
-  return { valid: true };
 }

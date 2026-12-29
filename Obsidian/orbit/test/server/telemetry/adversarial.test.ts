@@ -349,6 +349,18 @@ test("a source map with a one-segment generated entry maps to unknown instead of
   strictEqual(Object.values(sums!.versions[full.version]!.errors)[0]!.source[0], "?");
 });
 
+test("a generated-only span and an empty line cannot inherit another segment's source", { tags: ["telemetry.send"] }, async t => {
+  const { store } = await newStore(t, { now: () => at(today) });
+  const full = good["a day with use and an error"]!;
+  const mixed = { ...JSON.parse(map), sourcesContent: ["before\nafter"], mappings: ";AAAA,gC,CACA;" };
+  await store.addBuild(JSON.stringify(builds[full.version]), JSON.stringify(mixed));
+  const errors = [{ in: "orbit", kind: "Error", at: ["2:33", "2:34", "3:1"], times: 1, fresh: true }];
+  strictEqual((await store.take(JSON.stringify({ ...full, id: newId(), errors }))).status, 204);
+  await store.refresh();
+  const [sums] = await all(store.sums());
+  deepStrictEqual(Object.values(sums!.versions[full.version]!.errors)[0]!.source, ["?", "src/task.ts after", "?"]);
+});
+
 test("deleting the only version of a day removes the empty day so later normal days are not marked odd, and ignores prototype keys", { tags: ["telemetry.send"] }, async t => {
   const { store } = await newStore(t, { now: () => at("2027-01-15") });
   await store.addBuild(JSON.stringify({ version: "0.1.0-dev.25", operations: [], modules: [], reasons: [] } satisfies Build), map);

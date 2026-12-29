@@ -7,6 +7,7 @@ import { createAnchor, evidence, notSelected, passageReport, passages, seen, sel
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
+import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { tasks } from "./task.ts";
@@ -812,6 +813,7 @@ export const showInMargin = setting({
   normal: true,
   for: "device",
   level: "main",
+  agent: "may",
   name: { zh: "在正文旁边显示评论", en: "Show comments beside the text" },
   what: { zh: "放不下时只显示小标记，点开就是整段讨论。", en: "Where there is no room only small marks stand there; one press opens the thread." },
   words: [{ zh: "页边 便签 批注 评论 显示", en: "margin sticky notes annotations comments show" }, { zh: "正文右边的评论太占地方", en: "comments on the right take too much room" }],
@@ -828,6 +830,7 @@ export const collapseMargin = setting({
   normal: true,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "不用时收起页边", en: "Collapse the margin when nobody uses it" },
   what: { zh: "有草稿或正在操作时不会收起。", en: "Never while there is a draft or a control in use." },
   replaces: wasFlag("team/orbit-comments/setting/marginAutoFold", "personal/orbit-personal/setting/comments.marginAutoFold"),
@@ -843,6 +846,7 @@ export const marginWidth = setting({
   normal: 280,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "页边的宽度", en: "Width of the margin" },
   what: { zh: "单位是像素，也可以直接拖动页边的左缘。", en: "In pixels; you can also drag the left edge of the margin." },
   replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
@@ -857,6 +861,7 @@ export const showResolved = setting({
   normal: false,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "也显示已解决的讨论", en: "Show resolved threads too" },
   what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
@@ -920,6 +925,7 @@ export const commentModule = contract({
       ],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
