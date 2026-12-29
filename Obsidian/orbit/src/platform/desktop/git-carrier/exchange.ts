@@ -9,6 +9,7 @@ import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { differences, noteRenames, type Rename } from "./renames.ts";
 import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
+import { untracked } from "./aside.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
@@ -70,6 +71,8 @@ export class Exchange {
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
   readonly #occupied = new Set<string>();
+  #aside = new Set<string>();
+  get copies() { return this.#is.folder.copies; }
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
   #newLog = false;
@@ -115,7 +118,7 @@ export class Exchange {
   async leave() { if (this.#is.copy.removed.size) await this.#is.copy.save(); }
 
   place(path: string): FilePlace | null {
-    const why = neverMoves(path) ?? this.held.get(path);
+    const why = this.copies.has(path) ? "kept-copy" : neverMoves(path) ?? this.held.get(path);
     if (why) return { at: "held-back", why };
     const here = this.#is.folder.files.get(path)?.oid, there = this.#there.get(path);
     if (isPrivate(path)) return { at: "held-back", why: there ? "shared-before" : "private" };
@@ -282,7 +285,7 @@ export class Exchange {
     if (here === there) return "settled";
     const pick = this.#picks.get(path);
     if (pick?.version === this.#version(path)) return pick.action === "send" ? "out" : "in";
-    if (here === base || here === null && there !== base) return "in";
+    if (this.#aside.has(path) || here === base || here === null && there !== base) return "in";
     return there === base || there === null ? "out" : "clash";
   }
 
@@ -341,6 +344,7 @@ export class Exchange {
   }
 
   async #plan(signal: AbortSignal) {
+    this.#aside.clear();
     this.#conversions = new Conversions();
     const { folder } = this.#is;
     const folding = new Set<string>();
@@ -383,6 +387,9 @@ export class Exchange {
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     await this.#checkouts(signal);
+    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith("Orbit/"));
+    this.#aside = await untracked(this.#is.repo, this.#is.copy.head, collisions, signal);
+    for (const path of collisions) if (!this.#aside.has(path)) this.held.set(path, "busy");
     await this.#inspect(signal);
     const current = await this.#readLog(signal);
     await this.#judge("coming", this.#list("in"), signal);
@@ -737,7 +744,8 @@ export class Exchange {
           await folder.put(path, seen, bytes, async () => {
             if (bytes) await passed("written");
             await verify();
-          }, ready);
+            if (this.#aside.has(path) && await repo.staged(copy.head, signal)) throw new Trouble("locked");
+          }, ready, this.#aside.has(path));
         };
         if (note && isNote(path)) {
           if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return; }

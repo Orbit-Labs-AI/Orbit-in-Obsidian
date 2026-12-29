@@ -4,10 +4,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat as targetStat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { blobId } from "../git/index.ts";
 import type { MoveJournal, MoveStep } from "../../pages/carried-moves.ts";
 import { most, neverMoves } from "./left-out.ts";
+import { isKeptCopy, keptName } from "./aside.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
@@ -36,6 +37,7 @@ async function flush(path: string) {
 
 export class Folder {
   readonly files = new Map<string, Seen>();
+  readonly copies = new Set<string>();
   readonly blocked = new Map<string, HeldWhy>();
   readonly #clean = new Map<string, { path: string; stamp: string } | null>();
   readonly #questions = new Map<string, string>();
@@ -205,6 +207,7 @@ export class Folder {
   async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""], rules = [...this.#rules];
     this.blocked.clear();
+    this.copies.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
       signal.throwIfAborted();
       const entries = await readdir(join(this.#root, folder), { withFileTypes: true });
@@ -214,6 +217,7 @@ export class Folder {
         const path = (folder && folder + "/") + name;
         if (name === ".gitignore" || name === ".gitattributes") rules.push(join(this.#root, path));
         const why = neverMoves(path);
+        if (entry.isFile() && isKeptCopy(path)) this.copies.add(path);
         if (why === "hidden" || why === "excluded") continue;
         if (why || !entry.isFile() && !entry.isDirectory()) this.blocked.set(path, "name");
         else if (entry.isDirectory()) folders.push(path);
@@ -285,7 +289,7 @@ export class Folder {
     return held;
   }
 
-  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean) {
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => Promise<void>, readyNow?: () => boolean, aside = false) {
     if (!await this.eligible(path, !!bytes)) throw busy();
     const file = join(this.#root, path), dir = join(this.#landing, randomUUID());
     await mkdir(dir, { recursive: true });
@@ -308,6 +312,12 @@ export class Folder {
     if (seen) {
       await rename(file, prior);
       if ((await this.#read(prior, path))?.seen.oid !== seen) throw busy();
+      if (aside) {
+        const copy = keptName(path, basename(dir));
+        await link(prior, join(this.#root, copy));
+        this.copies.add(copy);
+        await flush(dirname(file));
+      }
     }
     if (bytes) await link(install, file);
     await rename(intent, join(dir, "done"));
@@ -407,9 +417,9 @@ export class Folder {
     const marker = join(dir, "question"), prior = join(dir, "prior");
     if (!await stat(marker)) await writeFile(marker, "", { flag: "wx" });
     if (!await stat(prior)) return;
-    const file = join(this.#root, path), ext = extname(file);
-    const copy = file.slice(0, file.length - ext.length) + " (Orbit kept " + basename(dir) + ")" + ext;
-    if (!await stat(copy) && await this.eligible(path)) await link(prior, copy);
+    const copy = keptName(path, basename(dir)), target = join(this.#root, copy);
+    if (!await stat(target) && await this.eligible(path)) await link(prior, target);
+    this.copies.add(copy);
   }
 
   doubtful(path: string) { return this.#questions.has(path); }
