@@ -97,8 +97,6 @@ export class Program implements Driver {
       return await now!.ended;
     } finally {
       this.#starts.delete(run);
-      stopped.onabort = null;
-      now?.stop();
       answer.close().catch(error => this.#report(error));
     }
   }
