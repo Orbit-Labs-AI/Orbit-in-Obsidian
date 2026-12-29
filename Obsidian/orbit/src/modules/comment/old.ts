@@ -35,7 +35,7 @@ function versions(post: Post, reactions: OldEvent[]) {
   const { events, first, state } = post;
   const rivals = state.conflicts.get("text") ?? [];
   const history = reactions.length ? timeline([...events, ...reactions]) : events;
-  const changes = history.filter(e => e !== first && ("text" in e.patch || e.event === "reaction") && !rivals.includes(e));
+  const changes = history.filter(e => e !== first && ("text" in e.patch || e.entityId !== post.id) && !rivals.includes(e));
   return [first, ...changes, ...rivals.slice().reverse().filter(e => e !== first)];
 }
 
