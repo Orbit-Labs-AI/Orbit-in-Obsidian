@@ -38,22 +38,20 @@ const unsent = (overrides: Partial<SyncSnapshot> = {}): SyncSnapshot => ({
   ...overrides,
 });
 
-const makeLook = (overrides: Partial<Look> = {}): Look => {
-  const comments = overrides.comments ?? [];
-  return {
-    threads: overrides.threads ?? Math.min(comments.length, 1),
-    comments,
-    shown: overrides.shown ?? comments.map(({ words }) => words),
-    note: overrides.note ?? BASE_NOTE,
-    blame: overrides.blame ?? [
-      { line: ANCHOR_P1, author: "maint" },
-      { line: ANCHOR_P2, author: "maint" },
-    ],
-    places: overrides.places ?? [],
-    conflictCards: overrides.conflictCards ?? [],
-    sync: overrides.sync ?? synced(),
-  };
-};
+const makeLook = ({ comments = [], ...overrides }: Partial<Look> = {}): Look => ({
+  threads: Math.min(comments.length, 1),
+  comments,
+  shown: comments.map(({ words }) => words),
+  note: BASE_NOTE,
+  blame: [
+    { line: ANCHOR_P1, author: "maint" },
+    { line: ANCHOR_P2, author: "maint" },
+  ],
+  places: [],
+  conflictCards: [],
+  sync: synced(),
+  ...overrides,
+});
 
 const hostRecord = () => ({
   exit: 0,
@@ -374,8 +372,15 @@ const failedSameSentence: Record<string, [RegExp, (run: ReturnType<typeof goodSa
       p.words.includes(run.plan.words.here.note!) ? { ...p, author: "bob" } : p
     );
   }],
+  "one editor still shows unresolved conflict markers over a clean saved note": [/conflict markers|different .*text/i, run => {
+    const after = run.mini.looks.after!;
+    const kept = run.plan.words.mini.note!;
+    after.noteShown = after.noteShown!.replace(kept, ["<<<<<<< HEAD", kept, "=======", run.plan.words.here.note!, ">>>>>>> origin/collab"].join("\n"));
+  }],
   "two Macs end with different note text": [/two Macs showed different note text/, run => {
-    run.here.looks.after!.note = `## 第一段\n\n${run.plan.words.here.note}\n\n## 第二段\n\n${ANCHOR_P2}\n`;
+    const after = run.here.looks.after!;
+    after.note += `\n${ANCHOR_P2}\n`;
+    after.noteShown = after.note;
   }],
 };
 
@@ -795,4 +800,42 @@ test("orbit carrier gaps answer unproven with reason, never passed, while still 
   const ovFail = judge(o.plan, [o.here, o.mini], o.pair);
   assert.equal(ovFail.word, "failed");
   assert.match(ovFail.reason, /core-58/);
+});
+
+test("orbit: missing final sync status is not evidence that the app failed to settle", () => {
+  const run = goodParagraphsRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.mini.unproven = [{ capability: "sync-status", step: "look", reason: ORBIT_CARRIER_GAPS.syncStatus }];
+  run.mini.looks.after!.sync = synced({ state: "unknown", saysSynced: false, statusText: "", statusLabel: "" });
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "unproven", verdict.reason);
+  assert.match(verdict.reason, /sync[.-]status/i);
+});
+
+test("orbit: unreadable thread records do not prove that visible comments were lost", () => {
+  const run = goodOfflineRun();
+  for (const report of [run.here, run.mini]) {
+    report.adapter = "orbit";
+    report.unproven = [{ capability: "comments", step: "comment", reason: "comment operations unavailable" }];
+    for (const look of Object.values(report.looks)) {
+      look.shownComments = look.comments.map(({ author, words }) => ({ author, words }));
+      look.comments = [];
+      look.threads = 0;
+    }
+  }
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "unproven", verdict.reason);
+  assert.match(verdict.reason, /comment/i);
+});
+
+test("orbit: a missing conflict reader cannot prove loss of the alternative wording", () => {
+  const run = goodSameSentenceRun();
+  run.here.adapter = run.mini.adapter = "orbit";
+  run.mini.unproven = [{ capability: "conflict-ui", step: "look", reason: "conflict pane unavailable" }];
+  const after = run.mini.looks.after!;
+  after.places = after.places.filter(entry => entry.place.startsWith("note:"));
+  after.conflictCards = [];
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "unproven", verdict.reason);
+  assert.match(verdict.reason, /conflict/i);
 });
