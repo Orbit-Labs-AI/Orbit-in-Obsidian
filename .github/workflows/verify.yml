@@ -1,19 +1,29 @@
-name: Pull request checks
+name: Integration checks
 
 on:
+  push:
+    branches: [ci/next]
   pull_request:
     branches: [next]
-    types: [opened, reopened, synchronize, edited, ready_for_review, labeled]
+    types: [labeled]
 
 permissions:
   contents: read
 
+env:
+  PR_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  PR_HEAD: ${{ github.event.pull_request.head.sha }}
+  PR_TITLE: ${{ github.event.pull_request.title }}
+
 concurrency:
   group: >-
-    verify-${{ github.event.pull_request.number }}-${{
-      ((github.event.action == 'labeled' && github.event.label.name != 'ci: cross-platform')
-        || (github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base))
-      && format('noop-{0}', github.run_id) || 'pr'
+    verify-${{
+      ((github.event_name == 'push' && !github.event.deleted && !github.event.forced)
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
+          && github.event.label.name == 'ci: cross-platform'
+          && !github.event.pull_request.draft
+          && contains(github.event.pull_request.labels.*.name, 'state: ready')))
+      && github.ref || format('noop-{0}', github.run_id)
     }}
   cancel-in-progress: true
 
@@ -21,14 +31,18 @@ jobs:
   fast:
     name: Fast checks
     if: >-
-      (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
-      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
+      (github.event_name == 'push' && !github.event.deleted && !github.event.forced)
+      || (github.event_name == 'pull_request' && github.event.action == 'labeled'
+          && github.event.label.name == 'ci: cross-platform'
+          && !github.event.pull_request.draft
+          && contains(github.event.pull_request.labels.*.name, 'state: ready'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
       test_groups: ${{ steps.check.outputs.test_groups }}
       test_mode: ${{ steps.check.outputs.test_mode }}
       windows_checks: ${{ steps.check.outputs.windows_checks }}
+      stale: ${{ steps.check.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,10 +54,6 @@ jobs:
           package-manager-cache: false
       - id: check
         name: Check this change
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs --phase fast
 
   package-tests:
@@ -67,20 +77,23 @@ jobs:
           package-manager-cache: false
       - name: Run package test group
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_TEST_GROUP: ${{ matrix.group }}
           CI_TEST_MODE: ${{ needs.fast.outputs.test_mode }}
+          CI_ROUND_OUT: ${{ runner.temp }}/orbit-round
         run: node scripts/ci.mjs --phase group
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        with:
+          name: orbit-linux-${{ github.sha }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/orbit-round/round.json
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     name: Windows
     needs: [fast]
     if: >-
-      needs.fast.outputs.windows_checks == 'true'
-      || (github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-      || (github.event.action != 'labeled'
-        && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
-        && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
+      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
     runs-on: windows-latest
     timeout-minutes: 6
     steps:
@@ -93,20 +106,13 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - name: Run targeted Windows checks
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs --phase windows
 
   cross-platform:
     name: macos-latest
     needs: [fast]
     if: >-
-      (github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-      || (github.event.action != 'labeled'
-        && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
-        && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform'))
+      github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform'
     runs-on: macos-latest
     timeout-minutes: 6
     steps:
@@ -119,19 +125,13 @@ jobs:
           node-version: '26'
           package-manager-cache: false
       - name: Check this change
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
         run: node scripts/ci.mjs
 
   verify:
-    name: ${{ needs.fast.result != 'skipped' && 'Verify' || 'Verify (no-op)' }}
+    name: ${{ needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true' && 'Verify' || 'Verify (no-op)' }}
     needs: [fast, package-tests, windows, cross-platform]
     if: >-
-      always() && !cancelled()
-      && (github.event.action != 'labeled' || github.event.label.name == 'ci: cross-platform')
-      && (github.event.action != 'edited' || github.event.changes.title || github.event.changes.base)
+      always() && !cancelled() && needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -145,12 +145,7 @@ jobs:
           WINDOWS_CHECKS: ${{ needs.fast.outputs.windows_checks }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
           CROSS_PLATFORM_REQUESTED: >-
-            ${{
-              ((github.event.action == 'labeled' && github.event.label.name == 'ci: cross-platform')
-                || (github.event.action != 'labeled'
-                  && contains(github.event.pull_request.labels.*.name, 'ci: cross-platform')))
-              && 'true' || 'false'
-            }}
+            ${{ github.event_name == 'pull_request' && github.event.label.name == 'ci: cross-platform' }}
         run: |
           if [ "$FAST_RESULT" != "success" ]; then
             echo "Fast checks did not succeed: $FAST_RESULT" >&2
@@ -204,3 +199,30 @@ jobs:
             echo "Unexpected cross-platform state: $CROSS_PLATFORM_RESULT" >&2
             exit 1
           fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.fast.result == 'success' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.fast.result == 'success' }}
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.fast.result == 'success' }}
+        with:
+          pattern: orbit-linux-${{ github.sha }}-*
+          path: ${{ runner.temp }}/orbit-coverage
+      - name: Check every Linux share against this commit
+        if: ${{ !cancelled() && github.event_name == 'push' && needs.fast.result == 'success' }}
+        env:
+          CI_ROUND_DIR: ${{ runner.temp }}/orbit-coverage
+        run: node scripts/ci.mjs --phase coverage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: orbit-linux-${{ github.sha }}-joined
+          path: ${{ runner.temp }}/orbit-coverage/joined/round.json
+          if-no-files-found: error
+          retention-days: 7

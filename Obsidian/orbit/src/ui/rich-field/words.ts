@@ -135,7 +135,7 @@ export const FIELD_WORDS = {
     "sent, but nobody was asked.",
   ],
   keptOnlyHere: [
-    "草稿无法保存在此设备上，关闭 Obsidian 前请先发送。",
+    "草稿无法保存在这台设备上，关闭 Obsidian 前请先发送。",
     "This draft can\u2019t be kept on this device. Send it before you close Obsidian.",
   ],
   keptAndReturns: [
@@ -143,7 +143,7 @@ export const FIELD_WORDS = {
     "Your words are kept and come back when you open it again.",
   ],
   loadedEarlierDraft: [
-    "已恢复此设备上的较早草稿，请确认后再发送。",
+    "已恢复这台设备上的较早草稿，请确认后再发送。",
     "Loaded an earlier draft from this device. Review it before sending.",
   ],
   interruptedSend: [
