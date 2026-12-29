@@ -15,7 +15,7 @@ export type Check = {
   file: string; part: string | null; state: "passed" | "moody" | "failed" | "missing"; why: string | null; tries: Attempt[];
 };
 type Options = {
-  atOnce: number; json?: string | undefined;
+  atOnce: number; on?: string | undefined; json?: string | undefined;
   packageDir?: string; previousDir?: string; selection?: readonly AppCase[];
 };
 
@@ -98,7 +98,7 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
       const bytes = Buffer.alloc(Math.min(size, 32_768));
       readSync(fd, bytes, 0, bytes.length, size - bytes.length);
       const lines = bytes.toString().trim().split("\n");
-      const failures = lines.slice(0, -50).filter(line => failureLine.test(line) || /^(ORBIT_(RED|SWEEP)|SKIP) /.test(line));
+      const failures = lines.slice(0, -50).filter((line, index) => /^(?:✔|ORBIT_(?:RED|SWEEP) |SKIP )/.test(line) || failureLine.test(line) || (index > 0 && failureLine.test(lines[index - 1]!)));
       const tail = [...failures, ...lines.slice(-50)].join("\n");
       return { ...result, seconds: elapsed(start), timedOut, tail };
     } finally {
@@ -122,14 +122,14 @@ function diagnosis(tail: string, attempt: Attempt) {
   return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
-export async function runApps(dir: string, { atOnce, json, packageDir, previousDir, selection }: Options) {
+export async function runApps(dir: string, { atOnce, json, on = "desktop", packageDir, previousDir, selection }: Options) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const commit = process.env.ORBIT_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000 }).trim();
   if (!/^[a-f\d]{40}$/i.test(commit)) throw new Error("Expected ORBIT_COMMIT or a Git checkout with a full commit ID");
   const machine = process.env.ORBIT_GATE_MACHINE;
   const checks: Check[] = [];
-  const run = { schema: 1, commit, machine: machine === "mini" || machine === "here" ? machine : "other", startedAt, seconds: 0, state: "broken", checks };
+  const run = { schema: 1, commit, platform: on === "android" ? on : process.platform, machine: machine === "mini" || machine === "here" ? machine : "other", startedAt, seconds: 0, state: "broken", checks };
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "orbit-apps-")));
   const build = packageDir ? resolve(dir, packageDir) : join(scratch, "build");
   const output = json ? dirname(resolve(json)) : scratch;
@@ -153,10 +153,10 @@ export async function runApps(dir: string, { atOnce, json, packageDir, previousD
     const stem = `${basename(file, ".app.check.ts")}-${check.part ?? "all"}-${check.tries.length + 1}-${basename(profile)}`;
     const log = "logs/" + stem + ".txt";
     try {
-      const env = { ...process.env, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
+      const env = { ...process.env, ORBIT_APP_HOST: on, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
       if (previousDir) Object.assign(env, { ORBIT_PREVIOUS_BUILD: resolve(dir, previousDir) });
       const args = check.part ? [file, check.part] : [file];
-      const { tail, ...result } = await launch(dir, args, env, file === walk || file === "test/e2e/package/update.ts" || file === "test/ui/centre.app.check.ts" ? 320_000 : 210_000, stop, join(profile, "output"));
+      const { tail, ...result } = await launch(dir, args, env, on === "android" ? 300_000 : file === walk || file === "test/e2e/package/update.ts" || file === "test/ui/centre.app.check.ts" ? 320_000 : 210_000, stop, join(profile, "output"));
       const record: Attempt = { ...result, log, pictures: [] };
       check.tries.push(record);
       writeFileSync(join(output, log), tail + "\n");
@@ -170,9 +170,9 @@ export async function runApps(dir: string, { atOnce, json, packageDir, previousD
       }
       const passed = check.state === "passed" || check.state === "moody";
       const keep = packageDir && (file === walk || file.includes("/package/") || file.endsWith("touch.app.check.ts"));
-      if (!passed || keep) {
+      if (on === "android" || !passed || keep) {
         const pictures = paths(shots, "**/*.{png,jpg,jpeg,webp}");
-        const chosen = passed ? pictures.slice(0, 1) : pictures;
+        const chosen = passed && on !== "android" ? pictures.slice(0, 1) : pictures;
         for (const picture of chosen) {
           const dest = `pictures/${stem}-${record.pictures.length}-${basename(picture)}`;
           copyFileSync(join(shots, picture), join(output, dest));
@@ -198,8 +198,10 @@ export async function runApps(dir: string, { atOnce, json, packageDir, previousD
     mkdirSync(join(output, "pictures"), { recursive: true });
     save();
     if (!Number.isSafeInteger(atOnce) || atOnce < 1) throw new Error("--at-once must be a positive integer");
-    const planned = selection ?? discoverApps(dir);
-    if (!planned.length) throw new Error("No app checks selected");
+    if (on !== "desktop" && on !== "android") throw new Error("--on must be desktop or android");
+    const all = selection ?? discoverApps(dir);
+    const planned = on === "android" ? all.filter(check => check.file === "test/e2e/touch.app.check.ts" && check.part === "phone") : all;
+    if (!planned.length) throw new Error(on === "android" ? "Android needs the phone touch check" : "No app checks selected");
     for (const { file, part } of planned) {
       if (!/^test\/(?:[\w-]+\/)*[\w.-]+\.ts$/.test(file) || (part !== null && !/^[\w-]+$/.test(part))) {
         throw new Error("Invalid app check: " + file);

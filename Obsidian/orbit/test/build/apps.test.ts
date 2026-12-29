@@ -21,6 +21,17 @@ const begin = `import * as fs from "node:fs";
   fs.writeFileSync(root + "/owned", part, { flag: "wx" });
   console.log("running", part);`;
 
+test("Android runs the phone walk once in its own host, without starting the desktop or tablet checks", t => {
+  const { report, exit, output } = run(t, {
+    "test/e2e/person.app.check.ts": "throw Error('desktop')",
+    "test/e2e/touch.app.check.ts": `const appParts = ["phone", "tablet", "split"] as const;
+      ${begin}
+      if (part !== "phone" || process.env.ORBIT_APP_HOST !== "android") throw Error("wrong host");`,
+  }, "", build, 'on: "android"');
+  assert.equal(exit, 0, output);
+  assert.deepEqual(report.checks.map((c: { part: string; state: string }) => [c.part, c.state]), [["phone", "passed"]]);
+});
+
 function run(t: TestContext, files: Record<string, string>, before = "", buildSource = build, options = "") {
   const root = fixture(t, { "scripts/build.ts": buildSource, "package.json": '{"type":"module"}', ...files });
   const command = `import { runApps } from ${JSON.stringify(runner)};
