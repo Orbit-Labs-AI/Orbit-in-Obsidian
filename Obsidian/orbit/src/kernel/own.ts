@@ -139,8 +139,9 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           }
           undone++;
         }
+        const partial = kept.length > 0;
         for (const { of, id, target } of created) {
-          if (keep.has(of.id)) { kept.push(target); continue; }
+          if (keep.has(of.id) || partial) { kept.push(target); continue; }
           tx.delete(of, id);
           undone++;
         }

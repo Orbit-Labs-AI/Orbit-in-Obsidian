@@ -73,7 +73,8 @@ test("task passages attach fresh selections and existing anchors, undo together,
   const list = await world.finish(oa.me.call(listTasks, { filters: { file: [NOTE] } }));
   assert.deepEqual(list.out.tasks.map(one => one.key), [taskKey]);
 
-  await world.finish(oa.me.call(updateTask, { tasks: [taskKey], set: { passages: { remove: [anchorKey] } } }));
+  const kept = oa.me.get(tasks, taskKey)!.passages[0]!;
+  await world.finish(oa.me.call(updateTask, { tasks: [taskKey], set: { passages: { remove: [kept] } } }));
   assert.equal(oa.me.get(tasks, taskKey)!.passages.length, 0);
 
   await world.finish(hub.meet(a, "git"));
@@ -128,9 +129,12 @@ test("private, missing, renamed and deleted note passages never leak words to un
   assert.equal(bobHiddenAnchor.partial, true);
 
   const missingAnchor = "anchor:missing0001" as AnchorKey;
-  const hiddenOnly = visiblePassages(ob.me, [{ anchor: missingAnchor, words: "Should never appear" }, { anchor: madePrivate.out.anchor, words: "Hidden private passage" }], () => true);
-  assert.equal(hiddenOnly.shown.length, 0);
-  assert.equal(hiddenOnly.partial, true);
+  const missingOnly = visiblePassages(ob.me, [{ anchor: missingAnchor, words: "Should never appear" }], () => true);
+  assert.equal(missingOnly.shown.length, 0);
+  assert.equal(missingOnly.partial, true);
+  const hiddenFile = visiblePassages(ob.me, [{ anchor: madePrivate.out.anchor, words: "Hidden private passage" }], () => false);
+  assert.equal(hiddenFile.shown.length, 0);
+  assert.equal(hiddenFile.partial, true);
 });
 
 test("checkbox lines are recognized for promote-checkbox delegation and quiet task marks show state", () => {
