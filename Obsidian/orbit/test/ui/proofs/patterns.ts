@@ -512,6 +512,32 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
+    name: "a chat on its page, whose words come some frames after their place, stands still once they are there",
+    async run({ screen }) {
+      const { early, idle, drawn, last } = await screen.run(async () => {
+        const stats = { draws: 0 }, frames = async (count: number) => { for (let i = 0; i < count; i += 1) await new Promise(done => requestAnimationFrame(done)); };
+        const make = (i: number) => ({
+          id: `f${i}`, author: { name: "我", kind: "me" as const },
+          body: { key: String(i), async draw(el: HTMLElement, life: { readonly ended: boolean }) {
+            stats.draws += 1;
+            await frames(4);
+            if (!life.ended) el.textContent = `第 ${i} 条。` + "核对鸻鹬类物种页的翅长与体重标注。".repeat(4 + i % 5);
+          } },
+        });
+        const list = orbit.state(Array.from({ length: 30 }, (_, i) => make(i))), composer = { mount(el: HTMLElement) { el.append(el.ownerDocument.createElement("textarea")); } };
+        orbit.stand("thr-frames", () => orbit.h(orbit.Page, { title: ["慢几帧的对话", "Slow chat"] }, orbit.h(orbit.Thread, { label: ["慢几帧的对话", "Slow chat"], look: "exchange", entries: list.value, composer })), "width:320px;height:520px;display:grid");
+        await frames(40);
+        for (let i = 30; i < 45; i += 1) { list.value = [...list.value, make(i)]; await frames(2); }
+        await frames(30);
+        const early = stats.draws;
+        await frames(60);
+        return { early, idle: stats.draws - early, drawn: document.querySelectorAll("#thr-frames [data-entry]").length, last: document.querySelector("#thr-frames [data-entry='f44']")?.textContent?.includes("第 44 条") ?? false };
+      });
+      assert.deepEqual([idle, last], [0, true], `${early} draws, then ${idle} more while nothing happened`);
+      assert.ok(early <= 140 && drawn <= 30, `${early} draws for 45 entries, ${drawn} in the page`);
+    },
+  },
+  {
     name: "thread opens at firstUnread without jumping on new replies, keeps wheel scrolling steady over 200 entries, and announces every finished answer",
     async run({ screen }) {
       await screen.run(() => {

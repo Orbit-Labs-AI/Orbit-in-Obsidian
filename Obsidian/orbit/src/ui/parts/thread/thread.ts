@@ -100,7 +100,7 @@ export type ThreadEmpty = {
   readonly starters?: readonly { readonly label: Words; readonly onPick: () => unknown }[] | undefined;
 };
 
-const NEAR_BOTTOM_PX = 48;
+const NEAR_BOTTOM_PX = 48, LATE_MS = 1000;
 
 export function isNearBottom(scrollTop: number, clientHeight: number, scrollHeight: number): boolean {
   return scrollHeight - (scrollTop + clientHeight) <= NEAR_BOTTOM_PX;
@@ -419,6 +419,20 @@ export const Thread = component({
         })));
   };
 
+  /**
+   * Words may be drawn a moment after their place. Until they are there the row stands in the height that is kept for it:
+   * an empty one would pull others into sight, and they it out of sight again, without end.
+   */
+  const mountBody = ({ id, body }: ThreadEntry) => (element: HTMLElement, life: Life) => {
+    body.draw(element, life);
+    const row = element.closest<HTMLElement>("[data-id]"), index = rows.index(id);
+    if (!row || index < 0 || element.getBoundingClientRect().height > 0) return;
+    const release = () => { row.style.minBlockSize = ""; };
+    row.style.minBlockSize = `${rows.top(index + 1) - rows.top(index)}px`;
+    life.size(element, () => { if (element.getBoundingClientRect().height > 0) release(); });
+    life.after(LATE_MS, release);
+  };
+
   const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean, away: number | null) => {
     const { author } = entry, { look, entries } = ui.props.value, plain = look === "exchange";
     const stepsOpen = Boolean(openSteps.value[entry.id]);
@@ -484,7 +498,7 @@ export const Thread = component({
           step.detail && createElement("span", ui.at("step-detail"), step.detail),
           step.duration && createElement("span", ui.at("step-dur"), step.duration))))),
     createElement("div", ui.at("entry-body"),
-      createElement(Native, { key: entry.body.key, mount: entry.body.draw })),
+      createElement(Native, { key: entry.body.key, mount: mountBody(entry) })),
     plain ? drawEntryActions(entry.actions, entry.id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
     entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
