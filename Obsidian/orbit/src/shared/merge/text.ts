@@ -3,6 +3,8 @@ import { cut } from "./cut.ts"
 import { type Draft, type Three, type Kind, type Work, each, newline } from "./types.ts"
 import { count, raw, read, recount, type Part, type Row } from "./rows.ts"
 import { plan } from "./plan.ts"
+import { moves } from "./moves.ts"
+import { footnotes } from "./footnotes.ts"
 import { preserve, space } from "./keep.ts"
 
 function guard(parts: Part[]) {
@@ -67,8 +69,10 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const base = input[0], note = kind === "note", byLine = kind === "lines"
   const conflicts: Draft["conflicts"] = []
   let text = "", from = 0
-  for (const piece of cut(input, note, work)) {
-    const v = each(piece.v, (s, side) => read(s, side, note))
+  const pieces = cut(note ? footnotes(input) : input, note, work)
+  const sets = byLine ? [] : moves(pieces, note, work)
+  for (const [i, piece] of pieces.entries()) {
+    const v = sets[i] ?? each(piece.v, (s, side) => read(s, side, note))
     if (note) count(v)
     const parts = plan(v, work, byLine)
     preserve(parts, byLine)
