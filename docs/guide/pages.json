@@ -3468,7 +3468,6 @@
             "auth.github-match",
             "auth.github-retry",
             "auth.github-secret",
-            "auth.per-member",
             "auth.wait-identity",
             "forge.settings"
           ],
@@ -3892,6 +3891,7 @@
           "for": "team",
           "from": [],
           "owns": [
+            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]
