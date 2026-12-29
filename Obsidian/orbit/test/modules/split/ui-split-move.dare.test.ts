@@ -12,10 +12,10 @@ import { makeHost, splitMod } from "./kit.ts";
 
 const source = "Desk/one.md", next = "Desk/two.md", target = "Port/one.md", other = "Port/two.md";
 const pair = { [source]: "first", [next]: "second" };
-type Image = { disk: Device["disk"]; local: Device["local"] };
+type Image = { world: World; disk: Device["disk"]; local: Device["local"] };
 
 async function desk(t: TestContext, notes: Record<string, string>, previous?: Image) {
-  const world = new World(824);
+  const world = previous?.world ?? new World(824);
   const rights = contract({ id: "test-split-rights", guards: true });
   let context!: Context;
   const policy = { deny: (_path: string) => false, after: (_from: string, _to: string) => {} };
@@ -144,7 +144,7 @@ describe("one file-list action through a week of interruptions", { tags: ["split
     d.policy.after = from => {
       if (cut) return;
       first = from;
-      cut = { disk: d.device.disk.after("killed", d.device.fuse), local: d.device.local.after("killed", d.device.fuse) };
+      cut = { world: d.world, disk: d.device.disk.after("killed", d.device.fuse), local: d.device.local.after("killed", d.device.fuse) };
     };
     const result = await d.move([source, next]);
     assert.ok(cut && result.move);
