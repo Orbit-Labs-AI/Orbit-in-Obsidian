@@ -19,7 +19,7 @@ export interface Known {
 }
 type Payer = Known["payers"]["accounts"][number];
 
-const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>> = {}): Line => ({ kind: "says", id, says: { zh, en }, places });
+const say = (id: string, zh: string, en: string, places: Readonly<Record<string, LineWord>> = {}): Extract<Line, { kind: "says" }> => ({ kind: "says", id, says: { zh, en }, places });
 const called = (name: string): Words => ({ zh: name, en: name });
 const connect = (provider?: string): Press => ({ opens: connecting, input: provider ? { provider } : {}, name: { zh: "连接账号", en: "Connect an account" }, icon: "plus" });
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
@@ -34,9 +34,9 @@ function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
   if (kept.blocked) return line(kept.blocked.says);
   const provider = models.models.find(({ chosen }) => chosen)?.provider, there = payers.accounts.filter(one => one.provider === provider);
   const used = there.find(({ inUse }) => inUse), others = there.filter(one => one !== used && one.state === "ready").slice(0, FEW).map(payWith);
-  if (!kept.accounts.some(({ state }) => state !== "leaving")) return line(blocked?.why === "account-gone" ? blocked.says : {
+  if (!kept.accounts.some(({ state }) => state !== "leaving")) return blocked?.why === "account-gone" ? line(blocked.says, connect()) : { ...line({
     zh: "还没有连接模型账号，所以你的 Agent 还不能回答。", en: "No model account is connected yet, so your agents can't answer.",
-  }, connect());
+  }, connect()), begins: true } as Line;
   if (!blocked) return used?.usedUp ? line({
     zh: `服务商没有接受“${used.label}”的上一次提问：额度或余额用完了，或者请求太多。请到服务商那里查看余额，过一会儿再问，或者换一个。`,
     en: `The provider turned the last question of “${used.label}” away: its allowance or credit is used up, or there were too many requests. Look at your credit there, ask again later, or change to another.`,
@@ -62,16 +62,17 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
   const lines: Line[] = [], option = models.models.find(({ chosen }) => chosen);
   if (choice) {
     const model: LineWord = { words: called(choice.name), act: { opens: choosing, input: {}, name: { zh: "模型", en: "Model" } } }, { level } = choice;
-    if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push(say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
+    if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push({ lead: true, ...say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
       model,
       level: { now: level, name: { zh: "思考档位", en: "Thinking level" }, choose: option.levels.map(id => ({
         id, words: levelName(id), caption: levelName(id), act: { by: choose, input: { model: choice.model, level: id } },
       })) },
-    }));
-    else lines.push(say("model.answers", "由{model}回答。", "{model} answers.", { model }));
+    }) });
+    else lines.push({ lead: true, ...say("model.answers", "由{model}回答。", "{model} answers.", { model }) });
   }
   const there = payers.accounts.filter(one => one.provider === option?.provider), used = there.find(({ inUse }) => inUse);
-  if (used && option) lines.push(say("model.pays", `费用由你在 ${option.providerName} 的账号{account}支付。`, `Your account {account} at ${option.providerName} pays.`, {
+  if (used && option) lines.push(there.length === 1 && used.label === option.providerName ? say("model.pays", `费用由你的 ${option.providerName} 账号支付。`, `Your ${option.providerName} account pays.`)
+    : say("model.pays", `费用由你在 ${option.providerName} 的账号{account}支付。`, `Your account {account} at ${option.providerName} pays.`, {
     account: there.length > 1 && there.length <= FEW
       ? { now: used.account, name: { zh: "付费的账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })) }
       : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
@@ -90,7 +91,7 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
   const standing = payer?.inUse && state === "ready" ? { zh: "使用中", en: "In use" } : accountStates[state];
   return {
     kind: "item", id: account, icon: "key-round", name: called(one.label),
-    beside: blocked && !payer?.inUse ? blocked.says : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
+    beside: blocked && !payer?.inUse ? blocked.says : one.label === one.providerName ? standing : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
     ...(state !== "ready" && { waits: true }),
     acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Remove it once more" }, icon: "trash-2" }] : [] : [
       ...payer && !payer.inUse ? [{ ...payWith(payer), icon: "wallet" }] : [],
@@ -104,10 +105,13 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
 export function linesOf(known: Known): readonly Line[] {
   const next = todo(known), { accounts, blocked } = known.kept, payers = new Map(known.payers.accounts.map(one => [one.account as string, one]));
   if (blocked && next) return [next];
-  const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting;
+  const offered = next?.kind === "todo" && next.act && "opens" in next.act && next.act.opens === connecting, waits = accounts.some(({ account, state }) => state !== "ready" && !payers.get(account)?.inUse);
   return [
-    ...next ? [next] : [], ...sentences(known), ...accounts.map(one => rowOf(one, payers.get(one.account))),
-    ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const],
+    ...next ? [next] : [], ...sentences(known),
+    ...accounts.length ? [{
+      kind: "fold", id: "model.kept-accounts", says: { zh: `${accounts.length} 个账号`, en: accounts.length === 1 ? "1 account" : `${accounts.length} accounts` }, ...waits && { waits },
+      lines: [...accounts.map(one => rowOf(one, payers.get(one.account))), ...offered ? [] : [{ kind: "act", id: "model.connect", act: connect() } as const]],
+    } as const] : [],
   ];
 }
 

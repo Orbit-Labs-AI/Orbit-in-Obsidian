@@ -166,19 +166,26 @@ export interface PageData extends Surface { readonly at?: string; readonly order
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
 /** What a window with this choice looks like: colors by their names in Obsidian. `now` is the window as it stands. */
 export type Sample = "now" | Readonly<Record<`--${string}`, string>>;
-export type LineWord =
-  | { readonly words: Words; readonly act?: Press }
+/** `P` is the press: a settings page also draws lines whose act it knows by its id alone. */
+export type LineWord<P = Press> =
+  | { readonly words: Words; readonly act?: P }
   | {
       readonly now: string; readonly name: Words;
       /** Marked beforehand on the first page, and done by the button that ends it. Until then nothing has changed. */
       readonly offer?: string;
-      readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press; readonly sample?: Sample }[];
+      readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: P; readonly sample?: Sample }[];
     };
-export type Line =
-  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
-  | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+export type Line<P = Press> =
+  | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord<P>>>;
+      /** The sentence that answers the question of the page: it stands large. */
+      readonly lead?: true }
+  | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: P; readonly acts?: readonly P[] }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: P; readonly or?: readonly P[];
+      /** Nothing is wrong, here one begins: it stands large and without a warning. */
+      readonly begins?: true }
+  | { readonly kind: "act"; readonly id: string; readonly act: P }
+  /** What isn't the centre of the page: one line says in words what is in it. */
+  | { readonly kind: "fold"; readonly id: string; readonly says: Words; readonly waits?: true; readonly lines: readonly Line<P>[] };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }

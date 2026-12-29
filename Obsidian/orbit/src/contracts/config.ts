@@ -18,6 +18,8 @@ import {
   whole as count,
   writes,
   give,
+  type Line as AnyLine,
+  type LineWord as AnyLineWord,
   type Sample,
   type Type,
 } from "../kernel/index.ts";
@@ -248,38 +250,9 @@ export type Press =
   | { readonly opens: { readonly id: string }; readonly input?: Json; readonly name?: Name; readonly icon?: string };
 
 export type Act = Press;
-
-export type LineWord =
-  | { readonly words: Name; readonly act?: Press }
-  | {
-      readonly now: string;
-      readonly name: Name;
-      readonly offer?: string;
-      readonly choose: readonly {
-        readonly id: string;
-        readonly words: Name;
-        readonly caption: Name;
-        readonly act: Press;
-        readonly sample?: Sample;
-      }[];
-    };
-
+export type LineWord = AnyLineWord<Press>;
 export type Word = LineWord;
-
-export type Line =
-  | { readonly kind: "says"; readonly id: string; readonly says: Name; readonly places: Readonly<Record<string, LineWord>> }
-  | {
-      readonly kind: "item";
-      readonly id: string;
-      readonly icon?: string;
-      readonly name: Name;
-      readonly beside?: Name;
-      readonly waits?: true;
-      readonly opens?: Press;
-      readonly acts?: readonly Press[];
-    }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press };
+export type Line = AnyLine<Press>;
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
 

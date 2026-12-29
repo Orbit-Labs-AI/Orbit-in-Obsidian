@@ -12,6 +12,12 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-sentence-pattern[data-size="lead"] {
+    max-inline-size: 34em;
+    font-size: var(--orbit-part);
+    font-weight: 600;
+  }
+
   .orbit-sentence-pattern-place[data-after] { margin-inline-start: 0.125em; }
   .orbit-sentence-pattern-place[data-before] { margin-inline-end: 0.125em; }
 

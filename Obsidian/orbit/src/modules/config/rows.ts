@@ -15,6 +15,7 @@ import { SettingField, unsavedWords } from "./field.ts";
 import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
 import {
   Checkbox,
+  Disclosure,
   EditableWord,
   Segmented,
   SettingIntro,
@@ -26,6 +27,7 @@ import {
   UnfoldingAction,
   component,
   h,
+  menu,
   modOf,
   mount,
   s,
@@ -69,8 +71,12 @@ const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
+const MORE: Words = ["更多", "More"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
+const OPEN: Words = ["打开", "Open"];
+/** So many signs fit beside a name on a phone; more of them stand in a menu, with their words. */
+const SIGNS = 2;
 
 const runningBaselines = new WeakMap<SettingsStay, Map<string, Json>>();
 
@@ -510,8 +516,7 @@ export const PartRowView = component({
 
   return ({ stay: currentStay }) => {
     if (failed.value) return h(SettingIntro, { text: FAILED_PART });
-    const current = lines.value;
-    if (current === null) return slow.value ? h(SettingIntro, { text: LOADING_PART }) : null;
+    const drawn = (current: readonly Line[]): Child[] => {
     const acts = current.filter((line): line is Extract<Line, { kind: "act" }> => line.kind === "act");
     const rest = current.filter(line => line.kind !== "act");
     const nodes: Child[] = rest.map(line => {
@@ -519,6 +524,7 @@ export const PartRowView = component({
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
+          begins: Boolean(line.begins),
           actions: [...line.act ? [line.act] : [], ...line.or ?? []].flatMap(act => act.name ? [{ label: toWords(act.name), onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) }] : []),
         });
       }
@@ -530,16 +536,26 @@ export const PartRowView = component({
         }
         const placeMap: Record<string, Place> = {};
         for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
-        return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
+        return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never, line.lead ? "lead" : "text");
       }
-      const actNodes: Child[] = (line.acts ?? []).map((act: Press, index) =>
+      if (line.kind === "fold") {
+        const says = toWords(line.says);
+        return h(Disclosure, { key: line.id, label: says, place: `settings.${line.id}`, folds: [{ id: line.id, says, waits: line.waits, draw: () => drawn(line.lines) }] });
+      }
+      const does = (act: Press) => (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)), given = line.acts ?? [];
+      const actNodes: Child[] = given.length > SIGNS ? [h(UnfoldingAction, {
+        icon: "ellipsis", label: MORE, words: "icon",
+        onPress: menu(given.map((act, index) => ({
+          id: `${line.id}.${index}`, label: act.name ? toWords(act.name) : OPEN, icon: act.icon, order: index, section: act.icon === "trash-2" ? "danger" : "change", onPress: does(act),
+        })), { label: toWords(line.name) }),
+      })] : given.map((act: Press, index) =>
         h(UnfoldingAction, {
           key: String(index),
           icon: act.icon ?? "chevron-right",
-          label: act.name ? toWords(act.name) : ["打开", "Open"],
+          label: act.name ? toWords(act.name) : OPEN,
           toward: "start",
           words: currentStay.form === "phone" ? "slip" : "unfold",
-          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
+          onPress: does(act),
         }));
       return h(SettingItemRow, {
         key: line.id,
@@ -565,6 +581,9 @@ export const PartRowView = component({
       }));
     }
     return nodes;
+    };
+    const current = lines.value;
+    return current ? drawn(current) : slow.value ? h(SettingIntro, { text: LOADING_PART }) : null;
   };
 });
 

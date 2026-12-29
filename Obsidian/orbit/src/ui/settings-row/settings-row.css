@@ -40,6 +40,14 @@
     font-size: var(--orbit-text);
   }
 
+  .orbit-setting-intro[data-lead],
+  .orbit-setting-todo[data-begins] .orbit-setting-todo-text {
+    color: var(--orbit-ink);
+    font-size: var(--orbit-part);
+    font-weight: 600;
+    text-wrap: pretty;
+  }
+
   .orbit-settings-row .orbit-root {
     block-size: auto;
   }
@@ -57,10 +65,15 @@
     justify-items: start;
   }
 
+  /* The act stays in sight below a long list, at the edge of the dialog itself. */
   .orbit-setting-sheet-act {
+    position: sticky;
+    inset-block-end: calc(-1 * var(--orbit-foot, 0px));
+    z-index: 1;
     display: grid;
     justify-content: end;
-    margin-block-start: 10px;
+    padding-block: 10px 6px;
+    background: var(--orbit-ground);
   }
 
   .orbit-setting-find,
@@ -191,6 +204,18 @@
 
   .orbit-setting-todo-text {
     margin: 0;
+  }
+
+  .orbit-setting-todo[data-begins] {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 6px 10px;
+  }
+
+  .orbit-setting-todo-act {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-start: 10px;
   }
 
   .orbit-setting-item {

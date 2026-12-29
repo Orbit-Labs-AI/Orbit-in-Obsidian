@@ -74,24 +74,18 @@ const begin: Steps = [
     });
     await pressBelow("connect", "Connect an account");
     await pressBelow("the provider", "Google");
-    await into('.orbit-dialog input[type="text"]', "My key");
     await into('.orbit-dialog input[type="password"]', sampleKeys.google);
     await pressBelow("save", "Connect");
-    await closed();
-    await hand.until("the account", shows, "Google, ready");
-    await pressBelow("choose", "Choose a model");
+    await hand.until("the models", () => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes("Choose a model"));
     await into('.orbit-dialog input[role="combobox"]', MODEL);
     await hand.until("the model", model => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model), MODEL);
     await hand.key("Enter", "Enter", 13);
     await pressBelow("use it", "Use " + MODEL);
-    await closed();
-    await pressBelow("pay", "Pay with “My key”");
-    await pressBelow("read", "Read and decide");
     await hand.until("where the words go", shows, "go to Google");
     await hand.picture("0-terms");
     await pressBelow("agree", "Agree");
     await closed();
-    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Your Google account pays."));
     await hand.picture("0-ready");
     await hand.run(() => { (window as any).app.setting.close(); });
   }],

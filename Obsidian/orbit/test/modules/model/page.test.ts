@@ -1,10 +1,11 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
-import { accountsPart, choose, choosing, createConsent, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
+import { dialogFor, onlyPayer } from "../../../src/modules/model/next.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { modelHost, listsModels } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
@@ -13,6 +14,8 @@ import { Device, World } from "../../kit/world/world.ts";
 import { neon } from "./pi.ts";
 
 const real = own.filter(({ of }) => of === authModule || of === modelModule), google: string = sampleKeys.google, second = "AIza-sample-0002-not-a-key";
+
+const flat = (lines: readonly Line[]): readonly Line[] => lines.flatMap(one => one.kind === "fold" ? flat(one.lines) : [one]);
 
 /** The part as the page of the settings has it, on the real modules. */
 async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys = true) {
@@ -38,7 +41,11 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
     says: () => { const line = next(); return line?.kind === "todo" ? line.says.en : null; },
     names: () => ways().map(({ name }) => name?.en),
     sentences: () => lines.filter(one => one.kind === "says").map(({ id }) => id),
-    rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
+    all: () => flat(lines),
+    folds: () => lines.flatMap(one => one.kind === "fold" ? [[one.says.en, Boolean(one.waits)]] : []),
+    blocked: async () => (await world.finish(orbit.me.call(status, {}))).out.blocked,
+    payers: async () => (await world.finish(orbit.me.call(listAccounts, {}))).out.accounts,
+    rows: () => flat(lines).flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
     async take(way: Press) { if ("opens" in way) throw new Error("it opens a dialog"); await press(way.by, way.input); },
     async connect(label: string, key = google) { const made = await world.finish(entry!.connect({ provider: "google", label, key }, { caller: orbit.me, press: orbit.press() })); await settle(); return made.account; },
     remove: (account: AccountKey) => press(deleteAccount, { account }),
@@ -53,9 +60,10 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
 for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
   const it = await open(form);
   match(it.says()!, /No model account is connected yet/);
-  const [first] = it.ways();
+  const [first] = it.ways(), begins = it.next();
   ok(first && "opens" in first && first.opens === connecting);
-  strictEqual(it.lines().some(one => one.kind === "act"), false);
+  ok(begins?.kind === "todo" && begins.begins, "nothing is wrong yet, so it is no warning");
+  strictEqual(it.lines().length, 1);
   await it.connect("Work");
   deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
   await it.press(choose, { model: neon.model, level: neon.level });
@@ -65,6 +73,32 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
   ok(read && "opens" in read && read.opens === reading);
   await it.agree();
   deepStrictEqual([it.next(), it.sentences(), it.rows()], [undefined, ["model.answers", "model.pays", "model.receives"], [["Work", "Google, in use"]]]);
+  deepStrictEqual([it.lines().flatMap(one => one.kind === "says" && one.lead ? [one.id] : []), it.folds()], [["model.answers"], [["1 account", false]]]);
+});
+
+test("connecting, choosing and agreeing follow each other, and only the one account there is pays without being chosen", { tags: ["model.why-not", "model.account-in-use", "model.disclosure"] }, async () => {
+  const it = await open(), next = async () => dialogFor(await it.blocked()), payer = async () => onlyPayer(await it.blocked(), "google", await it.payers(), account => [...it.orbit.me.all(consents)].some(row => row.account === account && row.notice));
+  const work = await it.connect("Work"), { models } = (await it.world.finish(it.orbit.me.call(listModels, {}))).out;
+  deepStrictEqual([...new Map(models.toReversed().map(({ provider, model }) => [provider, model])).values()].sort(), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  deepStrictEqual([await next() === choosing, await payer()], [true, null]);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  strictEqual(await payer(), work);
+  const home = await it.connect("Home", second);
+  strictEqual(await payer(), null, "between two the person chooses");
+  await it.remove(home);
+  await it.press(chooseAccount, { account: work });
+  strictEqual(await next(), reading);
+  await it.agree();
+  strictEqual(await next(), null);
+  const other = await it.connect("Home", second);
+  await it.remove(work);
+  deepStrictEqual([await next(), await payer()], [null, other], "its terms are still to be read, and they name it");
+  await it.press(chooseAccount, { account: other });
+  await it.agree();
+  const third = await it.connect("Work");
+  await it.press(chooseAccount, { account: third });
+  await it.remove(third);
+  strictEqual(await payer(), null, "he agreed to it long ago, so nothing would tell him that it pays now");
 });
 
 test("after the account in use is removed the others are offered by name, and none pays by itself", { tags: ["auth.remove-account", "model.account-in-use"] }, async () => {
@@ -87,7 +121,7 @@ test("a refused key and a check without a network each say what to do next", { t
   await it.press(choose, { model: neon.model, level: neon.level });
   await it.take(it.ways()[0]!);
   it.providers.accepted.delete(google);
-  const row = it.lines().find(one => one.kind === "item"), check = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Check again") : undefined;
+  const row = it.all().find(one => one.kind === "item"), check = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Check again") : undefined;
   await it.take(check!);
   match(it.says()!, /Google refuses the key of “Work”/);
   const [again] = it.ways();
@@ -120,7 +154,7 @@ test("the row of an account can be used by its name, and choosing a model opens 
   await it.connect("Work");
   await it.connect("Home", second);
   await it.press(choose, { model: neon.model, level: neon.level });
-  const row = it.lines().find(one => one.kind === "item" && one.name.en === "Home"), way = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Pay with “Home”") : undefined;
+  const row = it.all().find(one => one.kind === "item" && one.name.en === "Home"), way = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Pay with “Home”") : undefined;
   await it.take(way!);
   deepStrictEqual(it.rows().sort(), [["Home", "Google, in use"], ["Work", "Google, ready"]]);
   const pays = it.lines().find(one => one.id === "model.pays"), answers = it.lines().find(one => one.id === "model.answers");

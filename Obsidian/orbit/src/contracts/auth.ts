@@ -1,5 +1,5 @@
 import {
-  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
+  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, signal, text, whole, writes, type Gesture, type Of, type Speaker,
 } from "../kernel/index.ts";
 import { supplies } from "./door.ts";
 import { net, secrets, surroundings } from "./services.ts";
@@ -136,11 +136,15 @@ export const keyUsers = point<Record<never, never>, (keys: Keys) => void>({
   id: "auth.key-users", feature: "auth.api-key", name: { zh: "用密钥发送请求", en: "Sending with a key" },
 });
 
+/** The person has connected an account, or given one another key, and its provider accepts it. */
+export const connected = signal<AccountKey>({ id: "auth.connected", feature: "auth.api-key", name: { zh: "账号已连接", en: "An account is connected" } });
+
 export const authModule = contract({
   id: "auth", name: { zh: "账号", en: "Accounts" }, what: { zh: "连接模型服务商，把密钥保存在钥匙串里。", en: "Connects model providers and keeps the keys in the keychain." },
   collections: [accounts],
   operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
   points: [keyEntry, keyUsers],
+  signals: [connected],
   gives: [
     connecting,
     give(keyEntry, { id: "auth.keychain", feature: "auth.api-key", data: {} }),
