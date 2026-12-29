@@ -41,7 +41,7 @@ const words = {
   save: ["保存", "Save"], keepMine: ["保留我的", "Keep mine"], elsewhereWord: ["别处", "Elsewhere"],
   draftNotSavedActs: ["上次未保存。{save} {discard}", "Not saved yet. {save} {discard}"],
   draftWithSavedActs: ["上次未保存（已保存：{saved}）。{save} {discard}", "Not saved yet (saved: {saved}). {save} {discard}"],
-  draftOvertaken: ["上次未保存；期间别处已修改，请先决定保留或采用。", "Not saved yet; this changed elsewhere meanwhile. Choose to keep yours or take the current value first."],
+  draftOvertaken: ["上次未保存。", "Not saved yet."],
   draftFieldSave: ["{field}尚未保存：“{text}” {save} {discard}", "{field} not saved yet: “{text}” {save} {discard}"],
   draftFieldOnly: ["{field}尚未保存：“{text}” {discard}", "{field} not saved yet: “{text}” {discard}"],
   draftFieldChanged: ["{field}尚未保存：“{text}”（当前已保存：{saved}）{keep} {discard}", "{field} not saved yet: “{text}” (currently saved: {saved}) {keep} {discard}"],
@@ -338,10 +338,15 @@ abstract class View {
       const raw = currentRaw(), invalid = validate(raw);
       if (invalid) { problem.value = invalid; return; }
       problem.value = null;
-      const ok = await this.commit(name, raw.trim() ? Number(raw) : null, event, this.source.seen());
-      if (ok !== false) { discard(); return; }
-      const found = this.source.problem(name);
-      problem.value = found ? pair(found.says) : words.notSaved;
+      this.#markCommitting(name, true);
+      try {
+        const ok = await this.commit(name, raw.trim() ? Number(raw) : null, event, this.source.seen());
+        if (ok !== false) { discard(); return; }
+        const found = this.source.problem(name);
+        problem.value = found ? pair(found.says) : words.notSaved;
+      } finally {
+        this.#markCommitting(name, false);
+      }
     };
     const onTyped = (raw: string) => {
       problem.value = null;
@@ -367,6 +372,16 @@ abstract class View {
           el.hidden = true;
           const host = el.closest(".orbit-property-list-value") ?? el.parentElement;
           if (!host) return;
+          const syncDecides = () => {
+            const buttons = host.querySelectorAll<HTMLButtonElement>(".orbit-sentence-pattern button");
+            if (buttons.length >= 2) {
+              buttons[0]!.toggleAttribute("data-decides", !validate(currentRaw()));
+              buttons[1]!.setAttribute("data-decides", "");
+            } else if (buttons.length === 1) {
+              buttons[0]!.setAttribute("data-decides", "");
+            }
+          };
+          life.effect(() => { this.drafts.entries.value; queueMicrotask(syncDecides); });
           life.on(host, "focusin", () => {
             if (this.focusedRestored.peek().has(name)) return;
             const next = new Set(this.focusedRestored.peek());
@@ -381,11 +396,11 @@ abstract class View {
           life.on(host, "input", event => {
             if ((event as InputEvent).isComposing) return;
             const target = event.target as HTMLInputElement | null;
-            if (target && "value" in target) onTyped(target.value);
+            if (target && "value" in target) { onTyped(target.value); syncDecides(); }
           });
           life.on(host, "compositionend", event => {
             const target = event.target as HTMLInputElement | null;
-            if (target && "value" in target) onTyped(target.value);
+            if (target && "value" in target) { onTyped(target.value); syncDecides(); }
           });
           life.on(host, "keydown", event => {
             const ke = event as KeyboardEvent;
