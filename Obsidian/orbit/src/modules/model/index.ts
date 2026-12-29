@@ -58,8 +58,8 @@ export default implement(modelModule, async context => {
     return selected?.model === row.model && selected.$.last.n < row.$.last.n;
   });
   const standingOf = (look: Look, work: Work) => {
-    const choice = choiceRow(look, work)?.$.revision, vectors = work === "ranking" ? vectorChoice(look) : undefined;
-    return { choice, ...(vectors?.model === localId && { local: vectors.$.revision }) };
+    const vectors = work === "ranking" ? vectorChoice(look) : undefined;
+    return { choice: choiceRow(look, work)?.$.revision, ...(vectors && { finds: { revision: vectors.$.revision, local: vectors.model === localId } }) };
   };
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });

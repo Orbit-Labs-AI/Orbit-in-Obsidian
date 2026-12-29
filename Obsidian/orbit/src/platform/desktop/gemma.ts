@@ -13,8 +13,8 @@ const missingFile = () => new Refusal("local-unavailable", {
   zh: "本地模型文件缺失或已损坏。请在设置中检查模型存储。仍然可以按文字查找。",
 });
 const failedRuntime = () => new Refusal("local-unavailable", {
-  en: "The local model could not run. Check llama-embedding on this computer. Search by words still works.",
-  zh: "本地模型无法运行。请检查这台电脑上的 llama-embedding。仍然可以按文字查找。",
+  en: "The local model could not run. Check llama.cpp on this computer. Search by words still works.",
+  zh: "本地模型无法运行。请检查这台电脑上的 llama.cpp。仍然可以按文字查找。",
 });
 const space = () => new Refusal("disk", { en: "There isn't enough free space for the model and its safety margin.", zh: "可用空间不足以容纳模型并留出安全余量。" });
 
@@ -34,7 +34,9 @@ export interface GemmaFiles {
 
 export interface GemmaRuntime {
   available(): Promise<boolean>;
-  run(path: string, texts: readonly string[], signal: AbortSignal, leaves: () => boolean): Promise<readonly (readonly number[])[]>;
+  run(path: string, texts: readonly string[], asking: { readonly signal: AbortSignal; readonly leaves: () => boolean }): Promise<readonly (readonly number[])[]>;
+  /** Ends what holds the model in memory, so that its file can go. */
+  release(): Promise<void>;
 }
 
 interface Offer extends LocalOffer { readonly sha: string; readonly url: string }
@@ -153,13 +155,13 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             await stage.finish();
             await verify(files, stage.path, item.sha, signal);
             signal.throwIfAborted();
-            const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], signal, () => !signal.aborted);
+            const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted });
             if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
             signal.throwIfAborted();
             if (await files.current()) throw changed();
             signal.throwIfAborted();
             await stage.publish(item.sha);
-          } finally { await stage.discard(); }
+          } finally { await runtime.release(); await stage.discard(); }
         } finally { end(); }
       },
       async remove(sha) {
@@ -173,6 +175,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
           installed = new AbortController();
           verified = undefined;
           offer = undefined;
+          await runtime.release();
           await files.remove(sha);
         } finally { end(); }
       },
@@ -196,7 +199,7 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
         const rows: (readonly number[])[] = [];
         for (let at = 0; at < texts.length; at += 4) {
           if (!current()) throw changed();
-          try { rows.push(...await runtime.run(path, texts.slice(at, at + 4), stop, current)); }
+          try { rows.push(...await runtime.run(path, texts.slice(at, at + 4), { signal: stop, leaves: current })); }
           catch (error) {
             if (!current() || error instanceof Refusal && error.code === "changed") throw changed();
             throw failedRuntime();

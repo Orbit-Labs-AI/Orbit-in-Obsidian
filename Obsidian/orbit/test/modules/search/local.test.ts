@@ -13,6 +13,7 @@ import { drawPartRow } from "../../../src/modules/config/rows.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { gemma, type GemmaFiles } from "../../../src/platform/desktop/gemma.ts";
+import { StandInServer } from "../../kit/model-server.ts";
 import { addSecret, openSenses, titles, why } from "./senses.ts";
 
 const tags = { tags: ["model.search-models", "search.meaning"] };
@@ -50,7 +51,7 @@ function fixture() {
   };
   const local = gemma(files, {
     available: async () => state.supported,
-    async run(file, inputs, signal, leaves) {
+    async run(file, inputs, { signal, leaves }) {
       if (file !== "partial") {
         if (state.failRun) throw new Refusal("unavailable", "llama-embedding exited");
         state.held = true;
@@ -60,6 +61,7 @@ function fixture() {
       }
       return inputs.map(text => /whale|cetacean|sea\b/.test(text) ? [1, 0] : [0, 1]);
     },
+    release: async () => {},
   }, async (url, offset, most, signal) => {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
@@ -441,7 +443,47 @@ test("a ranker works beside the local model once it is agreed after the switch; 
   equal((await ranking()).blocked, null);
   await s.look("sea");
   equal(s.server.asks("/rerank").length, 2);
+  await s.press(choose, { ...options, model: null });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 2);
   deepEqual(state.requests, []);
+});
+
+test("taking the local model away does not bring back an agreement from before it", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes });
+  const key = await s.add(), ranking = async () => (await s.soon(s.me().call(status, { work: "ranking" }))).out;
+  await s.use("ranking", key);
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(choose, { ...options, model: null });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.press(manageLocal, { action: "remove", ticket: hash });
+  equal((await ranking()).blocked?.why, "consent");
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 0);
+});
+
+test("beside the local model an agent's search is ordered only by a ranker on this computer, and a private search by none", tags, async t => {
+  const { local, state } = fixture();
+  const s = await openSenses(t, { local, notes: { ...notes, "Second.md": "whale at sea" }, server: new StandInServer("https://models.example.org") });
+  const far = await s.add();
+  state.installed = hash;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  await s.use("ranking", far);
+  equal((await s.soon(s.me().call(status, { work: "ranking" }))).out.terms?.here, false);
+  await s.pass(31_000);
+  await s.made();
+  await s.look("whale", s.agent());
+  equal(s.server.asks("/rerank").length, 0);
+  await s.look("whale");
+  equal(s.server.asks("/rerank").length, 1);
+  await s.look({ words: "whale", private: true });
+  equal(s.server.asks("/rerank").length, 1);
 });
 
 test("a source deleted while the local runtime is starting cannot be dispatched", tags, async t => {

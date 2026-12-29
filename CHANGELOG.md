@@ -13,6 +13,11 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Changed
+
+- **Search by meaning and ranking**: A ranking model you chose keeps working beside the local EmbeddingGemma 2. Switching the local model on binds the ranking terms to that choice: an agreement from before the switch does not count, and the text of a new agreement says that the finds come from the local model and where they go. Removing or turning off the local model does not bring an older agreement back.
+- **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
+
 See the [roadmap](ROADMAP.md) for work still planned.
 
 ## [0.1.0-dev.24] — 2026-12-30
