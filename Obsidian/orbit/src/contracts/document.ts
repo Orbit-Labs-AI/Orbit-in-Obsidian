@@ -1,4 +1,5 @@
 import {
+  isOrbitRoot,
   checked,
   collection,
   command,
@@ -38,7 +39,7 @@ export type FileKey = Key<"file">;
 
 export function canRegisterPath(path: string): boolean {
   const parts = vaultParts(path);
-  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+  return !parts.some(part => !part || part.startsWith(".")) && !isOrbitRoot(parts[0]!);
 }
 
 export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {

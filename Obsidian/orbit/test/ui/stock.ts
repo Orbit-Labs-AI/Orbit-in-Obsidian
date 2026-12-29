@@ -64,6 +64,8 @@ import { List } from "../../src/ui/parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
+import { Pair } from "../../src/ui/parts/pair/pair.ts";
+import { examples as pair } from "./parts/pair/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
 import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
 import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
@@ -93,6 +95,8 @@ import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
 import { examples as stepRows } from "./parts/step-rows/examples.ts";
 import { StepRows } from "../../src/ui/parts/step-rows/step-rows.ts";
+import { examples as timeline } from "./parts/timeline/examples.ts";
+import { Timeline } from "../../src/ui/parts/timeline/timeline.ts";
 import { examples as table } from "./parts/table/examples.ts";
 import { Table } from "../../src/ui/parts/table/table.ts";
 import { Switch } from "../../src/ui/parts/switch/switch.ts";
@@ -163,8 +167,10 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: Diff.declaration, examples: diff },
+  { group: "lists", declaration: Pair.declaration, examples: pair },
   { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: StepRows.declaration, examples: stepRows },
+  { group: "lists", declaration: Timeline.declaration, examples: timeline },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: DependencyGraph.declaration, examples: dependencyGraph },

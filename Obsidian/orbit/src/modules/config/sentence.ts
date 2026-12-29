@@ -227,6 +227,7 @@ export interface WriteTarget {
 }
 
 export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarget {
+  if (setting.private) return { scope: "person", writable: true, words: ["仅自己可见", "Only you"] };
   if (setting.for === "device") {
     return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
   }

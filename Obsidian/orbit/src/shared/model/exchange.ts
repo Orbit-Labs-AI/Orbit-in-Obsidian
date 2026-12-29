@@ -1,37 +1,11 @@
-import type { HostRefusalReason, ModelRoute, WorkerModelApi, WorkerModelMethod } from "../../contracts/door.ts";
+import type { HostRefusalReason, ModelRoute } from "../../contracts/door.ts";
 
 export type {
   ExchangeEvidence, ExchangeUsage, HostRefusalReason, KnownExchangeUsage, ModelRoute, UnknownExchangeUsage, UnknownUsageReason,
   WorkerModelApi, WorkerModelMethod, WorkerModelSend, WorkerModelUsed, WorkerStreamRead, WorkerStreamReply,
 } from "../../contracts/door.ts";
 
-export interface SupportedWorkerRoute {
-  readonly provider: string;
-  readonly api: WorkerModelApi;
-  readonly methods: readonly WorkerModelMethod[];
-}
-
-export const SUPPORTED_WORKER_ROUTES: readonly SupportedWorkerRoute[] = Object.freeze([
-  Object.freeze({
-    provider: "google",
-    api: "google-generative-ai" as const,
-    methods: Object.freeze(["api-key"] as const),
-  }),
-  Object.freeze({
-    provider: "anthropic",
-    api: "anthropic-messages" as const,
-    methods: Object.freeze(["api-key"] as const),
-  }),
-  Object.freeze({
-    provider: "openai",
-    api: "openai-responses" as const,
-    methods: Object.freeze(["api-key"] as const),
-  }),
-]);
-
 export const STREAM_WINDOW_BYTES = 65_536;
-
-export const DEFAULT_MAX_REQUEST_BYTES = 20_971_520;
 
 const hostRefusals: Readonly<Record<HostRefusalReason, true>> = {
   "no-choice": true,
@@ -95,6 +69,7 @@ export function sameModelRoute(left: ModelRoute | undefined, right: ModelRoute |
     left.model === right.model &&
     left.level === right.level &&
     left.longest === right.longest &&
-    left.method === right.method
+    left.method === right.method &&
+    left.own?.window === right.own?.window
   );
 }

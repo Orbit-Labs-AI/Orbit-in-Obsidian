@@ -28,6 +28,8 @@ Use **Open identity and devices** to see **My devices** and **Agents here**, and
 
 When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: it is out for good, and what it wrote stays. Press it on your other devices too if they haven't synced since. **Start this device anew** under **Advanced** gives this device a new code.
 
+If Orbit asks who is using this device after local storage was cleared, choose your earlier identity or **Somebody new**, then press **Continue**. You can read shared records while you decide. Local drafts may be missing. In a personal vault, choose your own identity to reopen your private records. Compare the new code before trusting the device again.
+
 ## What opens at the start, and what stands around
 
 Press the title of an Orbit page to switch places in the same tab or open settings. The views of a page stand below its title, search and the tools of the page at the right. What is rarely needed, and what has no room, is under **More**.

@@ -5,11 +5,18 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
+import { packBytes } from "../../scripts/pack-text.ts";
 import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
+
+const workerFiles = {
+  "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+  "src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
+};
 
 test("the shipped text table preserves bilingual data, object identity, escapes and tagged literals without evaluating code", { tags: ["runtime.staged-startup"] }, async t => {
   const words = { zh: "离线编辑后，先核对团队维护者。🌎", en: "Verify team maintainers after offline changes.\nUse \"Review\"." };
@@ -21,7 +28,7 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
       export function mixed() { return { flag: true, items: [null, 12, false, "Another long string passed through the dictionary"] }; }
       export const tagged = String.raw\`${tag}\`;
       export const other = ${JSON.stringify(Array.from({ length: 350 }, (_, i) => "Review changes on the local device before sync: " + i))};`,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
   linkDependencies(root);
@@ -52,6 +59,10 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
     "manifest.json": "{}",
     "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
       export function add(x) { ${steps} return x.longCounter; }
+      export function mixed(value) {
+        [[], [], [], [], [], [], [], []] = value;
+        return { value, label: { zh: "内容", en: "Contents" }, kind: "mixed", enabled: true, count: value.length };
+      }
       export function classify(x) {
         switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
       }
@@ -60,7 +71,7 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   const raw = fixture(t, input);
   const root = fixture(t, {
     ...input,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
   });
   linkDependencies(root);
@@ -73,12 +84,28 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   const exports = {} as {
     read(id: number): { id: number; data: typeof data; other: string };
     add(x: unknown): number;
+    mixed(value: unknown[]): { label: { zh: string; en: string }; count: number };
     classify(x: unknown): string;
     unusual(): [{ value: number }, [number], number[], Record<string, number>];
   };
   const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  let inflations = 0;
+  const decoder = class extends TextDecoder {
+    override decode(bytes?: AllowSharedBufferSource) {
+      if (bytes?.byteLength) inflations++;
+      return super.decode(bytes);
+    }
+  };
+  runInNewContext(main.toString(), { module, atob, TextDecoder: decoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  assert.equal(inflations, 0, "unread data does not inflate on import");
   const api = module.exports;
+  const rows = Array.from({ length: 8 }, () => []);
+  api.mixed(rows).label.en = "Changed";
+  const fresh = api.mixed(rows);
+  assert.equal(fresh.label.en, "Contents");
+  assert.equal(inflations, 1, "the same data inflates once");
+  assert.equal(fresh.count, rows.length);
+  assert.deepEqual(Object.keys(fresh), ["value", "label", "kind", "enabled", "count"]);
   const first = api.read(1);
   first.data.nested[0]!.list.push("changed");
   first.data.nested[0]!.text = "changed";
@@ -99,6 +126,74 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.equal(1 in hole, false);
   assert.equal(key["a long property name"], 1);
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
+});
+
+test("the injected table shares repeated field names after bootstrap without changing methods or receivers", { tags: ["runtime.staged-startup"] }, async t => {
+  const keys = Array.from({ length: 600 }, (_, i) => "sharedRecordProperty" + i);
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    ...workerFiles,
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    "src/main.ts": `export function update(target) {
+      ${keys.map(key => `target.${key}++;target.${key} += target.${key};`).join("\n")}
+      return target;
+    }
+    export class Counter {
+      constructor() { this.sharedRecordProperty2 = 3; }
+      get sharedRecordProperty3() { return this.sharedRecordProperty2; }
+      set sharedRecordProperty3(n) { this.sharedRecordProperty2 = n; }
+      sharedRecordProperty1() { return this.sharedRecordProperty3; }
+    }`,
+  });
+  linkDependencies(root);
+  const code = (await buildPlugin(root)).get("main.js")!.toString();
+  const module = { exports: {} as { update(target: Record<string, number>): Record<string, number>;
+    Counter: new () => { sharedRecordProperty3: number; sharedRecordProperty1(): number } } };
+  runInNewContext(code, { module, atob, Uint8Array, TextDecoder }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const counter = new module.exports.Counter();
+  counter.sharedRecordProperty3 = 42;
+  assert.equal(counter.sharedRecordProperty1(), 42);
+  assert.equal(counter.sharedRecordProperty1.name, "sharedRecordProperty1");
+  const target = Object.fromEntries(keys.map((key, i) => [key, i]));
+  assert.ok(module.exports.update(target) === target);
+  assert.ok(keys.every((key, i) => target[key] === (i + 1) * 2));
+  assert.ok(Buffer.byteLength(code) < 28_000, `expected compact shared keys, got ${Buffer.byteLength(code)} bytes`);
+});
+
+test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
+  const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/shared/table.ts": table,
+    ...workerFiles,
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    "src/workers/index.ts": 'import { PINYIN_TABLE } from "../shared/table.ts"; postMessage([PINYIN_TABLE, "末尾"]);',
+    "src/main.ts": 'export { PINYIN_TABLE } from "./shared/table.ts"; export { startWorker } from "./platform/worker.ts";',
+  });
+  linkDependencies(root);
+  const main = (await buildPlugin(root)).get("main.js")!;
+  const module = { exports: {} as { PINYIN_TABLE: string; startWorker(name: string): { source: Blob } } };
+  runInNewContext(main.toString(), {
+    module, atob, Blob, TextDecoder, Uint8Array, URL,
+    Worker: class { source: Blob; constructor(url: string) { this.source = resolveObjectURL(url)!; } },
+  }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const restored = await module.exports.startWorker("index").source.text();
+  assert.ok(restored === (await buildWorkers(root)).sources.index);
+  assert.ok(restored.includes(module.exports.PINYIN_TABLE));
+  assert.ok(main.length < Buffer.byteLength(table) + 10_000, `table charged twice in ${main.length} bytes`);
+});
+
+test("printable byte pairs preserve the exact gzip stream at every final bit offset", () => {
+  const offsets = new Set<number>();
+  const source = Array.from({ length: 900 }, (_, i) => `中文\\${i}/${(i * 313) % 701}`).join("\n");
+  for (let end = source.length; end > source.length - 100 && offsets.size < 13; end--) {
+    const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
+    assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
+    assert.ok(packed.length < data.toString("base64").length);
+    assert.ok(data.equals(compressedBytes(packed, atob)));
+    offsets.add(data.length * 8 % 13);
+  }
+  assert.equal(offsets.size, 13);
 });
 
 test("a script runs as the entry point even on Node without import.meta.main", () => {
@@ -129,9 +224,10 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   const intended = (await buildWorkers()).sources.alphaino;
   assert.ok(intended);
-  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(Buffer.from(data!, "base64")).equals(Buffer.from(intended)));
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
+  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!, atob)).equals(Buffer.from(intended)));
   assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
+  assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
@@ -163,7 +259,7 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "manifest.json": "{}",
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
       export { desktop } from "./platform/host.ts";`,
-    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    ...workerFiles,
     "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts");',
     "src/platform/desktop/os.ts": 'export { platform } from "node:os";',
     "src/workers/math.ts": 'import { sum } from "../shared/sum.ts"; import { label } from "./math/label.ts"; postMessage([label, sum(14, 15)]);',

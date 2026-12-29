@@ -48,7 +48,7 @@ test("a package without accounts says so and starts no worker", { tags: ["model.
   strictEqual(why((await world.finish(orbit.me.call(listAccounts, {}))).out), "accounts-off");
   deepStrictEqual(fake.started, []);
   const { out } = await world.finish(orbit.me.call(listModels, { find: "gemini 4 neon" }));
-  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[neon.model, "accounts-off"]]);
+  deepStrictEqual(out.models.map(one => [one.model, why(one)]), [[neon.model, "accounts-off"], ["openrouter/" + neon.model, "accounts-off"]]);
 });
 
 test("a person goes from nothing chosen to agreed terms, one named step at a time", { tags: ["model.choose"] }, async () => {
@@ -361,7 +361,7 @@ test("a list that the operation itself couldn't return isn't kept, and the next 
   let starts = 0;
   const { world, orbit } = await open({ worker: api => listsModels({ ...api, post(message) {
     const copy = structuredClone(message) as { snapshot: { providers: { models: { name: string }[] }[] } };
-    if (++starts === 1) copy.snapshot.providers[0]!.models[0]!.name = "L".repeat(121);
+    if (++starts === 1) copy.snapshot.providers[0]!.models[0]!.name = "L".repeat(201);
     api.post(copy);
   } }) });
   const all = async () => (await world.finish(orbit.me.call(listModels, {}))).out;

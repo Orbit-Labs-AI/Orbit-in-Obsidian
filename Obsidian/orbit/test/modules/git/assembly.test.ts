@@ -92,8 +92,8 @@ test("assembled git module wires live backup, setup review, saved states, worktr
     services: [
       offer(gitDesk, desk),
       offer<ObsidianSyncAdapter>(obsidianSync, {
-        inspect: () => ({ phase: "not-set-up", summary: { en: "No native sync.", zh: "未设置原生同步。" }, canOpenSettings: false, otherTypesOff: false, canEnableOtherTypes: false }),
-        openSettings: () => false, enableOtherTypes: () => false, watch: () => () => {},
+        inspect: () => ({ phase: "not-set-up", summary: { en: "No native sync.", zh: "未设置原生同步。" }, canOpenSettings: false, otherTypesOff: false, canEnableOtherTypes: false, conflictCopiesOff: false, canEnableConflictCopies: false }),
+        openSettings: () => false, enableOtherTypes: () => false, enableConflictCopies: () => false, watch: () => () => {},
       }),
       offer(screens, fakeScreens as never),
       offer(surroundings, {

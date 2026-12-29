@@ -8,11 +8,11 @@ import type { OrbitAppSession } from "./app.ts";
 const dir = resolve(import.meta.dirname, "../..");
 
 /** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
-export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
+export async function installWith(folder: string, modules: string, name = "modules", beside = false, workers: Readonly<Record<string, string>> = {}) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
-    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
+    supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: JSON.stringify(workers) },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
       it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);

@@ -357,6 +357,7 @@ export const dialog: readonly Proof[] = [
         };
         const opened = pinned();
         const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
+        linked.focus({ preventScroll: true });
         const control = linked.querySelector("button")!;
         const rect = control.getBoundingClientRect();
         const clear = control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))

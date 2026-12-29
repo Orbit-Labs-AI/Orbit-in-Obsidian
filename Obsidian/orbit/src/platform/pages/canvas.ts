@@ -31,7 +31,8 @@ interface Workspace {
 }
 
 const busy = () => new Refusal("busy", conflictHelp.canvas);
-const direct = new WeakMap<CanvasView, CanvasView["setViewData"]>();
+const originalSet = Symbol("originalCanvasSetter");
+const originalOf = (view: CanvasView) => (view.setViewData as { [originalSet]?: CanvasView["setViewData"] })[originalSet];
 function checked(view: unknown): view is CanvasView {
   const v = view as Partial<CanvasView> | null;
   return !!v?.canvas && typeof v.getViewData === "function" && typeof v.setViewData === "function" &&
@@ -59,7 +60,7 @@ function snapshot(view: CanvasView) {
 }
 
 export function readyCanvas(view: unknown) {
-  if (!checked(view) || !view.lastSavedData || !direct.has(view)) return false;
+  if (!checked(view) || !view.lastSavedData || !originalOf(view)) return false;
   try { return same(scene(snapshot(view)), scene(view.lastSavedData)); }
   catch (error) {
     if (error instanceof Refusal || error instanceof SyntaxError) return false;
@@ -87,7 +88,7 @@ function display(view: CanvasView, before: string, next: string) {
   canvas.requestPushHistory?.run?.();
   const { current, data } = canvas.history;
   const revised = data.map(step => scene(weave(before, next, JSON.stringify(step), true)));
-  const set = direct.get(view) ?? view.setViewData;
+  const set = originalOf(view) ?? view.setViewData;
   try {
     set.call(view, next, false);
     if (!same(scene(view.getViewData()), wanted)) throw busy();
@@ -133,7 +134,7 @@ export function watchCanvases(workspace: Workspace, refused?: (path: string, err
     const visible = new Set(workspace.getLeavesOfType("canvas").map(leaf => leaf.view));
     for (const [view, release] of bound) if (!visible.has(view)) release();
     for (const view of visible) {
-      if (!checked(view) || bound.has(view) || direct.has(view)) continue;
+      if (!checked(view) || bound.has(view) || originalOf(view)) continue;
       const original = view.setViewData;
       const own = Object.hasOwn(view, "setViewData");
       let base = view.lastSavedData, path = view.file?.path;
@@ -155,14 +156,12 @@ export function watchCanvases(workspace: Workspace, refused?: (path: string, err
           refused(view.file.path, error);
         }
       };
-      view.setViewData = set;
-      direct.set(view, original);
+      view.setViewData = Object.assign(set, { [originalSet]: original });
       bound.set(view, () => {
         if (view.setViewData === set) {
           if (own) view.setViewData = original;
           else Reflect.deleteProperty(view, "setViewData");
         }
-        direct.delete(view);
         bound.delete(view);
       });
     }

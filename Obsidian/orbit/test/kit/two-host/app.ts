@@ -113,7 +113,7 @@ export async function scanSharedVault(vault: string): Promise<Array<VaultFileEnt
       const name = entry.name;
       if (name === ".DS_Store" || name === "Thumbs.db" || name.startsWith(".orbit-")) continue;
       if (!relDir && SKIP_TOP_DIRS.has(name)) continue;
-      if (relDir === "Orbit" && SKIP_ORBIT_SUBDIRS.has(name)) continue;
+      if ((relDir === "Orbit-Ob" || relDir === "Orbit") && SKIP_ORBIT_SUBDIRS.has(name)) continue;
       const rel = relDir ? `${relDir}/${name}` : name;
       if (entry.isDirectory()) {
         await walk(rel);
@@ -1430,10 +1430,10 @@ export class OrbitAdapter implements PeerAdapter {
     }
     const candidates = new Set<string>([note]);
     try {
-      const entries = await readdir(join(this.ctx.vault, "Orbit/log"), { recursive: true });
+      const entries = await readdir(join(this.ctx.vault, "Orbit-Ob/log"), { recursive: true });
       for (const entry of entries) {
         const rel = String(entry).replaceAll("\\", "/");
-        if (rel.endsWith(".jsonl")) candidates.add(`Orbit/log/${rel}`);
+        if (rel.endsWith(".jsonl")) candidates.add(`Orbit-Ob/log/${rel}`);
       }
     } catch {}
     const unsent: string[] = [];

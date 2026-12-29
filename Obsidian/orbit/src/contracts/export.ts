@@ -1,4 +1,4 @@
-import { collection, command, contract, files, flag, give, json, list, maybe, one, operation, service, setting, shape, text, way, writes, type Json, type Words } from "../kernel/index.ts";
+import { collection, command, contract, files, flag, give, json, list, maybe, one, operation, point, service, setting, shape, text, way, writes, type Json, type Words } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { clipboard, noteLinks } from "./services.ts";
 
@@ -145,7 +145,12 @@ export const markdownWays = [
   way("menu", copyMarkdown, { id: "export.copy-markdown-file", at: "file", only: ["note"], icon: "clipboard-copy", group: "copy" }),
   command(openExport, { id: "export.run-markdown", name: { zh: "将这篇笔记导出为 Markdown", en: "Export this note to Markdown" }, input: { format: "md" }, icon, needs: "note" }),
 ] as const;
+export type ExportNotes = (path: string, text: string) => string;
+export const exportNotes = point<null, ExportNotes>({
+  id: "export.notes", feature: "export.pdf-dialog", name: { zh: "导出前排版笔记", en: "Prepare notes for print" },
+});
 export const exportModule = contract({
+  points: [exportNotes],
   id: "export",
   fixed: true,
   name: { zh: "导出", en: "Export" },

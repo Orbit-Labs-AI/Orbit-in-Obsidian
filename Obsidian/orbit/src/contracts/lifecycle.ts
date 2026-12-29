@@ -106,7 +106,7 @@ export const impact = operation({
       archive: { en: "To the archive", zh: "归档" }, vault: { en: "To the vault’s .trash folder", zh: "仓库的 .trash 文件夹" }, system: { en: "To the system trash", zh: "系统回收站" },
       gone: { en: "Deleted for good", zh: "永久删除" }, back: { en: "Back to where it was", zh: "回到原处" },
     })),
-    uncopied: maybe(whole(0, 10_000_000, { en: "Files without a local copy after deletion", zh: "删除后本机无法保留副本的文件数" })),
+    uncopied: maybe(whole(0, 10_000_000, { en: "Files without a local copy after deletion", zh: "删除后这台设备无法保留副本的文件数" })),
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
@@ -202,7 +202,7 @@ export const restoreNote = operation({
 /** The door for other views: split view hands over what is dropped on the archive, and Obsidian’s own Delete leads here. */
 export const openPreview = operation({
   id: "lifecycle.open", feature: "lifecycle.preview-impact", does: "read", agent: "may", name: { en: "Open the preview", zh: "打开预览" },
-  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何更改。" },
+  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何修改。" },
   input: shape({ action: actions, ...target }), output: shape({ shown: one({ here: { en: "Shown", zh: "已显示" }, offered: { en: "Offered; the person opens it", zh: "已提示，等本人打开" } }) }),
   example: { input: { action: "archive", paths: ["Plans", "Notes/Old.md"] }, output: { shown: "here" } },
 });
@@ -251,7 +251,7 @@ const loose = shape({
 export type Loose = Of<typeof loose>;
 export const listFinds = operation({
   id: "lifecycle.list-finds", feature: "lifecycle.health-check", does: "read", uses: [files], agent: "may", name: { en: "List what is out of order", zh: "列出需要处理的问题" },
-  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何更改。" },
+  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何修改。" },
   input: shape({ of: maybe(one(finds)), limit: maybe(whole(1, limits.page)) }),
   output: shape({
     stamp, counts: list(shape({ of: one(finds), count: whole(0, 10_000_000) }), 6), loose: list(loose, limits.page),

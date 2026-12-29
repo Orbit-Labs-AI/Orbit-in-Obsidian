@@ -107,8 +107,8 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
         const contracts = new Map(all.map(({ of }) => [of.id, of]));
         const here = all.filter(({ of }) => belongs(workspace.kind, id => contracts.get(id), of.id) === true);
         const next = here.map(({ of, state, says, takes }): ModuleState => ({
-          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
-          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
+          id: of.id, name: of.name ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
+          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
         }));
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
         if (now === before) return;
@@ -149,7 +149,10 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     async update(id, value, scope, lock) { await stay.call(updateSettings, { set: { [id]: value }, for: scope, ...(lock !== undefined ? { lock } : {}) }); },
     async invoke(act, from) {
       if ("opens" in act) return open(act.opens as Given, act.input);
-      await stay.call(act.by as AnyOperation, act.input, { press: pressed(from?.event) });
+      await stay.call(act.by as AnyOperation, act.input, {
+        press: pressed(from?.event),
+        ...(act.expect !== undefined ? { expect: act.expect } : {}),
+      });
     },
   };
   return own;

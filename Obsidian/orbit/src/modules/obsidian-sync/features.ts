@@ -11,13 +11,13 @@ export const features = [
     id: "obsidian-sync.first-start-wait",
     zh: "首次启动等待 Obsidian Sync 下载",
     en: "Wait for Obsidian Sync on first start",
-    what: "Wait only for an active first download. After one idle minute offer Start now or Wait once. Ask about sharing after an early start, keeping private work local until ownership is known.",
+    what: "Wait only for an active first download. After one idle minute start with a notice and accept later arrivals. Ask about sharing after an early start, keeping private work local until ownership is known.",
   },
   {
     id: "obsidian-sync.settings-status",
     zh: "在设置中查看本机 Obsidian Sync 状态",
     en: "Show truthful Obsidian Sync status in settings",
-    what: "Show native Sync activity or missing setup independently of Git sync and backup. Name oversized files and explain blocked records above Orbit pages and lists. Offer a button to enable other types on this device.",
+    what: "Show native Sync activity or missing setup independently of Git sync and backup. Name oversized files and explain blocked records above Orbit pages and lists. In a personal vault, offer separate, explicit choices to sync other file types and keep conflict copies on this device.",
   },
   {
     id: "obsidian-sync.versions",

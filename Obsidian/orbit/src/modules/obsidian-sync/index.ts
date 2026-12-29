@@ -1,6 +1,6 @@
 import { implement, Refusal, type Line, type Lines, type Words } from "../../kernel/index.ts";
 import {
-  enableObsidianSyncOtherTypes,
+  enableConflictCopies, enableObsidianSyncOtherTypes,
   obsidianSync,
   obsidianSyncModule,
   openObsidianSyncSettings,
@@ -20,11 +20,27 @@ const STATES: Readonly<Record<ObsidianSyncReport["phase"], Said>> = {
   failed: { tone: "warn", name: { zh: "Obsidian Sync 需要处理", en: "Obsidian Sync needs attention" } },
   unknown: { tone: "off", name: { zh: "无法读取 Obsidian Sync 状态", en: "Obsidian Sync status is unavailable" } },
 };
-export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
+function stateLines(report: ObsidianSyncReport): Line[] {
   const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
   const mend = { by: enableObsidianSyncOtherTypes, input: {}, name: enableObsidianSyncOtherTypes.name };
   const acts = [...report.canEnableOtherTypes ? [mend] : [], ...report.canOpenSettings ? [open] : []], [act, ...or] = acts, { tone, name, says = report.summary } = STATES[report.phase];
   return [{ kind: "state", id: "obsidian-sync.summary", tone, name, says, ...act && { act }, ...or.length > 0 && { or } }];
+}
+
+export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
+  const lines = stateLines(report);
+  if (report.conflictCopiesOff) {
+    const action = report.canEnableConflictCopies ? enableConflictCopies : report.canOpenSettings ? openObsidianSyncSettings : null;
+    lines.push({
+      kind: "todo", id: "obsidian-sync.conflict-copies",
+      says: {
+        zh: "当前会自动合并冲突。改为另存副本后，两个版本都会保留，供你核对。",
+        en: "Sync currently merges conflicts automatically. Saving a separate copy keeps both versions for you to compare.",
+      },
+      ...(action && { act: { by: action, input: {}, name: action.name } }),
+    });
+  }
+  return lines;
 }
 
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {
@@ -49,6 +65,14 @@ export default implement(obsidianSyncModule, context => {
               zh: "Orbit 无法在此版本的 Obsidian 中打开 Obsidian Sync 设置，请手动前往“设置”中的“同步”。",
             });
           }
+        },
+      },
+      enableConflictCopies: {
+        async run() {
+          if (!adapter.enableConflictCopies()) throw new Refusal("off", {
+            zh: "无法更改冲突设置。请在 Obsidian 设置中的同步页面选择冲突时另存一份。",
+            en: "Could not change conflict handling. Choose to save a conflict copy in Obsidian’s Sync settings.",
+          });
         },
       },
       enableOtherTypes: {

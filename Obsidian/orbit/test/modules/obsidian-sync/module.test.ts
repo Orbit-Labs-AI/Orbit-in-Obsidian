@@ -4,7 +4,7 @@ import { Orbit, offer, settingsParts, updateSettings, type Host, type Item, type
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { syncModule } from "../../../src/contracts/sync.ts";
 import {
-  enableObsidianSyncOtherTypes,
+  enableConflictCopies, enableObsidianSyncOtherTypes,
   obsidianSync,
   obsidianSyncModule,
   openObsidianSyncSettings,
@@ -90,7 +90,19 @@ test("obsidian-sync module renders truthful settings line and updates live when 
       assert.equal(firstAfter.name.zh, "Obsidian Sync 已连接");
     }
 
-    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    let saves = 0;
+    fake.instance.conflictAction = "merge";
+    fake.instance.forceSaveData = () => { saves++; };
+    fake.emit("status-change");
+    assert.equal(partLines.at(-1)?.id, "obsidian-sync.conflict-copies");
+    await assert.rejects(async () => { await orbit.me.call(enableConflictCopies, {}); }, { code: "person-only" });
+    assert.equal(fake.instance.conflictAction, "merge");
+    assert.equal(saves, 0);
+    await orbit.me.call(enableConflictCopies, {}, { press: orbit.press() });
+    assert.equal(fake.instance.conflictAction, "conflict");
+    assert.equal(saves, 1);
+    assert.equal(partLines.some(line => line.id === "obsidian-sync.conflict-copies"), false);
+    fake.instance.filter.ignoreFolders = ["Orbit-Ob/log"];
     fake.instance.filter.allowTypes.clear();
     fake.emit("status-change");
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });

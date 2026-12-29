@@ -282,8 +282,9 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      cursor: () => activeNote.value ? { path: activeNote.value.path, text: NOTE_BODY, offset: 0 } : null,
       text: async () => NOTE_BODY,
-      show: async () => {},
+      show: async () => "shown" as const,
     },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
@@ -1175,7 +1176,7 @@ test("deleteComment, restoreComment, and restoreThread re-check checkedTask insi
         .filter(([name, body]) => body !== beforeLog[name])
         .flatMap(([, body]) => (body ?? "").split("\n").filter(l => l.startsWith("{")).map(l => (JSON.parse(l) as { op?: string }).op))
         .filter(op => op?.startsWith("comment."));
-      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit/log after task deleted");
+      assert.deepEqual(commentOps, [], which + " must write nothing to Orbit-Ob/log after task deleted");
     } finally {
       await device.close();
     }
@@ -1320,6 +1321,43 @@ test("early comment window opens once when guard wakes late after document", { t
   assert.equal(h.openedDialogs.length, 1);
   const reg = await h.getRegister();
   assert.deepEqual(h.openedDialogs[0]!.input, { on: reg.keyOf(NOTE_A, h.device.orbit.me), selected: false });
+});
+
+test("a cold comment keeps the note and selected words from before the guard woke", { tags: ["comment.write", "comment.exact-selection"] }, async t => {
+  const gate = Promise.withResolvers<void>();
+  const h = await createHarness({
+    seed: 97,
+    withGuard: true,
+    withAnchors: true,
+    initialNote: { path: NOTE_A, selected: true },
+    waitGuard: () => gate.promise,
+  });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.put(NOTE_B, "# Tide\n");
+  h.services.files.flush();
+  await h.bootEarly();
+  t.after(async () => { gate.resolve(); await h.dispose(); });
+
+  const { me } = h.device.orbit, from = NOTE_BODY.indexOf("Original");
+  h.picked.now = [{ from, to: from + "Original".length }];
+  const opening = me.call(openNew, {});
+  await flush(h.world);
+  assert.equal(h.device.orbit.part(guardModule.id).state, "starting");
+  assert.equal(h.openedDialogs.length, 0);
+  h.activeNote.value = { path: NOTE_B, selected: false };
+  h.picked.now = [];
+  gate.resolve();
+  await h.world.finish(opening);
+
+  const reg = await h.getRegister();
+  assert.equal(h.openedDialogs.length, 1);
+  assert.equal(reg.keyOf(NOTE_B, me), undefined, "the new note never acquires a key");
+  const { on, selection } = h.openedDialogs[0]!.input as { on: FileKey; selection?: SelectionKey };
+  assert.equal(on, reg.keyOf(NOTE_A, me));
+  assert.ok(selection);
+  const kept = me.get(selections, selection)!;
+  assert.equal(kept.file, on);
+  assert.deepEqual(kept.reads.map(read => read.span?.from), [from]);
 });
 
 test("early comment window opens once when fileRegister wakes late across concurrent module starts", { tags: ["comment.write"] }, async t => {
