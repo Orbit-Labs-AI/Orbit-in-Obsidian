@@ -9,6 +9,8 @@ export const words = {
   heading: ["{level} 级标题", "Heading {level}"],
   going: ["发送后会请求谁", "Who is asked when you send"],
   runs: ["{agent} · {model} · {account}", "{agent} · {model} · {account}"],
+  remoteMine: ["{agent} 在你的 {device} 上用你的模型账号读取共享讨论和相关内容，并在这里回答。", "{agent} on your {device} uses your model account to read the shared discussion and related material and reply here."],
+  remote: ["{agent} 在 {device} 上用 {payer} 的模型账号读取共享讨论和相关内容，并在这里回答。", "{agent} on {device} uses {payer}’s model account to read the shared discussion and related material and reply here."],
   looking: ["正在查看账号", "looking up the account"],
   onlyAccount: ["用你的 {provider} 账号", "on your {provider} account"],
   oneAccount: ["用你的 {provider} 账号“{label}”", "on your {provider} account “{label}”"],

@@ -1,3 +1,4 @@
+import type { Place } from "../../contracts/identity.ts";
 import type { TriggerAsking, TriggerCode } from "../../contracts/editor.ts";
 import { addressKey, CJK, noWish, sameAddress, type Address, type Choice, type Taken } from "../../contracts/mention.ts";
 import { isOpaqueId } from "../../shared/author.ts";
@@ -7,7 +8,7 @@ import { fold, written, type Names } from "./names.ts";
 import { goesOn, type HeadingRow, type NoteRow, type Notes } from "./notes.ts";
 import { words } from "./words.ts";
 
-export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly owner?: string; readonly device?: string }
+export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly place?: Place; readonly owner?: string; readonly device?: string }
 export interface SaysRow { readonly is: "says"; readonly says: Words }
 export type Row = AgentRow | NoteRow | HeadingRow | SaysRow;
 
@@ -24,7 +25,7 @@ const ICONS = { agent: "orbit", note: "file-text", heading: "heading", says: "in
 
 export function agentsFor(agents: readonly AgentRow[], query: string): readonly AgentRow[] {
   if (!query) return agents;
-  const index = createMatchIndex(agents.map(one => ({ id: addressKey(one.agent), name: titleOf(one), oldNames: [one.agent.agent], symptoms: CALLED, data: one })));
+  const index = createMatchIndex(agents.map(one => ({ id: one.place?.key ?? addressKey(one.agent), name: titleOf(one), oldNames: [one.agent.agent], symptoms: CALLED, data: one })));
   return index.search(query).flatMap(({ entry }) => entry.data && goesOn(entry.name, query) ? [entry.data] : []);
 }
 
@@ -38,10 +39,10 @@ export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<Trig
   };
   return {
     notAfter: new RegExp(`(?!${CJK})[\\p{L}\\p{N}_@/\\\\.+-]`, "u"),
-    find({ query, inside }) {
+    find({ query, inside, sends, asksAgents }) {
       const [note] = inside;
       if (note?.is === "note") return within(note, query);
-      const mine = agents();
+      const mine = agents().filter(row => !row.place || sends && asksAgents);
       return [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent), ...notes?.find(query) ?? []];
     },
     show(row, line) {
@@ -57,7 +58,7 @@ export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<Trig
       if (sign) add(add(line, "suggestion-icon"), "suggestion-flair").append(sign);
       const content = add(line, "suggestion-content");
       add(content, "suggestion-title", row.is === "says" ? say(row.says) : row.is === "heading" ? row.title : row.is === "agent" ? titleOf(row) : row.name);
-      const note = row.is === "agent" ? [detailOf(agents(), row), say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "note" ? row.folder : "";
+      const note = row.is === "agent" ? [detailOf(agents(), row) || row.place?.on, say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "note" ? row.folder : "";
       if (note) add(content, "suggestion-note", note);
     },
     into: row => row.is === "note",
@@ -68,7 +69,7 @@ export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<Trig
     },
     value(row) {
       if (row.is === "says") return undefined;
-      const choice: Choice = row.is === "agent" ? { target: row.agent, wish: noWish, ask: row.can }
+      const choice: Choice = row.is === "agent" ? { target: row.agent, wish: row.place ? { ...noWish, at: { device: row.place.device, key: row.place.key } } : noWish, ask: row.can }
         : { target: fileOf(row.is === "note" ? row.path : row.note.path), wish: noWish, ask: false };
       return JSON.stringify(choice);
     },
@@ -85,7 +86,7 @@ function detailOf(agents: readonly AgentRow[], row: AgentRow): string {
   if (owner && sameOwner.length === 1) return owner;
   const sameDevice = sameOwner.filter(other => fold(label(other, other.device)) === fold(device));
   const detail = owner && sameDevice.length === sameOwner.length ? owner : [owner, device].filter(Boolean).join(" · ");
-  const order = sameDevice.findIndex(other => sameAddress(other.agent, row.agent));
+  const order = sameDevice.findIndex(other => sameAddress(other.agent, row.agent) && other.place?.key === row.place?.key);
   return sameDevice.length < 2 || order < 0 ? detail : `${detail} ${order + 1}`.trim();
 }
 

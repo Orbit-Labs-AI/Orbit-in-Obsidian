@@ -12,6 +12,7 @@ export interface CoreOptions {
   readonly hint: string;
   readonly enterSends: boolean;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly clock?: FieldClock;
   note(): string;
   onChange(typed: boolean, update: ViewUpdate): void;

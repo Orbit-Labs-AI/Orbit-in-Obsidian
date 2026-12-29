@@ -4,10 +4,11 @@ import { comments, createComment, deleteComment, deleteThread, replyTo, restoreC
 import { readDiscussion, recordPrivacy } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { getFile } from "../../../src/contracts/document.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, getProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, getTask, tasks, ties, type FileKey, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, give, implement, Refusal, type Guard, type Key } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Refusal, updateSettings, type Guard, type Key } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { makeAsk, openHarness } from "./harness.ts";
@@ -192,11 +193,36 @@ test("a team task and discussion are shared when their records say so", privacy,
   assert.deepEqual(packet.sources.map(s => [s.kind, s.private]), [["task", false], ["thread", false]]);
 });
 
-for (const who of ["asker", "recipient", "classifier"] as const) {
+test("a colleague’s question follows the live file scope, even when a shared note becomes private or undecided", privacy, async t => {
+  const env = await openHarness({
+    workspace: "team",
+    extra: [{ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }],
+  });
+  t.after(env.close);
+  const choose = (folder: string | null) => env.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } });
+  await choose("");
+  const file = await env.addNote("Plans/Launch.md", "Keep this wording.");
+  const ask = makeAsk("?", [note(file)], { asker: "bob", toPerson: "me" });
+  for (const scope of ["Plans", null]) {
+    const before = await env.pack(ask);
+    assert.equal(before.sources.length, 1, JSON.stringify(before.omitted));
+    assert.equal(before.hasPrivate, false);
+    assert.match(before.sources[0]!.text, /Keep this wording/);
+    assert.equal(env.isCurrent(before), true);
+    await choose(scope);
+    assert.equal(env.isCurrent(before), false);
+    const after = await env.pack(ask);
+    assert.equal(after.sources.length, 0);
+    assert.doesNotMatch(JSON.stringify(after), /Launch|wording/);
+    await choose("");
+  }
+});
+
+for (const who of ["asker", "recipient", "classifier", "scope"] as const) {
   test(`private notes stay local when the ${who} is not trusted`, privacy, async t => {
     const env = await openHarness({ workspace: "team", shared: true, classify: () => {
       if (who === "classifier") throw new Error("offline");
-      return "private";
+      return who === "scope" ? "unknown" : "private";
     } });
     t.after(env.close);
     const file = await env.addNote("Diary.md", "My salary.");

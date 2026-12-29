@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
@@ -15,7 +15,7 @@ export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
 
 type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
-interface Asked { readonly ask: Ask; readonly planned: number; readonly sent: boolean }
+interface Asked { readonly ask: Ask; readonly planned: number; readonly sent: boolean; readonly permit?: Permit | undefined }
 interface Run {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -56,29 +56,29 @@ export class Runs {
   #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
 
   /** A preview is planned after its own look. A save keeps the time of its preview, so it is older than its look or meets that preview here, and then the run gets the ask of that very preview. Previews leave first: none pushes out a question that is being saved. A press whose preview is gone can't say any more what was shown, so the person looks at the terms again. */
-  take(request: NewRequest, planned: number, looked: number): RunKey {
-    const run = this.#runOf(request, planned), had = this.#asked.get(run), saves = !!had || planned < Math.floor(looked);
-    if (saves && !had) throw new Refusal("plan-changed", stops.changed);
+  take(request: NewRequest, planned: number, looked: number, permit?: Permit): RunKey {
+    const run = this.#runOf(request, planned), had = permit ? undefined : this.#asked.get(run), saves = !!permit || !!had || planned < Math.floor(looked);
+    if (saves && !had && !permit) throw new Refusal("plan-changed", stops.changed);
     this.#asked.delete(run);
     if (this.#asked.size === PLACES) {
       const all = [...this.#asked], [first] = all.find(([, one]) => !one.sent) ?? all[0]!;
       this.#asked.delete(first);
     }
-    this.#asked.set(run, { ask: had?.ask ?? request.ask, planned, sent: saves });
+    this.#asked.set(run, { ask: had?.ask ?? request.ask, planned, permit, sent: saves });
     return run;
   }
 
-  async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
+  async terms(request: NewRequest, signal: AbortSignal, permit?: Permit): Promise<Terms> {
     const driver = await this.#only().load();
-    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, placeOf(request.ask, this.#context))));
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, permit, request.ask)));
     keepsWish(request, terms);
     return terms;
   }
 
-  /** `at`: where the answer will stand. Within a run that place is known already. */
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key): Reader {
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, permit?: Permit, ask?: Ask): Reader {
+    const at = ask && placeOf(ask, this.#context, permit);
     const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
-      agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
+      agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => (!permit || permit.valid()) && (operation.does === "read" || operation === sends) ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
     return { ...run, get: (of, key) => entry.get(run, of, key) };
   }
@@ -140,7 +140,7 @@ export class Runs {
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
     const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
     const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
-    const signal = AbortSignal.any([open, live.stop.signal]);
+    const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
@@ -156,22 +156,23 @@ export class Runs {
     this.#live = undefined;
   }
 
-  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0 }: Partial<Asked> = {}, terms: Terms | null | undefined): Promise<void> {
+  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, permit }: Partial<Asked> = {}, terms: Terms | null | undefined): Promise<void> {
     const { request, run } = live;
     try {
       const code = await this.#only().load();
       if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
-      const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
-        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));
+      const at = placeOf(ask, this.#context, permit), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
+        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => !permit || permit.valid() ? { yes: true } : { yes: false, code: "rule", says: cannot("rule").says } }));
       const handoff: Handoff = Object.freeze({
-        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
+        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, permit),
         unread: (replies: number) => { live.unread = replies; },
-        publish: (write: Write) => this.#publish(live, signal, write),
+        publish: (write: Write) => permit && !permit.valid() ? Promise.reject(cannot("rule")) : this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);
       const now = this.#context.now();
       if (signal.aborted) return;
+      if (permit && !permit.valid()) return this.#break(live, "rule");
       if (isPast(until, now)) return this.#break(live, "expired");
       if (this.#late(live, now)) return;
       const why = await code.run(handoff);
