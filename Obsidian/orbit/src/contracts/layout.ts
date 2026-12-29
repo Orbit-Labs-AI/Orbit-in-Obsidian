@@ -95,6 +95,8 @@ export interface HostMenuEntry {
   readonly title: { readonly zh: string; readonly en: string };
   readonly onPress: (event: Event) => void;
 }
+export const ribbonRegistration = new WeakMap<object, (id: string, button: HTMLElement) => void>();
+
 export interface LayoutHost {
   readonly desktop: boolean;
   readonly deviceName?: string | undefined;
